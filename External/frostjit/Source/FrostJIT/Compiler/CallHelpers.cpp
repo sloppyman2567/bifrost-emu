@@ -6,6 +6,7 @@
 //     (used when the JIT can't codegen an op and falls back to the
 //     interpreter for one instruction)
 #include "FrostJIT/Compiler/FrostJIT.hpp"
+#include "FrostJIT/Compiler/StateRecord.hpp"
 #include "FrostJIT/CodeGen/Native/NativeSIMD.hpp"
 #include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
@@ -17,6 +18,25 @@ namespace arm64emu {
 // The cold path commits the state BEFORE this instruction, steps the actual
 // guest instruction (including signal delivery), then returns immediately.
 // It never rejoins the block or enters a patched chain with handler state.
+bool FrostJIT::struct_stores_have_sites(const IRInst& inst) const {
+    return (inst.op == IROp::SIMD_STRUCT_MEM || inst.op == IROp::SIMD_STRUCT_LANE) && !inst.native_structure_params().load &&
+           defer_guards_ && fault_sites_ && inst.arm_pc &&
+           (vec_allocator_active_ || !vec_cache_active_);
+}
+void FrostJIT::note_struct_store_site() {
+    append_fault_site(code_buf_used_, 0);  // flush_deferred_guards fills in the exit
+    if (!code_buf_overflow_) struct_store_sites_.push_back(fault_last_site_);
+}
+// After the instruction, when the vectors whose XMMs it clobbered count as in memory again. A fault in a later store leaves the earlier
+// ones done; the step repeats them with the same values.
+void FrostJIT::defer_struct_store_exit(const IRInst& inst) {
+    if (struct_store_sites_.empty()) return;
+    DeferredGuard guard{inst, RAX, RCX, RDX, 16, 0, 0, code_buf_used_, 0, struct_store_sites_[0], true, false, {}, capture_guard_state()};
+    guard.covered = true;
+    guard.more_sites.assign(struct_store_sites_.begin() + 1, struct_store_sites_.end());
+    struct_store_sites_.clear();
+    deferred_guards_.push_back(std::move(guard));
+}
 void FrostJIT::emit_memory_guard(const IRInst& inst) {
     memory_fault_stub_ = 0;
     if (inst.op == IROp::SIMD_STRUCT_MEM && struct_guard_emitted_) {  // already emitted by compile_ir_inst
@@ -83,7 +103,8 @@ void FrostJIT::emit_memory_guard(const IRInst& inst) {
     }
     // Check a pair's entire footprint before its first load/store changes
     // any architectural register. In particular LDP may alias rt with rn.
-    bool whole_instruction = size > 16;
+    // SIMD_ST16 (memset's `stp q0, q0`) changes none: the step after a fault repeats the stores already done.
+    bool whole_instruction = size > 16 && inst.op != IROp::SIMD_ST16;
     if (inst.arm_pc) {
         DecodedInst d;
         // A Q-register pair is two independent 16-byte accesses: a vector
@@ -168,7 +189,7 @@ void FrostJIT::emit_memory_guard(const IRInst& inst) {
     // Accesses without a recovery stub of their own touch both ends of the span first. A page that went away with the
     // end of its file then faults here, where the cold path below still has the state before the instruction.
     std::vector<size_t> probes;
-    if (!recoverable && fault_sites_ && inst.arm_pc) {
+    if (!recoverable && fault_sites_ && inst.arm_pc && !struct_stores_have_sites(inst)) {
         load_vreg_to_reg(RAX, address);
         if (offset) {
             emit_mov_imm64(RDX, offset);
@@ -308,55 +329,66 @@ FrostJIT::SimdFpGuard FrostJIT::emit_simd_fp_nan_guard(const IRInst& inst, int e
     }
     const size_t hot = emit_jcc_rel32_placeholder(4); // JE: no exceptional lanes
     const size_t fixed = fix.a >= 0 ? emit_packed_nan_fix(fix) : 0;
-    emit_fp_interp_step(inst);
-    const size_t done = emit_jmp_rel32_placeholder();
+    const size_t done = emit_fp_interp_step(inst);
     patch_jcc_rel32(hot, static_cast<int32_t>(code_buf_used_ - (hot + 6)));
-    if (fixed) patch_jmp_rel32(fixed, static_cast<int32_t>(code_buf_used_ - (fixed + 5)));
+    if (fixed) patch_jcc_rel32(fixed, static_cast<int32_t>(code_buf_used_ - (fixed + 6)));
     return {done, false};
 }
-// XMM0 = a op b (FADD, FSUB, FMUL or FDIV) has NaN lanes; makes them Arm's and returns the jump to patch to the commit.
+// XMM0 = a op b (FADD, FSUB, FMUL or FDIV) has NaN lanes; makes them Arm's and returns the JE to patch to the commit.
 // x86 differs from FPProcessNaNs in two ways. A NaN made from two numbers gets a sign that Arm's default NaN lacks: it is
 // cleared here. Of two NaNs x86 returns the first, Arm a signalling second one before a quiet first: that, and FPCR.DN,
-// falls through to the interpreter step with every register as it was.
+// falls through to the interpreter step with XMM0 and every register from XMM3 on as it was.
 size_t FrostJIT::emit_packed_nan_fix(const PackedNanFix& fix) {
-    const bool dbl = fix.is_double;
-    int t = VEC_XMM_START;  // a second scratch next to XMM1, kept on the stack
-    while (t == fix.a || t == fix.b) ++t;
+    auto operand = [&](int dst, int src) {  // vmovaps, or vmovq: lanes that aren't used must not look like a signalling NaN
+        if (fix.q) emit_vex3(1, false, 0, 0, dst, src, true, 0x28);
+        else emit_vex3(1, false, 0, 2, dst, src, true, 0x7E);
+    };
+    operand(1, fix.a);
+    operand(2, fix.b);  // can be XMM2 itself (an element of Vm); fix.a is always a cached register
+    if (cold_stubs_ready_ && !recording_) {
+        const size_t call = code_buf_used_;
+        emit_byte(0xE8); emit_u32(0);  // call rel32
+        patch_call_rel32(call, code_buf_ + nan_fix_stub_[fix.is_double]);
+    } else {
+        emit_packed_nan_fix_body(fix.is_double);
+    }
+    return emit_jcc_rel32_placeholder(4);
+}
+// The operands are in XMM1 and XMM2, which it uses up. ZF is set when XMM0 is repaired.
+void FrostJIT::emit_packed_nan_fix_body(bool dbl) {
     auto unordered = [&](int dst, int x, int y) { emit_vex_fp_binop(dst, x, y, 0xC2, dbl); emit_byte(3); };
     auto shift_left = [&](int dst, int src, int bits) {               // vpslld/q dst,src,bits
         emit_vex3(1, false, dst, 1, 6, src, true, dbl ? 0x73 : 0x72); emit_byte(static_cast<uint8_t>(bits));
     };
-    auto spill = [&](uint8_t opcode) {                                // vmovups [rsp],t (0x11) or t,[rsp] (0x10)
-        emit_byte(0xC5); emit_byte(t < 8 ? 0xF8 : 0x78); emit_byte(opcode); emit_byte(modrm(0, t & 7, 4)); emit_byte(0x24);
+    auto scratch = [&](uint8_t opcode) {                              // vmovups [rsp],xmm3 and [rsp+16],xmm4 (0x11), or back (0x10)
+        for (int x : {3, 4}) {
+            emit_byte(0xC5); emit_byte(0xF8); emit_byte(opcode);
+            emit_modrm_disp(x, RSP, (x - 3) * 16);
+        }
     };
-    auto move_stack = [&](int8_t by) {                                // lea rsp,[rsp+by]
+    auto move_stack = [&](int8_t by) {                                // lea rsp,[rsp+by], which leaves the flags
         emit_byte(0x48); emit_byte(0x8D); emit_byte(0x64); emit_byte(0x24); emit_byte(static_cast<uint8_t>(by));
     };
     emit_byte(0xF7); emit_modrm_disp(0, CPU_REG, FPCR_OFF); emit_u32(1u << 25);  // test dword [cpu.fpcr], DN
     const size_t default_nan = emit_jcc_rel32_placeholder(5);
-    move_stack(-16);
-    spill(0x11);
-    unordered(1, fix.a, fix.a);
-    unordered(t, fix.b, fix.b);
-    emit_vex_fp_binop(1, 1, t, 0x54, false);                          // both operands are NaNs
-    shift_left(t, fix.b, dbl ? 12 : 9);                               // b's quiet bit is the sign now
-    emit_vex_fp_binop(1, t, 1, 0x55, false);                          // ... and b's is clear: a signalling NaN
-    if (!fix.q) emit_vec_zero_upper(1);
+    move_stack(-32);
+    scratch(0x11);
+    unordered(3, 1, 2);                                               // an operand is a NaN
+    unordered(1, 1, 1);
+    unordered(4, 2, 2);
+    emit_vex_fp_binop(1, 1, 4, 0x54, false);                          // both are
+    shift_left(2, 2, dbl ? 12 : 9);                                   // b's quiet bit is the sign now
+    emit_vex_fp_binop(1, 2, 1, 0x55, false);                          // ... and b's is clear: a signalling NaN
     emit_vex3(2, false, 0, 1, 1, 1, true, dbl ? 0x0F : 0x0E);         // vtestps/pd xmm1,xmm1: the signs
     const size_t signalling = emit_jcc_rel32_placeholder(5);
-    unordered(1, fix.a, fix.b);
-    unordered(t, 0, 0);
-    emit_vex_fp_binop(1, 1, t, 0x55, false);                          // a NaN result of two numbers
+    unordered(1, 0, 0);
+    emit_vex_fp_binop(1, 3, 1, 0x55, false);                          // a NaN result of two numbers
     shift_left(1, 1, dbl ? 63 : 31);
     emit_vex_fp_binop(0, 1, 0, 0x55, false);                          // clear its sign
-    spill(0x10);
-    move_stack(16);
-    const size_t fixed = emit_jmp_rel32_placeholder();
     patch_jcc_rel32(signalling, static_cast<int32_t>(code_buf_used_ - (signalling + 6)));
-    spill(0x10);
-    move_stack(16);
+    scratch(0x10);
+    move_stack(32);
     patch_jcc_rel32(default_nan, static_cast<int32_t>(code_buf_used_ - (default_nan + 6)));
-    return fixed;
 }
 void FrostJIT::finish_simd_fp_guard(SimdFpGuard guard) {
     if (guard.deferred) deferred_fp_steps_[guard.site].resume = code_buf_used_;
@@ -371,6 +403,7 @@ void FrostJIT::flush_deferred_fp_steps() {
         // Restore the pre-instruction value before publishing any pins.
         if (step.restore_acc >= 0)
             emit_vex3(1, false, 0, 0, step.restore_acc, 0, true, 0x28); // vmovaps xd,xmm0
+        size_t back;
         if (step.replay_count) {
             // All protected operands still hold pre-group values. Re-emit the
             // original per-op guard and commit, including its PC check, so a
@@ -379,14 +412,14 @@ void FrostJIT::flush_deferred_fp_steps() {
             for (unsigned j = 0; j < step.replay_count; ++j)
                 compile_simd_floating_point_((*cur_insts_)[first + j]);
             defer_guards_ = true;
+            back = emit_jmp_rel32_placeholder();
         } else {
             if (step.nan_fix.a >= 0) {
                 const size_t fixed = emit_packed_nan_fix(step.nan_fix);
-                patch_jmp_rel32(fixed, static_cast<int32_t>(step.branch + 6) - static_cast<int32_t>(fixed + 5));
+                patch_jcc_rel32(fixed, static_cast<int32_t>(step.branch) - static_cast<int32_t>(fixed));
             }
-            emit_fp_interp_step(step.inst);
+            back = emit_fp_interp_step(step.inst);
         }
-        const size_t back = emit_jmp_rel32_placeholder();
         patch_jmp_rel32(back, static_cast<int32_t>(step.resume - (back + 5)));
         swap_guard_state(step.state);
     }
@@ -408,7 +441,8 @@ void FrostJIT::emit_fp_cold_tail(const IRInst& inst, std::initializer_list<size_
     const size_t done = emit_jmp_rel32_placeholder();
     for (size_t site : cold_sites)
         patch_jcc_rel32(site, static_cast<int32_t>(code_buf_used_ - (site + 6)));
-    emit_fp_interp_step(inst);
+    const size_t stepped = emit_fp_interp_step(inst);
+    patch_jmp_rel32(stepped, static_cast<int32_t>(code_buf_used_ - (stepped + 5)));
     patch_jmp_rel32(done, static_cast<int32_t>(code_buf_used_ - (done + 5)));
 }
 // JP to the cold step when scalar XMM0 is a NaN (ucomiss/ucomisd sets PF).
@@ -417,10 +451,81 @@ size_t FrostJIT::emit_fp_nan_check(bool is_double) {
     emit_byte(0x0F); emit_byte(0x2E); emit_byte(0xC0);  // ucomis xmm0, xmm0
     return emit_jcc_rel32_placeholder(0xA);             // JP
 }
+// The live mappings at this point (StateRecord.hpp). Every mapped architectural register is in it, not only the dirty ones: a loop's pin
+// can be ahead of memory although it is mapped clean. Host temporaries stay in their registers, which the stub preserves.
+void FrostJIT::emit_state_record(const IRInst& inst) {
+    StateRecord record;
+    record.pc = inst.arm_pc;
+    for (int r = 0; r < 16; ++r) {
+        if (reg_vreg_[r] < 0 || reg_vreg_[r] > 31) continue;
+        record.gprs |= uint16_t(1u << r);
+        record.gpr_guest[r] = static_cast<uint8_t>(reg_vreg_[r]);
+    }
+    if (fp_cache_active_) record.flags |= StateRecord::LowHalves;
+    for (int i = 0; vec_cache_active_ && i < vec_pinned_count_; ++i) {
+        const int v = vec_pinned_[i], x = vec_cache_[v];
+        record.xmms |= uint16_t(1u << x);
+        record.xmm_guest[x] = static_cast<uint8_t>(v);
+        // As in vec_cache_writeback_all_pinned: later writes of a loop's last trip count too.
+        if (vec_valid_[v] && (vec_dirty_[v] || vec_written_this_block_[v])) record.stored |= uint16_t(1u << x);
+    }
+    if (inst.op == IROp::SIMD_NATIVE_EXTRA && classify_native_simd(inst.native_simd_opcode()) == NativeSimdKind::Reciprocal) {
+        record.flags |= StateRecord::Reciprocal;
+        record.opcode = inst.native_simd_opcode();
+    }
+    uint8_t bytes[StateRecord::kMaxBytes];
+    const size_t size = record.write(bytes);
+    for (size_t i = 0; i < size; ++i) emit_byte(bytes[i]);
+}
+// Behind the frame exit in emit_cold_stubs. Pushes every GPR and stores every XMM so that jit_fp_record_step finds them by number,
+// then goes on where it says; every register is as it was, but for the vectors the step reloaded. Flags are not kept: the test that
+// led here has already replaced them.
+void FrostJIT::emit_fp_step_stub() {
+    constexpr int32_t kXmmBytes = 16 * 16, kReturn = 16 * 8;
+    auto xmm_slot = [&](uint8_t opcode, int xmm) {  // movaps [rsp+16*xmm],xmm (0x29) or xmm,[...] (0x28)
+        emit_rex_if_needed(xmm >= 8, false, false);
+        emit_byte(0x0F); emit_byte(opcode);
+        emit_modrm_disp(xmm, RSP, 16 * xmm);
+    };
+    fp_step_stub_ = static_cast<uint32_t>(code_buf_used_);
+    for (int r = 15; r >= 0; --r) emit_push(r);
+    emit_mov_reg(RDI, RSP);
+    emit_mov_reg(RBP, RSP);
+    emit_byte(0x48); emit_byte(0x83); emit_byte(0xE4); emit_byte(0xF0);  // and rsp,-16
+    emit_byte(0x48); emit_byte(0x81); emit_byte(0xEC); emit_u32(kXmmBytes);  // sub rsp,imm32
+    for (int x = 0; x < 16; ++x) xmm_slot(0x29, x);
+    emit_mov_reg(RSI, RSP);
+    emit_cpu_address(RDX);
+    emit_call_abs(reinterpret_cast<void*>(&jit_fp_record_step));
+    for (int x = 0; x < 16; ++x) xmm_slot(0x28, x);
+    emit_mov_reg(RSP, RBP);
+    emit_test_reg(RAX, RAX);
+    const size_t leave = emit_jcc_rel32_placeholder(4);  // JE
+    emit_store(RSP, kReturn, RAX);
+    for (int r = 0; r < 16; ++r) {
+        if (r == RSP) emit_add_rsp_imm8(8);
+        else emit_pop(r);
+    }
+    emit_ret();
+    patch_jcc_rel32(leave, static_cast<int32_t>(code_buf_used_ - (leave + 6)));
+    emit_load(RBP, RSP, RBP * 8);
+    emit_load(RAX, CPU_REG, PC_OFF);
+    const size_t exit = emit_jmp_rel32_placeholder();
+    patch_jmp_rel32(exit, static_cast<int32_t>(static_cast<int64_t>(frame_exit_stub_) - static_cast<int64_t>(exit + 5)));
+}
 // Commit GPRs and pinned vectors, step the interpreter over inst (or call its helper), then
 // reload pinned vectors and restore the saved GPRs. Compile-time mappings
-// and dirty flags are left untouched.
-void FrostJIT::emit_fp_interp_step(const IRInst& inst) {
+// and dirty flags are left untouched. With the shared stub that is a call and a StateRecord; a recording, whose code runs in
+// other processes, and a JIT without cold stubs carry the whole sequence.
+size_t FrostJIT::emit_fp_interp_step(const IRInst& inst) {
+    if (cold_stubs_ready_ && !recording_ && !(inst.arm_pc & ~StateRecord::kPcMask)) {
+        const size_t call = code_buf_used_;
+        emit_byte(0xE8); emit_u32(0);  // call rel32
+        patch_call_rel32(call, code_buf_ + fp_step_stub_);
+        const size_t done = emit_jmp_rel32_placeholder();  // ahead of the record: the CPU predicts a return to behind the call
+        emit_state_record(inst);
+        return done;
+    }
     flush_all_vregs_keep();
     for (int v = 0; v < 32; ++v)
         if (vreg_home_[v] >= 0) emit_store_arm(v, vreg_home_[v]);
@@ -464,6 +569,7 @@ void FrostJIT::emit_fp_interp_step(const IRInst& inst) {
             vec_valid_[v] = valid;
         }
     for (int i = 8; i >= 0; --i) emit_pop(saved[i]);
+    return emit_jmp_rel32_placeholder();
 }
 // ── emit_fmov_helper + emit_call_interp ─────────────────────────────────
 void FrostJIT::emit_fmov_helper(int dir, int fp_field, uint16_t idx,

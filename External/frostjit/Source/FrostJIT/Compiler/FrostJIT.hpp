@@ -93,6 +93,10 @@ struct regalloc_stats_t {
 extern "C" void jit_interp_step(ExecutionContext* emu, CPU* cpu);
 // The native FP correctness guard, separately attributed in fallback profiles.
 extern "C" void jit_fp_interp_step(ExecutionContext* emu, CPU* cpu);
+// The C++ part of fp_step_stub_. `gprs` and `xmms` are the block's registers by number; gprs[16] is the return address,
+// where the block has a jump and then its StateRecord.
+// Returns where the block goes on, or 0 when the step changed the guest's PC and the block must be left.
+extern "C" uint64_t jit_fp_record_step(const uint64_t* gprs, VReg* xmms, CPU* cpu);
 // BIFROST_FAULT_TRACE memory-guard exit: jit_interp_step with the block's
 // start pc recorded for the [fault] line (InterpreterBridge.cpp).
 extern "C" void jit_guard_step(ExecutionContext* emu, CPU* cpu, uint64_t block_pc);
@@ -338,7 +342,7 @@ public:
     std::atomic<size_t> mt_edge_slabs_{0};  // on the core; outlives the slabs and its compilers
     std::shared_ptr<MtEdgeSlab> mt_edge_slab_;
     size_t mt_edge_next_ = 0;
-    std::unique_ptr<MtEdge> new_mt_edge();
+    uint64_t edge_word(MtEdge& edge);  // gives the edge a data word; its address
     SegmentedArray<std::unique_ptr<MtEdge>> mt_edges_;
     LockedMap<EdgeTarget> mt_targets_;
     EdgeTarget& edge_target(uint64_t pc);  // the record of pc, made if missing; call it on the core
@@ -353,7 +357,20 @@ public:
     // cpu_reg reaches the CPU at the slot: CPU_REG, or RDI (the plain CPU*)
     // after an exit that restored the caller's callee-saved registers, where
     // RBX is no longer ours.
-    size_t emit_mt_chain_slot(uint64_t target_pc, bool cold_entry = false, int cpu_reg = RBX);
+    size_t emit_mt_chain_slot(uint64_t target_pc, bool cold_entry = false, int cpu_reg = RBX, uint64_t return_pc = 0);
+    void emit_edge_jump(MtEdge& edge, bool call);
+    void emit_rel32_padding();
+    // Guest calls and returns through the host's return predictor (CodeGen/Integer/ReturnRing.cpp). The ring belongs to the shared entry's
+    // frame; single-thread code sets it up and leaves it empty.
+    static bool return_ring_allowed();
+    bool uses_return_ring() const { return mt_active() && shared_entry() && return_ring_allowed(); }
+    void emit_return_ring_setup();
+    void emit_return_push(uint64_t pc, bool in_state);
+    bool x30_stored_as(uint64_t pc) const;
+    void emit_return_landing(uint64_t pc);
+    void emit_ring_return();
+    void emit_followed_call(uint64_t return_pc);
+    bool followed_call_open_ = false;  // this block follows a call whose RET it leaves to another block
     // MT preemption poll (loads only); returns the jne-to-cold patch offset.
     size_t emit_preempt_poll(int cpu_reg, int scratch);
     void emit_preempt_compare(int cpu_reg, int scratch);  // leaves the flags for a JNE on expiry
@@ -366,7 +383,7 @@ public:
     bool can_read_poll_page() const { return poll_page_.address() && fault_sites_ && !recording_ && !mt_active(); }
     void emit_poll_page_read(int reg);
     // Chain-skip BR/BLR/RET exit: jump through the IBL table on a hit.
-    void emit_indirect_branch_probe();
+    void emit_indirect_branch_probe(uint64_t return_pc = 0);
     bool emit_selfloop_backedge(uint64_t target_pc, bool compact_epoch = false);
     void emit_selfloop_stop_entry_check(uint64_t start_pc);
     size_t emit_selfloop_stop_compare(uint64_t target_pc, uint8_t condition);
@@ -505,7 +522,8 @@ public:
     // The unified frame is 32 KB = the vreg-space ceiling (4095 vregs × 8
     // bytes). Only one frame is active per chain (successors don't
     // re-allocate), and chains are sequential not nested, so stack usage
-    // is 32 KB per chain + C-call slack — reentrant JIT entry (GLFW cb
+    // is 32 KB per chain, up to 12 KB for the return ring and its alignment
+    // (ReturnRing.cpp) + C-call slack — reentrant JIT entry (GLFW cb
     // runner, dlopen) gets its own frame naturally.
     static constexpr uint32_t kChainSkipFrameBytes = 0x8000;  // 32 KiB
     // Read once. True unless BIFROST_NO_CHAIN_SKIP=1.
@@ -572,14 +590,17 @@ private:
     void emit_nzcv_recompute(bool from_memory);  // flags from the recipe into RFLAGS, then the pack; RAX, RCX, RDX clobbered
     void resolve_nzcv_lazy();                    // store NZCV now and forget the recipe
     // One copy per JIT of what each Lean cold tail would otherwise repeat:
-    // the software page checks (per address register, width and direction) and
-    // the recoverable fault exit. A persistent-cache recording keeps the full
+    // the software page checks (per address register, width and direction),
+    // the recoverable fault exit, the FP step and the packed NaN repair. A persistent-cache recording keeps the full
     // tails, since a call out of the block has no meaning in another process.
     bool cold_stubs_ready_ = false;
     bool pair_stubs_ready_ = false;  // width-16 scalar pair gates on tagged cores
     uint32_t guard_stub_[16][5][2] = {};
     uint32_t fault_exit_stub_ = 0;
     uint32_t frame_exit_stub_ = 0;
+    uint32_t fp_step_stub_ = 0;        // see emit_fp_interp_step
+    uint32_t nan_fix_stub_[2] = {};    // see emit_packed_nan_fix; [1] for doubles
+    void emit_fp_step_stub();
     // The way into generated code from C++ under chain-skip, one copy per JIT (the core's, written before its first block): emit_entry_setup,
     // then a jump to the block. Blocks chain past their entry, so a setup of their own would only fill the cache line their body starts in.
     // Null: every block carries the setup. A JIT never mixes the two kinds; a recording carries it and install_cached leaves it out.
@@ -683,6 +704,19 @@ private:
     void run_recycler();
     void run_recycle_round();
     void yield_to_table_waiters();
+    bool table_wanted() const;
+    template <class Lock> void wait_for_table(Lock&& lock) {
+        table_waiters_.fetch_add(1, std::memory_order_relaxed);
+        lock();
+        table_waiters_.fetch_sub(1, std::memory_order_relaxed);
+        table_turns_.fetch_add(1, std::memory_order_relaxed);
+    }
+    // For compilers. The recycler holds lease_mutex_ inside the table lock while it frees edges, and makes way for this wait too.
+    std::unique_lock<std::mutex> lock_leases() {
+        std::unique_lock<std::mutex> lock(lease_mutex_, std::try_to_lock);
+        if (!lock) wait_for_table([&] { lock.lock(); });
+        return lock;
+    }
     void start_code_recycling();
     // The chunk generated code at `code` lies in, or SIZE_MAX outside the buffer.
     size_t code_chunk_of(const void* code) const {
@@ -886,7 +920,7 @@ private:
     void lock_table();
     // Patch a block's chain slot to jump directly to `target_fn`.
     // Returns true if the patch was applied.
-    // Single-thread code only: multithreaded edges are data cells (link_mt_block).
+    // Single-thread code only: multithreaded edges rewrite their own rel32 (link_mt_block).
     bool patch_chain(size_t chain_patch_off, const uint8_t* target_fn);
     // Patch every recorded direct BL call slot targeting `target_pc` so the
     // `call rel32` lands on `target_fn`. Mirrors patch_chain's W^X pattern.
@@ -939,6 +973,7 @@ private:
     int record_compiles(ExecutionContext& emu, uint64_t start_pc, std::vector<uint8_t>& out, uint64_t& span);
     bool verify_against_store(uint64_t start_pc, const std::vector<uint8_t>& fresh);
     uint64_t (*install_cached(ExecutionContext& emu, uint64_t start_pc))(CPU*, ExecutionContext*);
+    static bool make_direct_jump(MtEdge& edge, uint8_t* imm, size_t room);
     void append_fault_site(size_t site, size_t stub);
     // ── x86 emitters ────────────────────────────────────────────────
     void emit_byte(uint8_t b);
@@ -1449,6 +1484,11 @@ private:
     bool compile_ir_inst(const IRInst& inst);
     bool compile_ir_inst_body(const IRInst& inst);
     void emit_memory_guard(const IRInst& inst);
+    // ST2-ST4, whole registers or one lane, store with fault sites of their own. The guard's other way, reading both ends of the span first, is slow where the
+    // destination is write-combined memory, as a game's vertex and index buffers are: the CPU does not cache such a read.
+    bool struct_stores_have_sites(const IRInst& inst) const;
+    void note_struct_store_site();  // at the store about to be emitted
+    void defer_struct_store_exit(const IRInst& inst);
     // Native LDXR/STXR/STLR (CodeGen/Integer/Atomics.cpp); false = use the helper.
     bool compile_llsc_native(const IRInst& inst);
     // FP/SIMD IR-op codegen. Called from compile_ir_inst() for the
@@ -1790,13 +1830,15 @@ private:
     void emit_vec_zero_upper(int xmm);
     SimdFpGuard emit_simd_fp_nan_guard(const IRInst& inst, int esize, bool q, bool mask_ready = false, const PackedNanFix& fix = {});
     size_t emit_packed_nan_fix(const PackedNanFix& fix);
+    void emit_packed_nan_fix_body(bool dbl);
     void finish_simd_fp_guard(SimdFpGuard guard);
     // Scalar FP exceptional results: JCC sites (emit_fp_nan_check or other
     // tests, taken before the commit) reach an interpreter step that
     // emit_fp_cold_tail places after the commit.
     size_t emit_fp_nan_check(bool is_double);
     void emit_fp_cold_tail(const IRInst& inst, std::initializer_list<size_t> cold_sites);
-    void emit_fp_interp_step(const IRInst& inst);
+    size_t emit_fp_interp_step(const IRInst& inst);  // returns the jump behind the step, for the caller to patch
+    void emit_state_record(const IRInst& inst);
     // FP-cache-aware operand load/store helpers. When the fp cache is
     // active and the FP reg is pinned, they use reg-reg moves (no memory);
     // otherwise they load/store cpu.v[vreg].lo exactly as the non-cached

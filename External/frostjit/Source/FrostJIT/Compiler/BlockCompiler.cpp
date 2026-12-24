@@ -52,6 +52,8 @@ void FrostJIT::reset_block_state() {
     chain_target_pc_ = 0;
     unchainable_end_ = false;
     indirect_exit_ = false;
+    followed_call_open_ = false;
+    struct_store_sites_.clear();
     has_selfloop_slot_ = false;
     selfloop_stop_hoisted_ = false;
     countdown_pin_ = -1;
@@ -525,6 +527,15 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
     }
     classify_block(b);
     optimize_block(b);
+    if (uses_return_ring()) {
+        bool call = false, ret = false;
+        for (const IRInst& inst : b.ir_block.insts) {
+            if (inst.op != IROp::BRCOND_FALLTHRU) continue;
+            call |= inst.fallthru_params().edge == FollowedEdge::Call;
+            ret |= inst.fallthru_params().edge == FollowedEdge::Return;
+        }
+        followed_call_open_ = call && !ret;
+    }
     b.stack_bytes = prepare_block_frame(b.ir_block);  // the prologue chooses between this frame and the shared chain frame
     plan_carry_profile(b);
     emit_block_prologue(b);

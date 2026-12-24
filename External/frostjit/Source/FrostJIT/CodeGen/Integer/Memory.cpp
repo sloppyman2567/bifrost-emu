@@ -504,9 +504,11 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
         const size_t failed = code_buf_used_;
         emit_memory_fault_exit(inst, false);
         patch_guard_jumps(passed, code_buf_used_);
-        // The transfers have no fault sites. As in emit_memory_guard, touch both ends of the span first, so a page lost
-        // to a shortened file faults while the state is still the one before the instruction.
+        // A page can be lost to a shortened file. A store's transfers are fault sites: they change nothing that the exit above
+        // commits, and the step repeats the ones already done. A load's transfers are not, since each changes a register: as in
+        // emit_memory_guard, both ends of the span are touched first, while the state is still the one before the instruction.
         for (const unsigned at : {0u, 16 * count - 1}) {
+            if (!load) break;
             append_fault_site(code_buf_used_, failed);
             emit_byte(rex(false, temp >= 8, effective >= 8, true));  // movzx temp, byte [WIN_REG + effective + at]
             emit_byte(0x0F); emit_byte(0xB6);
@@ -518,7 +520,10 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
 #ifdef FROST_CHECK_EFFECTS
             const size_t begin = code_buf_used_;
 #endif
-            if (!load && xmm < 0) load_v16(0, v);
+            if (!load) {
+                if (xmm < 0) load_v16(0, v);
+                append_fault_site(code_buf_used_, failed);
+            }
             emit_byte(0x66);  // movupd between XMM and [WIN_REG + effective + 16*i]
             emit_byte(rex(false, xmm >= 8, effective >= 8, true));
             emit_byte(0x0F); emit_byte(load ? 0x10 : 0x11);
@@ -751,11 +756,18 @@ void FrostJIT::emit_cold_stubs() {
     emit_call_abs(reinterpret_cast<void*>(&jit_fault_step));
     frame_exit_stub_ = static_cast<uint32_t>(code_buf_used_);
     emit_frame_return(false);
+    emit_fp_step_stub();
+    for (const bool dbl : {false, true}) {
+        nan_fix_stub_[dbl] = static_cast<uint32_t>(code_buf_used_);
+        emit_packed_nan_fix_body(dbl);
+        emit_ret();
+    }
     // Only ahead of every block: one compiled earlier has its own setup.
     const bool shared_entry = chain_skip_enabled() && core_ == this && start == 0;
     const size_t enter = code_buf_used_;
     if (shared_entry) {
         emit_entry_setup(kChainSkipFrameBytes);
+        emit_return_ring_setup();
         emit_byte(0xFF); emit_byte(0xE2);  // jmp rdx
     }
     if (code_buf_overflow_) {
@@ -831,6 +843,9 @@ void FrostJIT::flush_deferred_guards() {
             const uint64_t entry = fault_sites_[g.site_index].load(std::memory_order_relaxed);
             fault_sites_[g.site_index].store((entry & ~uint64_t(0xFFFFFFFF)) | stub,
                                              std::memory_order_relaxed);
+            for (const size_t site : g.more_sites)
+                fault_sites_[site].store((fault_sites_[site].load(std::memory_order_relaxed) & ~uint64_t(0xFFFFFFFF)) | stub,
+                                         std::memory_order_relaxed);
         }
     }
     deferred_guards_.clear();

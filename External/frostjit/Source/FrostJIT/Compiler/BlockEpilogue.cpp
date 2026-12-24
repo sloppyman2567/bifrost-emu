@@ -56,7 +56,7 @@ void FrostJIT::emit_block_epilogue(BlockBuild& b) {
     // static fall-through).
     // A static chain-skip exit stores it after the slot instead: a patched
     // slot jumps past the store, and every other way out of the slot (still
-    // unpatched, an empty or revoked MT cell, the backward-edge checks) falls
+    // unpatched, an empty or revoked MT edge, the backward-edge checks) falls
     // into it. Indirect and unchainable exits keep the store here.
     const bool pc_after_slot = defer_pc_store() && !unchainable_end_ && !indirect_exit_;
     // A next pc not yet in RAX (late_fall_pc_) follows the slot with the store,
@@ -98,12 +98,16 @@ void FrostJIT::emit_block_epilogue(BlockBuild& b) {
         const size_t expired =
             mt ? SIZE_MAX : emit_st_slot_poll((unchainable_end_ || indirect_exit_) ? 0 : chain_target_pc_, CPU_REG, false);
         b.chain_patch_off = code_buf_used_;
-        if (mt) emit_mt_chain_slot(unchainable_end_ ? 0 : chain_target_pc_);
+        const uint64_t return_pc = uses_return_ring() ? b.ir_block.return_pc : 0;
+        if (mt) emit_mt_chain_slot(unchainable_end_ ? 0 : chain_target_pc_, false, CPU_REG, return_pc);
         else emit_slot_nop5();
         if (expired != SIZE_MAX) patch_jcc_rel8(expired, static_cast<int8_t>(code_buf_used_ - (expired + 2)));
         // A register branch's slot is never patched (dynamic target); try
         // the indirect-branch table instead of returning to the dispatcher.
-        if (indirect_exit_ && !dbg().no_chain) emit_indirect_branch_probe();
+        if (indirect_exit_ && !dbg().no_chain) {
+            if (b.ir_block.ends_in_ret && uses_return_ring()) emit_ring_return();
+            emit_indirect_branch_probe(return_pc);
+        }
         // Cold exit (only reached when the slot above is unpatched).
         if (imm_after_slot) emit_mov_imm_to_rax(late_fall_pc_);
         if (pc_after_slot) emit_store(CPU_REG, PC_OFF, RAX);
@@ -137,7 +141,7 @@ void FrostJIT::emit_block_epilogue(BlockBuild& b) {
         // The interpreter changed the PC (signal delivery, exception
         // return, ...): RAX holds that dynamic PC. It must return to the
         // dispatcher, never pass through the chain slot above — once
-        // patched (or in MT, once its target cell is set) that slot jumps
+        // patched (or in MT, once its edge is linked) that slot jumps
         // to the STATIC successor and drops the new PC. emit_call_interp
         // already materialized flags and flushed vregs before the JNE.
         size_t dyn_exit_off = code_buf_used_;
@@ -287,8 +291,8 @@ BlockEntry FrostJIT::make_block_entry(const BlockBuild& b) {
     if (has_selfloop_slot_) {
         entry.has_selfloop_slot = true;
         entry.selfloop_patch_off = selfloop_patch_off_;
-        // MT body edges were emitted immutable (an epoch-polled jump, or a
-        // data cell in timed sampling code). Never patch their instructions
+        // MT body edges were emitted immutable (an epoch-polled jump, or an
+        // edge of their own in timed sampling code). Never patch their instructions
         // or redirect them to a different prologue.
         if (!mt_active()) {
             // Patch the selfloop slot, the back edge's `jmp` or `je rel32`: → block body

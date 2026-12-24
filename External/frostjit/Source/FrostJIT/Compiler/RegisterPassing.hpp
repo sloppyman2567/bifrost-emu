@@ -12,7 +12,7 @@ struct RegisterPassingState {
     // A chain edge may pass guest registers in host registers: the predecessor leaves clean copies at its slot, and a successor
     // whose entry loads are all covered by them is entered past those loads. A guest register has one canonical host register
     // (rp_host_for), so layouts agree without negotiation. The host registers are the allocatable ones the chain slot code leaves
-    // alone (RAX holds the next pc, R11 is the MT cell jump's scratch), the callee-saved ones first because flag and call
+    // alone (RAX holds the next pc, R11 is an MT exit's scratch), the callee-saved ones first because flag and call
     // sequences clobber the others.
     static constexpr int RP_HOSTS[8] = {HostRegisters::R12, HostRegisters::R13, HostRegisters::R14, HostRegisters::R15,
                                          HostRegisters::R9, HostRegisters::R8, HostRegisters::RDX, HostRegisters::RCX};

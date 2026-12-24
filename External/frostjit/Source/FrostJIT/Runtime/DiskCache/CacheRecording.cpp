@@ -717,6 +717,21 @@ bool FrostJIT::verify_against_store(uint64_t start_pc, const std::vector<uint8_t
 }
 
 // ── Install ────────────────────────────────────────────────────────────
+// A recorded `mov r11, word; jmp [r11]` (emit_edge_jump) becomes the direct jump a compile would have made. `imm` is the word's address
+// field, with `room` bytes from there to the end of the block.
+bool FrostJIT::make_direct_jump(MtEdge& edge, uint8_t* imm, size_t room) {
+    static constexpr uint8_t load[] = {0x49, 0xBB}, jump[] = {0x41, 0xFF, 0x23};
+    if (dbg().no_direct_jumps || room < 8 + sizeof(jump) || std::memcmp(imm - sizeof(load), load, sizeof(load)) != 0 ||
+        std::memcmp(imm + 8, jump, sizeof(jump)) != 0)
+        return false;
+    uint8_t* at = imm - sizeof(load);
+    std::memset(at, 0x90, sizeof(load) + 8 + sizeof(jump));
+    while (!Rel32::fits(reinterpret_cast<uint64_t>(at + 1))) ++at;
+    *at = 0xE9;
+    edge.target.site = at + 1;
+    return true;
+}
+
 uint64_t (*FrostJIT::install_cached(ExecutionContext& emu, uint64_t start_pc))(CPU*, ExecutionContext*) {
     Memory::CodeOrigin origin;
     // Match architectural ADRP's low 12 PC bits across all placements of
@@ -818,7 +833,7 @@ uint64_t (*FrostJIT::install_cached(ExecutionContext& emu, uint64_t start_pc))(C
             return nullptr;
         }
     }
-    // Chain edges first: their cells are relocation targets.
+    // Chain edges first: relocations name them.
     current_start_pc_ = start_pc;
     compile_edge_mark_ = mt_edges_.size();
     compiled_side_exits_.clear();
@@ -826,7 +841,6 @@ uint64_t (*FrostJIT::install_cached(ExecutionContext& emu, uint64_t start_pc))(C
     for (const EdgeRecord& e : body.edges) {
         MtEdge* edge = create_chain_edge(start_pc + uint64_t(e.target_rel), e.cold_entry, block_start + e.slot_off);
         edge->target.cold = reinterpret_cast<uint64_t>(dst + e.cold_off);
-        edge->target.word->store(edge->target.cold, std::memory_order_relaxed);
     }
     const Image& image = own_image();
     for (size_t i = 0; i < body.relocs.size(); ++i) {
@@ -842,10 +856,15 @@ uint64_t (*FrostJIT::install_cached(ExecutionContext& emu, uint64_t start_pc))(C
             case Reloc::JitObject: v = reinterpret_cast<uint64_t>(core_) + uint64_t(r.value); break;
             case Reloc::Window: v = reinterpret_cast<uint64_t>(window_base_) + uint64_t(r.value); break;
             case Reloc::PageFlags: v = reinterpret_cast<uint64_t>(guest_memory_->direct_page_flags()) + uint64_t(r.value); break;
-            case Reloc::Edge:
-                if (r.edge >= body.edges.size()) { ok = false; break; }
-                v = reinterpret_cast<uint64_t>(mt_edges_[edge_base + r.edge]->target.word.get());
+            case Reloc::Edge: {
+                if (r.edge >= body.edges.size() || r.offset < prefix || size_t(r.offset) + kRelocBytes > body.code_bytes) { ok = false; break; }
+                MtEdge& edge = *mt_edges_[edge_base + r.edge];
+                const bool direct = make_direct_jump(edge, dst + r.offset, body.code_bytes - r.offset);
+                if (!direct) v = edge_word(edge);
+                edge.target.store(0, std::memory_order_relaxed);
+                if (direct) continue;
                 break;
+            }
             default: ok = false;
         }
         if (!ok || size_t(r.offset) + kRelocBytes > body.code_bytes || (i && r.offset < prefix)) { ok = false; break; }

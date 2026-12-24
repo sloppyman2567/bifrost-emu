@@ -227,6 +227,10 @@ void FrostJIT::rewind_codegen(size_t offset) {
         call_site_end_ = offset;
     }
     if (frame_return_off_ != SIZE_MAX && frame_return_off_ >= offset) frame_return_off_ = SIZE_MAX;
+    // So would an edge that jumps from the tail. Other blocks' edges can follow the mark, with code in any chunk.
+    for (size_t i = compile_edge_mark_; i < mt_edges_.size(); ++i)
+        if (MtEdge* edge = mt_edges_[i].get(); edge && edge->target.site >= code_buf_ + offset && edge->target.site < code_buf_ + code_buf_used_)
+            edge->target.site = nullptr;
     code_buf_used_ = offset;
 }
 

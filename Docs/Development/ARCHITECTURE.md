@@ -219,7 +219,8 @@ From cheapest to most expensive:
 1. **The block's own loop.** A jump back inside the block, past its entry code.
 2. **A chained jump.** The next address is known, so the exit jumps straight there.
 3. **An indirect branch** (`RET`, `BR`, `BLR`). Translated code looks the target up in a small table that belongs to the
-   thread.
+   thread. With many threads, a `RET` that goes back to the call it belongs to skips the table: the call was a host
+   `call`, and the `RET` is a host `ret`.
 4. **The dispatcher.** It tries the last block it ran, then a per-thread cache, then the shared table under a read lock.
 5. **A translation**, if there's no block yet.
 
@@ -233,7 +234,7 @@ throws away every translation and can't be undone.
 
 | | One thread | Many threads |
 |---|---|---|
-| Chaining | Patches the jump into the code | Published code never changes; an exit reads its target from a data cell |
+| Chaining | Patches the jump into the code | Each exit already has its jump; only the 4 bytes that say where it goes change |
 | Translating | With the table lock held | Up to 16 threads at once, each writing to its own 256 KiB piece of the cache |
 | Stopping a loop | The loop reads a page next to the code; making that page unreadable stops it | The loop compares a counter, which a timer moves every millisecond |
 
@@ -244,7 +245,7 @@ When many threads run, a translation goes like this:
 2. It translates without holding a lock. Everything it makes stays in its compiler.
 3. It takes the table lock and checks that the guest code didn't change meanwhile. If it did, it translates again with the
    lock held.
-4. It moves the result into the shared tables and fills the cells of exits that lead to it.
+4. It moves the result into the shared tables and points the exits that lead to it at the new code.
 
 The object everyone shares is called the core. The compilers are `FrostJIT` objects too, but they only borrow its buffer
 and tables.

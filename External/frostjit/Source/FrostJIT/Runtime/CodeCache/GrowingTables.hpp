@@ -139,15 +139,29 @@ public:
         }
     }
     void clear() { for (Shard& shard : shards_) std::unordered_map<uint64_t, Value>().swap(shard.map); }
-    // Erases the values drop(key, value) answers true for, each shard under its lock; returns how many.
+    // Erases the values drop(key, value) answers true for; returns how many. It goes round the shards, kEraseBuckets of one under its
+    // lock at a time, so that a thread that waits for a shard gets it during the others' turns. A shard that grew starts over, so
+    // drop must tolerate repeats.
     template <class Drop> size_t erase_if(Drop&& drop) {
+        constexpr size_t kEraseBuckets = 128;
+        struct Cursor { size_t bucket = 0, count = 0; bool done = false; } cursors[kShards];
+        std::vector<uint64_t> dropped;
         size_t erased = 0;
-        for (Shard& shard : shards_) {
-            std::lock_guard<std::mutex> lock(shard.mutex);
-            for (auto it = shard.map.begin(); it != shard.map.end();)
-                if (drop(it->first, it->second)) { it = shard.map.erase(it); ++erased; }
-                else ++it;
-        }
+        for (size_t left = kShards; left;)
+            for (size_t s = 0; s < kShards; ++s) {
+                Cursor& at = cursors[s];
+                if (at.done) continue;
+                std::lock_guard<std::mutex> lock(shards_[s].mutex);
+                auto& map = shards_[s].map;
+                if (at.count != map.bucket_count()) at = {0, map.bucket_count(), false};
+                dropped.clear();
+                for (const size_t end = std::min(at.bucket + kEraseBuckets, at.count); at.bucket < end; ++at.bucket)
+                    for (auto it = map.begin(at.bucket); it != map.end(at.bucket); ++it)
+                        if (drop(it->first, it->second)) dropped.push_back(it->first);
+                for (uint64_t key : dropped) map.erase(key);
+                erased += dropped.size();
+                if (at.bucket >= at.count) { at.done = true; --left; }
+            }
         return erased;
     }
     void renew_locks() { for (Shard& shard : shards_) new (&shard.mutex) std::mutex(); }  // in a fork child

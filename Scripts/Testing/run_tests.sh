@@ -329,7 +329,7 @@ UNIT_TESTS=(
     "thread_memory|Scripts/Testing/test_thread_memory.sh||60|thread_memory: ALL PASS|HOST_JIT"
     # These scripts existed without a suite entry, which is how a stale jit_mt_publication check failed unseen.
     "jit_mt|Scripts/Testing/test_jit_mt.sh||120|no-chain-skip: arithmetic and invalidation oracle passed|HOST_JIT"
-    "jit_mt_publication|Scripts/Testing/test_jit_mt_publication.sh||120|jit_mt_publication: immutable bytes and epoch exits PASS|HOST_JIT"
+    "jit_mt_publication|Scripts/Testing/test_jit_mt_publication.sh||120|jit_mt_publication: published bytes and epoch exits PASS|HOST_JIT"
     "exec_jit|Scripts/Testing/test_exec_jit.sh||60|PASS the pipeline still computes the right answer|HOST_JIT"
     "fallback_profile|Scripts/Testing/test_fallback_profile.sh||60|fallback_profile: ALL PASS|HOST_JIT"
     "guest_cwd|Scripts/Testing/test_guest_cwd.sh||60|PASS an absolute cd back out works|HOST_JIT"
@@ -381,6 +381,9 @@ UNIT_TESTS=(
     "jit_dispatch_cache|External/frostjit/Tests/Unit/jit_dispatch_cache.elf||15|jit_dispatch_cache: ALL PASS"
     "jit_call_helpers|External/frostjit/Tests/Unit/jit_call_helpers.elf||15|jit_call_helpers: ALL PASS"
     "jit_call_depth|External/frostjit/Tests/Unit/jit_call_helpers.elf 20000 deep||15|jit_call_helpers: ALL PASS deep calls"
+    # Returns against the call order, coroutines and longjmp, and functions rewritten while other threads call them.
+    "jit_return_ring|External/frostjit/Tests/Unit/jit_return_ring.elf||60|jit_return_ring: ALL PASS"
+    "jit_shared_constants|External/frostjit/Tests/Unit/jit_shared_constants.elf||30|jit_shared_constants: ALL PASS"
     "jit_mt_loops|External/frostjit/Tests/Unit/jit_mt_loops.elf||30|jit_mt_loops: ALL PASS"
     # Eight threads translating at once: faulting accesses, shared and rewritten code, a fork in the middle.
     "jit_mt_compile|External/frostjit/Tests/Unit/jit_mt_compile.elf||60|jit_mt_compile: ALL PASS"

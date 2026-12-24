@@ -270,6 +270,44 @@ static void test_truncated_file() {
             CHECK(cpu.run(budget) == ExitReason::MemoryFault);
             CHECK(cpu.fault_address() >= 0x21000 && cpu.fault_address() < 0x21020);
         }
+    // Their stores: the part in the file may be done, the registers are those from before the instruction. Each is the end
+    // of a loop that has kept its vectors in registers for thousands of passes.
+    // ld3 {v1.8h-v3.8h}, [x14], #48; add v4.8h, v1.8h, v0.8h; subs x16, x16, #8; two more adds; the store; b.ne; svc
+    const uint32_t loop[] = {0x4cdf45c1, 0x4e608424, 0xf1002210, 0x4e608445, 0x4e608466, 0, 0x54ffff41, svc()};
+    // Post-indexed on x15: st3 .8h, st1 of four .16b, st4 .4s, st2 .8b, stp q4, q4, st2 of a .d lane.
+    const uint32_t stores[] = {0x4c9f45e4, 0x4c9f21e4, 0x4c9f09e4, 0x0c9f81e4, 0xac8111e4, 0x4dbf85e4};
+    const unsigned spans[] = {48, 64, 64, 16, 32, 16};
+    CHECK(cpu.map(0x30000, 0x4000) && cpu.map(0x18000, 4096));
+    for (size_t i = 0; i < 0x4000; i += 4096) CHECK(cpu.write(0x30000 + i, bytes.data(), 4096));
+    for (size_t k = 0; k < std::size(stores); ++k) {
+        uint32_t body[std::size(loop)];
+        std::memcpy(body, loop, sizeof(loop));
+        body[5] = stores[k];
+        CHECK(cpu.write(0x18000, body, sizeof(body)) && cpu.protect(0x18000, 4096, ReadExec));
+        CpuState end[2];
+        for (int engine = 0; engine < 2; ++engine) {
+            auto start = [&](uint64_t to, uint64_t count) {
+                CpuState state{};
+                state.pc = 0x18000; state.x[14] = 0x30000; state.x[15] = to; state.x[16] = 8 * count;
+                for (unsigned v = 0; v < 32; ++v) std::memset(&state.v[v], int(v + 1), sizeof(state.v[v]));
+                cpu.set_state(state);
+            };
+            if (engine == 0)
+                for (int pass = 0; pass < 100; ++pass) {
+                    start(0x20000, 4096 / spans[k]);
+                    CHECK(cpu.run(0) == ExitReason::SupervisorCall);
+                }
+            const uint64_t first = 0x21000 - 2 * spans[k] - spans[k] / 2;  // the third pass crosses
+            start(first, 40);
+            CHECK(cpu.run(engine ? 1000 : 0) == ExitReason::MemoryFault);
+            CHECK(cpu.fault_address() >= 0x21000 && cpu.fault_address() < 0x21000 + spans[k] && cpu.get_pc() == 0x18014);
+            cpu.get_state(end[engine]);
+            CHECK(end[engine].x[15] == first + 2 * spans[k]);
+        }
+        CHECK(std::memcmp(end[0].x, end[1].x, sizeof(end[0].x)) == 0 && std::memcmp(end[0].v, end[1].v, sizeof(end[0].v)) == 0 &&
+              end[0].nzcv == end[1].nzcv);
+        CHECK(cpu.protect(0x18000, 4096, ReadWrite));
+    }
     // Code on a lost page.
     CHECK(cpu.protect(0x21000, 4096, ReadExec));
     for (uint64_t budget : {0u, 20u}) {

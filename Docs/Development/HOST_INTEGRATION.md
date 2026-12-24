@@ -144,6 +144,8 @@ terminal replies used for line buffering.
 | `BIFROST_JIT_COMPILERS=N` | How many threads may translate at once in a multithreaded program, 1 to 16 (default: one per CPU, at most 16). 1 lets one thread translate at a time. |
 | `BIFROST_JIT_LARGE_RETIRE_RING` | Shared JITs keep 16,384 retired addresses for budgets of 128 MiB and up, 4,096 otherwise. Set `0` for 4,096 or `1` for 16,384 (+128 KiB). Unset or invalid values use the budget. Per-thread JITs and allocation failures keep 4,096. |
 | `BIFROST_NO_SIDE_EXIT` | Keep a loop whose inner branches are conditional exits (and every Carry block) split into several blocks. |
+| `BIFROST_NO_RETURN_RING` | Every guest return looks its target up, instead of pairing guest calls and returns with host ones. |
+| `BIFROST_NO_DIRECT_JUMPS` | Multithreaded blocks read where to jump from memory, instead of having the target in the jump itself. |
 | `BIFROST_NO_POLL_PAGE` | Single-threaded loops compare a counter on every pass, instead of reading the page that a stop request locks. |
 | `BIFROST_NO_BL_CALL / BIFROST_NO_BLR_CALL` | Turn off the native call within a block for `BL` or `BLR`. |
 | `BIFROST_ENABLE_LEAF_INLINE / BIFROST_HOT_INTERP / BIFROST_REGALLOC_CHECK` | Enable leaf inlining (translations shaped by it are not recorded in the persistent cache); enable the hot-interpreter path (measured 8 to 10% slower in a game, so off); run the register-allocator checker. |

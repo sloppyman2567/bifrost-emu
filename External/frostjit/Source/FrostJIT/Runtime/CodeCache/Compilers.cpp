@@ -63,6 +63,8 @@ FrostJIT::FrostJIT(FrostJIT& core) {
     std::memcpy(guard_stub_, core.guard_stub_, sizeof guard_stub_);
     fault_exit_stub_ = core.fault_exit_stub_;
     frame_exit_stub_ = core.frame_exit_stub_;
+    fp_step_stub_ = core.fp_step_stub_;
+    std::memcpy(nan_fix_stub_, core.nan_fix_stub_, sizeof nan_fix_stub_);
     disk_cache_checked_ = true;  // the core opened it, or it is off
     disk_cache_ = core.disk_cache_;
     disk_cache_tbi_ = core.disk_cache_tbi_;
@@ -95,7 +97,7 @@ FrostJIT::FrostJIT(const FrostJIT& core, RecorderTag) {
 // freed (Runtime/CodeCache/CodeRecycling.cpp). The caller's previous chunk is sealed: nothing more is written there.
 bool FrostJIT::lease_code_chunk(size_t& start, size_t previous_end, bool* waiting) {
     if (waiting) *waiting = false;
-    std::lock_guard<std::mutex> lock(lease_mutex_);
+    const auto lock = lock_leases();
     if (recycles_code_ && previous_end) seal_code_chunk_locked((previous_end - 1) / kCodeChunk);
     start = code_next_lease_.load(std::memory_order_relaxed);
     if (code_buf_ && start <= code_buf_limit_ && code_buf_limit_ - start >= kCodeChunk) {

@@ -455,6 +455,7 @@ bool FrostJIT::BlockFormer::translate_one(const DecodedInst& d, uint32_t inst) {
             follow_to = ir_block.insts.back().fallthru_params().target;
             ir_block.insts.back() = IRInst::make_brcond_fallthru(follow_to, cur_pc, FollowedEdge::Call);
             ends = ir_block.ends_with_branch = false;
+            ir_block.return_pc = 0;
             followed_call = true;
             return_pc = cur_pc + 4;
             jit.core_->carry_calls_followed.fetch_add(1, std::memory_order_relaxed);

@@ -4,7 +4,8 @@
 // SIMD_STRUCT_MEM runs in memory mode: the allocator publishes the vector registers it reads and any pinned
 // vector living in an XMM it clobbers (see instruction_effects), so v_lo/v_hi are authoritative for it. The guard
 // that precedes it (emit_memory_guard) checks the whole span and, on any failure, steps the guest instruction, so the loads
-// below cannot fault and a vector register changes only after every byte has been read. The post-index base
+// below cannot fault and a vector register changes only after every byte has been read. A store can still fault, on a page its file
+// has lost, and steps the instruction from there (struct_stores_have_sites). The post-index base
 // update is separate IR the translator emits after this op.
 //
 // Memory holds n interleaved structures: element i of register j sits at byte (i * n + j) * size. A load gathers
@@ -95,6 +96,7 @@ bool FrostJIT::compile_simd_lane_(const IRInst& inst) {
             xmm = 0;
             load_v16(0, reg);
         }
+        if (struct_stores_have_sites(inst)) note_struct_store_site();
         emit_byte(0x66);
         emit_byte(rex(p.size == 8, xmm >= 8, false, true));
         if (p.load && p.size == 2) {
@@ -128,13 +130,16 @@ bool FrostJIT::compile_simd_structure_(const IRInst& inst) {
     load_vreg_to_reg(RAX, inst.src1);
     emit_untag_data_address(RAX);
 
+    const bool sites = struct_stores_have_sites(inst);
     // [window + rax + disp], full 16 bytes or the low 8.
     auto memory16 = [&](int xmm, int32_t disp, bool store) {
+        if (store && sites) note_struct_store_site();
         emit_byte(0x66); emit_byte(rex(false, xmm >= 8, false, true));
         emit_byte(0x0F); emit_byte(store ? 0x11 : 0x10);
         emit_modrm_sib_win(xmm, RAX, disp);
     };
     auto memory8 = [&](int xmm, int32_t disp, bool store) {
+        if (store && sites) note_struct_store_site();
         emit_byte(store ? 0x66 : 0xF3); emit_byte(rex(false, xmm >= 8, false, true));
         emit_byte(0x0F); emit_byte(store ? 0xD6 : 0x7E);
         emit_modrm_sib_win(xmm, RAX, disp);

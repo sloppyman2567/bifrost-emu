@@ -17,19 +17,26 @@
 #include <unordered_map>
 #include <vector>
 using namespace arm64emu;
-// The bytes of every block published so far.
+// The bytes of every block published so far. Only the rel32 of an edge that was live then may change (Rel32 in BlockEntry.hpp).
 struct PublishedCode {
     FrostJIT* jit;
     std::vector<std::pair<size_t, size_t>> ranges;
     std::vector<uint8_t> bytes;
+    std::vector<bool> may_change;
     explicit PublishedCode(FrostJIT* j) : jit(j), ranges(j->published_code()) {
+        std::unordered_map<size_t, bool> targets;
+        for (size_t i = 0; i < j->mt_edges_.size(); ++i)
+            if (const MtEdge* edge = j->mt_edges_[i].get(); edge && edge->target.site)
+                for (size_t k = 0; k < 4; ++k) targets[size_t(edge->target.site - j->code_buf()) + k] = true;
+        for (const auto& r : ranges)
+            for (size_t k = 0; k < r.second; ++k) may_change.push_back(targets.count(r.first + k) != 0);
         for (const auto& r : ranges) bytes.insert(bytes.end(), j->code_buf() + r.first, j->code_buf() + r.first + r.second);
     }
     bool unchanged() const {
         size_t at = 0;
         for (const auto& r : ranges) {
-            if (std::memcmp(bytes.data() + at, jit->code_buf() + r.first, r.second)) return false;
-            at += r.second;
+            for (size_t k = 0; k < r.second; ++k, ++at)
+                if (bytes[at] != jit->code_buf()[r.first + k] && !may_change[at]) return false;
         }
         return true;
     }
@@ -319,6 +326,42 @@ static bool check_ibl_revocation() {
         return false;
     }
     std::puts("jit_mt_publication: invalidation revokes a leased IBL entry PASS");
+    return true;
+}
+// A return through the ring (CodeGen/Integer/ReturnRing.cpp) takes no lookup and no poll, so with a stale lease only it gets past the RET.
+static bool check_return_ring() {
+    auto e = std::make_unique<Emulator>();
+    // On three pages, so that each can be invalidated alone.
+    constexpr uint64_t caller = 0x50ffc, resume = caller + 4, callee = 0x52000, stop = 0x60000;
+    e->mem().map_range(0x50000, 3 * 4096);
+    e->mem().mprotect_guest(0x50000, 3 * 4096, 7);
+    const uint32_t call[] = {0x94000401, 0x91000421, 0xd61f0260};  // bl callee; add x1,x1,#1; br x19
+    const uint32_t leaf[] = {0x91000400, 0xd65f03c0};              // add x0,x0,#1; ret
+    e->mem().write(caller, call, sizeof(call));
+    e->mem().write(callee, leaf, sizeof(leaf));
+    e->enable_jit();
+    auto* j = e->jit();
+    j->enter_multithreaded();
+    for (uint64_t pc : {caller, resume, callee})
+        if (!j->lookup_or_translate(*e, pc)) return false;
+    auto run = [&](uint64_t from, uint64_t lr, uint64_t boundary, uint64_t want, uint64_t x0, uint64_t x1) {
+        CPU cpu;
+        cpu.pc = from; cpu.regs[19] = stop; cpu.regs[30] = lr; cpu.jit_stop_pc = boundary;
+        auto fn = j->lookup_or_translate(*e, from);
+        cpu.jit_epoch_seen = g_jit_preempt_epoch.load() - 1;
+        cpu.pc = j->call_block(fn, &cpu, e.get());
+        if (cpu.pc == want && cpu.regs[0] == x0 && cpu.regs[1] == x1) return true;
+        std::fprintf(stderr, "return ring from 0x%llx: pc=0x%llx x0=%llu x1=%llu\n", (unsigned long long)from,
+                     (unsigned long long)cpu.pc, (unsigned long long)cpu.regs[0], (unsigned long long)cpu.regs[1]);
+        return false;
+    };
+    if (!FrostJIT::chain_skip_enabled() || !FrostJIT::return_ring_allowed() || dbg().no_chain) return true;
+    if (!run(caller, 0, stop, stop, 1, 1) || !run(caller, 0, resume, resume, 1, 0) || !run(callee, stop, stop, stop, 1, 0) ||
+        !run(callee, UINT64_MAX, stop, UINT64_MAX, 1, 0)) return false;
+    // The host return address stays, but it must not lead to a retired block.
+    j->invalidate_range(resume, 4096);
+    if (!run(caller, 0, stop, resume, 1, 0) || !j->lookup_or_translate(*e, resume) || !run(caller, 0, stop, stop, 1, 1)) return false;
+    std::puts("jit_mt_publication: paired returns, host stops and retired return blocks PASS");
     return true;
 }
 // `head` below 2 GiB compares the callback sentinel with one imm32 compare; above it (Android code lives there) the
@@ -707,11 +750,11 @@ int main(int argc, char** argv) {
     if (failures) { std::fprintf(stderr, "MT publication: %u failures\n", failures.load()); return 1; }
     if (!check_carry_call(false) || !check_carry_call(true) ||
         !check_vector_diamond(false) || !check_vector_diamond(true) ||
-        !check_signal_return(false) || !check_signal_return(true) || !check_ibl_revocation() || !check_selfloops(0x30000) || !check_selfloops(0x7360000000ULL) ||
+        !check_signal_return(false) || !check_signal_return(true) || !check_ibl_revocation() || !check_return_ring() || !check_selfloops(0x30000) || !check_selfloops(0x7360000000ULL) ||
         !check_entry_order_loops(false) || !check_entry_order_loops(true) || !check_forward_chains() ||
         !check_incoming_edges() || !check_retirement_ring() || !check_compaction_walk()) {
         std::fputs("jit_mt_publication: FAILED after the checks that passed above\n", stderr);
         return 1;
     }
-    std::puts("jit_mt_publication: immutable bytes and epoch exits PASS");
+    std::puts("jit_mt_publication: published bytes and epoch exits PASS");
 }

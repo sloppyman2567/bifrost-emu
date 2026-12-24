@@ -702,6 +702,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
                     exit.depth_branch = emit_jcc_rel32_placeholder(5);  // jne
                 }
                 deferred_side_exits_.push_back(std::move(exit));
+                if (bp.edge == FollowedEdge::Call && followed_call_open_) emit_followed_call(inst.arm_pc + 4);
                 return 0;
             }
             // Only selected Carry regions hoist the stop check for a

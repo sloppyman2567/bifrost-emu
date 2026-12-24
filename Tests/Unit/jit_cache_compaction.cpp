@@ -94,7 +94,8 @@ int main() {
     // Its siblings must release their individual records without moving this word.
     constexpr size_t survivor = 8191;
     for (size_t i = 0; i < 8193; ++i) {
-        auto edge = j.new_mt_edge();
+        auto edge = std::make_unique<MtEdge>();
+        j.edge_word(*edge);
         if (i % MtEdgeSlab::kSize)
             assert(edge->target.word.get() == j.mt_edges_[i - 1]->target.word.get() + 1);
         edge->reclaimed = i != survivor;
@@ -123,8 +124,9 @@ int main() {
         assert(j.mt_edge_slabs_.load() == initial_slabs + 1);
         assert(live->target.word.use_count() == 1);
         assert(live->target.word.get() == word && word->load() == 456);
-        assert(live->target.exchange(0) == 456 && word->load() == 123);
-        assert(live->target.load() == 0);
+        assert(live->target.load() == 456);
+        live->target.store(0);
+        assert(live->target.load() == 0 && word->load() == 123);
         live->target.store(456);
         check(first, 96);
         check(next, 64);

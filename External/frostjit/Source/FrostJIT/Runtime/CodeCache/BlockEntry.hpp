@@ -11,23 +11,39 @@
 namespace arm64emu {
 struct CPU;
 class ExecutionContext;
-// Stable data cells: generated MT instructions never change after publication.
-// An edge's jump cell. An empty cell reads as 0. An edge that sets `cold` keeps that address in an
-// empty cell instead, so its generated code can `jmp [cell]` with no emptiness test (the cold exit
-// follows the jump); every writer and reader still sees 0 for "empty".
+// The rel32 of a published jump or call, which other CPUs may be running. AMD allows one store inside an aligned quadword of live code and
+// names a branch offset as the example (AMD64 manual volume 2, 7.6.1, asynchronous modification); HotSpot relies on the same for its calls.
+// A CPU sees the old target or the new one. Never write any other byte of published MT code.
+struct Rel32 {
+    static constexpr bool fits(uint64_t at) { return (at & 7) <= 4; }
+    static uint64_t load(const uint8_t* at) {
+        int32_t rel;
+        asm volatile("movl (%1), %0" : "=r"(rel) : "r"(at) : "memory");
+        return reinterpret_cast<uint64_t>(at) + 4 + static_cast<int64_t>(rel);
+    }
+    static void store(uint8_t* at, uint64_t to) {
+        const int32_t rel = static_cast<int32_t>(to - (reinterpret_cast<uint64_t>(at) + 4));
+        asm volatile("movl %1, (%0)" : : "r"(at), "r"(rel) : "memory");
+    }
+};
+// Where an edge's jump goes: a direct jump's own rel32 (`site`), or a data word that the code reads (`jmp [word]`: recorded blocks, whose
+// bytes must not depend on addresses, and calls of the ordinary layout). An empty edge goes to `cold`, the exit that follows the jump,
+// and reads as 0.
 struct MtCell {
     using Word = std::atomic<uint64_t>;
     std::shared_ptr<Word> word;  // aliases a slot retained by this edge
+    uint8_t* site = nullptr;
     uint64_t cold = 0;  // set while the edge is emitted, before it is published
-    void store(uint64_t v, std::memory_order order = std::memory_order_seq_cst) { word->store(v ? v : cold, order); }
-    uint64_t exchange(uint64_t v, std::memory_order order = std::memory_order_seq_cst) {
-        const uint64_t old = word->exchange(v ? v : cold, order);
-        return old == cold ? 0 : old;
+    void store(uint64_t v, std::memory_order order = std::memory_order_seq_cst) {
+        if (site) Rel32::store(site, v ? v : cold);
+        else if (word) word->store(v ? v : cold, order);
     }
     uint64_t load(std::memory_order order = std::memory_order_seq_cst) const {
-        const uint64_t v = word->load(order);
+        const uint64_t v = site ? Rel32::load(site) : word ? word->load(order) : 0;
         return v == cold ? 0 : v;
     }
+    // For good: the code around a site is reused after its block's retirement, and tables can still reach the edge then.
+    void close(std::memory_order order = std::memory_order_seq_cst) { store(0, order); site = nullptr; }
 };
 static_assert(MtCell::Word::is_always_lock_free && sizeof(MtCell::Word) == sizeof(uint64_t));
 struct EdgeTarget;
@@ -59,8 +75,9 @@ struct MtEdge {
     std::atomic<bool> live{true};  // written under the table lock
     bool cold_entry = false;
     bool reclaimed = false;  // its source's chunk was reused: the next compaction frees it (under lease_mutex_)
+    void retire() { live = false; target.close(std::memory_order_release); }  // under the table lock
 };
-// A branch reads just one word. Group these on their own cache lines rather
+// A `jmp [word]` reads just one word. Group these on their own cache lines rather
 // than fetching the incoming/outgoing links and the rest of the edge too.
 // Only the compiler writing this code lease allocates from its slab. Copies
 // of the aliasing owner follow the usual staged -> published -> reclaimed

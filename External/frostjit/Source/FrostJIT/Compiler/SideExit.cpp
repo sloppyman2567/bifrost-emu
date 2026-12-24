@@ -7,7 +7,7 @@
 // mapped guest register (a loop pin may be ahead of cpu.regs[]) and the pinned vectors, then takes a chain slot to the target.
 //
 // Each exit's slot is published as a stub entry in blocks_ under a synthetic key (side_exit_key) whose only successor is the exit
-// target, so patching, back references, MT cells, unpatching and invalidation need no second kind of slot.
+// target, so patching, back references, MT edges, unpatching and invalidation need no second kind of slot.
 #include "FrostJIT/Compiler/BlockAnalysis.hpp"
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "System/Core/CoreDebugFlags.hpp"

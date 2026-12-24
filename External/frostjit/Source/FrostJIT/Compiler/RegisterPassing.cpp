@@ -124,7 +124,7 @@ void FrostJIT::emit_carry_writes(size_t at) {
 }
 
 // The layouts the translated predecessor slots of `pc` leave (0 for a slot that leaves none). Single-thread code finds its
-// predecessors through back_refs_, multithreaded code through its edge cells. Returns how many slots were found.
+// predecessors through back_refs_, multithreaded code through its edges. Returns how many slots were found.
 // Under Lean first, Carry when hot (BIFROST_CARRY_AFTER) a predecessor that has not been given Carry yet is left out like an untranslated
 // one: it leaves nothing now, but once it is hot its translation hands over what this block's entry asks for (rp_fixup_exit). Counting it
 // as a slot that holds nothing gave a block promoted before its predecessors no register entry at all. The filter's "no" is exact; a false
@@ -483,7 +483,7 @@ uint64_t FrostJIT::rp_fixup_exit(uint64_t target_pc) {
 }
 
 // The clean copies of guest registers in host registers a chain slot emitted now would leave to its target. RAX (the next pc) and
-// R11 (the MT cell jump) are not in RP_HOSTS; nothing else runs between the capture and the slot.
+// R11 (an MT exit's scratch) are not in RP_HOSTS; nothing else runs between the capture and the slot.
 uint64_t FrostJIT::rp_capture_layout(bool canonical_side_exit) const {
     if (!rp_mirrors_ && !canonical_side_exit) return 0;
     uint64_t layout = 0;

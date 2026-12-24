@@ -18,8 +18,11 @@
 #include "System/Core/CoreDebugFlags.hpp"
 #include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "FrostJIT/Runtime/Profiling/FallbackProfile.hpp"
+#include "FrostJIT/CodeGen/Native/NativeSIMD.hpp"
 #include "FrostJIT/Compiler/FrostJIT.hpp"
+#include "FrostJIT/Compiler/StateRecord.hpp"
 #include "FrostJIT/Runtime/CodeCache/Generations.hpp"
+#include <bit>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -91,6 +94,37 @@ extern "C" void jit_interp_step(arm64emu::ExecutionContext* emu, arm64emu::CPU* 
 }
 extern "C" void jit_fp_interp_step(arm64emu::ExecutionContext* emu, arm64emu::CPU* cpu) {
     interp_step(emu, cpu, arm64emu::InterpretedProfileReason::FpSpecial);
+}
+extern "C" uint64_t jit_fp_record_step(const uint64_t* gprs, arm64emu::VReg* xmms, arm64emu::CPU* cpu) {
+    using arm64emu::StateRecord;
+    constexpr int kJumpBytes = 5;
+    const uint64_t resume = gprs[16];
+    StateRecord at;
+    at.read(reinterpret_cast<const uint8_t*>(resume + kJumpBytes));
+    for (unsigned m = at.gprs; m; m &= m - 1) {
+        const int host = std::countr_zero(m), guest = at.gpr_guest[host];
+        (guest == 31 ? cpu->sp : cpu->regs[guest]) = gprs[host];
+    }
+    for (unsigned m = at.stored; m; m &= m - 1) {
+        const int host = std::countr_zero(m);
+        std::memcpy(&cpu->v[at.xmm_guest[host]], &xmms[host], at.flags & StateRecord::LowHalves ? 8 : 16);
+    }
+    if (at.flags & StateRecord::Reciprocal) {
+        // Zeros and infinities are ordinary input for these, so the step is their helper: the same code as the
+        // interpreter's (exec_reciprocal), without the fetch and decode. It cannot fault.
+        native_simd_helper(arm64emu::NativeSimdKind::Reciprocal)(cpu, at.opcode);
+    } else {
+        cpu->pc = at.pc;
+        jit_fp_interp_step(static_cast<arm64emu::ExecutionContext*>(cpu->jit_emu), cpu);
+        // An unexpected decode or fetch fault must leave with the handler's state.
+        if (cpu->pc != at.pc + 4) return 0;
+    }
+    // Every slot, also one that is not `stored`: memory is current now, and a vector guard's destination has changed.
+    for (unsigned m = at.xmms; m; m &= m - 1) {
+        const int host = std::countr_zero(m);
+        xmms[host] = cpu->v[at.xmm_guest[host]];
+    }
+    return resume;
 }
 // BIFROST_FAULT_TRACE: memory-guard exits call this instead of
 // jit_interp_step so a fault delivered by the step names its block.

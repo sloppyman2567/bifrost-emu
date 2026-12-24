@@ -69,22 +69,18 @@ void FrostJIT::lock_table_shared() {
     if (blocks_mutex_.try_lock_shared()) return;
     BIFROST_ZONE("table lock wait");
     const auto start = std::chrono::steady_clock::now();
-    if (!spin_until(kSpinLimit, [&] { return blocks_mutex_.try_lock_shared(); })) {
-        table_waiters_.fetch_add(1, std::memory_order_relaxed);
-        blocks_mutex_.lock_shared();
-        table_waiters_.fetch_sub(1, std::memory_order_relaxed);
-    }
+    wait_for_table([&] {
+        if (!spin_until(kSpinLimit, [&] { return blocks_mutex_.try_lock_shared(); })) blocks_mutex_.lock_shared();
+    });
     table_lock_wait_ns.fetch_add(TranslationClock::elapsed_ns(start), std::memory_order_relaxed);
 }
 void FrostJIT::lock_table() {
     if (blocks_mutex_.try_lock()) return;
     BIFROST_ZONE("table lock wait");
     const auto start = std::chrono::steady_clock::now();
-    if (!spin_until(kSpinLimit, [&] { return blocks_mutex_.try_lock(); })) {
-        table_waiters_.fetch_add(1, std::memory_order_relaxed);
-        blocks_mutex_.lock();
-        table_waiters_.fetch_sub(1, std::memory_order_relaxed);
-    }
+    wait_for_table([&] {
+        if (!spin_until(kSpinLimit, [&] { return blocks_mutex_.try_lock(); })) blocks_mutex_.lock();
+    });
     table_lock_wait_ns.fetch_add(TranslationClock::elapsed_ns(start), std::memory_order_relaxed);
 }
 // Caller holds blocks_mutex_ exclusively after a shared-lock compile.
@@ -139,9 +135,7 @@ bool FrostJIT::compile_entry(ExecutionContext& emu, uint64_t pc, BlockEntry& out
     clock.wait([&] {
         if (!compiling.try_lock()) {
             const auto start = std::chrono::steady_clock::now();
-            table_waiters_.fetch_add(1, std::memory_order_relaxed);
-            compiling.lock();
-            table_waiters_.fetch_sub(1, std::memory_order_relaxed);
+            wait_for_table([&] { compiling.lock(); });
             table_lock_wait_ns.fetch_add(TranslationClock::elapsed_ns(start), std::memory_order_relaxed);
         }
         lock_table_shared();
@@ -173,8 +167,7 @@ bool FrostJIT::compile_entry(ExecutionContext& emu, uint64_t pc, BlockEntry& out
         // Never published, so nothing can reach this code except its own
         // edges; revoke them. Another translation's edges stay intact.
         for (size_t i = edge_mark; i < edge_end; ++i) {
-            mt_edges_[i]->live = false;
-            mt_edges_[i]->target.store(0, std::memory_order_release);
+            mt_edges_[i]->retire();
         }
         // Guest code changed while compiling: translate the current bytes
         // with the table held, which no invalidation can interleave.
@@ -196,7 +189,8 @@ uint64_t (*FrostJIT::lookup_call_target_slow(ExecutionContext& emu, uint64_t pc,
     // The dispatch generation was synced before this lookup, so a later
     // invalidation still revokes the thread-local entries inserted below.
     if (mt_active()) {
-        std::shared_lock<std::shared_mutex> lock(blocks_mutex_);
+        lock_table_shared();
+        std::shared_lock<std::shared_mutex> lock(blocks_mutex_, std::adopt_lock);
         const auto it = blocks_.find(pc);
         if (it != blocks_.end()) {
             auto fn = it->second.fn;
@@ -402,18 +396,16 @@ size_t FrostJIT::emit_st_slot_poll(uint64_t target_pc, int cpu_reg, bool ret_lay
     }
     return emit_jcc_rel8_placeholder(5);  // jne past the slot, into its cold exit
 }
-std::unique_ptr<MtEdge> FrostJIT::new_mt_edge() {
+uint64_t FrostJIT::edge_word(MtEdge& edge) {
     if (!mt_edge_slab_ || mt_edge_next_ == MtEdgeSlab::kSize) {
         mt_edge_slab_ = std::make_shared<MtEdgeSlab>(core_->mt_edge_slabs_);
         mt_edge_next_ = 0;
     }
-    const size_t i = mt_edge_next_++;
-    auto edge = std::make_unique<MtEdge>();
-    edge->target.word = {mt_edge_slab_, &mt_edge_slab_->words[i]};
-    return edge;
+    edge.target.word = {mt_edge_slab_, &mt_edge_slab_->words[mt_edge_next_++]};
+    return reinterpret_cast<uint64_t>(edge.target.word.get());
 }
 MtEdge* FrostJIT::create_chain_edge(uint64_t target_pc, bool cold_entry, size_t off) {
-    auto cell = new_mt_edge();
+    auto cell = std::make_unique<MtEdge>();
     cell->source_pc = current_start_pc_;
     cell->cold_entry = cold_entry;
     cell->target_pc = target_pc;
@@ -442,16 +434,39 @@ void FrostJIT::collect_edges(BlockEntry& entry) {
         entry.edges = &edge;
     }
 }
-// Emit an immutable load/test/jump edge. The dispatcher supplies a bounded
+// The jump (or call) of an edge. The CPU predicts a direct one from its address alone, where a jump through a word misses with every cold
+// predictor entry; a recording keeps the word, which install_cached turns back into a direct jump.
+void FrostJIT::emit_edge_jump(MtEdge& edge, bool call) {
+    if (recording_ || dbg().no_direct_jumps) {
+        emit_mov_imm64(R11, edge_word(edge));
+        note_host_reloc(HostReloc::Edge, static_cast<uint32_t>(mt_edges_.size() - 1 - record_edge_mark_));
+        emit_byte(0x41); emit_byte(0xFF); emit_byte(call ? 0x13 : 0x23);  // call/jmp qword [r11]
+        return;
+    }
+    emit_rel32_padding();
+    emit_byte(call ? 0xE8 : 0xE9); emit_u32(0);
+    if (!code_buf_overflow_) edge.target.site = code_buf_ + code_buf_used_ - 4;
+}
+// Until the rel32 behind the next opcode byte lies in one aligned quadword.
+void FrostJIT::emit_rel32_padding() {
+    switch (reinterpret_cast<uintptr_t>(code_buf_ + code_buf_used_ + 1) & 7) {
+        case 5: emit_byte(0x0F); emit_byte(0x1F); emit_byte(0x00); break;
+        case 6: emit_byte(0x66); emit_byte(0x90); break;
+        case 7: emit_nop(); break;
+        default: break;
+    }
+}
+// Emit a test/jump edge. The dispatcher supplies a bounded
 // lease; expiry or a host callback sentinel returns through the cold tail.
-size_t FrostJIT::emit_mt_chain_slot(uint64_t target_pc, bool cold_entry, int cpu_reg) {
+// With `return_pc` the edge is a guest call: it goes on the return ring, and its landing sits between the call and the cold tail.
+size_t FrostJIT::emit_mt_chain_slot(uint64_t target_pc, bool cold_entry, int cpu_reg, uint64_t return_pc) {
     const size_t off = code_buf_used_;
     if (!target_pc || dbg().no_chain) return off;
     MtEdge* edge = create_chain_edge(target_pc, cold_entry, off);
     // A static edge to a higher block start cannot close a cycle on its own: a path of such edges
     // strictly increases the start pc. Only a backward edge (or a self-loop) can recur, so only it
-    // carries the callback-sentinel compare and the preemption poll; a forward edge is two
-    // instructions. An empty cell holds this edge's cold exit, the code that follows the jump.
+    // carries the callback-sentinel compare and the preemption poll; a forward edge is one
+    // jump. An empty edge goes to its cold exit, the code that follows the jump.
     const bool backward = target_pc <= current_start_pc_;
     std::vector<size_t> cold;
     if (backward) {
@@ -467,13 +482,13 @@ size_t FrostJIT::emit_mt_chain_slot(uint64_t target_pc, bool cold_entry, int cpu
             cold.push_back(emit_jcc_rel32_placeholder(0x6));
         }
     }
-    emit_mov_imm64(R11, reinterpret_cast<uint64_t>(edge->target.word.get()));
-    note_host_reloc(HostReloc::Edge, static_cast<uint32_t>(mt_edges_.size() - 1 - record_edge_mark_));
-    emit_byte(0x41); emit_byte(0xFF); emit_byte(0x23); // jmp qword [r11]
+    if (return_pc) emit_return_push(return_pc, true);
+    emit_edge_jump(*edge, return_pc != 0);
+    if (return_pc) emit_return_landing(return_pc);
     for (size_t p : cold)
         patch_jcc_rel32(p, static_cast<int32_t>(code_buf_used_ - (p + 6)));
     edge->target.cold = reinterpret_cast<uint64_t>(code_buf_ + code_buf_used_);
-    edge->target.word->store(edge->target.cold, std::memory_order_relaxed);
+    if (!code_buf_overflow_) edge->target.store(0, std::memory_order_relaxed);
     return off;
 }
 // Indirect-branch fast path for a chain-skip BR/BLR/RET exit. Entered with
@@ -481,7 +496,8 @@ size_t FrostJIT::emit_mt_chain_slot(uint64_t target_pc, bool cold_entry, int cpu
 // RBX = CPU_REG as everywhere, and RCX, RDX and R11 are free. Falls through to the
 // caller's cold exit (dispatcher return) on any miss. Immutable code that
 // reads only data, so it is valid in ST and MT publication alike.
-void FrostJIT::emit_indirect_branch_probe() {
+// With `return_pc` it is a BLR that goes on the return ring.
+void FrostJIT::emit_indirect_branch_probe(uint64_t return_pc) {
     // Every miss lands just past this probe, in reach of a short jump. A shared
     // lookup would be smaller but made an indirect-call loop 44% slower: the
     // call, and the shared branches lose their per-site prediction.
@@ -529,9 +545,11 @@ void FrostJIT::emit_indirect_branch_probe() {
         emit_modrm_disp(5, CPU_REG, offsetof(CPU, jit_chain_budget)); emit_byte(1);
         miss(0x6);                                               // jbe
     }
-    emit_byte(0xFF); emit_byte(0x64);                            // jmp [rcx+rdx*4+entry]
+    if (return_pc) emit_return_push(return_pc, true);
+    emit_byte(0xFF); emit_byte(return_pc ? 0x54 : 0x64);         // jmp/call [rcx+rdx*4+entry]
     emit_byte(sib(2, RDX, RCX));
     emit_byte(offsetof(IblEntry, entry));
+    if (return_pc) emit_return_landing(return_pc);
     if (code_buf_overflow_) return;
     for (size_t after : cold) {
         const size_t distance = code_buf_used_ - after;
@@ -580,14 +598,11 @@ void FrostJIT::refresh_mt_edges(EdgeTarget& target) {
     }
 }
 void FrostJIT::retire_mt_source(const BlockEntry& entry) {
-    for (MtEdge* edge = entry.edges; edge; edge = edge->next_out) {
-        edge->live = false;
-        edge->target.store(0, std::memory_order_release);
-    }
+    for (MtEdge* edge = entry.edges; edge; edge = edge->next_out) edge->retire();
 }
 bool FrostJIT::patch_chain(size_t chain_patch_off, const uint8_t* target_fn) {
     if (!code_buf_) return false;
-    if (mt_active()) return false;  // link_mt_block updates data cells, never live instructions
+    if (mt_active()) return false;  // link_mt_block rewrites the edges' own rel32
     if (chain_patch_off + 5 > CODE_BUF_SIZE) return false;
     // Verify the slot still contains the unpatched pattern: `ret` + NOPs
     // (default) or one five-byte NOP (chain-skip lease layout, kSlotNop5).
@@ -602,7 +617,7 @@ bool FrostJIT::patch_chain(size_t chain_patch_off, const uint8_t* target_fn) {
     make_writable();
     // Publication order: write the 4 displacement bytes FIRST, then the
     // opcode byte LAST with release ordering. Only single-thread execution
-    // patches instructions (MT publishes data cells), so no CPU runs this
+    // patches whole slots (MT rewrites one rel32), so no CPU runs this
     // slot meanwhile. For the default layout a concurrent fetch would still
     // see either the old `ret` or 0xE9 with a complete rel32; under
     // chain-skip the bytes after the old opcode execute, so that guarantee
@@ -873,8 +888,10 @@ void FrostJIT::publish_block(uint64_t pc, const BlockEntry& entry) {
     note_published(pc, entry);
     if (recycles_code_) note_chunk_publication(pc, entry, *this);
     BlockEntry& slot = blocks_[pc];
-    // A replaced entry's slots leave the index (a new entry has no targets yet).
+    // A replaced entry's slots leave the index (a new entry has no targets yet). Its edges must not be linked again: its chunk
+    // no longer finds the block when it is reused.
     if (!mt_active()) drop_out_back_refs(pc, slot);
+    else if (slot.edges != entry.edges) retire_mt_source(slot);
     slot = entry;
     slot.side_bank = side_bank_;
 }
@@ -977,7 +994,8 @@ void FrostJIT::invalidate_range(uint64_t addr, uint64_t size, CodeInvalidation r
     // Data-only ranges (most mappings, data-cache maintenance) touch no
     // indexed granule; answer them without blocking table readers.
     if (!dbg().no_code_page_filter) {
-        std::shared_lock<std::shared_mutex> g(blocks_mutex_);
+        lock_table_shared();
+        std::shared_lock<std::shared_mutex> g(blocks_mutex_, std::adopt_lock);
         if (!code_index_.any(glo, ghi)) return;
     }
     lock_table();
@@ -1131,10 +1149,7 @@ void FrostJIT::invalidate_all() {
     code_index_.clear();
     side_stubs_.clear();
     side_exit_table_.clear();
-    for (auto& edge : mt_edges_) {
-        edge->live = false;
-        edge->target.store(0, std::memory_order_release);
-    }
+    for (auto& edge : mt_edges_) edge->retire();
     reset_edge_targets();
     if (blocks_.empty()) return;
     for (const auto& kv : blocks_) retired_pcs_.insert(kv.first);
@@ -1200,10 +1215,7 @@ void FrostJIT::enter_multithreaded() {
     // including frames retained by a guest call that created the thread.
     std::unique_lock<std::shared_mutex> lock(blocks_mutex_);
     make_writable();
-    for (auto& edge : mt_edges_) {
-        edge->live = false;
-        edge->target.store(0, std::memory_order_release);
-    }
+    for (auto& edge : mt_edges_) edge->retire();
     reset_edge_targets();
     for (auto& kv : blocks_) {
         auto& entry = kv.second;

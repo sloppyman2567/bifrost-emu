@@ -2,6 +2,149 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## The four changes below in a game, and what is left (2026-12-24)
+
+Zenless Zone Zero 3.4.0, Ryzen 7 5800X3D, kernel 7.4, 23 minutes in one session with an empty disk cache: a map, the city, puzzles, a hard battle and a light one, without a
+crash. The user saw no frame above 50 to 60 ms in the city. No run of the older build in the same places, so nothing here is a before-and-after figure.
+IBS op and fetch samples and hardware counters of the running game, user code only; the recording itself costs some speed.
+
+- 0.1% to 0.2% of the main thread's returns were mispredicted, and 1.2% of its branches. The front end was stalled for 30% to 36% of its cycles.
+- 95% of the main thread's samples were in translated code. `jit_fp_record_step` had 0.5% in the hard battle.
+- In the hard battle the main thread used a whole core (3.8 billion cycles a second).
+
+Shares of samples taken by time, main thread and the thread that feeds the graphics driver, light battle:
+
+| Work | Main thread | Graphics thread |
+|---|---:|---:|
+| Guest registers read from and written to memory | 32% | 18% |
+| Stop checks (epoch loads, compare, branch) | 1.7% | 7.5% |
+| NZCV saves (`lahf`, `seto`, store) | 2.5% | 6.5% |
+
+70% to 98% of the stop checks were on self-loop back edges. In Unity's linear search at `libunity.so+0x616850`, 44% of the submit thread's steps, a pass is 12 steps: 5 of the loop, 4 of
+the stop check and 3 of the NZCV save. The save is there because the loop starts with a load (`scan_loop_carried_flags`): a fault there has to show the flags of the pass before.
+
+Bionic's `pthread_mutex_lock`, `pthread_mutex_unlock` and `MutexLockWithTimeout` had 4% to 8% of the main thread's samples in the city, 7% to 10% in the puzzles and the hard battle
+and 0.7% in the light one.
+
+**A trap in reading such a recording:** the recycler reuses code memory, so one address belongs to several blocks over time. `perf` names it after the wrong one. Take the last line of
+the perf map that covers the address, from a copy of the map made when the recording ended.
+
+## Long constants are loaded once (2026-12-24)
+
+Counted on the running path of the same 34,034 blocks: 141,003 long constants, 13.1% of its bytes. 23,655 loaded a value that a register still held. The
+optimizer turned every read of a known guest register into a constant of its own, so an `adrp x8` that was also stored to x8 was loaded twice within two instructions. Equal long
+constants are one vreg now (Pass 1.6).
+
+The return address of a followed call was the same case, and slower than its size suggests. Above 2 GiB it went on the return ring in two halves, and the
+RET read it back as one value, which the CPU cannot forward from two pending stores. The push takes x30's register now, or its memory.
+
+Hot blocks translated from the files on disk, without running them. The return address is not in these numbers, because no followed call was formed there:
+
+| Library | Blocks | Double loads | Running code |
+|---|---:|---:|---:|
+| `libil2cpp.so` | 17,432 | 12,197 to 31 | 5,665 to 5,532 KB, -2.4% |
+| `libunity.so` | 15,804 | 2,463 to 82 | 4,366 to 4,340 KB, -0.6% |
+
+Of the Unity blocks 2,305 shrank and 649 grew, by 1.7 KB in all. A call of a five-instruction function in a loop, code at 0x7345678000, Ryzen 7 5800X3D, three alternating
+runs: 5.2 to 2.95 ns. A tree of seven calls, 16.0 to 16.5 before and 15.7 to 16.0 ns after. At low addresses nothing changed. The slow push was
+part of the direct jumps and return ring below and was never released.
+
+`dex2oat64`, user cycles, alternating runs: `service-art.jar` +1.8% (eight pairs, 7.71 to 8.30 billion before, 7.87 to 8.24 after), `core-icu4j.jar` -0.6% (three pairs), instructions
++0.1% and +0.03%. So no gain there. For a game, see the first section.
+
+Not done: 25,263 constants lie within 2 GiB of one a register holds, where a 7-byte LEA would do (-0.7% of the running code). x30 lies outside the 256 bytes that RBX reaches with
+a short displacement (-1.2%).
+
+## One NaN step for the whole JIT (2026-12-24)
+
+In 34,034 blocks that the main thread of Zenless Zone Zero ran in a battle (37.3 MB, 1,095 bytes per block), the interpreter step for NaN results was 24.3% of
+the bytes: 33,292 copies of about 272 bytes each. 1,138 blocks had ten or more. The packed NaN repair before it was another 3.6% (11,340 copies of 120 bytes).
+Both together had 0.1% of the samples.
+
+A copy stored and reloaded every cached vector, pushed nine registers, called the interpreter and checked the PC, with only the register numbers
+changed. The step is a call to one stub now, followed by a `StateRecord` with those numbers. The repair is a call to a second stub.
+
+Size, 15,804 of those blocks (the ones in `libunity.so`), translated from the file on disk without running them, against the build before the shared step: 12.47 MB
+to 9.22 MB, 26% less. 2,854 blocks changed, the largest from 18,237 bytes to 5,115. 667 grew, by 3 KB in all. The older build also lacks the two changes
+of the next section, which do not matter for the size.
+
+| One vector or scalar operation, Ryzen 7 5800X3D | Before | After |
+|---|---:|---:|
+| `fmul`, ordinary numbers | 0.7 ns | 0.7 ns |
+| NaN repaired | 1.4 to 1.6 ns | 2.3 ns |
+| NaN stepped by the interpreter | 45 to 56 ns | 57 to 77 ns |
+| `frecps` helper | 28 ns | 38 ns |
+
+Two versions were rejected. With the record directly behind the call every return was mispredicted, and a step took 8 to 13 ns longer. With the repair in
+the C++ part it took 22 ns, and Umamusume needs it in every pass of a bone loop.
+
+Speed, a made-up program that calls float functions in a shuffled order, user cycles, median of four alternating pairs: 100 functions -1.5%, 1,000 functions +2.5%
+(inside the spread of 3.45 to 4.47 billion), 3,000 functions -8.1% (6.50 to 6.88 before, 5.98 to 6.31 after). The front end was stalled for 50% of the cycles
+before and 47% after in the last one, so most of that waiting has other causes. For a game, see the first section.
+
+Recorded blocks of the disk cache keep the long form, because their code cannot call into the JIT of another process.
+
+## Stores that read first, and a recycler that did not let go (2026-12-24)
+
+Both come from one recorded Zenless Zone Zero battle (Tracy and `perf`, 18,133 frames, 1,461 of them 25 ms or longer).
+
+**Stores no longer read their destination.** Vector stores of several registers read the first and last byte of their span first, so that a page lost
+to a shortened file faulted before the instruction had done anything. Unity adds an offset to index buffers with LD3, ADD and ST3, straight into
+graphics memory; those reads were 16% of each job worker's time in the battle. The stores are fault sites themselves now (rule:
+`Source/FrostJIT/AGENTS.md`). A faulting store changes no register, and the step repeats the ones before it. `stp q0, q0`, which `memset` uses, also lost
+a second bound check. Loads still read both ends first. Nanoseconds per pass on a Radeon RX 7600, best of 40 passes over 1 MiB:
+
+| Loop, destination | Before | After |
+|---|---:|---:|
+| LD3, ADD, ST3 (48 bytes), ordinary memory | 12 | 12 |
+| the same, write-combined system memory | 273 | 12 |
+| the same, memory on the card | 2,411 | 12 |
+| `stp q4, q4` (32 bytes), ordinary memory | 1.8 | 1.1 |
+| the same, write-combined system memory | 245 | 1.3 |
+| the same, memory on the card | 2,381 | 2.8 |
+
+**The recycler lets go when someone waits.** In the battle's two recycling rounds the main thread waited for the table lock 694 and 634 times, most of
+a slice of 512 blocks each time (median 0.32 and 0.47 ms), 167 and 263 ms in all. It translated 361 and 317 blocks in these 248 and 300 ms, against
+326 and 225 in the whole second before, so part of the cost of a round is hot code that has to be translated again; that part is still there. A waiter
+counted only once it slept, after 20 us of spinning, so the recycler often took the lock back at once. Waiters now count from the first failed try, a
+hold ends after the step in which one appears (16 blocks), and the recycler waits until those threads have had their turn. Three more places had the
+same fault: `lease_mutex_` during the edge sweep (all five threads of the test stood still for 107 ms), two plain shared locks (call targets, the
+invalidation filter), and the edge target sweep, which kept one shard for up to 4.5 ms and now goes round the shards.
+
+The test is a loop of 100 hot and 40 new functions every 16.7 ms beside four threads that translate all the time, 256 MiB cache, 8 s, three
+alternating pairs. Time lost to frames over 16.7 ms: 215, 94 and 122 ms before, 49, 8 and 9 after; longest frame 89, 63 and 122 ms before, 41, 21 and 26
+after. With twelve busy loops beside it: 11, 11 and 14 ms lost before, 2, 15 and 3 after. The price is a longer round (about 115 ms before, 160 to 330 after, with
+four threads publishing without a pause). `jit_mt_compile 8 12000 2` at 8 and 32 MiB took the same time within its spread. For a game, see the first section.
+
+## Direct jumps between blocks, and guest returns as host returns (2026-12-24)
+
+Sampling mispredicted instructions (IBS, `dex2oat64`) put 40% of all wrong guesses on the indirect-branch lookup, wrong 41% of the time, and 27% on the
+`jmp [r11]` between linked multithreaded blocks, wrong 16% of the time although its target almost never changes. A host `ret` was wrong 1% of the time.
+
+- **Direct jumps.** A multithreaded edge is a `jmp rel32` whose 4 bytes are rewritten in one store inside an aligned quadword. AMD64 manual volume 2, 7.6.1,
+  allows that for code other CPUs run and names a branch offset as the example; HotSpot patches its calls the same way. Until now the target sat in a data word.
+- **Return ring.** A guest call pushes its return pc and enters the callee with a host `call`; a RET whose target matches the newest pair leaves through a host
+  `ret`. The pairs sit in a 4 KiB ring in the frame. Any other RET takes the lookup as before.
+
+Ryzen 7 5800X3D, kernel 7.4, one core per run, every build in every slot and on every core, user code only; +- is two standard errors, and the two copies of the
+old build differed by 1.0% and 3.3%:
+
+| Against 1feb277a | Cycles | Mispredicted branches | Mispredicted indirect jumps |
+|---|---:|---:|---:|
+| `service-art.jar`, both | -14.5% +- 1.2 | -28.1% | -74.1% |
+| `service-art.jar`, direct jumps only | -10.9% +- 1.1 | -20.1% | -50.8% |
+| `service-art.jar`, return ring only | -3.6% +- 1.1 | -4.3% | -13.5% |
+| `core-icu4j.jar`, both | -21.5% +- 3.3 | -33.9% | -73.7% |
+
+`dex2oat64` wrote identical files with both builds. Passed: the 74 JIT tests, 66 of them again with a 1 MiB code cache, `make verify` (123 differential, 21 threaded,
+1 active-optimization) and 720 random programs of `sequence_fuzz.py --programs --max-length 24` (seed 1224).
+
+A loop-free tree of forward calls now runs without a poll, since neither its calls nor its paired returns have one; it ends by itself. **Not tested:** Intel
+CPUs, hosts with user shadow stacks (the ring stays off there) and kernels without `membarrier`'s core-serializing command.
+
+**Found and left alone:** with `BIFROST_NO_CHAIN_SKIP=1` a callee that rewrites the instruction it returns to runs the old one once, and a guest jump to pc -1 matches
+an empty slot of the lookup table and faults in the host. Both are older than this change.
+
 ## One entry setup per JIT, and huge pages for the code buffer (2026-12-24)
 
 Both came from checking AMD's Zen 2 and Zen 3 optimization guides (56305, 56665) against a recording of Zenless Zone Zero, where the main thread

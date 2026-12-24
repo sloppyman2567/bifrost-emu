@@ -13,6 +13,7 @@
 //                           reuse the vreg.
 //   5. Zero extension     — a ZEXT whose input provably fits becomes a
 //                           copy (Pass 0b).
+//   6. Shared constants   — equal long constants become one vreg (Pass 1.6).
 //
 // sink_flag_setters() runs after it and moves a compare or test next to the
 // op that reads its flags.
@@ -29,6 +30,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#include <utility>
 #include <vector>
 #include <cstdio>
 namespace arm64emu {
@@ -126,6 +128,7 @@ struct OptimizerTables {
     EpochTable<size_t, kGuestGprs> last_store_to;   // dead-store pass: ARM register → index of the pending STORE_REG
     std::vector<uint8_t> fits;                      // zero-extension pass: bits a vreg's value fits in (0: unknown)
     std::vector<uint8_t> used;                      // dead-code pass: ops to keep
+    std::vector<std::pair<uint64_t, uint16_t>> long_constants;  // shared-constant pass: value and the first vreg that holds it
 };
 // ── Bitwise helpers for constant folding ──────────────────────────────
 static uint64_t mask_for_width(uint8_t bits) {
@@ -202,6 +205,10 @@ static bool fold_unop(IROp op, uint64_t a, uint64_t width, uint64_t& out) {
         default: return false;
     }
 }
+// Too long for an x86 immediate: only a 10-byte MOV loads it.
+static bool long_constant(uint64_t v) {
+    return v > UINT32_MAX && static_cast<int64_t>(static_cast<int32_t>(v)) != static_cast<int64_t>(v);
+}
 // ── The main optimizer ────────────────────────────────────────────────
 void optimize_ir(IRBlock& block) {
     if (block.insts.empty()) return;
@@ -222,11 +229,12 @@ void optimize_ir(IRBlock& block) {
     // Neither forwarding nor folding creates a STORE_REG. Both dead-store
     // passes need a repeated destination. Collisions only cost an extra scan.
     uint64_t stores = 0;
-    bool repeated_store = false, has_zext = false;
+    bool repeated_store = false, has_zext = false, has_skip = false;
     for (const auto& inst : block.insts) {
         // A fused exclusive loop names all its registers as vregs; no register is read behind the pass.
         block_has_atomics |= inst.op == IROp::ATOMIC && inst.atomic_params().atom_op != kAtomExclusiveOr;
         has_zext |= inst.op == IROp::ZEXT;
+        has_skip |= inst.op == IROp::BRCOND_SKIP;
         if (inst.op == IROp::STORE_REG) {
             const uint64_t bit = uint64_t{1} << (inst.dest & 63);
             repeated_store |= (stores & bit) != 0;
@@ -337,6 +345,7 @@ void optimize_ir(IRBlock& block) {
     // Bit v: vreg v (a guest register's own, 0-31) may be held by the tables, because an op wrote it or a
     // STORE_REG named it. Only then does a store to that register have anything to drop.
     uint32_t own_vregs = 0;
+    size_t long_constants = 0;
     for (size_t i = 0; i < block.insts.size(); i++) {
         IRInst& inst = block.insts[i];
         const bool writes_value = inst.writes_value();
@@ -659,6 +668,7 @@ void optimize_ir(IRBlock& block) {
                 }
                 break;
         }
+        long_constants += inst.op == IROp::IMM && long_constant(inst.imm);
     }
     // ── Pass 1.5: post-substitution dead-store elimination ───────
     // After Pass 1, LOAD_REGs may have been substituted to MOVs (which
@@ -676,6 +686,25 @@ void optimize_ir(IRBlock& block) {
     static bool no_dse_ = dbg().no_dse;
     if (repeated_store && !no_dse_) {
         dse_pass();
+    }
+    // ── Pass 1.6: one vreg for equal long constants ───────────────
+    // Pass 1 turns every reader of a known guest register into an IMM of its own: an `adrp x8` that is also stored to x8 was loaded
+    // twice within two instructions. Later readers take the first vreg instead, which stays in its register until its last use. That
+    // costs nothing under pressure: the allocator drops a constant without a spill and loads it again. Shorter constants are left
+    // alone, because the op that reads one can often take it as an immediate, but only when no later op reads it. Not across a
+    // BRCOND_SKIP: a register loaded in the part that is jumped over holds nothing behind it.
+    if (long_constants > 1 && !has_skip) {
+        auto& known = tables.long_constants;
+        known.clear();
+        copies.clear_all();
+        for (IRInst& inst : block.insts) {
+            if (inst.src1_operand() == Operand::Value) inst.src1 = copies.find(inst.src1);
+            if (inst.src2_operand() == Operand::Value) inst.src2 = copies.find(inst.src2);
+            if (inst.op != IROp::IMM || inst.dest <= 32 || !long_constant(inst.imm)) continue;
+            const auto first = std::find_if(known.begin(), known.end(), [&](const auto& k) { return k.first == inst.imm; });
+            if (first == known.end()) known.emplace_back(inst.imm, inst.dest);
+            else copies.set(inst.dest, first->second);
+        }
     }
     // Pass 2: dead code elimination.
     // A vreg is "live" if it's used as a source by any later op, OR

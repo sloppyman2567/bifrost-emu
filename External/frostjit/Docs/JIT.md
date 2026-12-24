@@ -203,6 +203,7 @@ mask after the memory guard. Cached ORR/BIC keeps the comparison flags live.
 Its memory path saves live flags before the integer operation.
 A constant takes no register when it is defined. The instruction that reads it uses it as an x86
 immediate if it can, and otherwise the allocator loads it there.
+Long constants, such as the addresses an ADRP makes, are shared: every reader of the same value in a block uses the first register that holds it.
 Before a vector immediate borrows a GPR, the allocator can move a dirty
 temporary to a free register for a nearby integer reader. It leaves
 constants to rematerialization and keeps the spill path under pressure.
@@ -220,6 +221,8 @@ Native arithmetic does not set the FPSR exception flags or raise FP traps.
 When a cached packed FADD, FSUB, FMUL or FDIV gives a NaN, a cold path corrects the sign x86 puts on a new NaN
 and carries on. With FPCR.DN set, or two NaN operands of which the second is signalling, the interpreter steps the
 instruction. It also does for a NaN in the other packed operations, such as FMLA.
+Both are shared by the whole JIT. A block only carries a call and, for the step, a [record](../Source/FrostJIT/Compiler/StateRecord.hpp) of which
+host register holds which guest register. Blocks recorded for the disk cache carry the full code.
 The [source contracts](../Source/FrostJIT/AGENTS.md) cover the differences and tests.
 Scalar lane moves can extract an element in XMM registers and clear all remaining
 bits. Single-register LD1 and ST1 handle either 64-bit lane inline, preserving the
@@ -249,8 +252,9 @@ the upper lanes cleared.
 ## Multithreaded code
 
 A single-threaded JIT can patch jumps to chain blocks. On the first transition to concurrent
-execution it retires those translations. From then on published instructions aren't patched;
-an edge reads its target from an atomic data cell. Retirement unlinks edges, and backward edges
+execution it retires those translations. From then on one thing in published code still changes: where
+an exit's jump goes. The JIT writes the jump's 4-byte offset in one store, which x86 allows while other
+CPUs run it. Retirement sends the jumps back to their own exits, and backward edges
 and indirect dispatch poll for interruption so guest threads can return to the runtime.
 Single-threaded code reads a page next to the code on patched backward edges and self-loops, and
 ignores the value. A queued host signal or `frost::CPU::stop()` takes away the page's read
@@ -261,6 +265,11 @@ An indirect branch looks up its target in the current thread's table. The slot c
 bits with the next higher ones folded in, so that the same offset in two libraries gets two slots. The full guest
 address is compared before chaining.
 Inside a nested call the CPU points at an empty table instead, so the return reaches its caller.
+
+In multithreaded code a guest call is also a host call. The block pushes the guest return address and calls the
+next block; a `RET` to that address leaves through a host `ret`, which the CPU predicts well. A `RET` to
+any other address uses the table. The addresses sit in a small ring in the frame, so deep recursion
+only loses the oldest ones. See [ReturnRing.cpp](../Source/FrostJIT/CodeGen/Integer/ReturnRing.cpp).
 
 Generated code finds guest state through RBX, which points 128 bytes into the `CPU` struct. The fields
 that blocks use most sit in the first 256 bytes, where x86 needs a 1-byte offset instead of 4.
@@ -281,7 +290,8 @@ changes invalidate affected blocks; recording a retirement doesn't immediately f
 The shared JIT recycles old sealed 256 KiB chunks only after threads are clear of generated
 frames that could still use them. If recycling can't proceed, it can replace the JIT and
 reap the old instance later. Each retirement uses the same locked lookup to inspect
-and remove a block. See [CodeCache.cpp](../Source/FrostJIT/Runtime/CodeCache/CodeCache.cpp)
+and remove a block. A thread of its own does this work in small steps and gives way as soon as
+a thread that translates waits for one of its locks. See [CodeCache.cpp](../Source/FrostJIT/Runtime/CodeCache/CodeCache.cpp)
 and [CodeRecycling.cpp](../Source/FrostJIT/Runtime/CodeCache/CodeRecycling.cpp).
 
 ### Code published through shared mappings

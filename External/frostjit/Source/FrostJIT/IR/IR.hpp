@@ -359,6 +359,8 @@ struct IRBlock {
     int count = 0;  // number of ARM64 instructions translated (for fall-through PC)
     std::vector<IRInst> insts;
     bool ends_with_branch = false;
+    uint64_t return_pc = 0;    // of the BL or BLR that ends the block (0: another end, or a call the block follows)
+    bool ends_in_ret = false;
     // Optimization stats (filled by optimize_ir)
     int dce_removed = 0;
     int fold_subst  = 0;

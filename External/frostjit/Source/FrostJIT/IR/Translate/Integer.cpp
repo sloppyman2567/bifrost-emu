@@ -755,6 +755,7 @@ bool translate_to_ir(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
                 uint64_t target = cur_pc + d.imm;
                 emit_brcond_fallthru(block, target, cur_pc);
                 block.ends_with_branch = true;
+                block.return_pc = cur_pc + 4;
                 return true;
             }
             uint64_t target = cur_pc + d.imm;
@@ -779,6 +780,7 @@ bool translate_to_ir(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
                     block.insts.push_back(IRInst::make(IROp::BLR_CALL, 0, target, 0));
                     return false;  // does NOT end the block
                 }
+                block.return_pc = cur_pc + 4;
             }
             block.insts.push_back(IRInst::make(IROp::BR, 0, target, 0));
             block.ends_with_branch = true;
@@ -788,7 +790,7 @@ bool translate_to_ir(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
         case InstClass::RET: {
             uint16_t target = load_arm_reg(block, d.rn);
             block.insts.push_back(IRInst::make(IROp::BR, 0, target, 0));
-            block.ends_with_branch = true;
+            block.ends_with_branch = block.ends_in_ret = true;
             return true;
         }
         // ── Bcond ───────────────────────────────────────────────────

@@ -53,13 +53,17 @@ struct CodeRecyclingState {
     std::atomic<bool> recycler_stop_{false};  // also checked between slices on final teardown
     bool recycle_waited_ = false;  // under lease_mutex_, as the start below: such a compile happened since the last drain
     bool recycling_now_ = false;   // under lease_mutex_: a round is retiring its batch (neither sealed nor draining)
-    // Block candidates a round checks per hold of the table lock in multithreaded code.
-    static constexpr size_t kRetireSlice = 512;
+    // What a round does at most per hold of the table lock in multithreaded code, and what it does before it looks for a waiting
+    // thread (table_wanted) and lets it go first: 10 to 20 us, about what a waiter spins before it sleeps.
+    static constexpr size_t kRetireSlice = 512, kRetireStep = 16;    // block candidates
+    static constexpr size_t kMigrateSlice = 1024, kMigrateStep = 64;  // entries of the side tables
+    static constexpr size_t kEdgeSlice = 2048, kEdgeStep = 32;
+    static constexpr size_t kPruneSlicePages = 48, kPruneStepPages = 4;  // of the code index
     std::chrono::steady_clock::time_point drain_started_{};
     size_t side_tables_after_compaction_ = 0;
     bool has_reclaimed_edges_ = false;  // under lease_mutex_, set only once a chunk has drained
-    std::atomic<unsigned> table_waiters_{0};  // contended table readers and writers, for the gaps between slices
+    std::atomic<unsigned> table_waiters_{0};  // threads that found the table, the core compiler or the leases taken, spinning or asleep
+    std::atomic<unsigned> table_turns_{0};    // how many such waits have ended
     std::pair<size_t, size_t> cold_stubs_range_{0, 0};  // {offset, bytes}
-    static constexpr size_t kPruneSlicePages = 48;  // code index pages pruned per hold of the table lock
 };
 } // namespace arm64emu

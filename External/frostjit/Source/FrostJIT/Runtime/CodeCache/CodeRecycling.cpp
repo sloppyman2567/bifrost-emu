@@ -20,11 +20,14 @@
 #include "System/Core/CoreDebugFlags.hpp"
 #include "System/Core/TracyProfile.hpp"
 #include <algorithm>
+#include <cerrno>
 #include <csignal>
 #include <cstring>
 #include <exception>
 #include <new>
+#include <sys/syscall.h>
 #include <thread>
+#include <unistd.h>
 
 namespace arm64emu {
 
@@ -116,7 +119,7 @@ void FrostJIT::note_chunk_publication(uint64_t pc, const BlockEntry& entry, Fros
 }
 
 // Under the exclusive table lock, from retire_blocks_locked: the retired block's out-edges leave their targets' lists and
-// wait in its chunk until the chunk's bytes are reused (generated code there still loads their cells).
+// wait in its chunk until the chunk's bytes are reused (recorded code there still loads their words).
 void FrostJIT::note_chunk_retirement(const BlockEntry& entry) {
     const size_t c = entry.fn && entry.edges ? code_chunk_of(reinterpret_cast<const void*>(entry.fn)) : SIZE_MAX;
     if (c == SIZE_MAX) return;
@@ -132,7 +135,7 @@ void FrostJIT::note_chunk_retirement(const BlockEntry& entry) {
 
 CarryProfile* FrostJIT::new_carry_profile() {
     if (core_->recycles_code_) {
-        std::lock_guard<std::mutex> lease(core_->lease_mutex_);
+        const auto lease = core_->lock_leases();
         if (!core_->free_carry_profiles_.empty()) {
             CarryProfile* profile = core_->free_carry_profiles_.back();
             core_->free_carry_profiles_.pop_back();
@@ -147,7 +150,7 @@ CarryProfile* FrostJIT::new_carry_profile() {
 
 int32_t* FrostJIT::new_lean_budget() {
     if (core_->recycles_code_) {
-        std::lock_guard<std::mutex> lease(core_->lease_mutex_);
+        const auto lease = core_->lock_leases();
         if (!core_->free_lean_budgets_.empty()) {
             int32_t* budget = core_->free_lean_budgets_.back();
             core_->free_lean_budgets_.pop_back();
@@ -159,22 +162,34 @@ int32_t* FrostJIT::new_lean_budget() {
     return &lean_budgets_.back();
 }
 
-// Unlocking alone can leave a sleeping reader or writer behind every slice. Give waiters a
-// turn before taking the lock again, but keep recycling moving even under continuous publication.
+// Below 4 MiB of code, compilers use up the last spare chunk while a round makes way for them: there it finishes its slices.
+static constexpr size_t kPatientChunks = 16;
+
+// Whether the recycler should end its hold of the table lock early. A thread that translates takes the lock twice per block, so
+// a slice's length would be added to every translation twice for as long as the round lasts.
+bool FrostJIT::table_wanted() const {
+    return table_waiters_.load(std::memory_order_relaxed) && code_chunks_.size() >= kPatientChunks;
+}
+
+// Unlocking alone can leave a waiter behind every hold. Let the threads that wait now go first, but not those that come after
+// them, so that recycling keeps moving under continuous publication.
 void FrostJIT::yield_to_table_waiters() {
-    if (!table_waiters_.load(std::memory_order_relaxed)) return;
-    // Below 4 MiB a full sleep can consume the last spare lease under compiler pressure.
-    if (code_chunks_.size() < 16) {
+    const unsigned waiting = table_waiters_.load(std::memory_order_relaxed);
+    if (!waiting) return;
+    if (code_chunks_.size() < kPatientChunks) {
         std::this_thread::yield();
         return;
     }
+    const unsigned turns = table_turns_.load(std::memory_order_relaxed);
+    auto had_their_turn = [&] {
+        return !table_waiters_.load(std::memory_order_relaxed) || table_turns_.load(std::memory_order_relaxed) - turns >= waiting;
+    };
     // Waking a waiting reader or compiler typically takes less than a Linux sleep quantum.
-    if (spin_until(kSpinLimit, [&] { return !table_waiters_.load(std::memory_order_relaxed); })) return;
+    if (spin_until(kSpinLimit, had_their_turn)) return;
     const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(1);
     do {
-        // Allow a woken compiler to finish publishing and look up its successor.
         std::this_thread::sleep_for(kSpinLimit);
-    } while (table_waiters_.load(std::memory_order_relaxed) && std::chrono::steady_clock::now() < until);
+    } while (!had_their_turn() && std::chrono::steady_clock::now() < until);
 }
 
 // The requesting thread can hold a function from this generation. Return it to the dispatcher;
@@ -248,6 +263,15 @@ void FrostJIT::stop_recycler() {
     }
 }
 
+// The retired blocks' predecessors no longer jump to them, but a CPU may still hold those jumps as it fetched them earlier. Only a
+// serializing instruction on that CPU drops them for certain, and the epoch fence that follows runs none. Without this call (an old kernel, a
+// sandbox) the fence is all there is: each thread then goes through a dispatch in C++, which is far longer than a pipeline.
+static void drop_stale_instructions() {
+    constexpr int kSyncCore = 1 << 5, kRegisterSyncCore = 1 << 6;
+    if (::syscall(SYS_membarrier, kSyncCore, 0, 0) == 0 || errno != EPERM) return;
+    if (::syscall(SYS_membarrier, kRegisterSyncCore, 0, 0) == 0) (void)::syscall(SYS_membarrier, kSyncCore, 0, 0);
+}
+
 void FrostJIT::run_recycle_round() {
     if (!recycle_wanted_.exchange(false, std::memory_order_relaxed)) return;
     // The scheduler excludes other rounds, fork and teardown. Each slice excludes a serialized
@@ -303,10 +327,10 @@ void FrostJIT::run_recycle_round() {
     victims.erase(std::unique(victims.begin(), victims.end()), victims.end());
     BIFROST_INSTANT("code cache recycling: oldest chunks retired");
     BIFROST_ZONE("code cache recycling");
-    // Retired under the table lock a slice at a time: a batch is an eighth of the cache (about 250,000 blocks of a 512 MiB
-    // one, at about 0.6 us each), and every thread that publishes waits while the lock is held. Single-thread code retires
-    // in one go: no other thread waits, and each retire_blocks_locked call toggles W^X on the whole buffer.
-    const size_t slice = mt_active() ? kRetireSlice : victims.size();
+    // Retired under the table lock a slice at a time, less when a thread waits for it: a batch is an eighth of the cache (about
+    // 250,000 blocks of a 512 MiB one, at about 0.6 us each). Single-thread code retires in one go: no other thread waits, and
+    // each retire_blocks_locked call toggles W^X on the whole buffer.
+    const size_t slice = mt_active() ? kRetireSlice : victims.size(), step = mt_active() ? kRetireStep : victims.size();
     size_t retired_blocks = 0;
     std::vector<uint64_t> part;
     std::vector<std::pair<uint64_t, std::vector<uint64_t>>> predecessors;
@@ -316,28 +340,31 @@ void FrostJIT::run_recycle_round() {
         std::lock_guard<std::mutex> compiling(compile_mutex_);
         std::unique_lock<std::shared_mutex> table(blocks_mutex_);
         BIFROST_ZONE("retire slice");
-        part.clear();
-        const size_t end = std::min(i + slice, victims.size());
-        for (; i < end; ++i) {
-            const auto it = blocks_.find(victims[i]);
-            if (it == blocks_.end()) continue;
-            // Checked under this slice's lock: another thread may have retired the block since, and a new translation at its
-            // pc lies in an open chunk, outside the batch. A block that a diagnostic demoted in place (BIFROST_HANG_WATCHDOG,
-            // hot_interp in Dispatch.cpp) lost its fn but not its predecessors' chain slots into the batch: it goes too.
-            const BlockEntry& e = it->second;
-            const size_t c = e.fn ? code_chunk_of(reinterpret_cast<const void*>(e.fn)) : SIZE_MAX;
-            if (e.fn ? c != SIZE_MAX && in_batch[c] : e.interp_only) part.push_back(victims[i]);
-        }
-        if (part.empty()) continue;
-        // Single-thread chaining finds a retranslation's predecessors in back_refs_, which the retirement erases.
-        predecessors.clear();
-        for (uint64_t pc : part)
-            if (const auto refs = back_refs_.find(pc); refs != back_refs_.end()) predecessors.emplace_back(pc, refs->second);
-        retire_blocks_locked(part);
-        for (auto& kept : predecessors) restore_back_refs(kept.first, std::move(kept.second));
-        retired_blocks += part.size();
+        const size_t slice_end = std::min(i + slice, victims.size());
+        do {
+            part.clear();
+            for (const size_t end = std::min(i + step, slice_end); i < end; ++i) {
+                const auto it = blocks_.find(victims[i]);
+                if (it == blocks_.end()) continue;
+                // Checked under this hold of the lock: another thread may have retired the block since, and a new translation at
+                // its pc lies in an open chunk, outside the batch. A block that a diagnostic demoted in place (BIFROST_HANG_WATCHDOG,
+                // hot_interp in Dispatch.cpp) lost its fn but not its predecessors' chain slots into the batch: it goes too.
+                const BlockEntry& e = it->second;
+                const size_t c = e.fn ? code_chunk_of(reinterpret_cast<const void*>(e.fn)) : SIZE_MAX;
+                if (e.fn ? c != SIZE_MAX && in_batch[c] : e.interp_only) part.push_back(victims[i]);
+            }
+            if (part.empty()) continue;
+            // Single-thread chaining finds a retranslation's predecessors in back_refs_, which the retirement erases.
+            predecessors.clear();
+            for (uint64_t pc : part)
+                if (const auto refs = back_refs_.find(pc); refs != back_refs_.end()) predecessors.emplace_back(pc, refs->second);
+            retire_blocks_locked(part);
+            for (auto& kept : predecessors) restore_back_refs(kept.first, std::move(kept.second));
+            retired_blocks += part.size();
+        } while (i < slice_end && !table_wanted());
     }
     if (recycler_stop_) return;
+    drop_stale_instructions();
     yield_to_table_waiters();
     std::lock_guard<std::mutex> compiling(compile_mutex_);
     std::unique_lock<std::shared_mutex> table(blocks_mutex_);
@@ -385,7 +412,7 @@ void FrostJIT::finish_compaction() {
         recycle_records_swept.fetch_add(sweep_edge_targets(), std::memory_order_relaxed);
     }
     // The code index lists a retired pc until its granules are visited; the index belongs to the table lock, taken for
-    // kPruneSlicePages pages at a time. A block published meanwhile is in blocks_ when the lock is next held, so it is kept.
+    // kPruneSlicePages pages at most. A block published meanwhile is in blocks_ when the lock is next held, so it is kept.
     BIFROST_ZONE("compact: prune code index");
     for (uint64_t at = 0; at != UINT64_MAX;) {
         if (recycler_stop_) return;
@@ -393,7 +420,10 @@ void FrostJIT::finish_compaction() {
         std::lock_guard<std::mutex> compiling(compile_mutex_);
         std::unique_lock<std::shared_mutex> table(blocks_mutex_);
         BIFROST_ZONE("prune code index slice");
-        at = code_index_.visit_pages(at, kPruneSlicePages, [&](uint64_t pc) { return blocks_.count(pc) != 0; });
+        size_t pages = 0;
+        do {
+            at = code_index_.visit_pages(at, kPruneStepPages, [&](uint64_t pc) { return blocks_.count(pc) != 0; });
+        } while (at != UINT64_MAX && (pages += kPruneStepPages) < kPruneSlicePages && !table_wanted());
     }
 }
 
@@ -448,7 +478,6 @@ void FrostJIT::compact_side_tables() {
         }
         e.side_bank = side_bank_;
     };
-    constexpr size_t slice = 1024;
     for (size_t shard = 0; shard < decltype(blocks_)::shard_count; ++shard) {
         size_t bucket = 0, count = 0;
         bool more;
@@ -461,14 +490,17 @@ void FrostJIT::compact_side_tables() {
             // Keep several independent cold hash nodes in flight while copying out their metadata.
             constexpr size_t width = 32;
             BlockEntry* pending[width];
-            size_t n = 0;
-            more = blocks_.visit_buckets(shard, bucket, count, slice, [&](BlockEntry& e) {
-                if (n >= width) migrate(*pending[n % width]);
-                __builtin_prefetch(&e.code_words_off);
-                __builtin_prefetch(&e.side_bank);
-                pending[n++ % width] = &e;
-            });
-            for (size_t i = n - std::min(n, width); i < n; ++i) migrate(*pending[i % width]);
+            size_t visited = 0;
+            do {
+                size_t n = 0;
+                more = blocks_.visit_buckets(shard, bucket, count, kMigrateStep, [&](BlockEntry& e) {
+                    if (n >= width) migrate(*pending[n % width]);
+                    __builtin_prefetch(&e.code_words_off);
+                    __builtin_prefetch(&e.side_bank);
+                    pending[n++ % width] = &e;
+                });
+                for (size_t i = n - std::min(n, width); i < n; ++i) migrate(*pending[i % width]);
+            } while (more && (visited += kMigrateStep) < kMigrateSlice && !table_wanted());
         } while (more);
     }
     // Only reclaimed cells may be freed; generated code holds the cell, not its owning slot.
@@ -481,14 +513,16 @@ void FrostJIT::compact_side_tables() {
         std::unique_lock<std::shared_mutex> table(blocks_mutex_);
         std::lock_guard<std::mutex> lease(lease_mutex_);
         BIFROST_ZONE("compact edge slice");
-        const size_t stop = edges_to_visit - std::min(edges_to_visit, 2 * slice);
-        while (edges_to_visit > stop) {
-            auto& edge = mt_edges_[--edges_to_visit];
-            if (edge && !edge->reclaimed) continue;
-            const size_t last = mt_edges_.size() - 1;
-            edge.swap(mt_edges_[last]);
-            mt_edges_.truncate(last);
-        }
+        const size_t stop = edges_to_visit - std::min(edges_to_visit, kEdgeSlice);
+        do {
+            for (const size_t end = edges_to_visit - std::min(edges_to_visit - stop, kEdgeStep); edges_to_visit > end;) {
+                auto& edge = mt_edges_[--edges_to_visit];
+                if (edge && !edge->reclaimed) continue;
+                const size_t last = mt_edges_.size() - 1;
+                edge.swap(mt_edges_[last]);
+                mt_edges_.truncate(last);
+            }
+        } while (edges_to_visit > stop && !table_wanted());
         mt_edges_.release_unused_segments();
     }
     if (recycler_stop_) return;

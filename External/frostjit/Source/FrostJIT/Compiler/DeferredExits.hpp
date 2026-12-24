@@ -52,7 +52,9 @@ struct DeferredExits {
         // effective + disp is still its untagged address (compile_guarded_mem reuses it for a covered access).
         size_t end = 0;
         int32_t disp = 0;
+        std::vector<size_t> more_sites{};  // of an instruction with several stores, which share this exit
     };
+    std::vector<size_t> struct_store_sites_;  // of the ST2-ST4 being emitted
     bool defer_guards_ = false;
     std::vector<DeferredGuard> deferred_guards_;
     struct SimdFpGuard {
