@@ -136,7 +136,7 @@ use an in-memory [host-backed stub](#host-backed-libraries) where supported.
 With the games profile, dhewm3 ran for two minutes under each linker without input. Neverball ran in an earlier test,
 but the later `--rootfs-profile games` run lacked `libudev.so.1` for `libopenhmd`. vkQuake crashed at
 startup under `--guest-ld` before its worker-stack fix; that run wasn't repeated afterward. See
-[remaining linker work](../Project/roadmap.md#linux-games-linker-rootfs-and-performance).
+[remaining linker work](../Project/roadmap.md#linux-games).
 
 ## Contents
 

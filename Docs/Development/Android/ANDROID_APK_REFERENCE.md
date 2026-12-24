@@ -412,7 +412,7 @@ game that caps itself at 60 or 30 FPS is a different case: its frames only land 
 60, 120, 180 and 240 Hz divide by 60 and by 30, so a capped game keeps its frame rate there. 144, 165 and 200 Hz do not:
 at 165 Hz a 60 FPS game skips between two and three refreshes and settles at 55 FPS, and a 30 FPS game at 27.5. Set Frame
 rate to `60 Hz` on those monitors to keep a capped game exact. Phones switch the screen to a rate the game's frame rate
-divides into; Bifrost doesn't yet ([roadmap](../../Project/roadmap.md#2-smoother-games)).
+divides into; Bifrost doesn't yet ([roadmap](../../Project/roadmap.md#smoother-games)).
 
 An app can carry built-in defaults: the `settings` object of its entry in `Scripts/Android/compatibility.json` (any setting above
 except `property.*`; `test_android_package.py` validates them). They apply under what the user saved: `asgard config APP` shows an

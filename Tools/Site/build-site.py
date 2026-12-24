@@ -28,7 +28,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 REPO = "https://github.com/sloppyman2567/bifrost-emu"
 DESCRIPTION = ("Free, open-source emulator that runs Android games from an APK and ARM64 Linux apps on x86_64 Linux. "
-               "JIT, Android 15 and your own GPU. Experimental, version {version}.")
+               "JIT, Android 15 and your own GPU. Version {version}.")
 LIBRARY_ALT = "The Asgard library with eight Android games, each marked Playable"
 
 

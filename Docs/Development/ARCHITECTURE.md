@@ -45,6 +45,7 @@ There are two layers:
 
 - **The CPU core** in `External/frostjit/` runs ARM64 code. It holds FrostJIT, the reference interpreter and guest
   memory. It knows nothing about Linux or Android, and it also builds on its own as a library (`libfrostjit.a`).
+  It has [its own repository](https://github.com/sloppyman2567/FrostJIT), kept here as a git subtree.
 - **Bifrost** in `Source/` is everything around it: the loader, system calls, files, signals, graphics, sound and the
   Android runtime.
 

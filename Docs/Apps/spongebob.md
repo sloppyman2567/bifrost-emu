@@ -70,7 +70,7 @@ Help Center article rendered inside the game:
 These images document visible gameplay and UI states. They do not establish
 working rewarded ads, purchases, Google Play-dependent features or complete
 WebView input. Upcoming compatibility, performance, ads and usability targets
-are in the [next-release roadmap](../Project/roadmap.md#next-release-priorities).
+are in the [roadmap](../Project/roadmap.md#whats-next).
 
 ## Fixed: character drawn incompletely after equipping (2026-10-12)
 

@@ -66,7 +66,7 @@ Roblox and TrickCal are blocked.
 
 | | |
 |---|---|
-| Android is experimental | Google Play services come from microG. Google sign-in works in Zenless Zone Zero, Arknights and Azur Lane (maintainer-reported), and Hungry Shark World connects through Play Games; other games' Play Games sign-in may still fail. Media decoding and many system services are partial or missing. |
+| Some Android parts are missing | Google Play services come from microG. Google sign-in works in Zenless Zone Zero, Arknights and Azur Lane (maintainer-reported), and Hungry Shark World connects through Play Games; other games' Play Games sign-in may still fail. Media decoding and many system services are partial or missing. |
 | ARM64 only | An app that ships only 32-bit ARM or x86 code cannot start. |
 | x86_64 Linux only | Other distributions should work, but only Ubuntu 24.04 is tested in CI; see the [support matrix](Docs/Players/SUPPORT.md). |
 

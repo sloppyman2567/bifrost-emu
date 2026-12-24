@@ -63,4 +63,4 @@ improvement.
 
 See the [runtime checkpoint](../archive/ANDROID_RUNTIME-history.md#azur-lane-interaction-checkpoint-2026-10-14),
 [generated-code audit](../../External/frostjit/Docs/archive/JIT-history.md#azur-lane-generated-code-audit-2026-10-14)
-and [next-release priorities](../Project/roadmap.md#next-release-priorities).
+and [what's next](../Project/roadmap.md#whats-next).

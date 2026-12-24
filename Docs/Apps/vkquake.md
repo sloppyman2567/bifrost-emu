@@ -17,7 +17,7 @@ user reached a map and saw no texture corruption. That is LibreQuake data: wheth
 untested, and no link between these bugs and that corruption has been shown.
 
 The successful runs used the default linker. With `--guest-ld`, vkQuake crashed on a texture worker
-before the stack repair and was not retested afterward. The [Linux linker plan](../Project/roadmap.md#3-a-glibc-244-rootfs)
+before the stack repair and was not retested afterward. The [roadmap](../Project/roadmap.md#linux-games)
 tracks that rerun.
 
 To reproduce: no arm64 Linux release exists and Debian's 1.37 package needs glibc 2.43 and SDL3, so cross-compile tag 1.33.1 with

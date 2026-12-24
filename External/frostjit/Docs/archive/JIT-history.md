@@ -4580,7 +4580,7 @@ fewer registers it found 69 of 1,600 on that build. `make verify`, 136 JIT-relat
 
 Not done or not tested: RSI and RDI as more pins (the matrix loop still reloads three invariants and stores one temporary), games, other CPUs, AVX-512
 hosts. Two bugs were found and not fixed: a fault in a `subs; b.cond` loop shows stale NZCV in the signal frame (known, guide), and a guest process hangs in
-`exit_group` while another thread is in `pause()` (interpreter too, not a JIT matter; [roadmap](../../../../Docs/Project/roadmap.md#linux-games-linker-rootfs-and-performance)).
+`exit_group` while another thread is in `pause()` (interpreter too, not a JIT matter; [roadmap](../../../../Docs/Project/roadmap.md#linux-games)).
 
 ## NZCV at a cbz/tbz exit that precedes the loop's first flag setter (2026-11-25)
 

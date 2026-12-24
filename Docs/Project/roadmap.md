@@ -2,105 +2,63 @@
 
 Source version: **2.3.0**.
 
-This is what's planned next. Nothing here is a promise or a release date. What already changed is in the [changelog](CHANGELOG.md), and older plans
-with all their details are in the [archive](../archive/roadmap-2026-11-25.md).
+What we want to work on next. Nothing here is a promise or a release date. What already changed is in the [changelog](CHANGELOG.md), and older plans
+are in the [archive](../archive/roadmap-2026-11-25.md).
 
-## Goals for 2.0
+## Where Bifrost is now
 
-- Run Android games on the real Android 15 runtime, installed and started from the desktop library.
-- Run Linux games at a good frame rate. They start from the command line.
-- Make mouse, keyboard, touch and gamepads all work properly.
-- Don't break programs that already work.
+Most of the Android games we've tried are playable, and they keep their saves. Ads work, Google sign-in works in several games, and you can play with
+a mouse, a keyboard, a touchscreen or a gamepad. Linux games run too; you start those from the command line.
+[See every game we've tried](../Players/COMPATIBILITY.md).
 
 ### What's missing
 
-- Android is still experimental. Some media and system services are missing, and Google services come from microG.
-- Most gameplay testing has been on one AMD desktop. CI covers Ubuntu 24.04 without a display; only Subway Surfers has been tried in Steam Deck Game Mode.
-- Test more games through longer sessions, including a restart with saves intact.
+- Parts of Android are missing or incomplete, mostly in media and system services. Google services come from microG, so a game that asks Google to
+  vouch for the device can refuse to run.
+- Almost all play testing has been on one PC with an AMD card. We need reports from NVIDIA and Intel cards. On the Steam Deck, only Subway Surfers
+  has been tried in Game Mode.
+- Google's ad library takes Asgard for an emulator, so a game can get Google's test ads instead of real ones. It goes by the name of the Android
+  build, which **Appear as** doesn't change.
 
-## Next release priorities
+## What's next
 
-### 1. FrostJIT: first pass complete
+### Smoother games
 
-FrostJIT now keeps more values in host registers across loop iterations and branches, skips redundant flag saves
-and reuses address registers in some NEON loops without skipping memory checks. See [what got faster](../Development/PERFORMANCE.md).
+- **Pauses while something loads.** Umamusume stopped for about 2 seconds while it built its home screen. Files unpack faster since 2.3.0, so
+  measure it again, then look at what's left. [Frame tracing](../Development/PROFILING.md) shows which frames were late.
+- **The JIT disk cache.** It keeps translated code for the next launch, and it helps: Melon Sandbox showed its
+  [first picture](../Development/PERFORMANCE.md#melon-sandbox-startup) after 13 seconds instead of 17, and Umamusume spent a quarter of the time
+  translating while it loaded. It's still off by default. Compare more games with it on and off, then decide whether to turn it on for everyone.
+- **Vulkan games.** They draw straight on their window since 2.3.0. Play longer sessions that way, also on the Steam Deck and on NVIDIA and Intel
+  cards, and try ray tracing in a real game.
+- **Fast monitors.** A phone switches its screen to a rate that fits the game. Bifrost doesn't, so a 60 FPS game can look uneven at 144 or 165 Hz.
+  Setting **Frame rate** to `60 Hz` helps until then.
+- **Missed input in Melon Sandbox.** The game can stop reading input for a moment while its ads load. An
+  [optional Android boot image](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#optional-uri-boot-image) may fix it; try it with real ads.
+- **A full code cache.** Other threads wait while the JIT clears out old code. Measure for how long.
 
-**Check deferred register writes in games.** Carry can skip intermediate writes across a direct call
-and its proven return. Compare the same Subway Surfers scene with and without this change. Check
-frame times, compile time and spills before letting more values stay live across calls.
+### More games
 
-Before [extending register passing](../../External/frostjit/Docs/JIT.md#planned-codegen-retaining-guest-state-across-regions)
-to nested calls, find a game where saving and reloading those registers causes a repeatable slowdown.
-Compare CPU time, startup and frame times in the same scene before and after the change.
+- Zenless Zone Zero: try battles, and find a way to draw its picture at full size.
+- Solar Smash: its memory use can still grow as banner ads change, and it can freeze if you maximize the window while pressing Play.
+- Firefox and YouTube: try videos, signing in, narrow windows and longer sessions. One restored Firefox tab stayed black once, and we don't know why yet.
+- Try more game engines, with resizing and pausing.
 
-### 2. Smoother games
+### Setup and the app library
 
-Use these measurements to decide which changes are worth making.
+- Go through the whole setup on fresh machines: Debian 13, Fedora, openSUSE and Alpine have had little or no testing
+  ([support](../Players/SUPPORT.md)).
+- Try more games in Steam Deck Game Mode, and the library's gamepad layout on a real Deck.
+- Run several apps at once for a long time.
 
-- **Frame times.** [Frame tracing](../Development/PROFILING.md) is available. Measure time to first frame, then p50/p95/p99 during comparable gameplay.
-  Keep menu transitions, playable ads and steady play separate. Average FPS can hide a hitch.
-- **Startup and the disk cache.** Compare cache off, cold and warm using the same build and scene. Saving now
-  happens on a background thread, and loaded code is compiled again once it is hot; neither has been measured in a game. Add a cache-off control to the [Melon Sandbox launch test](../Development/PERFORMANCE.md#melon-sandbox-startup)
-  and investigate the [Android CoreMark replay cost](../Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid).
-  Keep the cache experimental until repeated game runs show where it helps.
-- **Recycling costs.** The JIT recycles old chunks and lets other threads publish code between batches. Rebuilding the tables still makes them wait.
-  Measure how long the other threads wait before changing the table layout.
-- **Input stalls in Melon Sandbox.** [Google Mobile Ads decodes URIs on the main thread](../archive/ANDROID_RUNTIME-history.md#melon-sandbox-input-stalls-2026-12-17)
-  while Unity keeps drawing. Compare the [optional URI boot image](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#optional-uri-boot-image)
-  with stock Android during live ad initialization. Measure input polling gaps on fresh launches
-  and after warmup before deciding whether to enable it by default.
-- **Ads and shaders.** Measure a gameplay session before, during and after an ad. Track shader work separately from guest CPU stalls.
-- **Textures and Vulkan.** Measure ASTC-to-BC7 conversion time and how often the same textures need converting after a restart.
-  Android Vulkan games draw on their window since 2.3.0, and Vulkan calls got much cheaper; measure what both give a game, on
-  the Steam Deck too, and try ray tracing in a real one. NVIDIA and Intel cards still need testing.
-- **Fast monitors.** Without a matching display rate, 30 or 60 FPS can alternate between different numbers of refreshes at 165 Hz.
-  Check the game's supported rates and test at both 60 Hz and the monitor's faster rate.
+### Windows and web pages
 
-### 3. A glibc 2.44 rootfs
+- Web pages inside apps: selecting and pasting text, the on-screen candidate window, scrolling, and sign-in pages that hand control back to the app.
+- On KDE Wayland, change the display scale, minimise and rotate while a game runs, and check that its layers still line up.
+- On X11, the desktop waits for the app's picture while you drag a window's edge. Only KDE has been checked; try GNOME and Xfce.
+- Video layers larger than 4096 pixels are skipped, which a 5K display can reach.
 
-New [Linux rootfs installs](../Development/ROOTFS.md#installing-one) default to small, pinned glibc 2.44 and musl packages.
-Linux dynamic binaries run their own linker by default; `--native-ld` remains a troubleshooting override.
-Existing named rootfs profiles and Android are unchanged.
-
-- Check representative Linux games on the new default and continue testing the built-in fallback while supported.
-
-### 4. Setup and the app library
-
-- On SteamOS, Asgard can [add itself or a game to Steam](../Players/ANDROID_APK.md#steam-shortcuts).
-- Asgard [checks published releases](../Players/INSTALL.md#update). A per-user AppImage install can verify the download
-  and open the installer on request; system and source installs get manual update steps.
-- The source installer warns when a reused build is stale or when the terminal would run a different copy.
-- Still open: try the whole setup on a fresh machine, including Debian 13. Verify that a headless test build
-  can't replace the emulator Asgard launches.
-- Try more games in Steam Deck [Game Mode](../Players/SUPPORT.md). Subway Surfers works there.
-- Test install, play, settings, stop and start again, with longer sessions and several apps at once.
-
-### 5. Web pages and windows
-
-Ads in games work, and so do links that open the browser and come back to the app.
-
-When last measured, on December 15, Solar Smash used more and more memory as its banner ads changed. The [banner trace](../archive/ANDROID_RUNTIME-history.md#solar-smash-banner-memory-2026-12-15)
-found that the ad SDK holds on to web views it no longer shows.
-
-- Check whether Bifrost can keep that memory from growing.
-- Check scrolling and text input in web pages inside apps.
-- On a live KDE Wayland desktop, change the display scale and check that game layers still line up.
-  Check that games pause when minimised, rotate correctly and open maximised without shifting.
-- On X11 the desktop now waits for the app's picture when you drag a window's edge. Try it on GNOME and Xfce; so far only KDE has been
-  checked.
-- Check software Canvas redraws after a resize separately from GPU-rendered games.
-- Retest narrow YouTube windows and paused videos scrolled partly or fully out of view.
-- Check video layers above the 4096-pixel limit on a 5K display. Bifrost currently skips those layers.
-
-### 6. More games
-
-- Try battles in Zenless Zone Zero, and try the game on an NVIDIA card. A phone chip's name makes its picture sharper, but
-  it's still smaller than the window: look for a way to full size.
-- Firefox opens web pages, but it has only been tried in short sessions. One restored tab stayed black once, and we don't know
-  why yet. Try videos, signing in and longer sessions.
-- Try more engines, with sound, saves, resizing and pausing.
-
-## Everything else
+## Later
 
 ### Android
 
@@ -112,26 +70,19 @@ found that the ad SDK holds on to web views it no longer shows.
 - Audio effects, video playback to a Surface, and longer media sessions.
 - Lower memory use.
 
-### Input
+### Controllers and keyboards
 
 - Rumble, back paddles, button remapping, and scrolling with the right stick in cursor mode.
-- Test with a plain Xbox-style pad and in Game Mode.
+- Test with a plain Xbox-style pad.
 - Gamepads in Linux games, keyboard layouts and held keys.
 
-### WebView text input and external pages
+### Linux games
 
-- Text selection, paste and the on-screen candidate window in web pages.
-- Sign-in pages that hand control back to the app.
-
-### Linux games: linker, rootfs and performance
-
-- Repeat the `--guest-ld` game checks on the current `games` profile. A November 1 run of Neverball missed
-  `libudev.so.1`; vkQuake crashed before its stack fix and the guest-linker run wasn't repeated afterward.
-  Those checkpoints do not override [working gameplay reports](../Players/COMPATIBILITY.md) under the default linker.
-- Doom 3's frame pacing and save games.
+- New [Linux rootfs installs](../Development/ROOTFS.md#installing-one) use glibc 2.44. Check more Linux games on it.
+- Repeat the `--guest-ld` checks. In the last ones, Neverball missed `libudev.so.1`, and vkQuake crashed before its stack fix and wasn't
+  tried again. Both [play fine](../Players/COMPATIBILITY.md) otherwise.
+- Doom 3's frame pacing.
 - Starting a child process can wait up to 3 seconds while other threads map memory (`test_fork_lock_contention` fails because of this).
-- Linux programs, and Android apps since 2.2.0, no longer check most memory accesses, so a game that follows a wild pointer can corrupt the emulator's
-  memory instead of crashing cleanly. When a game crashes strangely, rule that out first.
 - A Linux program only has the top byte of an address ignored after it turns tagged addresses on, where arm64 Linux always ignores it. One that uses tags
   without asking crashes here, and its signal handler sees the tag.
 - A program with a single thread that waits on a futex without a timeout returns at once instead of blocking, so such a
@@ -139,24 +90,13 @@ found that the ad SDK holds on to web views it no longer shows.
 - While a program has a second thread, an outside signal such as an alarm doesn't interrupt a futex wait. If every
   thread is waiting, the signal isn't handled until a wait ends.
 
-### JIT code layout
+### The JIT and testing
 
-- The CPU core (FrostJIT, the interpreter and guest memory) has its own repository,
-  `https://github.com/sloppyman2567/FrostJIT`, so Machcompat can use it without all of Bifrost. Bifrost keeps it at
-  `External/frostjit/` as a git subtree on the `frostjit` remote. Pull core changes with
-  `git subtree pull --prefix=External/frostjit frostjit main`, and push changes made in Bifrost with
-  `git subtree push --prefix=External/frostjit frostjit main`.
-
-### Testing
-
+- Keeping values in registers across more calls. We built and measured a first version, and it gained too little to keep, so it's set aside.
+- Linux programs, and Android apps since 2.2.0, no longer check most memory accesses, so a game that follows a wild pointer can corrupt the emulator's
+  memory instead of crashing cleanly. When a game crashes strangely, rule that out first.
 - Run the full tests on an AVX-512 machine, and more games on RDNA 4.
 - After a header change, a host test can time out once while it rebuilds the headless library inside its own time limit.
-- Fedora, openSUSE and Alpine have had little or no testing ([support](../Players/SUPPORT.md)).
-
-## Game compatibility
-
-[What has been run](../Players/COMPATIBILITY.md) holds the current game list and version-specific results. Keep compatibility
-ratings there and in Asgard's data rather than copying them into this plan.
 
 ## Not planned
 

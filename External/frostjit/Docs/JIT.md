@@ -319,8 +319,8 @@ switch. See [CacheRecording.cpp](../Source/FrostJIT/Runtime/DiskCache/CacheRecor
 ## Planned codegen: retaining guest state across regions
 
 Current Carry follows bounded paths, not arbitrary nested calls or indirect branches.
-Longer regions that keep guest state resident across those boundaries are planned, not enabled.
-Bifrost's roadmap (`Docs/Project/roadmap.md`) sets the goal; the
+Longer regions that keep guest state resident across those boundaries are not enabled: a first version was
+built and measured on 2026-12-22, gained too little and was set aside. The
 [design notes](archive/JIT-history.md#region-planning-what-solar-smashs-block-edges-cost-2026-12-08)
 explain the measurements behind it.
 
