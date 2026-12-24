@@ -746,9 +746,12 @@ bool deliver_signal(Emulator& emu, CPU& cpu, SignalTable& sigtab, int signo,
         fprintf(stderr,
             "[%s] signal %d: refusing to jump to invalid handler 0x%llx "
             "(must be 4-byte aligned and >= 0x1000); applying default "
-            "disposition\n",
+            "disposition; tid=%d fault_addr=0x%llx pc=0x%llx (%s) lr=0x%llx (%s)\n",
             CODENAME, signo,
-            static_cast<unsigned long long>(handler_addr));
+            static_cast<unsigned long long>(handler_addr), cpu.tid,
+            static_cast<unsigned long long>(fault_addr),
+            static_cast<unsigned long long>(cpu.pc), describe_guest_address(emu, cpu.pc).c_str(),
+            static_cast<unsigned long long>(cpu.regs[30]), describe_guest_address(emu, cpu.regs[30]).c_str());
         if (default_terminates(signo)) {
             emu.signal_exit(cpu, signo);
         }

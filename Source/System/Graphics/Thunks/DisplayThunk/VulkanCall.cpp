@@ -6,6 +6,7 @@
 // recording thread makes thousands of these calls per frame.
 //
 // Vulkan.cpp has the commands whose arguments the plans cannot express.
+#include "System/Core/TracyProfile.hpp"
 #include "System/Graphics/Thunks/DisplayThunk/DisplayThunkInternal.hpp"
 namespace arm64emu {
 using thunk::VkCmd;
@@ -136,6 +137,8 @@ bool can_begin_render_pass(const DisplayThunkImpl& d, const VkRenderPassBeginInf
 }  // namespace
 
 void DisplayThunk::vk_call_(CPU& cpu, const SymbolEntry& entry, bool trace) {
+    // Not the ones that only write into a command buffer: a game makes thousands of those in a frame.
+    BIFROST_ZONE_DYNAMIC_IF(entry.name.compare(0, 5, "vkCmd") != 0, entry.name.c_str());
     if (!entry.vk || !impl_->mem) { cpu.regs[0] = 0; return; }
     if (entry.vk_arm) return vk_arm_(cpu, entry, trace);
     const VkCommandInfo& info = *entry.vk;

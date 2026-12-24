@@ -1,4 +1,5 @@
 #include "System/Android/Window/VulkanWindow.hpp"
+#include "System/Core/TracyProfile.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -276,6 +277,7 @@ void VulkanWindow::record(VkCommandBuffer commands, const VulkanFrame &frame, Vk
 }
 
 int VulkanWindow::present(const VulkanFrameDevice &device, const AndroidVulkanTarget &target, const VulkanFrame &frame) {
+  BIFROST_ZONE("present to window");
   std::lock_guard lock(mu_);
   if (closed_) return -ENODEV;
   if (!frame_format(frame.format)) return refuse("the app's format", frame.format);
@@ -299,6 +301,7 @@ int VulkanWindow::present(const VulkanFrameDevice &device, const AndroidVulkanTa
   for (int attempt = 0; attempt < 2 && acquired == VK_ERROR_OUT_OF_DATE_KHR; ++attempt) {
     if (!swapchain_ || stale_ || frame.format != frame_format_ || !same_size(frame.size, frame_size_) || frame.opaque != opaque_)
       if (int error = make_swapchain(frame)) return error;
+    BIFROST_ZONE("wait for a window image");
     acquired = fn_->AcquireNextImageKHR(device.device, swapchain_, kAcquireTimeoutNs, slot.acquired, VK_NULL_HANDLE, &index);
     stale_ = acquired == VK_ERROR_OUT_OF_DATE_KHR;
   }
@@ -342,6 +345,7 @@ int VulkanWindow::present(const VulkanFrameDevice &device, const AndroidVulkanTa
     std::unique_lock<std::mutex> commits;
     if (target.commits) commits = std::unique_lock(*target.commits);
     result = fn_->QueuePresentKHR(device.queue, &info);
+    BIFROST_FRAME();
   }
   // After the present, so that the fence covers its wait for the semaphore too: nothing else says when that is over, and
   // destroying a swapchain does not wait for it.

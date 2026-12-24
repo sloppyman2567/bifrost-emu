@@ -62,10 +62,12 @@ uint32_t tracy_syscall_color(uint64_t number);
 // Gives the enclosing BIFROST_ZONE the text "0xNUMBER cpu N us" when the scope ends: the thread CPU time the zone used, so
 // that its length minus that is time spent waiting (a lock, a page fault, the scheduler).
 #define BIFROST_ZONE_CPU_TIME(number) ::arm64emu::TracyZoneCpuTime bifrost_zone_cpu_(bifrost_zone_, (number))
-// A zone named by a C string known only at run time (copied by Tracy).
-#define BIFROST_ZONE_DYNAMIC(text)                                                                                     \
-    ZoneNamedN(bifrost_dynamic_zone_, "dynamic", ::arm64emu::tracy_active());                                          \
-    if (::arm64emu::tracy_active()) {                                                                                  \
+// A zone named by a C string known only at run time (copied by Tracy), if `condition` holds.
+#define BIFROST_ZONE_DYNAMIC(text) BIFROST_ZONE_DYNAMIC_IF(true, text)
+#define BIFROST_ZONE_DYNAMIC_IF(condition, text)                                                                       \
+    const bool bifrost_dynamic_on_ = ::arm64emu::tracy_active() && (condition);                                        \
+    ZoneNamedN(bifrost_dynamic_zone_, "dynamic", bifrost_dynamic_on_);                                                 \
+    if (bifrost_dynamic_on_) {                                                                                         \
         const char* bifrost_text_ = (text);                                                                            \
         bifrost_dynamic_zone_.Name(bifrost_text_, std::strlen(bifrost_text_));                                         \
     }
@@ -92,6 +94,7 @@ uint32_t tracy_syscall_color(uint64_t number);
 #define BIFROST_ZONE_RENAME(text) do {} while (0)
 #define BIFROST_ZONE_CPU_TIME(number) do {} while (0)
 #define BIFROST_ZONE_DYNAMIC(text) do {} while (0)
+#define BIFROST_ZONE_DYNAMIC_IF(condition, text) do {} while (0)
 #define BIFROST_ZONE_SYSCALL(number) do {} while (0)
 #define BIFROST_INSTANT(text) do {} while (0)
 #define BIFROST_FRAME() do {} while (0)

@@ -171,8 +171,8 @@ also matched cut to 15 characters, as Android names a process after its package)
 never uses its parent's profiler: for an app use a target, because the Zygote forks.
 
 You get one row per guest thread, named after the guest thread; a zone per guest syscall, coloured by kind (futex, poll, sleep, io,
-ioctl, other); a zone per GL, EGL or SDL thunk call, named after the function; a zone for each block the JIT translates (`translate lean` or `translate carry`, with the guest pc and the CPU time it used, so the rest of its length is waiting); zones for a wait on the block table lock and for a round of code cache recycling (with the retire slices, the call-site purge and the side-table compaction inside it); a frame at each `eglSwapBuffers` or `SDL_GL_SwapWindow`; and a message when a full code cache is replaced or its oldest chunks are retired. Vulkan
-presents are not marked as frames. Tracy's own system sampling and context-switch tracing are not used. The profiler window is a
+ioctl, other); a zone per GL, EGL or SDL thunk call, named after the function; a zone for each block the JIT translates (`translate lean` or `translate carry`, with the guest pc and the CPU time it used, so the rest of its length is waiting); zones for a wait on the block table lock and for a round of code cache recycling (with the retire slices, the call-site purge and the side-table compaction inside it); a zone per Vulkan call, except the `vkCmd` ones, which only fill a command buffer; a frame at each `eglSwapBuffers` or `SDL_GL_SwapWindow`, and at each picture an Android app shows through Vulkan (a Linux
+program's Vulkan presents are not marked); and a message when a full code cache is replaced or its oldest chunks are retired. Tracy's own system sampling and context-switch tracing are not used. The profiler window is a
 separate program built from the same release.
 
 Cost, per syscall in a tight `getppid` loop: no measurable difference in a Tracy build that is not profiling, about 30 ns more with the
