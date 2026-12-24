@@ -12,7 +12,7 @@
       "tested_version": "5.12.0",
       "status": "playable",
       "checked": "2026-11-25",
-      "evidence": "Reached level 16 at about 60 FPS. Both age options lead to the lobby.",
+      "evidence": "Reached level 16 with good performance. Both age options lead to the lobby.",
       "page": "Docs/Apps/spongebob.md"
     },
     "com.YoStarEN.Arknights": {
@@ -20,7 +20,7 @@
       "tested_version": "37.7.41",
       "status": "playable",
       "checked": "2026-11-03",
-      "evidence": "Google sign-in worked. A battle ran at about 60 FPS.",
+      "evidence": "Google sign-in worked. A battle ran with good performance.",
       "page": "Docs/Apps/arknights.md"
     },
     "com.YoStarEN.AzurLane": {
@@ -28,7 +28,7 @@
       "tested_version": "9.3.7",
       "status": "playable",
       "checked": "2026-11-01",
-      "evidence": "Finished an online battle at about 60 FPS with sound. Google sign-in worked.",
+      "evidence": "Finished an online battle with good performance and sound. Google sign-in worked.",
       "notes": [
         "On LineageOS (2026-12-01), the game crashed on first launch as Unity set up the display. It opened normally the next three times."
       ],
@@ -39,7 +39,7 @@
       "tested_version": "0.111",
       "status": "playable",
       "checked": "2026-11-25",
-      "evidence": "One level ran smoothly at about 160 FPS.",
+      "evidence": "Gameplay was very stable, with very good performance.",
       "page": "Docs/Apps/oddmar.md"
     },
     "com.MelsoftGames.FamilyIslandFarm": {
@@ -47,7 +47,7 @@
       "tested_version": "2026370.1.94765",
       "status": "playable",
       "checked": "2026-11-25",
-      "evidence": "Gameplay was stable at about 27 to 47 FPS.",
+      "evidence": "Gameplay was stable but not always smooth: the frame rate goes up and down.",
       "notes": [
         "Window: Keep the app's shape. If you resize the window, the layout won’t update until the next scene."
       ],
@@ -60,7 +60,7 @@
       "tested_version": "8.2.6",
       "status": "playable",
       "checked": "2026-12-22",
-      "evidence": "Gameplay was stable at about 60 FPS. Google Play Games sign-in worked. Progress was saved, and ads were mostly stable."
+      "evidence": "Gameplay was stable, with good performance. Google Play Games sign-in worked. Progress was saved, and ads were mostly stable."
     },
     "com.fgol.HungrySharkEvolution": {
       "name": "Hungry Shark Evolution",
@@ -92,7 +92,7 @@
       "tested_version": "15.7.0",
       "status": "playable",
       "checked": "2026-11-25",
-      "evidence": "Held steady at the game’s 30 FPS cap."
+      "evidence": "Stable, with good performance. The game limits itself to 30 FPS."
     },
     "com.uptodown": {
       "name": "Uptodown",
@@ -115,7 +115,7 @@
       "tested_version": "1.35.5",
       "status": "playable",
       "checked": "2026-11-25",
-      "evidence": "Runs at the game’s 30 FPS cap.",
+      "evidence": "Playable with good performance. The game limits itself to 30 FPS.",
       "notes": [
         "In Compatibility, set Android emulator flag to Off. Otherwise the game closes at startup."
       ],
@@ -126,9 +126,9 @@
       "tested_version": "3.72.10",
       "status": "playable",
       "checked": "2026-12-22",
-      "evidence": "Gameplay was stable at over 160 FPS on a 165 Hz monitor. Ads worked.",
+      "evidence": "Gameplay was stable, with very good performance. Ads worked.",
       "notes": [
-        "Steam Deck (Desktop mode): 50 to 60 FPS in landscape, usually close to 60. The image fills the 16:10 screen without black bars but looks slightly stretched."
+        "Steam Deck (Desktop mode): runs well in landscape. The image fills the 16:10 screen without black bars but looks slightly stretched."
       ],
       "settings": {
         "bionic_time": "inverse-v1"
@@ -146,7 +146,7 @@
       "tested_version": "2.2.148",
       "status": "playable",
       "checked": "2026-11-25",
-      "evidence": "Levels ran steadily at 165 FPS.",
+      "evidence": "Stable, with very good performance.",
       "notes": [
         "Window: Keep the app's shape. If you resize the window, the layout won’t update until the next scene."
       ],
@@ -159,7 +159,7 @@
       "tested_version": "38.666.2",
       "status": "playable",
       "checked": "2026-12-14",
-      "evidence": "Gameplay was stable at about 60 FPS.",
+      "evidence": "Gameplay was stable, with good performance.",
       "notes": [
         "In offline tests, the first frame took about 17 seconds with an empty JIT disk cache and 13 seconds with a populated one."
       ],
@@ -215,14 +215,14 @@
       "tested_version": "1.9.40",
       "status": "playable",
       "checked": "2026-11-27",
-      "evidence": "Ran at about 30 FPS."
+      "evidence": "Playable, but less smooth than most games here."
     },
     "com.paradyme.solarsmash": {
       "name": "Solar Smash",
       "tested_version": "2.7.5",
       "status": "playable",
       "checked": "2026-12-22",
-      "evidence": "Played at about 60 FPS. The maintainer reports that it no longer crashes.",
+      "evidence": "Playable with good performance. The maintainer reports that it no longer crashes.",
       "notes": [
         "Maximizing the window while pressing Play can freeze the game.",
         "Memory use can grow as banner ads refresh. Returning to the menu stopped new ad buffers from appearing but left earlier ones in memory."
