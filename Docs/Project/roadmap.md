@@ -35,8 +35,8 @@ a mouse, a keyboard, a touchscreen or a gamepad. Linux games run too; you start 
   Setting **Frame rate** to `60 Hz` helps until then.
 - **Missed input in Melon Sandbox.** The game can stop reading input for a moment while its ads load. An
   [optional Android boot image](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#optional-uri-boot-image) may fix it; try it with real ads.
-- **Locks.** In busy places in Zenless Zone Zero the game spends 4% to 10% of its main thread's time locking and unlocking. Bifrost could do the
-  common case itself. How often two threads want the same lock isn't measured yet.
+- **Locks.** In busy places in Zenless Zone Zero the game spends 4% to 10% of its main thread's time locking and unlocking. The lock was free every
+  time we looked, so Bifrost could do that simple case itself in far fewer steps.
 - **Short loops.** On every pass Bifrost checks whether the thread has to stop, and often saves the comparison flags too. In Zenless Zone Zero that takes
   about a seventh of the time of the thread that feeds the graphics card.
 

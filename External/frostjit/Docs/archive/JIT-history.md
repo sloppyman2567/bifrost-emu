@@ -24,7 +24,9 @@ Shares of samples taken by time, main thread and the thread that feeds the graph
 the stop check and 3 of the NZCV save. The save is there because the loop starts with a load (`scan_loop_carried_flags`): a fault there has to show the flags of the pass before.
 
 Bionic's `pthread_mutex_lock`, `pthread_mutex_unlock` and `MutexLockWithTimeout` had 4% to 8% of the main thread's samples in the city, 7% to 10% in the puzzles and the hard battle
-and 0.7% in the light one.
+and 0.7% in the light one. In the hard battle that was 747,000 lock and unlock pairs a second on that thread, 420 x86 steps each for about 111 guest instructions, and 422,000 pairs in the
+city. They were free: of about 54,000 samples in these functions one was on a path that waits. They go the long way (`MutexLockWithTimeout`) because their type is not the plain
+one, though the owner hardly ever takes a lock again.
 
 **A trap in reading such a recording:** the recycler reuses code memory, so one address belongs to several blocks over time. `perf` names it after the wrong one. Take the last line of
 the perf map that covers the address, from a copy of the map made when the recording ended.
