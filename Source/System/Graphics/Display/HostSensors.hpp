@@ -2,7 +2,9 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
+#include <vector>
 
 namespace arm64emu::window_stats {
 // Host load and temperature readings for the stats overlay. Everything comes
@@ -83,6 +85,19 @@ struct DrmEngines {
 };
 // False when the text is not a DRM client (it has no drm-client-id).
 bool parse_drm_engines(const std::string &fdinfo, DrmEngines &engines);
+// Whether a client's drm-pdev is this sysfs device: a PCI address ends the device's path. Platform GPUs report none
+// and are accepted as they are.
+bool on_gpu(const std::string &pdev, const std::string &gpu_device);
+// GPU busy share of a set of DRM clients (their fdinfo texts): for each engine, the busy time of every distinct client
+// on the GPU since the last call, over the elapsed time and the number of engines of that name; the busiest engine
+// counts (engines run concurrently). Unavailable until a second call, or when the driver exposes no counters.
+class EngineLoad {
+public:
+  double sample(uint64_t now_ns, const std::string &gpu_device, const std::vector<std::string> &clients);
+private:
+  std::map<std::string, uint64_t> last_ns_;
+  uint64_t last_time_ = 0;
+};
 // Whole degrees plausible for a die sensor, from a hwmon/thermal value in millidegrees.
 bool plausible_temperature(long long millidegrees, double &celsius);
 // Parent pid from /proc/PID/stat.
@@ -92,11 +107,15 @@ bool parse_kb_field(const std::string &text, const char *field, uint64_t &bytes)
 // The Binder realm socket named by a /proc/PID/cmdline (NUL-separated arguments); empty outside a realm.
 std::string realm_socket(const std::string &cmdline);
 }  // namespace detail
-// Memory of the emulator session `self` belongs to, in bytes: its Binder realm (broker, services, every app and
-// helper) when it has one, and each member's descendants. Each process counts its proportional share (PSS), so
-// pages they share are counted once; VmRSS stands in where smaps_rollup cannot be read. Zero when nothing can be
-// read. Walks every member's page tables (tens of ms for a large game), so never call it on a render path.
-uint64_t session_memory(const std::string &proc_root, long self);
+// The processes of the emulator session `self` belongs to: its Binder realm (broker, services, every app and helper)
+// when it has one, and each member's descendants.
+std::set<long> session_members(const std::string &proc_root, long self);
+// Their memory in bytes. Each process counts its proportional share (PSS), so pages they share are counted once; VmRSS
+// stands in where smaps_rollup cannot be read. Zero when nothing can be read. Walks every member's page tables (tens
+// of ms for a large game), so never call it on a render path.
+uint64_t session_memory(const std::string &proc_root, const std::set<long> &members);
+// The fdinfo text of every DRM descriptor these processes hold; a client open twice appears twice.
+std::vector<std::string> session_drm_clients(const std::string &proc_root, const std::set<long> &members);
 class HostSensors {
 public:
   // Roots exist so tests can read a fixture tree.
@@ -117,10 +136,8 @@ private:
   detail::CpuTimes last_cpu_;
   uint64_t last_ticks_ = 0, last_ticks_ns_ = 0;
   bool have_cpu_ = false, have_ticks_ = false;
-  double engine_percent(uint64_t now_ns, const std::string &gpu_device);
   std::string cpu_path_, gpu_path_, gpu_for_;
   bool cpu_scanned_ = false;
-  std::map<std::string, uint64_t> last_engine_ns_;
-  uint64_t last_engine_time_ = 0;
+  detail::EngineLoad engines_;
 };
 }  // namespace arm64emu::window_stats

@@ -17,6 +17,9 @@ struct DrmClient {
 DrmClient read_drm_client(std::istream &input);
 bool sum_drm_clients(const std::vector<DrmClient> &clients,
                      const std::string &device, uint64_t &bytes);
+// VRAM on one GPU (its sysfs device) that the DRM clients in these fdinfo texts hold, in bytes; -1 when the driver does
+// not say.
+int64_t vram_on_gpu(const std::vector<std::string> &fdinfo, const std::string &device);
 std::string vram_text(uint64_t used, uint64_t total, bool known);
 // The GPU this process renders with, from the DRM clients it holds open: the sysfs device with the most
 // resident memory (the only one when there is a single). Empty when it holds none.

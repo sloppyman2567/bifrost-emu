@@ -22,7 +22,10 @@ struct OverlayStats {
   int width = 0, height = 0;
   uint64_t frames = 0;
   SensorReading sensors;
+  // What the emulator's own processes use; gpu_percent and vram of -1 are unknown, as on NVIDIA's own driver.
   uint64_t emulator_ram = 0;
+  double emulator_gpu_percent = -1;
+  int64_t emulator_vram = -1;
   uint64_t vram_used = 0, vram_total = 0;
   bool vram_known = false, nvidia_vram = false;
   std::vector<float> frame_ms;  // time between the last presented frames, oldest first

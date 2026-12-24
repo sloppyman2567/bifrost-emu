@@ -263,7 +263,8 @@
   A name, first adapter, generic Surface pixel upload or inferred DRM client must not select an NVML device.
   Keep driver calls in the optional worker and missing readings unavailable; the fixtures use fake EGL and NVML DSOs. Session RAM
   (`session_memory`) walks page tables, so it runs on its own signal-blocking thread every 5 seconds and the render
-  path only loads the atomic result. The overlay panel
+  path only loads the atomic result. The same thread reads the session's GPU load and VRAM (`session_drm_clients`) every
+  second; what it reads must outlive static destruction. The overlay panel
   (`StatsOverlay`) is one ARGB image: an Android window backend shows it as a popup layer, and the X11 desktop
   HUD helper draws the same image from the figures in its `Packet` (`overlay_stats` builds both). Never draw
   statistics through guest GL or Vulkan state. Mode/title/overlay defaults live in `DebugFlags.hpp`.

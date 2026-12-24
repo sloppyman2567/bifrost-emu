@@ -92,7 +92,8 @@ struct Packet {
   char backend[32]{};
   char cpu[512]{}, gpu[512]{};
   // The rest of the panel's figures (StatsOverlay), so the desktop HUD shows what a native window draws.
-  double process_percent{-1};
+  double process_percent{-1}, emulator_gpu_percent{-1};
+  int64_t emulator_vram{-1};
   uint64_t panel_vram_used{}, panel_vram_total{};
   bool panel_vram_known{}, ram_known{}, nvidia_vram{};
   char app[160]{}, panel_gpu[160]{}, spoofed_gpu[160]{};
@@ -112,6 +113,7 @@ static OverlayStats overlay_stats(const Packet &p, bool active) {
   stats.sensors.process_percent = p.process_percent;
   stats.sensors.ram_known = p.ram_known; stats.sensors.ram_used = p.used_ram; stats.sensors.ram_total = p.total_ram;
   stats.emulator_ram = p.ram;
+  stats.emulator_gpu_percent = p.emulator_gpu_percent; stats.emulator_vram = p.emulator_vram;
   stats.vram_known = p.panel_vram_known; stats.vram_used = p.panel_vram_used; stats.vram_total = p.panel_vram_total;
   stats.nvidia_vram = p.nvidia_vram;
   if (active) stats.frame_ms.assign(p.frame_ms, p.frame_ms + p.frame_count);
@@ -231,8 +233,18 @@ static std::vector<detail::DrmClient> drm_clients() {
   closedir(dir);
   return clients;
 }
-static bool used_vram(const std::string &device, uint64_t &bytes) {
-  return detail::sum_drm_clients(drm_clients(), device, bytes);
+int64_t detail::vram_on_gpu(const std::vector<std::string> &fdinfo, const std::string &device) {
+  std::vector<DrmClient> clients;
+  for (const auto &text : fdinfo) {
+    std::istringstream input(text);
+    auto client = read_drm_client(input);
+    if (!on_gpu(client.device, device)) continue;
+    client.device = device;
+    clients.push_back(std::move(client));
+  }
+  uint64_t bytes = 0;
+  if (!sum_drm_clients(clients, device, bytes) || bytes > uint64_t(std::numeric_limits<int64_t>::max())) return -1;
+  return static_cast<int64_t>(bytes);
 }
 
 // These are host measurements, never guest /proc emulation. Resident memory includes
@@ -468,8 +480,6 @@ struct State {
   std::string gpu;
   uint64_t vram = 0;
   std::string device;
-  uint64_t used_vram = 0, vram_sample = 0;
-  bool vram_known = false;
   unsigned vram_attempts = 0;  // capacity lookups (they create a Vulkan instance), bounded
   uint64_t device_ns = 0, nvidia_egl_ns = 0;
   void *last_egl_display = nullptr, *probed_egl_display = nullptr;
@@ -555,23 +565,37 @@ static void record_present(State &state, const char *backend, uint64_t now, void
     ++state.vram_attempts;
 }
 
-// Whole-session memory, read away from the render path: session_memory() walks page tables, and the mmap lock it
-// holds there is one the guest's own mmap calls wait for, so it also runs rarely. A forked child starts its own.
+// What the whole session uses, read away from the render path. session_memory() walks page tables, and the mmap lock it
+// holds there is one the guest's own mmap calls wait for, so it runs every fifth second; the GPU's figures run every
+// second. A forked child starts its own sampler.
 static std::atomic<uint64_t> session_ram{0};
+static std::atomic<int64_t> session_vram{-1};
+static std::atomic<double> session_gpu_percent{-1};
+static std::atomic<const std::string *> session_gpu{nullptr};  // the rendering GPU's sysfs device; never freed
 static std::atomic<pid_t> session_sampler_pid{0};
 static void start_session_sampler() {
   const pid_t pid = getpid();
   if (session_sampler_pid.exchange(pid) == pid) return;
-  session_ram = 0;
+  session_ram = 0; session_vram = -1; session_gpu_percent = -1;
   // Signals sent to the process are for the guest's threads, so this one never takes them.
   sigset_t all, previous;
   sigfillset(&all);
   pthread_sigmask(SIG_SETMASK, &all, &previous);
   try {
     std::thread([pid] {
-      for (;;) {
-        session_ram = session_memory("/proc", pid);
-        std::this_thread::sleep_for(std::chrono::seconds(5));
+      std::set<long> members;
+      detail::EngineLoad engines;
+      for (unsigned second = 0;; ++second) {
+        if (second % 5 == 0) {
+          members = session_members("/proc", pid);
+          session_ram = session_memory("/proc", members);
+        }
+        if (const std::string *gpu = session_gpu) {
+          const auto clients = session_drm_clients("/proc", members);
+          session_gpu_percent = engines.sample(now_ns(), *gpu, clients);
+          session_vram = detail::vram_on_gpu(clients, *gpu);
+        }
+        std::this_thread::sleep_for(std::chrono::seconds(1));
       }
     }).detach();
   } catch (const std::system_error &) {
@@ -597,22 +621,26 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
     }
     ram = rss;
   }
-  packet.ram = ram; packet.total_ram = total; packet.vram = state.vram;
-  if (!state.vram_sample || now - state.vram_sample >= 1000000000ULL) {
-    state.vram_known = state.vram && used_vram(state.device, state.used_vram);
-    state.vram_sample = now;
-  }
-  packet.used_vram = state.used_vram; packet.vram_known = state.vram_known;
+  packet.ram = ram; packet.total_ram = total;
   if (state.device.empty() && (!state.device_ns || now - state.device_ns >= 1000000000ULL)) {
     state.device_ns = now;
     state.device = detail::pick_gpu_device(drm_clients());
   }
+  if (!state.device.empty()) {
+    // Guarded by `mu`, as `state` is. Never destroyed: the sampler thread may still read a name during exit.
+    static auto &devices = *new std::set<std::string>;
+    session_gpu = &*devices.insert(state.device).first;
+  }
   const SensorReading &sensors = host_sensors.sample(now, state.device);
+  packet.emulator_vram = session_vram; packet.emulator_gpu_percent = session_gpu_percent;
+  packet.vram = state.vram ? state.vram : sensors.vram_total;  // a Vulkan window has no GL context to ask
+  packet.vram_known = packet.vram && packet.emulator_vram >= 0;
+  packet.used_vram = packet.vram_known ? uint64_t(packet.emulator_vram) : 0;
   packet.cpu_percent = sensors.cpu_percent; packet.cpu_temp = sensors.cpu_temp;
   packet.gpu_percent = sensors.gpu_percent; packet.gpu_temp = sensors.gpu_temp;
   packet.used_ram = sensors.ram_known ? sensors.ram_used : 0;
   packet.ram_known = sensors.ram_known; packet.process_percent = sensors.process_percent;
-  // The GPU's own counters cover the whole GPU, as other monitors show; else this process's share.
+  // The GPU's own counters cover the whole GPU, as other monitors show; else the emulator's share.
   packet.panel_vram_known = sensors.vram_known || packet.vram_known;
   packet.panel_vram_used = sensors.vram_known ? sensors.vram_used : packet.used_vram;
   packet.panel_vram_total = sensors.vram_known ? sensors.vram_total : packet.vram;
@@ -1161,7 +1189,7 @@ int ui_main(int fd) {
                p.nvidia_vram && !p.vram_known ? "unavailable" :
                detail::vram_text(p.used_vram, p.vram, p.vram_known).c_str());
       text(renderers[i], line, y + 24);
-      auto reading = [](double value, const char *unit) {
+      const auto reading = [](double value, const char *unit) {
         char text[32];
         if (value < 0) return std::string("--");
         snprintf(text, sizeof(text), "%.0f%s", value, unit);
@@ -1171,11 +1199,14 @@ int ui_main(int fd) {
                reading(p.cpu_temp, "C").c_str(), reading(p.gpu_percent, "%").c_str(),
                reading(p.gpu_temp, "C").c_str());
       text(renderers[i], line, y + 48);
-      snprintf(line, sizeof(line), "SYSTEM RAM IN USE %.0f MB", p.used_ram / 1e6);
+      snprintf(line, sizeof(line), "EMULATOR CPU %s - GPU %s", reading(p.process_percent, "%").c_str(),
+               reading(p.emulator_gpu_percent, "%").c_str());
       text(renderers[i], line, y + 72);
+      snprintf(line, sizeof(line), "SYSTEM RAM IN USE %.0f MB", p.used_ram / 1e6);
+      text(renderers[i], line, y + 96);
       int width, height;
       SDL_GetWindowSize(windows[i], &width, &height);
-      if (height != y + 108) SDL_SetWindowSize(windows[i], width, y + 108);
+      if (height != y + 132) SDL_SetWindowSize(windows[i], width, y + 132);
       SDL_RenderPresent(renderers[i]);
     }
     SDL_Delay(100);

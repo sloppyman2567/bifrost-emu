@@ -497,8 +497,11 @@ std::vector<OverlayRow> overlay_rows(const OverlayStats &s) {
   const std::string app = overlay_text(s.app);
   if (std::any_of(app.begin(), app.end(), [](char c) { return isalnum(static_cast<unsigned char>(c)); }))
     rows.push_back(note_row(app, kText));
-  rows.push_back(note_row("Emulator " + percent(r.process_percent) + " CPU" + dot +
-                              (s.emulator_ram ? gigabytes(s.emulator_ram) + " GB" : std::string("--")), kDim));
+  std::string own = "Emulator " + percent(r.process_percent) + " CPU" + dot +
+                    (s.emulator_ram ? gigabytes(s.emulator_ram) + " GB" : std::string("--"));
+  if (s.emulator_vram >= 0)
+    own += dot + percent(s.emulator_gpu_percent) + " GPU" + dot + gigabytes(static_cast<uint64_t>(s.emulator_vram)) + " GB";
+  rows.push_back(note_row(own, kDim));
   // The host CPU by name, shortened the way the title shows it, so an Intel and an AMD machine each read plainly.
   if (!s.cpu_name.empty())
     rows.push_back(note_row(overlay_text(detail::short_cpu_name(s.cpu_name)), kDim));

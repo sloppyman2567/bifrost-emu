@@ -51,17 +51,17 @@ machine) and holds a lock the guest's `mmap` calls wait for. Until its first sam
 and if the thread cannot start, the value is this process's `VmRSS`. CPU share remains
 this process only.
 
-VRAM usage is sampled once per second from the emulator's Linux DRM fdinfo
-resident VRAM regions. Duplicate descriptors for the same device/client are
+VRAM usage is sampled once per second from the Linux DRM fdinfo resident VRAM
+regions of the same processes that the RAM figure counts. Duplicate descriptors for the same device/client are
 counted once; the deprecated `drm-memory-vram` field is accepted as a fallback
 without adding it to its resident alias. Numbered VRAM regions are supported.
-This measures driver-accounted resident buffer storage for the process, including
+This measures driver-accounted resident buffer storage for those processes, including
 shared buffers, rather than global GPU usage or requested allocations. A buffer
 shared across distinct clients may be included in each client's accounting.
 EGL's actual DRM render node is matched to the usage counters and to a Vulkan
 physical device before summing its device-local heaps; a Mesa GLX renderer query
-is a capacity fallback. When GLX does not expose a device identity, usage is
-reported only if the process has a single identifiable DRM device. Unsupported
+is a capacity fallback, then amdgpu's own total. When GLX or Vulkan gives no device
+identity, the device is the one on which this process holds the most memory. Unsupported
 usage counters display `unavailable/total MB`; shared integrated-GPU memory or
 unknown capacity displays `unavailable/shared`. These values are discovered at
 runtime, without assumptions about CPU/GPU vendor or installed capacity. GPU
@@ -124,7 +124,8 @@ from 16 to 40 pixels (25 pixels in a 1384-pixel-tall window). The panel shows, f
   degrees Celsius;
 - `Frametime` with the lowest and highest time in the graph, and a green line graph of the last 120 frames, 0 to 50 ms from
   bottom to top, the newest frame at the right edge (empty while idle);
-- a dim footer: the app's own title, `Emulator` with this process's CPU share and session RAM, the host CPU by name,
+- a dim footer: the app's own title, `Emulator` with this process's CPU share, session RAM, and the session's GPU load and
+  VRAM (left out when the driver does not report them), the host CPU by name,
   the shortened GPU name (`llvmpipe` identifies a software renderer) and, on the last line, `bifrost-emu` with its version. A guest that presents through
   Vulkan has no GL renderer string, so the name comes from the host Vulkan loader's device
   (`AMD Radeon RX 9060 XT (RADV GFX1200)`), not the kernel driver (`amdgpu`), which names no card. With a chosen graphics card name
@@ -148,7 +149,11 @@ Generic readings come from Linux interfaces, sampled once a second. NVIDIA tempe
   over the elapsed time and engine count. That is this process's share, not the whole GPU.
 - GPU name: the presenting window's GL renderer string, else the host Vulkan loader's device name (one instance
   is created the first time it is needed, and a discrete device is preferred over an integrated one).
-- VRAM: amdgpu's `mem_info_vram_*` (the whole GPU), else the per-process DRM accounting described above.
+- VRAM: amdgpu's `mem_info_vram_*` (the whole GPU), else the emulator's own, as below.
+- The emulator's GPU load and VRAM: the DRM clients of every process that its RAM figure counts, from
+  `/proc/PID/fdinfo`, on the rendering GPU and each client once, read once a second away from the render path. The title and
+  the separate window show this VRAM over the card's total. A card without `mem_info_vram_total` and without a GL context to
+  ask (Vulkan) has no total. NVIDIA's own driver does not report these figures.
 - System RAM: `MemTotal` minus `MemAvailable`.
 
 Driver support, honestly: on AMD (amdgpu, an RX 7600) everything was checked against `sensors`, sysfs and

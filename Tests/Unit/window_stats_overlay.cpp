@@ -91,12 +91,36 @@ int main() {
     process(32, 30, "old-kernel\0"s, 0, 90);                      // no smaps_rollup: VmRSS
     process(33, 30, ""s, 0);                                      // a kernel thread or zombie has no figures
     put(session / "self/cmdline", "not a pid");
-    assert(session_memory(session.string(), 10) == uint64_t(1000 + 200 + 30 + 400 + 7 + 50 + 5 + 90) * 1024);
-    assert(session_memory(session.string(), 41) == uint64_t(16000) * 1024);  // no realm: only itself and descendants
-    assert(session_memory(session.string(), 11) == uint64_t(50 + 5) * 1024);
-    assert(session_memory((session / "missing").string(), 10) == 0);
+    assert(session_memory(session.string(), session_members(session.string(), 10)) == uint64_t(1000 + 200 + 30 + 400 + 7 + 50 + 5 + 90) * 1024);
+    assert(session_memory(session.string(), session_members(session.string(), 41)) == uint64_t(16000) * 1024);  // no realm: only itself and descendants
+    assert(session_memory(session.string(), session_members(session.string(), 11)) == uint64_t(50 + 5) * 1024);
+    assert(session_members((session / "missing").string(), 10).empty() && session_memory(session.string(), {}) == 0);
+    // Their GPU use: every member's DRM clients on the rendering GPU, each client once, nobody else's.
+    const std::string gpu = "/sys/devices/pci0000:00/0000:03:00.0";
+    const auto drm = [&](int pid, int fd, const char *id, const char *pdev, int vram_mib, const char *ns) {
+      put(session / std::to_string(pid) / "fdinfo" / std::to_string(fd),
+          std::string("pos: 0\ndrm-client-id: ") + id + "\ndrm-pdev: " + pdev + "\ndrm-memory-vram: " +
+              std::to_string(vram_mib) + " MiB\ndrm-engine-gfx: " + ns + " ns\n");
+    };
+    drm(10, 7, "5", "0000:03:00.0", 1000, "1000000000");
+    drm(10, 8, "5", "0000:03:00.0", 1000, "1000000000");   // the same client again
+    drm(30, 4, "6", "0000:03:00.0", 200, "0");             // another process of the realm
+    drm(30, 5, "9", "0000:09:00.0", 5000, "0");            // another GPU
+    drm(40, 3, "7", "0000:03:00.0", 3000, "0");            // another realm
+    put(session / "10/fdinfo/9", "pos: 0\nflags: 02\n");
+    const auto members = session_members(session.string(), 10);
+    auto clients = session_drm_clients(session.string(), members);
+    assert(clients.size() == 4 && detail::vram_on_gpu(clients, gpu) == int64_t(1200) << 20);
+    detail::EngineLoad load;
+    assert(load.sample(1000000000, gpu, clients) < 0);      // a rate needs two samples
+    drm(10, 7, "5", "0000:03:00.0", 1000, "1200000000"); drm(10, 8, "5", "0000:03:00.0", 1000, "1200000000");
+    drm(30, 4, "6", "0000:03:00.0", 200, "100000000");
+    clients = session_drm_clients(session.string(), members);
+    assert(near(load.sample(2000000000, gpu, clients), 30));  // 0.2 s and 0.1 s of one second
+    assert(detail::vram_on_gpu({}, gpu) == -1);
+    assert(detail::vram_on_gpu({"drm-client-id: 3\ndrm-pdev: 0000:03:00.0\n"}, gpu) == -1);  // the driver does not say
     fs::remove_all(session);
-    assert(session_memory("/proc", getpid()) > 0);
+    assert(session_memory("/proc", session_members("/proc", getpid())) > 0);
   }
   double celsius = 0;
   assert(detail::plausible_temperature(71250, celsius) && near(celsius, 71.25));
@@ -256,6 +280,15 @@ int main() {
          "AMD Ryzen 7 5800X3D\n"
          "AMD Radeon RX 7600\n"
          "bifrost-emu 2.0.0-beta.1\n");
+  {
+    // The emulator's own GPU load and VRAM follow its CPU and RAM where the driver reports them, and fit the panel.
+    OverlayStats gpu = stats;
+    gpu.emulator_gpu_percent = 21.7; gpu.emulator_vram = 3120000000;
+    assert(flat(overlay_rows(gpu)).find("Emulator 13% CPU \xC2\xB7 2.1 GB \xC2\xB7 22% GPU \xC2\xB7 3.1 GB\n") != std::string::npos);
+    gpu.emulator_gpu_percent = -1;
+    assert(flat(overlay_rows(gpu)).find("\xC2\xB7 --% GPU \xC2\xB7 3.1 GB\n") != std::string::npos);
+    assert(render_overlay(overlay_rows(gpu), 24).w == render_overlay(overlay_rows(stats), 24).w);
+  }
   {
     // A card name the user chose for the game stands between the real one and the version, whole.
     OverlayStats spoofed = stats;

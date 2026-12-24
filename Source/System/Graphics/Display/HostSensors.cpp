@@ -12,6 +12,7 @@
 #include <set>
 #include <vector>
 #include <sstream>
+#include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
 
@@ -93,6 +94,36 @@ bool parse_drm_engines(const std::string &fdinfo, DrmEngines &engines) {
     (capacity ? engines.capacity : engines.busy_ns)[key.substr(capacity ? 20 : 11)] = number;
   }
   return client;
+}
+bool on_gpu(const std::string &pdev, const std::string &gpu_device) {
+  return pdev.empty() || (gpu_device.size() >= pdev.size() &&
+                          !gpu_device.compare(gpu_device.size() - pdev.size(), pdev.size(), pdev));
+}
+double EngineLoad::sample(uint64_t now_ns, const std::string &gpu_device, const std::vector<std::string> &clients) {
+  std::map<std::string, uint64_t> busy, capacity;
+  std::set<std::string> seen;
+  bool any = false;
+  for (const auto &text : clients) {
+    DrmEngines client;
+    if (!parse_drm_engines(text, client) || !on_gpu(client.pdev, gpu_device)) continue;
+    if (!seen.insert(client.pdev + "/" + client.client).second) continue;
+    for (const auto &[engine, ns] : client.busy_ns) { busy[engine] += ns; any = true; }
+    for (const auto &[engine, count] : client.capacity) capacity[engine] = std::max<uint64_t>(1, count);
+  }
+  double percent = SensorReading::unavailable;
+  if (any && !last_ns_.empty() && now_ns > last_time_) {
+    percent = 0;
+    for (const auto &[engine, ns] : busy) {
+      const auto before = last_ns_.find(engine);
+      if (before == last_ns_.end() || ns < before->second) continue;
+      const double share = 100.0 * double(ns - before->second) /
+                           (double(now_ns - last_time_) * double(capacity.count(engine) ? capacity[engine] : 1));
+      percent = std::max(percent, std::min(100.0, share));
+    }
+  }
+  last_ns_ = any ? busy : std::map<std::string, uint64_t>{};
+  last_time_ = now_ns;
+  return percent;
 }
 bool plausible_temperature(long long millidegrees, double &celsius) {
   if (millidegrees < 1000 || millidegrees > 150000) return false;  // 0 means not powered or unsupported
@@ -298,12 +329,14 @@ static std::string read_proc_file(const std::string &path, size_t limit = 104857
   return text;
 }
 
-uint64_t session_memory(const std::string &proc_root, long self) {
-  const auto file = [&](long pid, const char *name) {
-    return read_proc_file(proc_root + "/" + std::to_string(pid) + "/" + name);
-  };
+static std::string read_member_file(const std::string &proc_root, long pid, const char *name) {
+  return read_proc_file(proc_root + "/" + std::to_string(pid) + "/" + name);
+}
+
+std::set<long> session_members(const std::string &proc_root, long self) {
+  const auto file = [&](long pid, const char *name) { return read_member_file(proc_root, pid, name); };
   DIR *dir = opendir(proc_root.c_str());
-  if (!dir) return 0;
+  if (!dir) return {};
   const std::string realm = detail::realm_socket(file(self, "cmdline"));
   std::set<long> members{self};
   std::map<long, long> parents;
@@ -321,6 +354,11 @@ uint64_t session_memory(const std::string &proc_root, long self) {
     for (const auto &[pid, parent] : parents)
       if (members.count(parent) && members.insert(pid).second) grew = true;
   }
+  return members;
+}
+
+uint64_t session_memory(const std::string &proc_root, const std::set<long> &members) {
+  const auto file = [&](long pid, const char *name) { return read_member_file(proc_root, pid, name); };
   uint64_t total = 0;
   for (const long pid : members) {
     uint64_t bytes = 0;
@@ -329,6 +367,22 @@ uint64_t session_memory(const std::string &proc_root, long self) {
       total += bytes;
   }
   return total;
+}
+
+// The DRM descriptors among one process's open files. Only character devices are read: a game holds hundreds of others.
+static void add_drm_clients(const std::string &process, std::vector<std::string> &clients) {
+  for (const auto &name : list(process + "/fdinfo")) {
+    struct stat st{};
+    if (!stat((process + "/fd/" + name).c_str(), &st) && !S_ISCHR(st.st_mode)) continue;
+    auto text = read_proc_file(process + "/fdinfo/" + name, 65536);
+    if (text.find("drm-client-id") != std::string::npos) clients.push_back(std::move(text));
+  }
+}
+
+std::vector<std::string> session_drm_clients(const std::string &proc_root, const std::set<long> &members) {
+  std::vector<std::string> clients;
+  for (const long pid : members) add_drm_clients(proc_root + "/" + std::to_string(pid), clients);
+  return clients;
 }
 
 std::string HostSensors::read(const std::string &path) const {
@@ -394,46 +448,6 @@ double HostSensors::temperature(const std::string &path) {
   return SensorReading::unavailable;
 }
 
-// GPU busy share of this process: for each engine, the busy time of every distinct DRM client on the GPU
-// since the last call, over the elapsed time and the number of engines of that name; the busiest engine counts
-// (engines run concurrently). Unavailable until a second sample, or when the driver exposes no counters.
-double HostSensors::engine_percent(uint64_t now_ns, const std::string &gpu_device) {
-  std::map<std::string, uint64_t> busy, capacity;
-  std::set<std::string> seen;
-  bool any = false;
-  DIR *dir = opendir((proc_ + "/self/fdinfo").c_str());
-  if (!dir) return SensorReading::unavailable;
-  std::vector<std::string> names;
-  while (const auto *entry = readdir(dir))
-    if (entry->d_name[0] != '.') names.push_back(entry->d_name);
-  closedir(dir);
-  for (const auto &name : names) {
-    detail::DrmEngines client;
-    const auto text = read(proc_ + "/self/fdinfo/" + name);
-    if (text.find("drm-client-id") == std::string::npos || !detail::parse_drm_engines(text, client)) continue;
-    // A PCI address ends the sysfs device path; platform GPUs report none and are accepted as they are.
-    if (!client.pdev.empty() && (gpu_device.size() < client.pdev.size() ||
-        gpu_device.compare(gpu_device.size() - client.pdev.size(), client.pdev.size(), client.pdev))) continue;
-    if (!seen.insert(client.pdev + "/" + client.client).second) continue;
-    for (const auto &[engine, ns] : client.busy_ns) { busy[engine] += ns; any = true; }
-    for (const auto &[engine, count] : client.capacity) capacity[engine] = std::max<uint64_t>(1, count);
-  }
-  double percent = SensorReading::unavailable;
-  if (any && !last_engine_ns_.empty() && now_ns > last_engine_time_) {
-    percent = 0;
-    for (const auto &[engine, ns] : busy) {
-      const auto before = last_engine_ns_.find(engine);
-      if (before == last_engine_ns_.end() || ns < before->second) continue;
-      const double share = 100.0 * double(ns - before->second) /
-                           (double(now_ns - last_engine_time_) * double(capacity.count(engine) ? capacity[engine] : 1));
-      percent = std::max(percent, std::min(100.0, share));
-    }
-  }
-  last_engine_ns_ = any ? busy : std::map<std::string, uint64_t>{};
-  last_engine_time_ = now_ns;
-  return percent;
-}
-
 const SensorReading &HostSensors::sample(uint64_t now_ns, const std::string &gpu_device) {
   if (sample_ns_ && now_ns - sample_ns_ < 1000000000ULL) return reading_;
   SensorReading next;
@@ -490,7 +504,11 @@ const SensorReading &HostSensors::sample(uint64_t now_ns, const std::string &gpu
     const long value = strtol(busy.c_str(), &end, 10);
     if (!busy.empty() && !*end && value >= 0 && value <= 100) next.gpu_percent = double(value);
     // No usage file (not amdgpu): the kernel's per-process engine times, as Intel and other drivers report.
-    if (next.gpu_percent < 0) next.gpu_percent = engine_percent(now_ns, gpu_device);
+    if (next.gpu_percent < 0) {
+      std::vector<std::string> clients;
+      add_drm_clients(proc_ + "/self", clients);
+      next.gpu_percent = engines_.sample(now_ns, gpu_device, clients);
+    }
   }
   reading_ = next;
   sample_ns_ = now_ns;
