@@ -94,7 +94,9 @@ found that the ad SDK holds on to web views it no longer shows.
 
 ### 6. More games
 
-- Try battles and longer sessions in Zenless Zone Zero, and check whether its models are still very low resolution.
+- Find out why Zenless Zone Zero still crashes now and then while it loads.
+- Try battles and longer sessions in Zenless Zone Zero. It draws its 3D picture small on a graphics card it doesn't know; check how
+  the city looks with a phone chip's name, and look for a way to full size.
 - Firefox opens web pages, but it has only been tried in short sessions. One restored tab stayed black once, and we don't know
   why yet. Try videos, signing in and longer sessions.
 - Try more engines, with sound, saves, resizing and pausing.
