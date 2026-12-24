@@ -195,7 +195,7 @@
   `vulkan_etc2_shader` and `vulkan_etc2_cpu` cover it, against sums from RADV's decoder. RADV takes a signed EAC base of -128 as it is, where the
   specification says -127: ours follows the specification. Checked with the Khronos validation layer (synchronization included) on an RX 7600,
   not run on an NVIDIA card.
-- `BIFROST_GPU_NAME` (`sys_dbg().gpu_name`, per-app `gpu_name`) is the card name guests get: `deviceName` in
+- `BIFROST_GPU_NAME` (`sys_dbg().gpu_name`, per-app `gpu_name`, else the picked `phone`'s) is the card name guests get: `deviceName` in
   `vkGetPhysicalDeviceProperties`(2) (`rename_device` in `DisplayThunk/VulkanCall.cpp`) and `GL_RENDERER`. Only the name changes; the
   vendor, limits, features and driver properties stay the driver's, so a game is never told of something the card lacks. Bifrost's own
   decisions (ETC2, window stats) read the driver's name, never this one; the stats show both. Only a user sets it: `android_settings.valid_default` keeps it

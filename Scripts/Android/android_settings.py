@@ -61,6 +61,18 @@ GRAPHICS_APIS = (("auto", "Let the app choose (default)"), ("opengl", "OpenGL on
 STATS_MODES = (("minimal", "Minimal: window title only"), ("normal", "Normal: title and overlay"),
                ("overlay", "Overlay only"))
 STATS_MODE_NUMBERS = {"1": "minimal", "2": "normal", "3": "overlay"}
+# The phone an app is told it runs on, for a game that turns on higher resolution or quality only for phones it knows. own
+# (the default) is Bifrost's own device. A phone here sets its product and chip names and, for Vulkan and OpenGL, its
+# graphics chip's name; what the user saved as property.* or gpu_name wins. Not the build fingerprint: that stays the
+# image's, and nothing here vouches for a real phone. Only the user sets it: compatibility.json cannot.
+PHONES = (("own", "Bifrost's own (default)"), ("s24-ultra", "Galaxy S24 Ultra (Snapdragon 8 Gen 3)"))
+# From the international model's build.prop files (samsung/e3qxxx/e3q) and a unit's getprop; the graphics chip's name as
+# Geekbench's Vulkan results from that model give it.
+PHONE_DEVICES = {
+    "s24-ultra": ({"ro.product.brand": "samsung", "ro.product.manufacturer": "samsung", "ro.product.model": "SM-S928B",
+                   "ro.product.device": "e3q", "ro.product.name": "e3qxxx",
+                   "ro.soc.manufacturer": "QTI", "ro.soc.model": "SM8650"}, "Adreno (TM) 750"),
+}
 CHOICES = {"bionic_time": ("stock", "inverse-v1"),
            "window_stats_mode": tuple(name for name, _ in STATS_MODES),
            "back_key": tuple(name for name, _ in BACK_KEYS),
@@ -74,9 +86,10 @@ CHOICES = {"bionic_time": ("stock", "inverse-v1"),
            "frame_rate": tuple(name for name, _ in FRAME_RATES),
            "controller": tuple(name for name, _ in CONTROLLERS),
            "notifications": tuple(name for name, _ in NOTIFICATIONS),
-           "graphics_api": tuple(name for name, _ in GRAPHICS_APIS)}
+           "graphics_api": tuple(name for name, _ in GRAPHICS_APIS),
+           "phone": tuple(name for name, _ in PHONES)}
 KEYS = ("window_stats", "window_stats_mode", "back_key", "enter_key", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry",
-        "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "graphics_api", "amd_etc2", "gpu_name", "clipboard",
+        "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "graphics_api", "amd_etc2", "phone", "gpu_name", "clipboard",
         "notifications", "menu_entry", "google_account", "bionic_time")
 # Settings that are on or off. amd_etc2 is on by default: Bifrost decodes ETC2 textures and leaves AMD out of the
 # renderer name on an AMD GPU without ETC2, and offers ETC2 to Vulkan apps on any GPU without it (off
@@ -142,7 +155,7 @@ def load(app):
 
 def valid_default(key, value):
     """Whether compatibility.json may start an app with this setting."""
-    return key in KEYS and key != "gpu_name" and valid(key, value)
+    return key in KEYS and key not in ("gpu_name", "phone") and valid(key, value)
 
 
 def app_defaults(package, data=None):
@@ -190,8 +203,19 @@ def parse(key, text):
 
 
 def properties(settings):
+    """The device properties the user saved."""
     return {property_name(key): value for key, value in settings.items()
             if property_name(key) and valid(key, value)}
+
+
+def phone_device(settings):
+    """The chosen phone's (properties, graphics chip name); nothing for Bifrost's own."""
+    return PHONE_DEVICES.get(settings.get("phone"), ({}, None))
+
+
+def device_properties(settings):
+    """Every property a launch sets for the app's device: the chosen phone's, under the ones the user saved."""
+    return {**phone_device(settings)[0], **properties(settings)}
 
 
 def vulkan_driver(settings):
@@ -242,8 +266,9 @@ def launch_changes(settings):
         env["BIFROST_ANDROID_REFRESH"] = settings["frame_rate"]
     if settings.get("amd_etc2") is False:
         env["BIFROST_ANDROID_AMD_ETC2"] = "0"
-    if "gpu_name" in settings:
-        env["BIFROST_GPU_NAME"] = settings["gpu_name"]
+    card = settings.get("gpu_name") or phone_device(settings)[1]
+    if card:
+        env["BIFROST_GPU_NAME"] = card
     if settings.get("clipboard") is False:
         env["BIFROST_ANDROID_CLIPBOARD"] = "0"
     if settings.get("notifications", "ask") != "ask":

@@ -21,7 +21,7 @@ import android_crash
 import android_gamepad
 import android_paths
 from android_package import PACKAGE, ROOT
-from android_settings import (BACK_KEYS, DEVICE_PROPERTIES, ENTER_KEYS, GPU_NAMES, GRAPHICS_APIS, JIT_CARRIES, JIT_DISK_CACHE_SIZES, JIT_DISK_CACHES, NETWORKS, RESOLUTIONS, ROTATIONS, FRAME_RATES, STATS_MODES, WINDOW_MODES,
+from android_settings import (BACK_KEYS, DEVICE_PROPERTIES, ENTER_KEYS, GPU_NAMES, GRAPHICS_APIS, JIT_CARRIES, JIT_DISK_CACHE_SIZES, JIT_DISK_CACHES, NETWORKS, PHONES, RESOLUTIONS, ROTATIONS, FRAME_RATES, STATS_MODES, WINDOW_MODES,
                               CONTROLLERS, NOTIFICATIONS,
                               load as load_settings, save as save_settings)
 from android_processes import media_destinations, shared_folder
@@ -796,12 +796,19 @@ def settings_dialog(window, app, settings):
                                      "games avoid ETC2 when they see it. "
                                      "Turn it off if textures look wrong.")
             policy.addRow("ETC2 textures", self.amd_etc2)
+            self.phone = Choice()
+            for name, text in PHONES: self.phone.addItem(text, name)
+            self.phone.setCurrentIndex(max(0, self.phone.findData(settings.get("phone", "own"))))
+            self.phone.setToolTip("Some games only turn on higher resolution or quality for phones they know. The game then sees this phone's "
+                                  "name, chip and graphics chip. A device property or graphics card name you set yourself still counts. "
+                                  "Online games may have rules against this, so use it at your own risk.")
+            policy.addRow("Appear as", self.phone)
             self.gpu_name = Choice(); self.gpu_name.setEditable(True); self.gpu_name.setCompleter(None)
             self.gpu_name.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
             saved_name = settings.get("gpu_name", "")
             for name in dict.fromkeys(("", *GPU_NAMES, saved_name)): self.gpu_name.addItem(name)
             self.gpu_name.setCurrentIndex(self.gpu_name.findText(saved_name))
-            self.gpu_name.lineEdit().setPlaceholderText("Your own card")
+            self.phone.currentIndexChanged.connect(self.show_card); self.show_card()
             self.gpu_name.setToolTip("Some games only know phone graphics chips and draw a blurry picture on any other card. "
                                      "Pick or type the chip name the game should see. Leave it empty to show your own card. "
                                      "Online games may have rules against this, so use it at your own risk.")
@@ -869,16 +876,17 @@ def settings_dialog(window, app, settings):
                 if other["package"] == app["package"]: continue
                 profile = android_settings.load(window.state / other["package"])
                 device = android_settings.properties(profile); device.pop("ro.kernel.qemu", None)
-                card = profile.get("gpu_name")
-                if not device and not card: continue
-                about = ", ".join(filter(None, (device.get("ro.product.model"), card))) or f"{len(device)} properties"
-                self.devices.append((f"{other['label']} ({about})", device, card))
+                card, phone = profile.get("gpu_name"), profile.get("phone", "own")
+                if not device and not card and phone == "own": continue
+                about = ", ".join(filter(None, (dict(PHONES)[phone].split(" (")[0] if phone != "own" else "",
+                                                device.get("ro.product.model"), card))) or f"{len(device)} properties"
+                self.devices.append((f"{other['label']} ({about})", device, card, phone))
                 others.addAction(self.devices[-1][0].replace("&", "&&")).triggered.connect(
-                    lambda _=False, device=device, card=card: self.copy_device(device, card))
+                    lambda _=False, device=device, card=card, phone=phone: self.copy_device(device, card, phone))
             self.copy_from.setMenu(others); self.copy_from.setEnabled(not others.isEmpty())
-            self.copy_from.setToolTip("Use the device properties and the graphics card name of another app in place of this one's. "
+            self.copy_from.setToolTip("Use the phone, device properties and graphics card name of another app in place of this one's. "
                                       "Nothing changes until you save." if self.copy_from.isEnabled() else
-                                      "No other app has device properties or a graphics card name")
+                                      "No other app has a phone, device properties or a graphics card name")
             actions.addWidget(self.copy_from); actions.addStretch(); compat.addLayout(actions)
             hint = dim(QLabel("Remove an override to use the runtime default. Values may be empty. "
                               "Properties are preserved when the runtime is rebuilt; changing them may require rebuilding it."))
@@ -896,11 +904,11 @@ def settings_dialog(window, app, settings):
                             "jit_disk_cache": self.disk_cache, "jit_disk_cache_mb": self.disk_cache_mb, "jit_carry": self.carry, "network": self.network,
                             "window_mode": self.window_mode, "resolution": self.resolution,
                             "rotation": self.rotation, "controller": self.controller, "frame_rate": self.frame_rate,
-                            "notifications": self.notifications, "graphics_api": self.graphics_api}
+                            "notifications": self.notifications, "graphics_api": self.graphics_api, "phone": self.phone}
             managed = app.get("launcher") == "managed_activity"
             if not managed:
                 self.emulator.setEnabled(False); self.properties.setEnabled(False); self.bionic_time.setEnabled(False)
-                self.graphics_api.setEnabled(False)
+                self.graphics_api.setEnabled(False); self.phone.setEnabled(False)
                 add.setEnabled(False); remove.setEnabled(False); self.copy_from.setEnabled(False)
                 note.setText("Device property overrides apply to managed Android apps. This app uses the native Activity runtime.")
 
@@ -916,7 +924,7 @@ def settings_dialog(window, app, settings):
                             self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                             self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
                             self.clipboard.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked(),
-                            self.graphics_api.currentData())
+                            self.graphics_api.currentData(), self.phone.currentData())
             # The gamepad page's rows draw their own focus; the desktop widgets get a ring.
             if getattr(window, "big", False): self.pad_page(intro, tabs, buttons, managed)
             else: android_gamepad.focus_ring(self)
@@ -963,6 +971,7 @@ def settings_dialog(window, app, settings):
             rows += [toggle("Show in the desktop's application menu", self.menu),
                      *([choice("Graphics", self.graphics_api)] if managed else []),
                      toggle("Decode ETC2 textures on the GPU", self.amd_etc2),
+                     *([choice("Appear as", self.phone)] if managed else []),
                      choice("Graphics card name", self.gpu_name, self.choose_card),
                      choice("JIT disk cache", self.disk_cache), choice("JIT disk cache size", self.disk_cache_mb),
                      choice("JIT Carry", self.carry)]
@@ -1069,10 +1078,10 @@ def settings_dialog(window, app, settings):
                                       ("Remove", remove, True, "danger"), ("Back", None, True, "")])
 
         def choose_device(self):
-            def use(device, card): self.copy_device(device, card); self.show_properties(""); self.refresh_rows()
+            def use(*device): self.copy_device(*device); self.show_properties(""); self.refresh_rows()
             window.show_sheet("Copy the device of another app", [
-                *((text, lambda device=device, card=card: use(device, card), True, "") for text, device, card in self.devices),
-                ("Back", None, True, "")], "Its device properties and graphics card name replace this app's.")
+                *((text, lambda device=device: use(*device), True, "") for text, *device in self.devices),
+                ("Back", None, True, "")], "Its phone, device properties and graphics card name replace this app's.")
 
         def choose_card(self):
             def use(name):
@@ -1081,7 +1090,7 @@ def settings_dialog(window, app, settings):
                 self.gpu_name.setCurrentIndex(self.gpu_name.findText(name)); self.refresh_rows()
             names = [self.gpu_name.itemText(i) for i in range(self.gpu_name.count())]
             window.show_sheet("Graphics card name", [
-                *((name or "Your own card", lambda name=name: use(name), True, "") for name in names),
+                *((name or self.gpu_name.lineEdit().placeholderText(), lambda name=name: use(name), True, "") for name in names),
                 ("Another name…", lambda: self.ask("Graphics card name", "Name", self.gpu_name.currentText(), "Adreno (TM) 750", use), True, ""),
                 ("Back", None, True, "")], "Some games only know phone chips. Online games may have rules against this.")
 
@@ -1129,12 +1138,18 @@ def settings_dialog(window, app, settings):
             self.properties.setItem(row, 1, QTableWidgetItem(value))
             self.properties.setCurrentCell(row, 0)
 
-        def copy_device(self, device, card):
+        def show_card(self, *_):
+            """What an empty graphics card name stands for: the chosen phone's chip, else the real card."""
+            chip = android_settings.phone_device({"phone": self.phone.currentData()})[1]
+            self.gpu_name.lineEdit().setPlaceholderText(f"{chip} (the phone's)" if chip else "Your own card")
+
+        def copy_device(self, device, card, phone):
             """Show another app's device in place of this one's: a mix of two would be a phone that doesn't exist."""
             self.properties.setRowCount(0)
             for name, value in sorted(device.items()): self.add_property(name, value)
             self.properties.setCurrentCell(0, 0)
             self.gpu_name.setCurrentIndex(self.gpu_name.findText(card or "")); self.gpu_name.setEditText(card or "")
+            self.phone.setCurrentIndex(max(0, self.phone.findData(phone)))
 
         def remove_properties(self):
             for row in sorted({i.row() for i in self.properties.selectedIndexes()}, reverse=True):
@@ -1147,7 +1162,7 @@ def settings_dialog(window, app, settings):
             self.disk_cache_mb.setCurrentIndex(0); self.carry.setCurrentIndex(0); self.network.setCurrentIndex(0); self.window_mode.setCurrentIndex(0)
             self.resolution.setCurrentIndex(0); self.rotation.setCurrentIndex(0); self.controller.setCurrentIndex(0); self.frame_rate.setCurrentIndex(0)
             self.menu.setChecked(self.menu_default); self.clipboard.setChecked(True); self.google.setChecked(self.google_default)
-            self.notifications.setCurrentIndex(0); self.graphics_api.setCurrentIndex(0)
+            self.notifications.setCurrentIndex(0); self.graphics_api.setCurrentIndex(0); self.phone.setCurrentIndex(0)
             for key, value in defaults.items():   # the app's own defaults, not the global ones
                 if key in self.choices: self.choices[key].setCurrentIndex(max(0, self.choices[key].findData(value)))
                 elif key == "window_stats": self.stats.setChecked(value)
@@ -1159,7 +1174,7 @@ def settings_dialog(window, app, settings):
                             self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                             self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
                             self.clipboard.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked(),
-                            self.graphics_api.currentData())
+                            self.graphics_api.currentData(), self.phone.currentData())
             self.amd_etc2.setChecked(True); self.gpu_name.setCurrentIndex(0); self.gpu_name.setEditText("")
             self.bionic_time.setCurrentIndex(0)
             self.emulator.setCurrentIndex(0); self.properties.setRowCount(0); self.error.hide()
@@ -1168,13 +1183,13 @@ def settings_dialog(window, app, settings):
             result = {k: v for k, v in self.settings.items() if not android_settings.property_name(k)}
             for key, value, initial in zip(("window_stats", "window_stats_mode", "back_key", "enter_key", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry",
                      "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "clipboard", "notifications",
-                     "menu_entry", "google_account", "graphics_api"),
+                     "menu_entry", "google_account", "graphics_api", "phone"),
                     (self.stats.isChecked(), self.stats_mode.currentData(), self.back.currentData(),
                      self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(),
                      self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                      self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
                      self.clipboard.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked(),
-                     self.graphics_api.currentData()),
+                     self.graphics_api.currentData(), self.phone.currentData()),
                     self.initial):
                 if value != initial or key in result: result[key] = value
             if self.amd_etc2.isChecked(): result.pop("amd_etc2", None)

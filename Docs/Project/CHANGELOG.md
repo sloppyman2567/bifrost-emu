@@ -56,6 +56,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - You can choose the graphics card name a game sees: **Settings → Compatibility → Graphics card name**. Some games only know phone
   chips and draw a blurry picture on anything else. With a phone chip's name, Zenless Zone Zero looks notably sharper. It's off
   unless you set it, and online games may have rules against it. The stats show your real card and the name the game sees.
+- A game can think it runs on a Galaxy S24 Ultra: **Settings → Compatibility → Appear as**. Some games only turn on higher
+  resolution or quality for phones they know. It's off unless you pick it, and online games may have rules against it. We checked
+  that an app sees the phone, but not yet what each game does with it.
 - You can keep a game away from Vulkan: **Settings → Compatibility → Graphics → OpenGL only**. Try it if a game looks wrong or
   crashes with Vulkan. A game made only for Vulkan won't start that way. We checked it with a small app of our own, not with a game yet.
 - **Copy from another app**, also in the Compatibility settings, takes over the phone and the graphics card name you set for another

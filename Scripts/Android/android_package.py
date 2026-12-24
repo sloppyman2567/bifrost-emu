@@ -1192,7 +1192,7 @@ def main():
     configuration = commands.add_parser("config", help="show, set or reset an app's saved settings (applied at each start)")
     configuration.add_argument("package")
     configuration.add_argument("key", nargs="?", type=android_settings.setting_key,
-                               help="bionic_time (stock or inverse-v1, managed only), window_stats, window_stats_mode, back_key, enter_key, jit_disk_cache, jit_disk_cache_mb, jit_carry, network, window_mode, resolution, rotation, controller, graphics_api (auto or opengl, managed only), gpu_name, menu_entry or property.NAME")
+                               help="bionic_time (stock or inverse-v1, managed only), window_stats, window_stats_mode, back_key, enter_key, jit_disk_cache, jit_disk_cache_mb, jit_carry, network, window_mode, resolution, rotation, controller, graphics_api (auto or opengl, managed only), phone (own or s24-ultra), gpu_name, menu_entry or property.NAME")
     configuration.add_argument("value", nargs="?")
     configuration.add_argument("--reset", action="store_true", help="restore the default of KEY, or of every setting")
     configuration.add_argument("--json", action="store_true")

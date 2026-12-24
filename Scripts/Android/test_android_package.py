@@ -633,6 +633,25 @@ class LauncherArgumentTests(unittest.TestCase):
         self.assertIn(key, WINDOW_ENVIRONMENT)
         self.assertNotIn(key, auxiliary_environment({key: name}))
 
+    def test_a_chosen_phone_gives_its_whole_device_under_what_the_user_saved(self):
+        from android_settings import PHONES, device_properties, launch_changes, parse, properties, valid, valid_default
+        for name, _ in PHONES[1:]:                                                       # each one complete, and storable
+            device = device_properties({"phone": parse("phone", name)})
+            self.assertEqual({key.rsplit(".", 1)[1] for key in device if key.startswith("ro.product.")},
+                             {"brand", "manufacturer", "model", "device", "name"})
+            self.assertTrue(device["ro.soc.model"] and device["ro.soc.manufacturer"])
+            self.assertTrue(all(valid("property." + key, value) for key, value in device.items()))
+        galaxy = {"phone": "s24-ultra"}
+        self.assertEqual(device_properties(galaxy)["ro.product.model"], "SM-S928B")
+        self.assertEqual(launch_changes(galaxy), ([], {"BIFROST_GPU_NAME": "Adreno (TM) 750"}))
+        self.assertEqual(properties(galaxy), {})                                         # not the user's own: no rows in the table
+        mine = {**galaxy, "property.ro.product.model": "SM-S928U", "gpu_name": "Adreno (TM) 830"}
+        self.assertEqual((device_properties(mine)["ro.product.model"], device_properties(mine)["ro.product.device"]), ("SM-S928U", "e3q"))
+        self.assertEqual(launch_changes(mine)[1], {"BIFROST_GPU_NAME": "Adreno (TM) 830"})
+        for plain in ({}, {"phone": "own"}): self.assertEqual((device_properties(plain), launch_changes(plain)), ({}, ([], {})))
+        with self.assertRaises(ValueError): parse("phone", "s23")
+        self.assertFalse(valid_default("phone", "s24-ultra"))                            # never from compatibility.json
+
     def test_opengl_only_names_no_vulkan_driver(self):
         from android_settings import launch_changes, parse, valid_default, vulkan_driver
         self.assertEqual(vulkan_driver({}), "bifrost")
@@ -998,6 +1017,17 @@ class LauncherProfileTests(unittest.TestCase):
         dialog.reset_profile()
         self.assertNotIn("graphics_api", dialog.result_settings())
 
+    def test_a_phone_is_picked_and_resets(self):
+        dialog = self.edit({"property.ro.soc.model": "SM8975"})
+        self.assertEqual(dialog.gpu_name.lineEdit().placeholderText(), "Your own card")
+        dialog.phone.setCurrentIndex(dialog.phone.findData("s24-ultra"))
+        self.assertEqual(dialog.gpu_name.lineEdit().placeholderText(), "Adreno (TM) 750 (the phone's)")
+        self.assertEqual(dialog.result_settings(), {"property.ro.soc.model": "SM8975", "phone": "s24-ultra"})   # the user's own stays
+        dialog = self.edit(dialog.result_settings())
+        self.assertEqual((dialog.phone.currentText(), dialog.properties.rowCount()), ("Galaxy S24 Ultra (Snapdragon 8 Gen 3)", 1))
+        dialog.reset_profile()
+        self.assertEqual(dialog.result_settings(), {})
+
     def test_the_card_name_is_picked_or_typed_and_resets(self):
         dialog = self.edit({})
         self.assertEqual(dialog.gpu_name.currentText(), "")
@@ -1254,17 +1284,21 @@ class LauncherProfileTests(unittest.TestCase):
         from android_settings import save
         phone = {"property.ro.product.model": "2611FPNFAG", "property.ro.soc.model": "SM8975", "gpu_name": "Adreno (TM) 850"}
         for name, settings in (("org.other.phone", {**phone, "property.ro.kernel.qemu": "0", "network": "offline"}),
-                               ("org.other.plain", {"network": "offline"})):
+                               ("org.other.plain", {"network": "offline"}), ("org.other.picked", {"phone": "s24-ultra"})):
             (self.window.state / name).mkdir(); save(self.window.state / name, settings)
-        self.window.apps = [self.app, {"package": "org.other.phone", "label": "Rock & Roll"}, {"package": "org.other.plain", "label": "Plain"}]
+        self.window.apps = [self.app, {"package": "org.other.phone", "label": "Rock & Roll"}, {"package": "org.other.plain", "label": "Plain"},
+                            {"package": "org.other.picked", "label": "Picked"}]
         mine = {"property.ro.product.device": "e3q", "property.ro.kernel.qemu": "1", "back_key": "none"}
         dialog = self.edit(dict(mine))
         actions = dialog.copy_from.menu().actions()
-        self.assertEqual([action.text() for action in actions], ["Rock && Roll (2611FPNFAG, Adreno (TM) 850)"])
+        self.assertEqual([action.text() for action in actions],
+                         ["Rock && Roll (2611FPNFAG, Adreno (TM) 850)", "Picked (Galaxy S24 Ultra)"])
         self.assertEqual(dialog.result_settings(), mine)
         actions[0].trigger()
         # The device and the card name only; the emulator flag and the other settings stay this app's.
         self.assertEqual(dialog.result_settings(), {**phone, "property.ro.kernel.qemu": "1", "back_key": "none"})
+        actions[1].trigger()                                                             # a picked phone comes along the same way
+        self.assertEqual(dialog.result_settings(), {"phone": "s24-ultra", "property.ro.kernel.qemu": "1", "back_key": "none"})
         self.dialog.close(); self.window.apps = [self.app]
         self.assertFalse(self.edit({}).copy_from.isEnabled())
 

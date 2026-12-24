@@ -362,8 +362,8 @@ For the emulator flag, **Off** stores `property.ro.kernel.qemu=0`; arbitrary sav
 are preserved as a Custom choice. Native-only apps show the device controls
 disabled because that launch path does not consume them.
 
-Add or remove properties in **Compatibility** or use the CLI. **Copy from another app** there lists the apps that have
-properties or a graphics card name of their own and puts the chosen app's in place of this one's; the emulator flag stays. The
+Add or remove properties in **Compatibility** or use the CLI. **Copy from another app** there lists the apps that have a
+`phone`, properties or a graphics card name of their own and puts the chosen app's in place of this one's; the emulator flag stays. The
 gamepad layout has both, as rows of its settings page (see Gamepad below).
 Duplicate names, invalid property names and invalid values keep the dialog open
 with an error. **Restore defaults** stages removal of all saved choices;
@@ -400,6 +400,7 @@ mean the game process has already launched.
 | `network` | `auto`, `offline` | `offline` sets `BIFROST_ANDROID_OFFLINE=1`: the app's sockets cannot reach anything beyond loopback (`ENETUNREACH`), names do not resolve, and Android reports no network |
 | `google_account` | `on`, `off` | whether the app may use the Google account you added to Asgard (see [Google account](#google-account)). Unset, only an app that already had the account has it; an app that has it can likely read the saved sign-in |
 | `amd_etc2` | `on`, `off` | `on` (the default) decodes ETC2 textures of OpenGL ES apps on the graphics card and leaves AMD out of the renderer name, on AMD cards without ETC2, and offers ETC2 to Vulkan apps on any card without it; `off` sets `BIFROST_ANDROID_AMD_ETC2=0` |
+| `phone` | `own`, `s24-ultra` | the phone a managed app is told it runs on, for a game that turns on higher resolution or quality only for phones it knows: `own` (the default) is Bifrost's device; `s24-ultra` is a Galaxy S24 Ultra (brand, manufacturer, model `SM-S928B`, device, product name, chip `SM8650`) with `Adreno (TM) 750` as the graphics card name. A saved `property.*` or `gpu_name` wins over it. The build fingerprint stays the image's |
 | `gpu_name` | any text up to 255 bytes, such as `Adreno (TM) 750` | the graphics card name the app sees in Vulkan and OpenGL ES (`BIFROST_GPU_NAME`), for a game that picks its quality by a list of phone chips. Unset (the default; `--reset`), it sees your own card. Only the name changes: the vendor, the limits and the features stay the card's. Bifrost never sets it for you, and an online game may have rules against it |
 | `clipboard` | `on`, `off` | `on` (the default) shares copied plain text with the desktop while the app's window has focus; `off` sets `BIFROST_ANDROID_CLIPBOARD=0`, and the desktop clipboard is then neither read nor written for the app |
 | `notifications` | `ask`, `allow`, `block` | whether the app may post notifications. `ask` (the default) keeps them off until the app asks for the permission, then shows Android's own question in the app's window and saves your answer here; `allow` and `block` answer for the app (`BIFROST_ANDROID_NOTIFICATIONS`). An answer you or the question saved can't be changed by the app. An allowed app's notifications show on the desktop through its notification service (needs `busctl`, which comes with systemd); clicking one doesn't reach the app yet ([details](ANDROID_RUNTIME_REFERENCE.md#desktop-notifications-2026-12-09)) |

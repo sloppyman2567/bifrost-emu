@@ -1376,7 +1376,7 @@ def prepare_root(app, metadata, code, installed_root, framework, art, adapters, 
             raise ValueError("Modified managed runtime adapter: " + name)
     settings_key = settings_user_key(app.parent)
     settings = android_settings.effective(app)
-    property_overrides = android_settings.properties(settings)
+    property_overrides = android_settings.device_properties(settings)
     # Both the app-facing detection (Unity logs and gates on this) and the
     # loader's driver name come from this property; the module above is
     # installed as /vendor/lib64/hw/vulkan.bifrost.so. Empty when the app is to use OpenGL ES.
