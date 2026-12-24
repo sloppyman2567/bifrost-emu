@@ -52,6 +52,10 @@ NETWORKS = ("auto", "offline")
 # until the app requests it, then asks in the app's own window; allow and block answer for the app. The answer given in
 # that question is saved here as allow or block.
 NOTIFICATIONS = (("ask", "Ask when the app requests them (default)"), ("allow", "Allow"), ("block", "Block"))
+# Which graphics interfaces the app finds. auto (the default) offers Vulkan and OpenGL ES, and the app chooses. opengl leaves
+# out the name of the Vulkan driver (ro.hardware.vulkan), so Android's loader reports no graphics card, as on a phone
+# without Vulkan: an app that supports both draws with OpenGL ES, and one made only for Vulkan does not start.
+GRAPHICS_APIS = (("auto", "Let the app choose (default)"), ("opengl", "OpenGL only"))
 # Layout of the stats when window_stats is on (emulator --window-stats-mode): the window title, the in-window
 # overlay, or both.
 STATS_MODES = (("minimal", "Minimal: window title only"), ("normal", "Normal: title and overlay"),
@@ -69,9 +73,10 @@ CHOICES = {"bionic_time": ("stock", "inverse-v1"),
            "rotation": tuple(name for name, _ in ROTATIONS),
            "frame_rate": tuple(name for name, _ in FRAME_RATES),
            "controller": tuple(name for name, _ in CONTROLLERS),
-           "notifications": tuple(name for name, _ in NOTIFICATIONS)}
+           "notifications": tuple(name for name, _ in NOTIFICATIONS),
+           "graphics_api": tuple(name for name, _ in GRAPHICS_APIS)}
 KEYS = ("window_stats", "window_stats_mode", "back_key", "enter_key", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry",
-        "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "amd_etc2", "gpu_name", "clipboard",
+        "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "graphics_api", "amd_etc2", "gpu_name", "clipboard",
         "notifications", "menu_entry", "google_account", "bionic_time")
 # Settings that are on or off. amd_etc2 is on by default: Bifrost decodes ETC2 textures and leaves AMD out of the
 # renderer name on an AMD GPU without ETC2, and offers ETC2 to Vulkan apps on any GPU without it (off
@@ -183,6 +188,11 @@ def parse(key, text):
 def properties(settings):
     return {property_name(key): value for key, value in settings.items()
             if property_name(key) and valid(key, value)}
+
+
+def vulkan_driver(settings):
+    """ro.hardware.vulkan for a managed app: the driver module Android's Vulkan loader opens, or none."""
+    return "" if settings.get("graphics_api") == "opengl" else "bifrost"
 
 
 def install_properties(root, overrides):

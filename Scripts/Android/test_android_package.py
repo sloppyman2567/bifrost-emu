@@ -633,6 +633,15 @@ class LauncherArgumentTests(unittest.TestCase):
         self.assertIn(key, WINDOW_ENVIRONMENT)
         self.assertNotIn(key, auxiliary_environment({key: name}))
 
+    def test_opengl_only_names_no_vulkan_driver(self):
+        from android_settings import launch_changes, parse, valid_default, vulkan_driver
+        self.assertEqual(vulkan_driver({}), "bifrost")
+        self.assertEqual(vulkan_driver({"graphics_api": parse("graphics_api", "auto")}), "bifrost")
+        self.assertEqual(vulkan_driver({"graphics_api": parse("graphics_api", "opengl")}), "")
+        with self.assertRaises(ValueError): parse("graphics_api", "vulkan")              # an app without Vulkan cannot be made to use it
+        self.assertEqual(launch_changes({"graphics_api": "opengl"}), ([], {}))           # a property of the app's root
+        self.assertTrue(valid_default("graphics_api", "opengl"))
+
     def test_the_frame_rate_setting_reaches_the_host_display_clock(self):
         from android_settings import KEYS, WINDOW_ENVIRONMENT, launch_changes, parse
         self.assertIn("frame_rate", KEYS)
@@ -978,6 +987,16 @@ class LauncherProfileTests(unittest.TestCase):
         self.assertFalse(dialog.amd_etc2.isChecked())
         dialog.reset_profile()
         self.assertNotIn("amd_etc2", dialog.result_settings())
+
+    def test_opengl_only_is_picked_and_resets(self):
+        dialog = self.edit({})
+        self.assertNotIn("graphics_api", dialog.result_settings())
+        dialog.graphics_api.setCurrentIndex(1)
+        self.assertEqual(dialog.result_settings()["graphics_api"], "opengl")
+        dialog = self.edit(dialog.result_settings())
+        self.assertEqual(dialog.graphics_api.currentText(), "OpenGL only")
+        dialog.reset_profile()
+        self.assertNotIn("graphics_api", dialog.result_settings())
 
     def test_the_card_name_is_picked_or_typed_and_resets(self):
         dialog = self.edit({})
@@ -6833,6 +6852,14 @@ class PackageTests(unittest.TestCase):
                                                   "APP_SURFACE_FRAME_FORMAT 0x1 480x360", "VULKAN_SURFACE_DONE")]
         self.assertNotIn(-1, order, text[-30000:])
         self.assertEqual(order, sorted(order), text[-30000:])
+        # The setting "OpenGL only": Android's loader finds no driver and lists no graphics card, as on a phone without Vulkan.
+        android_settings.save(state / "org.bifrost.fixture", {"graphics_api": "opengl"})
+        status = package.launch("org.bifrost.fixture", state, ARGS.emu.resolve(), timeout=90)
+        text = (state / "org.bifrost.fixture/managed/last-run.log").read_text()
+        self.assertEqual(status, 0, text[-30000:])
+        self.assertIn("VULKAN_SURFACE_READER frames=0 failed: graphics card", text)
+        self.assertIn("VULKAN_SURFACE_VIEW failed: graphics card", text)
+        self.assertNotIn("APP_SURFACE_DRAWN", text)
 
     def launch_relaunch_fixture(self, name):
         state = self.work / (name + "-state")

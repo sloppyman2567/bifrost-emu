@@ -47,7 +47,8 @@
   read as missing: its unions hold host pointers.
 - The Android guest's Vulkan *driver* is `Guest/Android/Adapters/vulkan_hal.c`,
   built as `managed/vulkan.bifrost.so` and installed at
-  `/vendor/lib64/hw/vulkan.bifrost.so` with `ro.hardware.vulkan=bifrost`. It is
+  `/vendor/lib64/hw/vulkan.bifrost.so` with `ro.hardware.vulkan=bifrost` (empty with the app setting
+  `graphics_api=opengl`: the loader then uses its stub and lists no device). It is
   a HAL module (`HMI`, `hwvulkan_device_t`) plus ICD entry points, owns no Vulkan
   state, and forwards through `0x100D` to the host loader's thunked symbols; it
   filters the loader-provided `VK_KHR_android_surface` out of

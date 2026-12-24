@@ -4251,7 +4251,7 @@ the whole create), and `vkGetSwapchainGrallocUsageANDROID` /
 transfer/sampled usage) because gralloc usage is driver policy.
 
 The adapter builder emits it as `managed/vulkan.bifrost.so`; the managed runtime
-installs it next to `mapper.bifrost.so` and sets `ro.hardware.vulkan=bifrost` in
+installs it next to `mapper.bifrost.so` and sets `ro.hardware.vulkan=bifrost` (empty with the app setting `graphics_api=opengl`) in
 the debug-ramdisk property overrides, which `Properties.cpp` applies after the
 partition `build.prop` files. The visible default linker namespace already
 searches `/vendor/lib64/hw`.

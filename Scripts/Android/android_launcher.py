@@ -20,7 +20,7 @@ import android_crash
 import android_gamepad
 import android_paths
 from android_package import PACKAGE, ROOT
-from android_settings import (BACK_KEYS, ENTER_KEYS, GPU_NAMES, JIT_CARRIES, JIT_DISK_CACHE_SIZES, JIT_DISK_CACHES, NETWORKS, RESOLUTIONS, ROTATIONS, FRAME_RATES, STATS_MODES, WINDOW_MODES,
+from android_settings import (BACK_KEYS, ENTER_KEYS, GPU_NAMES, GRAPHICS_APIS, JIT_CARRIES, JIT_DISK_CACHE_SIZES, JIT_DISK_CACHES, NETWORKS, RESOLUTIONS, ROTATIONS, FRAME_RATES, STATS_MODES, WINDOW_MODES,
                               CONTROLLERS, NOTIFICATIONS,
                               load as load_settings, save as save_settings)
 from android_processes import media_destinations, shared_folder
@@ -742,6 +742,12 @@ def settings_dialog(window, app, settings):
 
             compatibility = QWidget(); compat = QVBoxLayout(compatibility); compat.setContentsMargins(14, 14, 14, 14); compat.setSpacing(10)
             policy = QFormLayout()
+            self.graphics_api = Choice()
+            for name, text in GRAPHICS_APIS: self.graphics_api.addItem(text, name)
+            self.graphics_api.setCurrentIndex(max(0, self.graphics_api.findData(settings.get("graphics_api", "auto"))))
+            self.graphics_api.setToolTip("Many games can draw with Vulkan or with OpenGL. Pick OpenGL only if a game looks wrong or crashes "
+                                         "with Vulkan. A game made only for Vulkan won't start that way.")
+            policy.addRow("Graphics", self.graphics_api)
             self.amd_etc2 = QCheckBox("Decode ETC2 textures on the GPU")
             self.amd_etc2.setChecked(settings.get("amd_etc2", True))
             self.amd_etc2.setToolTip("Avoids stutter and crashes in games that load ETC2 textures, which most PC graphics cards can't read. "
@@ -848,10 +854,11 @@ def settings_dialog(window, app, settings):
                             "jit_disk_cache": self.disk_cache, "jit_disk_cache_mb": self.disk_cache_mb, "jit_carry": self.carry, "network": self.network,
                             "window_mode": self.window_mode, "resolution": self.resolution,
                             "rotation": self.rotation, "controller": self.controller, "frame_rate": self.frame_rate,
-                            "notifications": self.notifications}
+                            "notifications": self.notifications, "graphics_api": self.graphics_api}
             managed = app.get("launcher") == "managed_activity"
             if not managed:
                 self.emulator.setEnabled(False); self.properties.setEnabled(False); self.bionic_time.setEnabled(False)
+                self.graphics_api.setEnabled(False)
                 add.setEnabled(False); remove.setEnabled(False); self.copy_from.setEnabled(False)
                 note.setText("Device property overrides apply to managed Android apps. This app uses the native Activity runtime.")
 
@@ -866,7 +873,8 @@ def settings_dialog(window, app, settings):
                             self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(),
                             self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                             self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
-                            self.clipboard.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked())
+                            self.clipboard.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked(),
+                            self.graphics_api.currentData())
             # The gamepad page's rows draw their own focus; the desktop widgets get a ring.
             if getattr(window, "big", False): self.pad_page(intro, tabs, buttons, managed)
             else: android_gamepad.focus_ring(self)
@@ -911,6 +919,7 @@ def settings_dialog(window, app, settings):
                     choice("Notifications", self.notifications)]
             if managed: rows.append(toggle("Let this app use your Google account", self.google))
             rows += [toggle("Show in the desktop's application menu", self.menu),
+                     *([choice("Graphics", self.graphics_api)] if managed else []),
                      toggle("Decode ETC2 textures on the GPU", self.amd_etc2),
                      choice("Graphics card name", self.gpu_name),
                      choice("JIT disk cache", self.disk_cache), choice("JIT disk cache size", self.disk_cache_mb),
@@ -999,7 +1008,7 @@ def settings_dialog(window, app, settings):
             self.disk_cache_mb.setCurrentIndex(0); self.carry.setCurrentIndex(0); self.network.setCurrentIndex(0); self.window_mode.setCurrentIndex(0)
             self.resolution.setCurrentIndex(0); self.rotation.setCurrentIndex(0); self.controller.setCurrentIndex(0); self.frame_rate.setCurrentIndex(0)
             self.menu.setChecked(self.menu_default); self.clipboard.setChecked(True); self.google.setChecked(self.google_default)
-            self.notifications.setCurrentIndex(0)
+            self.notifications.setCurrentIndex(0); self.graphics_api.setCurrentIndex(0)
             for key, value in defaults.items():   # the app's own defaults, not the global ones
                 if key in self.choices: self.choices[key].setCurrentIndex(max(0, self.choices[key].findData(value)))
                 elif key == "window_stats": self.stats.setChecked(value)
@@ -1010,7 +1019,8 @@ def settings_dialog(window, app, settings):
                             self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(),
                             self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                             self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
-                            self.clipboard.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked())
+                            self.clipboard.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked(),
+                            self.graphics_api.currentData())
             self.amd_etc2.setChecked(True); self.gpu_name.setCurrentIndex(0); self.gpu_name.setEditText("")
             self.bionic_time.setCurrentIndex(0)
             self.emulator.setCurrentIndex(0); self.properties.setRowCount(0); self.error.hide()
@@ -1019,12 +1029,13 @@ def settings_dialog(window, app, settings):
             result = {k: v for k, v in self.settings.items() if not android_settings.property_name(k)}
             for key, value, initial in zip(("window_stats", "window_stats_mode", "back_key", "enter_key", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry",
                      "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "clipboard", "notifications",
-                     "menu_entry", "google_account"),
+                     "menu_entry", "google_account", "graphics_api"),
                     (self.stats.isChecked(), self.stats_mode.currentData(), self.back.currentData(),
                      self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(),
                      self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                      self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
-                     self.clipboard.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked()),
+                     self.clipboard.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked(),
+                     self.graphics_api.currentData()),
                     self.initial):
                 if value != initial or key in result: result[key] = value
             if self.amd_etc2.isChecked(): result.pop("amd_etc2", None)

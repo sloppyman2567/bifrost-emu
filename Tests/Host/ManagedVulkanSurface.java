@@ -50,7 +50,11 @@ public final class ManagedVulkanSurface extends Activity {
             long deadline = System.nanoTime() + 20_000_000_000L;
             while (seen < FRAMES && System.nanoTime() < deadline) {
                 try (Image image = reader.acquireNextImage()) {
-                    if (image == null) { Thread.sleep(2); continue; }
+                    if (image == null) {
+                        if (answer[0] != null && answer[0].startsWith("failed")) break;
+                        Thread.sleep(2);
+                        continue;
+                    }
                     Image.Plane plane = image.getPlanes()[0];
                     ByteBuffer pixels = plane.getBuffer();
                     int expected = (16 * (seen + 1)) << 24 | 32 << 16 | 200 << 8 | 255;

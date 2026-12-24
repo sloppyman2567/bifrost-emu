@@ -15,8 +15,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - Games and programs that use Vulkan can now use ray tracing if your graphics card has it. We tested it with programs of our
   own, not with a game yet.
 - Android games that use Vulkan draw straight into their window. Until now the processor copied every picture twice, and the
-  game had to wait for it. With vertical sync on, these games now also keep to your screen's refresh rate. We tested this with a
-  small app of our own on Wayland and X11, not with a game or on an NVIDIA card yet.
+  game had to wait for it. With vertical sync on, these games now also keep to your screen's refresh rate. We ran
+  Zenless Zone Zero this way on Wayland and a small app of our own on X11. We haven't tried an NVIDIA card yet.
 - Bifrost spends 3 to 7 times less time on each Vulkan command. We haven't measured yet how much of that a game notices.
 - Fixed several crashes in Vulkan. Long lists, big shaders and big shader caches are no longer cut off or refused.
 - Games now get an honest answer when they ask whether a Vulkan function exists. If a game that used to start no longer does,
@@ -52,6 +52,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - You can choose the graphics card name a game sees: **Settings → Compatibility → Graphics card name**. Some games only know phone
   chips and draw a blurry picture on anything else. With a phone chip's name, Zenless Zone Zero looks notably sharper. It's off
   unless you set it, and online games may have rules against it. The stats show your real card and the name the game sees.
+- You can keep a game away from Vulkan: **Settings → Compatibility → Graphics → OpenGL only**. Try it if a game looks wrong or
+  crashes with Vulkan. A game made only for Vulkan won't start that way. We checked it with a small app of our own, not with a game yet.
 - **Copy from another app**, also in the Compatibility settings, takes over the phone and the graphics card name you set for another
   app.
 - The stats in the game window name the Bifrost version on a line of its own.
