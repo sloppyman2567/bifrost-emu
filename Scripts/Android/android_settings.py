@@ -71,14 +71,18 @@ CHOICES = {"bionic_time": ("stock", "inverse-v1"),
            "controller": tuple(name for name, _ in CONTROLLERS),
            "notifications": tuple(name for name, _ in NOTIFICATIONS)}
 KEYS = ("window_stats", "window_stats_mode", "back_key", "enter_key", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry",
-        "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "amd_etc2", "clipboard", "notifications",
-        "menu_entry", "google_account", "bionic_time")
+        "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "amd_etc2", "gpu_name", "clipboard",
+        "notifications", "menu_entry", "google_account", "bionic_time")
 # Settings that are on or off. amd_etc2 is on by default: Bifrost decodes ETC2 textures and leaves AMD out of the
 # renderer name on an AMD GPU without ETC2 (off sets BIFROST_ANDROID_AMD_ETC2=0). clipboard is on by default: text and
 # pictures copied in the app or on the desktop are shared while the app's window has focus (off sets
 # BIFROST_ANDROID_CLIPBOARD=0). google_account lets the app use the device's Google
 # sign-in (android_google); unset, only an app that already holds the account does.
 SWITCHES = ("amd_etc2", "window_stats", "menu_entry", "clipboard", "google_account")
+# The graphics card name the app sees (BIFROST_GPU_NAME), for a game that picks its quality by a list of phone chips. Any
+# text; the library offers these. Unset, the app sees the real card. Only the user sets it: compatibility.json cannot.
+GPU_NAMES = ("Adreno (TM) 750",)
+GPU_NAME_BYTES = 255   # VkPhysicalDeviceProperties.deviceName without its terminator
 BOOLEANS = {"on": True, "true": True, "yes": True, "1": True, "off": False, "false": False, "no": False, "0": False}
 PROPERTY_PREFIX = "property."
 
@@ -100,10 +104,16 @@ def setting_key(key):
     return key
 
 
+def plain_text(value, limit):
+    return (isinstance(value, str) and len(value.encode("utf-8", errors="replace")) <= limit
+            and value == value.strip() and all(c.isprintable() for c in value))
+
+
 def valid(key, value):
     if property_name(key):
-        return (isinstance(value, str) and len(value.encode("utf-8", errors="replace")) <= 91
-                and value == value.strip() and all(c.isprintable() for c in value))
+        return plain_text(value, 91)
+    if key == "gpu_name":
+        return plain_text(value, GPU_NAME_BYTES) and value != ""
     if key in SWITCHES:
         return type(value) is bool
     return key in CHOICES and isinstance(value, str) and value in CHOICES[key]
@@ -120,6 +130,11 @@ def load(app):
     return {key: value for key, value in saved.items() if valid(key, value)}
 
 
+def valid_default(key, value):
+    """Whether compatibility.json may start an app with this setting."""
+    return key in KEYS and key != "gpu_name" and valid(key, value)
+
+
 def app_defaults(package, data=None):
     """What a known app starts with: the `settings` of its compatibility.json entry, below anything the user saved."""
     try:
@@ -129,7 +144,7 @@ def app_defaults(package, data=None):
         return {}
     if not isinstance(entry, dict):
         return {}
-    return {key: value for key, value in entry.items() if key in KEYS and valid(key, value)}
+    return {key: value for key, value in entry.items() if valid_default(key, value)}
 
 
 def effective(app):
@@ -148,6 +163,10 @@ def parse(key, text):
     if property_name(key):
         if not valid(key, text):
             raise ValueError("Property values must be trimmed text without control characters, at most 91 UTF-8 bytes")
+        return text
+    if key == "gpu_name":
+        if not valid(key, text):
+            raise ValueError(f"gpu_name must be trimmed text without control characters, 1 to {GPU_NAME_BYTES} UTF-8 bytes; --reset shows the real card")
         return text
     if key in SWITCHES:
         if text.lower() not in BOOLEANS:
@@ -208,6 +227,8 @@ def launch_changes(settings):
         env["BIFROST_ANDROID_REFRESH"] = settings["frame_rate"]
     if settings.get("amd_etc2") is False:
         env["BIFROST_ANDROID_AMD_ETC2"] = "0"
+    if "gpu_name" in settings:
+        env["BIFROST_GPU_NAME"] = settings["gpu_name"]
     if settings.get("clipboard") is False:
         env["BIFROST_ANDROID_CLIPBOARD"] = "0"
     if settings.get("notifications", "ask") != "ask":
@@ -218,13 +239,13 @@ def launch_changes(settings):
 # One app's window: never passed on to a window of another app that its session starts (a Google sign-in).
 WINDOW_ENVIRONMENT = ("BIFROST_ANDROID_WINDOW_STATE", "BIFROST_ANDROID_WINDOW_MODE", "BIFROST_ANDROID_RESOLUTION",
                       "BIFROST_ANDROID_ROTATION", "BIFROST_ANDROID_REFRESH", "BIFROST_ANDROID_CLIPBOARD",
-                      "BIFROST_ANDROID_AMD_ETC2", "BIFROST_ANDROID_NOTIFICATIONS")
+                      "BIFROST_ANDROID_AMD_ETC2", "BIFROST_GPU_NAME", "BIFROST_ANDROID_NOTIFICATIONS")
 
 
 def auxiliary_environment(environment):
     """Only the main app owns its window file and stats. Never modify the supervisor's copy."""
     return {key: value for key, value in environment.items()
-            if key not in ("BIFROST_ANDROID_WINDOW_STATE", "BIFROST_WINDOW_STATS", "BIFROST_ANDROID_AMD_ETC2")
+            if key not in ("BIFROST_ANDROID_WINDOW_STATE", "BIFROST_WINDOW_STATS", "BIFROST_ANDROID_AMD_ETC2", "BIFROST_GPU_NAME")
             and not key.startswith("BIFROST_WINDOW_STATS_")}
 
 

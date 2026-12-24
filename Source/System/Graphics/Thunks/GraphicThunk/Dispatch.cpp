@@ -1757,6 +1757,8 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
             ret = reinterpret_cast<uint64_t>(impl_->etc_textures.renderer(
                 reinterpret_cast<const char*>(s),
                 reinterpret_cast<const char*>(reinterpret_cast<GetStringFn>(entry.host_fn)(GL::VERSION))));
+        if (s && args[0] == GL::RENDERER && !dbgf.gpu_name.empty())  // the name the user chose for the card
+            ret = reinterpret_cast<uint64_t>(dbgf.gpu_name.c_str());
         if (s && args[0] == GL::EXTENSIONS) {
             if (const char* guest_list = gl_extensions::filtered_string())
                 ret = reinterpret_cast<uint64_t>(guest_list);

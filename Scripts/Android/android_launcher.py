@@ -20,7 +20,7 @@ import android_crash
 import android_gamepad
 import android_paths
 from android_package import PACKAGE, ROOT
-from android_settings import (BACK_KEYS, ENTER_KEYS, JIT_CARRIES, JIT_DISK_CACHE_SIZES, JIT_DISK_CACHES, NETWORKS, RESOLUTIONS, ROTATIONS, FRAME_RATES, STATS_MODES, WINDOW_MODES,
+from android_settings import (BACK_KEYS, ENTER_KEYS, GPU_NAMES, JIT_CARRIES, JIT_DISK_CACHE_SIZES, JIT_DISK_CACHES, NETWORKS, RESOLUTIONS, ROTATIONS, FRAME_RATES, STATS_MODES, WINDOW_MODES,
                               CONTROLLERS, NOTIFICATIONS,
                               load as load_settings, save as save_settings)
 from android_processes import media_destinations, shared_folder
@@ -748,6 +748,16 @@ def settings_dialog(window, app, settings):
                                      "graphics card name, because some Unity games avoid ETC2 when they see it. "
                                      "Turn it off if textures look wrong. Other cards are not affected.")
             policy.addRow("AMD graphics", self.amd_etc2)
+            self.gpu_name = Choice(); self.gpu_name.setEditable(True); self.gpu_name.setCompleter(None)
+            self.gpu_name.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+            saved_name = settings.get("gpu_name", "")
+            for name in dict.fromkeys(("", *GPU_NAMES, saved_name)): self.gpu_name.addItem(name)
+            self.gpu_name.setCurrentIndex(self.gpu_name.findText(saved_name))
+            self.gpu_name.lineEdit().setPlaceholderText("Your own card")
+            self.gpu_name.setToolTip("Some games only know phone graphics chips and draw a blurry picture on any other card. "
+                                     "Pick or type the chip name the game should see. Leave it empty to show your own card. "
+                                     "Online games may have rules against this, so use it at your own risk.")
+            policy.addRow("Graphics card name", self.gpu_name)
             self.disk_cache = Choice()
             for name, text in JIT_DISK_CACHES: self.disk_cache.addItem(text, name)
             self.disk_cache.setCurrentIndex(max(0, self.disk_cache.findData(settings.get("jit_disk_cache", "default"))))
@@ -866,7 +876,8 @@ def settings_dialog(window, app, settings):
 
             def choice(title, box):
                 step = lambda d: box.setCurrentIndex((box.currentIndex() + d) % box.count())
-                return PadRow(title, lambda: "‹   " + box.currentText() + "   ›", step, box.isEnabled, changed=changed)
+                shown = lambda: box.currentText() or box.lineEdit().placeholderText()
+                return PadRow(title, lambda: "‹   " + shown() + "   ›", step, box.isEnabled, changed=changed)
 
             def toggle(title, box):
                 return PadRow(title, lambda: "On" if box.isChecked() else "Off", lambda d: box.toggle(), changed=changed)
@@ -884,6 +895,7 @@ def settings_dialog(window, app, settings):
             if managed: rows.append(toggle("Let this app use your Google account", self.google))
             rows += [toggle("Show in the desktop's application menu", self.menu),
                      toggle("Decode ETC2 textures on the GPU (AMD)", self.amd_etc2),
+                     choice("Graphics card name", self.gpu_name),
                      choice("JIT disk cache", self.disk_cache), choice("JIT disk cache size", self.disk_cache_mb),
                      choice("JIT Carry", self.carry)]
             if managed: rows += [choice("Time conversion", self.bionic_time), choice("Android emulator flag", self.emulator)]
@@ -975,7 +987,7 @@ def settings_dialog(window, app, settings):
                             self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                             self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
                             self.clipboard.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked())
-            self.amd_etc2.setChecked(True)
+            self.amd_etc2.setChecked(True); self.gpu_name.setCurrentIndex(0); self.gpu_name.setEditText("")
             self.bionic_time.setCurrentIndex(0)
             self.emulator.setCurrentIndex(0); self.properties.setRowCount(0); self.error.hide()
 
@@ -993,6 +1005,9 @@ def settings_dialog(window, app, settings):
                 if value != initial or key in result: result[key] = value
             if self.amd_etc2.isChecked(): result.pop("amd_etc2", None)
             else: result["amd_etc2"] = False
+            value = self.gpu_name.currentText().strip()
+            if value: result["gpu_name"] = android_settings.parse("gpu_name", value)
+            else: result.pop("gpu_name", None)
             # Keep an explicit Stock override even when it currently matches the default.
             value = self.bionic_time.currentData()
             if value is None: result.pop("bionic_time", None)

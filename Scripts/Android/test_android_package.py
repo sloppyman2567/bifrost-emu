@@ -621,6 +621,18 @@ class LauncherArgumentTests(unittest.TestCase):
         self.assertIn(key, WINDOW_ENVIRONMENT)
         self.assertNotIn(key, auxiliary_environment({key: "0"}))
 
+    def test_a_chosen_card_name_is_the_users_alone(self):
+        from android_settings import WINDOW_ENVIRONMENT, auxiliary_environment, launch_changes, parse, valid_default
+        key, name = "BIFROST_GPU_NAME", "Adreno (TM) 750"
+        self.assertEqual(launch_changes({"gpu_name": parse("gpu_name", name)}), ([], {key: name}))
+        self.assertEqual(launch_changes({}), ([], {}))                                   # unset: the real card
+        for bad in ("", " Adreno", "a\nb", "x" * 256):
+            with self.assertRaises(ValueError): parse("gpu_name", bad)
+        self.assertFalse(valid_default("gpu_name", name))                                # never from compatibility.json
+        self.assertTrue(valid_default("window_mode", "keep"))
+        self.assertIn(key, WINDOW_ENVIRONMENT)
+        self.assertNotIn(key, auxiliary_environment({key: name}))
+
     def test_the_frame_rate_setting_reaches_the_host_display_clock(self):
         from android_settings import KEYS, WINDOW_ENVIRONMENT, launch_changes, parse
         self.assertIn("frame_rate", KEYS)
@@ -966,6 +978,21 @@ class LauncherProfileTests(unittest.TestCase):
         self.assertFalse(dialog.amd_etc2.isChecked())
         dialog.reset_profile()
         self.assertNotIn("amd_etc2", dialog.result_settings())
+
+    def test_the_card_name_is_picked_or_typed_and_resets(self):
+        dialog = self.edit({})
+        self.assertEqual(dialog.gpu_name.currentText(), "")
+        self.assertNotIn("gpu_name", dialog.result_settings())
+        dialog.gpu_name.setCurrentIndex(1)                                               # the offered phone chip
+        self.assertEqual(dialog.result_settings()["gpu_name"], "Adreno (TM) 750")
+        dialog.gpu_name.setEditText(" Mali-G720 ")                                       # typed
+        saved = dialog.result_settings()
+        self.assertEqual(saved["gpu_name"], "Mali-G720")
+        dialog = self.edit(saved)
+        self.assertEqual(dialog.gpu_name.currentText(), "Mali-G720")
+        dialog.gpu_name.setEditText("Mali-G715")
+        dialog.reset_profile()
+        self.assertNotIn("gpu_name", dialog.result_settings())
 
     def test_bionic_choice_preserves_explicit_stock_and_can_restore_the_app_default(self):
         self.app["package"] = "com.kiloo.subwaysurf"

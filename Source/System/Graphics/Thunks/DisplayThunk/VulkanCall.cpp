@@ -116,6 +116,12 @@ uint64_t call_host(void* fn, size_t n_args, const uint64_t* a, const float* f) {
         f[3]);
 }
 
+// The name the user chose for the graphics card, in place of the driver's.
+void rename_device(VkPhysicalDeviceProperties& properties) {
+    const std::string& name = sys_dbg().gpu_name;
+    if (!name.empty()) std::snprintf(properties.deviceName, sizeof(properties.deviceName), "%s", name.c_str());
+}
+
 // Whether the handles a begin-render-pass gives the driver are live: it reads both objects without a check (RADV faults
 // at renderPass+0x48). Reports the one that is not.
 bool can_begin_render_pass(const DisplayThunkImpl& d, const VkRenderPassBeginInfo* info, const char* command, const CPU& cpu) {
@@ -284,6 +290,12 @@ void DisplayThunk::vk_call_(CPU& cpu, const SymbolEntry& entry, bool trace) {
     case VkCmd::vkCreateRenderPass:
     case VkCmd::vkCreateRenderPass2: d.vk_render_passes_.set(host<uint64_t>(args[3]), 1); break;
     case VkCmd::vkCreateFramebuffer: d.vk_framebuffers_.set(host<uint64_t>(args[3]), 1); break;
+    case VkCmd::vkGetPhysicalDeviceProperties:
+        if (args[1]) rename_device(*host<VkPhysicalDeviceProperties>(args[1]));
+        break;
+    case VkCmd::vkGetPhysicalDeviceProperties2:
+        if (args[1]) rename_device(host<VkPhysicalDeviceProperties2>(args[1])->properties);
+        break;
     case VkCmd::vkGetPhysicalDeviceFeatures2:
         for (auto* node = host<VkBaseOutStructure>(args[1]); node; node = node->pNext) {
             if (node->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 && !sys_dbg().vk_no_astc)

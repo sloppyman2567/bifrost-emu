@@ -57,7 +57,7 @@ def validate(data, root):
         else:
             import android_settings
             problems += [f"{package}: invalid default setting {key}={settings[key]!r}" for key in settings
-                         if key not in android_settings.KEYS or not android_settings.valid(key, settings[key])]
+                         if not android_settings.valid_default(key, settings[key])]
         if value.get("page") and not (root / value["page"]).is_file():
             problems.append(f"{package}: missing page {value['page']}")
     return problems

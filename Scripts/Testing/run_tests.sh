@@ -29,6 +29,7 @@
 #   Unit            focused guest and host JIT regressions
 #   Integration     Tests/Apps/*.elf + Tests/Asm/*.elf
 #   ASTC on the CPU texture uploads with GPU transcoding off
+#   Graphics card name  a chosen card name in the Vulkan queries
 #   Sandbox         BIFROST_ROOT path boundary; rootfs guest startup cwd
 #   Per-thread JIT  cross-thread invalidation without the shared JIT
 #   Toybox          Tests/Apps/toybox subcommands
@@ -1532,6 +1533,14 @@ if [ "$RUN_INTEGRATION" = "1" ]; then
     run_category "ASTC uploads on the CPU" \
         "vulkan_astc_cpu|Tests/Apps/test_vulkan_astc.elf||60|VULKAN ASTC TEST PASSED" \
         "vulkan_astc_map_race|Tests/Apps/test_vulkan_astc_map_race.elf||60|VULKAN ASTC MAP RACE PASSED"
+    RUN_ENV=("${OLD_RUN_ENV[@]}")
+fi
+# A chosen graphics card name (the app setting gpu_name) in every Vulkan query; test_gles_etc2.sh covers OpenGL ES.
+if [ "$RUN_INTEGRATION" = "1" ]; then
+    OLD_RUN_ENV=("${RUN_ENV[@]}")
+    RUN_ENV=("BIFROST_GPU_NAME=Adreno (TM) 750" "${RUN_ENV[@]}")
+    run_category "Graphics card name" \
+        "vulkan_gpu_name|Tests/Apps/test_vulkan_gpu_name.elf||30|VULKAN GPU NAME TEST PASSED"
     RUN_ENV=("${OLD_RUN_ENV[@]}")
 fi
 [ "$RUN_INTERACTIVE" = "1" ] && run_category "Interactive tests" "${INTERACTIVE_TESTS[@]}"

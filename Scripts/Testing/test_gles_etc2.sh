@@ -31,4 +31,8 @@ run() {
 run driver 0 driver
 run bifrost 1 rgba8
 if ! diff "$logs/driver.out" "$logs/bifrost.out"; then echo "FAIL: texels differ from the driver's"; exit 1; fi
+# A card name the user chose (the app setting gpu_name) wins over both, and the textures are stored as before.
+BIFROST_GPU_NAME="Adreno (TM) 750" run named 1 rgba8
+if ! grep -qx 'renderer Adreno (TM) 750' "$logs/named.err"; then echo "FAIL: the chosen card name is not the renderer name"; exit 1; fi
+if ! diff "$logs/driver.out" "$logs/named.out"; then echo "FAIL: texels differ with a chosen card name"; exit 1; fi
 echo "gles_etc2: ALL PASS"
