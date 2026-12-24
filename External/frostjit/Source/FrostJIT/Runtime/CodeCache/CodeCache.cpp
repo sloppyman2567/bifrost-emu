@@ -505,10 +505,12 @@ void FrostJIT::emit_indirect_branch_probe() {
         emit_byte(0x4C); emit_byte(0x3B); emit_byte(0x1A);      // cmp r11,[rdx]
         miss(0x5);                                               // jne
     }
-    // Each entry is 16 bytes. (pc & (mask << 2)) * 4 selects the same
-    // slot as ((pc >> 2) & mask) * 16. Only the index fits in EDX;
-    // compare the full guest PC before reading the chain target.
+    // IblTable::slot in x86. Each entry is 16 bytes and pc_mask keeps the
+    // index in guest PC bits, so the scale of 4 addresses it. Only the index
+    // fits in EDX; compare the full guest PC before reading the chain target.
     emit_byte(0x89); emit_byte(0xC2);                            // mov edx,eax
+    emit_byte(0xC1); emit_byte(0xEA); emit_byte(IBL_FOLD_SHIFT); // shr edx,16
+    emit_byte(0x31); emit_byte(0xC2);                            // xor edx,eax
     emit_byte(0x23); emit_byte(0x51);                            // and edx,[rcx+pc_mask]
     emit_byte(offsetof(IblTable, pc_mask));
     emit_load(RCX, RCX, offsetof(IblTable, entries));

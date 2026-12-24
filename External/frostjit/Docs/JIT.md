@@ -257,8 +257,9 @@ ignores the value. A queued host signal or `frost::CPU::stop()` takes away the p
 permission; the next read faults, and the fault handler sends the loop to its normal exit. Where
 no fault handler is installed, single-threaded code polls the counter too.
 See [PollPage.hpp](../Source/FrostJIT/Runtime/Dispatch/PollPage.hpp).
-An indirect branch looks up its target in the current thread's table. It uses
-masked PC bits as a scaled index and compares the full guest address before chaining.
+An indirect branch looks up its target in the current thread's table. The slot comes from the low PC
+bits with the next higher ones folded in, so that the same offset in two libraries gets two slots. The full guest
+address is compared before chaining.
 Inside a nested call the CPU points at an empty table instead, so the return reaches its caller.
 
 Generated code finds guest state through RBX, which points 128 bytes into the `CPU` struct. The fields

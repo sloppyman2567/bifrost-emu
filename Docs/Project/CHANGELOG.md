@@ -34,6 +34,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - Zenless Zone Zero is now listed as playable. The city runs at about 30 to 60 FPS, and moving to another part of it takes
   about 4 seconds instead of 8 or 9. We haven't tried battles yet.
 - Games unpack their compressed files about twice as fast.
+- Large Unity games lose less time when the engine and the game's own code call each other. In Zenless Zone Zero that was up to a tenth
+  of a slow frame. We haven't measured in the game yet how much this fix gains.
 - Some CPU instructions that Umamusume's lobby uses a lot, and that Bifrost handled slowly, are now translated.
 
 ### App library and installer

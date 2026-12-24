@@ -613,8 +613,9 @@ A new history section can make an older "not measured" or "next section" line wr
   function) cover it.
 - `IblTable::resize` sets `pc_mask = mask << 2`. Only the table index may use a 32-bit
   PC. The probe compares the full target and keeps the same scaled address through the
-  final jump. Keep `ibl_note`, `ibl_erase` and the generated lookup in agreement.
-  `jit_dispatch_cache_growth` covers growth and replacement.
+  final jump. `IblTable::slot` and `emit_indirect_branch_probe` compute the same slot (the low PC folded with itself
+  shifted by `IBL_FOLD_SHIFT`): change both together. A mismatch still runs correctly, but every lookup misses, so time it.
+  `jit_dispatch_cache_growth` covers growth and replacement, `jit_mt_publication` two libraries' equal offsets.
 - The probe tests neither the call depth, a missing table nor `jit_stop_pc`; `cpu.jit_ibl_table` carries all three. It is never null: a CPU starts on
   `no_targets_`, whose one entry never matches. `bind_ibl` keeps that table while `jit_call_depth` is nonzero, `emit_call_depth_guard` binds it before a
   nested call, `jit_call_helper` binds the thread's table again when it leaves the outermost one, and differential replay binds it for its one

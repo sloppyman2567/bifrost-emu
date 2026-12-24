@@ -103,7 +103,7 @@ struct DispatchCaches {
     void ibl_erase(uint64_t pc) {
         IblTable* table = tls_ibl_.get();
         if (!table) return;
-        IblEntry* e = &table->entries[(pc >> 2) & table->mask];
+        IblEntry* e = table->slot(pc);
         if (e->pc == pc) e->pc = ~0ULL;
     }
     void drain_retired_pcs(uint64_t head) {
@@ -174,6 +174,7 @@ struct DispatchCaches {
     // saved across a nested run stays valid.
     static constexpr uint32_t IBL_MIN_ENTRIES = 1024;   // power of two
     static constexpr uint32_t IBL_MAX_ENTRIES = 65536;  // power of two
+    static constexpr uint8_t IBL_FOLD_SHIFT = 16;
     struct IblEntry {
         uint64_t pc;     // guest target; ~0ULL = empty
         uint64_t entry;  // chain-skip entry address
@@ -191,6 +192,13 @@ struct DispatchCaches {
         IblTable(const IblTable&) = delete;
         IblTable& operator=(const IblTable&) = delete;
         void resize(uint32_t count);  // replaces the entries with an empty table
+        // The slot the generated probe reads (emit_indirect_branch_probe computes the same). Libraries are mapped at
+        // aligned addresses, so targets in two of them often agree in every bit the mask keeps: bits 16 and up, which
+        // tell the libraries apart, are folded in.
+        IblEntry* slot(uint64_t pc) {
+            const uint32_t low = static_cast<uint32_t>(pc);
+            return &entries[((low ^ (low >> IBL_FOLD_SHIFT)) & pc_mask) >> 2];
+        }
     };
     static_assert(sizeof(IblEntry) == 16 && offsetof(IblEntry, pc) == 0);
     static_assert(IBL_MAX_ENTRIES <= (1u << 30) && offsetof(IblTable, pc_mask) < 128);
@@ -211,11 +219,11 @@ struct DispatchCaches {
     void ibl_note(uint64_t pc, uint64_t (*chain)(CPU*, ExecutionContext*)) {
         IblTable* table = tls_ibl_.get();
         if (!chain || !table) return;
-        IblEntry* e = &table->entries[(pc >> 2) & table->mask];
+        IblEntry* e = table->slot(pc);
         if (e->pc != pc && e->pc != ~0ULL && ++table->replaced > table->mask &&
             table->mask + 1 < IBL_MAX_ENTRIES) {
             table->resize(static_cast<uint32_t>(table->mask + 1) * 4);
-            e = &table->entries[(pc >> 2) & table->mask];
+            e = table->slot(pc);
         }
         e->entry = reinterpret_cast<uint64_t>(chain);
         e->pc = pc;

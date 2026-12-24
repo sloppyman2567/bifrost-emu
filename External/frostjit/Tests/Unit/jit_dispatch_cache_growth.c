@@ -90,10 +90,11 @@ static int run_at(uint32_t *page, unsigned n) {
 
 static void *replace(void *arg) {
     (void)arg;
-    /* Page number 3 mod 4: slot 3072 of a 4096-entry table, past the first 1024. */
+    /* A page whose slot in a 4096-entry table is 3072 or later, past the first 1024 (IblTable::slot
+     * folds the address bits from 16 up into the slot). */
     char *span = mmap(NULL, 8 * 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (span == MAP_FAILED) { perror("mmap"); __atomic_store_n(&failed, 1, __ATOMIC_RELAXED); return NULL; }
-    while (((uintptr_t)span >> 12 & 3) != 3) span += 4096;
+    while ((((uint32_t)(uintptr_t)span ^ (uint32_t)(uintptr_t)span >> 16) >> 12 & 3) != 3) span += 4096;
     uint64_t sum = 0;
     for (unsigned n = 0; n < 512; ++n) {
         for (unsigned round = 0; round < 2; ++round)

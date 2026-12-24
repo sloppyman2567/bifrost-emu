@@ -534,9 +534,17 @@ static bool check_retirement_ring(size_t expected = 0) {
         return j->inline_cache_lookup(pc, &fn, count);
     };
     auto in_ibl = [&](uint64_t pc) {
-        const auto& table = *j->tls_ibl_;
-        return table.entries[(pc >> 2) & table.mask].pc == pc;
+        return j->tls_ibl_->slot(pc)->pc == pc;
     };
+    // The same offset in two libraries, which agrees in every bit even the largest table's mask keeps.
+    constexpr uint64_t library = 0x7345701848, second = 0x7485581848;
+    static_assert(!((library ^ second) & (FrostJIT::IBL_MAX_ENTRIES * 4 - 1)));
+    j->ibl_note(library, marker);
+    j->ibl_note(second, marker);
+    if (!in_ibl(library) || !in_ibl(second)) {
+        std::fprintf(stderr, "targets in two libraries share an indirect-branch slot\n");
+        return false;
+    }
     const auto history = j->retire_history();
     const size_t n = history.capacity;
     if (!expected) expected = dbg().jit_large_retire_ring ? 16384u : 4096u;

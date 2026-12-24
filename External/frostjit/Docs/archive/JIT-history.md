@@ -2,6 +2,28 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Two libraries no longer share indirect-branch slots (2026-12-23)
+
+A profile of Zenless Zone Zero's city had the main thread in `run_block` 258,000 times a second, of which 5,500 were system calls. The rest were misses in
+the indirect-branch table, which was at its full 65,536 slots. The slot was the low 18 PC bits, libraries are mapped at aligned addresses, and so hot
+functions of `libunity.so` and `libil2cpp.so` replaced each other for good: 0x7345701848 and 0x7485581848, for example. Of 33,356 sampled misses 96% had a rival
+in their slot. The dispatcher took 1.5 ms of a 17.2 ms main-thread frame and 3 ms of a late one, the largest single part of the difference between them.
+
+The slot is now `(pc ^ (pc >> 16))` on the low 32 bits, masked as before (`IblTable::slot`), which is two more instructions and 5 bytes in every probe. Replayed on
+the sampled misses, the share with a rival falls to 19% (against the hot code) or 59% (against everything in the table, much of it stale). Shifts of
+12 to 20, the full 64 bits and an add did no better.
+
+Ryzen 7 5800X3D with the game running beside it, the build before against this one:
+
+| Program | Before | After |
+|---|---:|---:|
+| 512 functions in each of two mappings at equal offsets, called by turns | 38 to 47 ns a call | 12.6 to 13.0 ns |
+| The same with a second thread (MT probes) | 42.5 to 43.4 ns | 11.2 to 12.0 ns |
+| The same, one mapping shifted by 32 bytes (no shared slots) | 12.5 to 12.9 ns | 11.9 to 12.5 ns |
+| Only calls and returns between three functions, six pairs | 3,341 M cycles | +2.1% (-0.4% to +2.6%) |
+
+`bench_directbl`, `bench_dispatch`, `bench_fib` and `bench_sort` moved by -2.1% to +2.6%, inside their run-to-run spread. The game has not been measured on the new build.
+
 ## Exclusive pairs are translated, and most vector NaNs stay out of the interpreter (2026-12-23)
 
 A profile of Umamusume's lobby (IBS on the running game, 144,818 main-thread samples) put about 4% of the main thread in the interpreter, from two
