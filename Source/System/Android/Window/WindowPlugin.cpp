@@ -164,6 +164,11 @@ public:
     return 1;
   }
 
+  int rumble_gamepad(uint32_t device, uint8_t strong, uint8_t weak, uint32_t duration_ms) override {
+    if (!api_.rumble_gamepad) return -ENOTSUP;
+    return status(api_.rumble_gamepad(instance_, device, strong, weak, duration_ms));
+  }
+
   int poll(AndroidWindowEvent &event) override {
     event = {};
     int32_t result = api_.poll(instance_, &event);

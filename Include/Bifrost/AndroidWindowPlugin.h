@@ -176,6 +176,16 @@ typedef struct bifrost_android_window_plugin_v2 {
     int32_t (*clipboard_image_offered)(void *instance);
     int32_t (*read_clipboard_image)(void *instance, const void **png, uint32_t *length);
     int32_t (*set_clipboard_image)(void *instance, const void *png, uint32_t length);
+    /* Optional. Runs a connected gamepad's motors: strong is the low-frequency
+     * (left) one, weak the high-frequency (right) one, each 0 (off) to 255, for
+     * duration_ms (never 0 with a motor on) or until the next call. Both 0 stops
+     * them, and is how the host asks whether an ADDED device can vibrate. Called
+     * from any thread, also while another call runs. The plugin itself stops the
+     * motors when the window closes or loses focus. 0=success, -ENOTSUP for a
+     * device without motors, -ENODEV for one that is not connected, -EACCES for
+     * a motor on without focus, or another negative errno. */
+    int32_t (*rumble_gamepad)(void *instance, uint32_t device, uint32_t strong, uint32_t weak,
+                              uint32_t duration_ms);
 } bifrost_android_window_plugin_v2;
 /* Smallest valid v2 descriptor: every required callback, no optional ones. */
 #define BIFROST_ANDROID_WINDOW_PLUGIN_V2_MIN_SIZE \

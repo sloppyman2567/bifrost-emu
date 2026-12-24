@@ -75,7 +75,8 @@ a mouse, a keyboard, a touchscreen or a gamepad. Linux games run too; you start 
 
 ### Controllers and keyboards
 
-- Rumble, back paddles, button remapping, and scrolling with the right stick in cursor mode.
+- Feel the new rumble in more games and on more controllers.
+- Back paddles, button remapping, and scrolling with the right stick in cursor mode.
 - Try the triggers in more Unity games (they work in Zenless Zone Zero), and test with a plain Xbox-style pad.
 - Gamepads in Linux games, keyboard layouts and held keys.
 

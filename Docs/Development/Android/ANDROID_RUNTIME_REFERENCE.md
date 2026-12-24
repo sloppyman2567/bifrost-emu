@@ -1291,7 +1291,7 @@ server classes, for one app, user 0 and the default device:
 | `auth` | `AuthService` with no biometric sensors and no screen lock: `canAuthenticate` is `BIOMETRIC_ERROR_NO_HARDWARE` for biometrics alone and `NONE_ENROLLED` when the device credential is allowed (`PreAuthInfo.getInternalStatus`), an invalid authenticator combination is `SecurityException`, `authenticate` reports the same through the receiver with an increasing request id (no prompt), labels for the credential come from the framework strings, the system-only calls need `USE_BIOMETRIC_INTERNAL` and then end as unsupported. Without `USE_BIOMETRIC` the app gets the service's `SecurityException`; the permitted result was not run in the batch. |
 | `usagestats` | `UsageStatsService.BinderService` for one app: every known package is in the ACTIVE standby bucket (`isAppInactive` false, no minimum bucket), queries without `PACKAGE_USAGE_STATS` return null/empty as the service does, history is empty, `reportUsageStart/Stop` keep the service's per-activity token rules, and calls that change system tracking (`setAppInactive`, `setAppStandbyBucket(s)`, observers, `reportUserInteraction`, chooser selections) need the system permission an app never holds (`SecurityException`; `UnsupportedOperationException` for a holder). |
 | `netstats` | `NetworkStatsService` and its sessions for one app: argument and permission checks as the service has them (package must match the uid, wifi network keys need fine location, another uid's tagged history is refused, network-stack calls are `SecurityException`), usage callbacks register with the 2 MiB minimum threshold and never fire. There is no per-UID traffic accounting: summaries, histories and snapshots are empty, `getMobileIfaces` is empty, and the kernel counters (`getUidStats`, `getIfaceStats`, `getTotalStats`) answer null, which `TrafficStats` reports as `UNSUPPORTED`. The launcher gives `TrafficStats` the app context at bind, as `handleBindApplication` does; without it every counter read throws. |
-| `vibrator_manager` | No vibrators; `VIBRATE` is enforced and accepted vibrations are ignored. |
+| `vibrator_manager` | One vibrator, which is the host's gamepads ([rumble](#rumble-2026-12-24)); `VIBRATE` is enforced. |
 | `trust` and `window` keyguard calls | No credential and never locked; `DISABLE_KEYGUARD` gates keyguard locks, `exitKeyguardSecurely` succeeds. |
 | `clipboard` | In-process clipboard with copied `ClipData`, one-hour auto-clear and listeners; reads need the play window's focus. Its plain text is shared with the desktop ([desktop clipboard](#desktop-clipboard-2026-12-04)). |
 | `alarm` | Listener and PendingIntent alarms on a scheduler thread, at least 5 s ahead (`MIN_FUTURITY`), RTC converted to elapsed time. PendingIntent repeats clamp to at least 60 s; `remove(operation)` cancels them. Exact PendingIntent alarms enforce the target-SDK permission policy; exact listener alarms remain exempt. Alarms never restart a stopped process; AlarmClockInfo scheduling is unsupported. |
@@ -1868,7 +1868,8 @@ picture needs a real display and is not covered there). Not tried with a real pa
 created after it.
 
 The op-3 record carries a joystick motion's axes in words 20..27 and a device record as action (word 4), device id
-(6), USB vendor and product (7, 8), controller number (9), whether the triggers are keys too (10) and the name (length in 13, bytes from 14).
+(6), USB vendor and product (7, 8), controller number (9), whether the triggers are keys too and whether it can vibrate (10, bits 0 and 1),
+and the name (length in 13, bytes from 14).
 `FrameworkGamepads` is the device side the launcher otherwise lacks, read from `android-15.0.0_r1`. Its events reach the
 focused window through that window's input channel, like every other event (see
 [input channels](#input-reaches-windows-through-their-input-channels-2026-11-12)):
@@ -1908,8 +1909,30 @@ d-pad). Observed: SDL3 sees the 2026 Steam Controller (Valve `28de:1304`, throug
 3.70.3 registered it (`APP_GAMEPAD_ADDED 2 Steam Controller`) and is played with it (maintainer's report, 2026-11-06).
 Zenless Zone Zero registered it too, and its triggers did nothing until BRAKE, GAS and the trigger keys were added; L2 and R2 work there now
 (maintainer's reports, 2026-12-24). Other games are not tried with a pad.
-Not implemented: rumble (`InputDevice` vibrators), back paddles, per-game remapping, joystick motion for popup
-windows, and pads in an app that never opens its window.
+Not implemented: back paddles, per-game remapping, joystick motion for popup windows, and pads in an app that never opens its
+window.
+
+#### Rumble (2026-12-24)
+
+`FrameworkGamepadVibrators` does what `InputManagerService` and `VibratorInputMapper` do (`android-15.0.0_r1`). A pad that can vibrate
+has the vibrators 0 (strong motor) and 1 (weak), `InputDevice.getVibrator` and `getVibratorManager` find them, and
+`IInputManager.vibrate` and `vibrateCombined` play one-shots and step waveforms on a thread of their own, with a default strength
+of 192. The newest vibration replaces the one that plays, and a cancel stops only what the same token started. Each step
+is one call to the host (op 42: device id, both strengths, milliseconds), which passes it to the
+[window backend](ANDROID_WINDOW_PLUGINS.md#rumble-2026-12-24).
+
+`FrameworkVibrator` is the phone's own vibrator (id 0, amplitude control, no built-in effects), and it plays on every pad that can
+vibrate, as `VibratorManagerService` does with the setting `vibrate_input_devices` on. Two things differ from that on
+purpose. `Vibrator.cancel` stops the pads (Android forgets a vibration once it has sent it to input devices), and predefined effects
+such as `EFFECT_CLICK` play the pattern the image's `config_*VibePattern` arrays give a vibrator without them. The vibrator is
+there without a pad too: `SystemVibratorManager` keeps the ids it got first, so an app would never notice a pad that came later.
+
+Checked: `MANAGED_VIBRATION_OK` in `ManagedServiceBatch` (both engines: ids, strengths, patterns that end, repeat, are replaced and
+cancelled, the phone's vibrator, the state listener, a pad that leaves), the plugin path (`make test-android-window-plugin`), focus
+and SDL's strengths (`make test-android-sdl-backend`), and op 42 from a Bionic program to the plugin (once by hand). Observed: a small
+app of our own found both motors of the 2026 Steam Controller and played its patterns without an error (2026-12-24); nobody has reported
+yet how it feels. Not tried in a game. Not implemented: haptic feedback of views (`performHapticFeedback`), compositions of primitives, vibration
+from an app's other processes, and trigger motors.
 
 ### Input methods (October 11, 2026)
 
@@ -2171,7 +2194,7 @@ not have answer as Android 15's services do on such a device (`ManagedServiceBat
   task's stack and task affinity; `dismissKeyguard` answers `onDismissError`.
 - Rotation watchers get the display's rotation and its changes.
 - The user has no profile badge; `fixupAppDir` has nothing to repair.
-- Input devices have no vibrator or sensor; no sensor can be enabled.
+- Input devices have no sensor, so none can be enabled.
 - The volume is fixed, as `AudioService`'s `mUseFixedVolume`: every stream reads as full, `isVolumeFixed` is true and
   volume changes are ignored; the desktop's volume sets the loudness.
 - `hasSigningCertificate`, `hasUidSigningCertificate`, `checkSignatures` and `checkUidSignatures` compare the known

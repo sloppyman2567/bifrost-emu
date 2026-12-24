@@ -78,6 +78,7 @@ PadCursorMode current_pad_cursor_mode() {
   X(AddEventWatch) X(RemoveEventWatch) X(SetX11EventHook) \
   X(CreateSystemCursor) X(SetCursor) X(DestroyCursor) X(ShowCursor) X(HideCursor) \
   X(OpenGamepad) X(CloseGamepad) X(GetGamepadName) X(GetGamepadVendor) X(GetGamepadProduct) \
+  X(GetGamepadProperties) X(GetBooleanProperty) X(RumbleGamepad) \
   X(GetClipboardText) X(SetClipboardText) X(HasClipboardData) X(GetClipboardData) X(SetClipboardData) X(free)
 // libSDL3.so.0 from the system; else the copy Tools/Fetch/fetch-sdl3.py builds for hosts without SDL3:
 // <prefix>/lib/bifrost beside an installed emulator, or Tools/sdl3/lib in the checkout above the executable.
@@ -1146,8 +1147,12 @@ public:
     clipboard_stale_ = false;
     gestures_ = {};
     pending_.clear();
-    for (Pad &pad : pads_) sdl_.CloseGamepad(pad.handle);
-    pads_.clear();
+    {
+      std::lock_guard<std::mutex> lock(pads_mu_);
+      for (Pad &pad : pads_) sdl_.CloseGamepad(pad.handle);  // stops its motors
+      pads_.clear();
+      focused_ = false;
+    }
     gamepad_.clear();
     if (gamepads_ready_) sdl_.QuitSubSystem(SDL_INIT_GAMEPAD);
     gamepads_ready_ = false;
@@ -1350,6 +1355,19 @@ public:
     return 0;
 #endif
   }
+  int rumble_gamepad(uint32_t device, uint8_t strong, uint8_t weak, uint32_t duration_ms) override {
+#if defined(BIFROST_USE_SDL3)
+    std::lock_guard<std::mutex> lock(pads_mu_);
+    auto pad = std::find_if(pads_.begin(), pads_.end(), [&](const Pad &p) { return p.device == device; });
+    if (pad == pads_.end()) return -ENODEV;
+    if (!pad->rumbles) return -ENOTSUP;
+    if ((strong || weak) && !focused_) return -EACCES;
+    return sdl_.RumbleGamepad(pad->handle, static_cast<Uint16>(strong * 257), static_cast<Uint16>(weak * 257), duration_ms) ? 0 : -EIO;
+#else
+    (void)device; (void)strong; (void)weak; (void)duration_ms;
+    return -ENOTSUP;
+#endif
+  }
   int poll(AndroidWindowEvent &out) override {
     out = {};
 #if defined(BIFROST_USE_SDL3)
@@ -1384,6 +1402,7 @@ private:
     }
     run_script();
     restore_size();
+    follow_focus();
     SDL_Event e;
     const auto id = sdl_.GetWindowID(window_);
     if (sys_dbg().input_trace) {
@@ -1430,6 +1449,7 @@ private:
       if (e.type == SDL_EVENT_QUIT) { out.type = BIFROST_WINDOW_CLOSE; return 1; }
       if (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && e.window.windowID == id) {
         save_size();  // now: a game may kill its own process while it closes, and close() then never runs
+        stop_motors();
         out.type = BIFROST_WINDOW_CLOSE; return 1;
       }
       // The desktop clipboard may have changed: Wayland offers it to a window as it gains focus, and a change made
@@ -1609,6 +1629,21 @@ private:
     app_y = (y * static_cast<float>(pixel_h) / logical_h - g_fit.y.load()) / g_fit.scale.load();
     return true;
   }
+  // A window without focus gets no input from the pads and does not vibrate them either.
+  void follow_focus() {
+    const bool focused = sdl_.GetWindowFlags(window_) & SDL_WINDOW_INPUT_FOCUS;
+    if (focused == focused_) return;
+    {
+      std::lock_guard<std::mutex> lock(pads_mu_);
+      focused_ = focused;
+    }
+    if (!focused) stop_motors();
+  }
+  void stop_motors() {
+    std::lock_guard<std::mutex> lock(pads_mu_);
+    for (Pad &pad : pads_)
+      if (pad.rumbles) sdl_.RumbleGamepad(pad.handle, 0, 0, 0);
+  }
   // Gamepad events become payloads for poll_gamepad, each announced by a GAMEPAD event queued in pending_.
   // True when the event was used up here. Losing focus releases held buttons and centers axes (Android
   // cancels a focused window's keys; SDL stops reporting the pads) and goes on to the other handlers.
@@ -1641,7 +1676,11 @@ private:
       if (find(e.gdevice.which) != pads_.end()) return true;
       SDL_Gamepad *handle = sdl_.OpenGamepad(e.gdevice.which);
       if (!handle) return true;
-      pads_.push_back(Pad{handle, e.gdevice.which, {}, 0});
+      const bool rumbles = sdl_.GetBooleanProperty(sdl_.GetGamepadProperties(handle), SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
+      {
+        std::lock_guard<std::mutex> lock(pads_mu_);
+        pads_.push_back(Pad{handle, e.gdevice.which, {}, 0, rumbles});
+      }
       AndroidWindowGamepad payload{};
       payload.kind = BIFROST_GAMEPAD_ADDED;
       payload.device = e.gdevice.which;
@@ -1655,8 +1694,11 @@ private:
     case SDL_EVENT_GAMEPAD_REMOVED: {
       auto pad = find(e.gdevice.which);
       if (pad == pads_.end()) return true;
-      sdl_.CloseGamepad(pad->handle);
-      pads_.erase(pad);
+      {
+        std::lock_guard<std::mutex> lock(pads_mu_);
+        sdl_.CloseGamepad(pad->handle);
+        pads_.erase(pad);
+      }
       AndroidWindowGamepad payload{};
       payload.kind = BIFROST_GAMEPAD_REMOVED;
       payload.device = e.gdevice.which;
@@ -2133,10 +2175,14 @@ private:
   std::vector<WheelEvent> gesture_out_;
   // Open gamepads, keyed by SDL's instance id (never reused while SDL runs), with the axis state an AXES
   // payload carries and the held buttons (bit per SDL_GamepadButton) a focus loss releases.
-  struct Pad { SDL_Gamepad *handle; SDL_JoystickID device; float axes[BIFROST_GAMEPAD_AXIS_COUNT]; uint32_t held; };
+  struct Pad { SDL_Gamepad *handle; SDL_JoystickID device; float axes[BIFROST_GAMEPAD_AXIS_COUNT]; uint32_t held; bool rumbles; };
   bool gamepads_ready_ = false;
   bool pad_hid_cursor_ = false;  // the pointer is hidden because a pad is in use
+  // rumble_gamepad comes from another thread: the window's thread holds this to change the list or focused_, and that one to
+  // read them and use a handle. SDL's joystick lock is taken inside it, never around it.
+  std::mutex pads_mu_;
   std::vector<Pad> pads_;
+  bool focused_ = false;  // the window had keyboard focus at the last poll
   std::deque<AndroidWindowGamepad> gamepad_;
   float cursor_x_ = 0, cursor_y_ = 0;  // last cursor position in app pixels
   // Desktop text input (set_text_input). Payloads wait here for poll_text;

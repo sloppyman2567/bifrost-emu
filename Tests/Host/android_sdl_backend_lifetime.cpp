@@ -469,6 +469,36 @@ int main() {
     // The first press hid the pointer; closing shows it again.
     CHECK(contents(log) == "gamepad-open 7\ncursor-hide\ngamepad-close 7\ngamepad-quit\ncursor-show\nwindow-destroy\n"
                            "video-quit\n");
+    // Rumble: a pad with motors runs them at SDL's strengths while the window has focus. Losing it stops them, and only
+    // stopping still works then; a pad without motors and one that is gone say so.
+    for (const bool motors : {true, false}) {
+      auto shaking = frost::make_sdl_android_window_backend();
+      CHECK(shaking->open("rumble", 800, 600) == 0);
+      if (motors) setenv("BIFROST_TEST_SDL_RUMBLE", "1", 1);
+      auto polls = [&] { frost::AndroidWindowEvent e{}; for (int i = 0; i < 4; ++i) shaking->poll(e); };
+      CHECK(shaking->rumble_gamepad(7, 0, 0, 0) == -ENODEV);
+      setenv("BIFROST_TEST_SDL_EVENT", motors ? "pad:added,a-down" : "pad:added,a-up", 1);
+      polls();
+      std::ofstream(log, std::ios::trunc).close();
+      if (motors) {
+        CHECK(shaking->rumble_gamepad(7, 0, 0, 0) == 0 && shaking->rumble_gamepad(7, 255, 128, 40) == 0);
+        CHECK(shaking->rumble_gamepad(8, 255, 128, 40) == -ENODEV);
+        setenv("BIFROST_TEST_SDL_WINDOW_FLAGS", "unfocused", 1);
+        polls();
+        CHECK(shaking->rumble_gamepad(7, 1, 0, 40) == -EACCES && shaking->rumble_gamepad(7, 0, 0, 0) == 0);
+        unsetenv("BIFROST_TEST_SDL_WINDOW_FLAGS");
+        polls();
+        CHECK(shaking->rumble_gamepad(7, 0, 1, 40) == 0);
+        CHECK(contents(log) == "rumble 7 0 0 0\nrumble 7 65535 32896 40\nrumble 7 0 0 0\nrumble 7 0 0 0\nrumble 7 0 257 40\n");
+      } else {
+        CHECK(shaking->rumble_gamepad(7, 0, 0, 0) == -ENOTSUP && shaking->rumble_gamepad(7, 9, 9, 9) == -ENOTSUP);
+        CHECK(contents(log).empty());
+      }
+      unsetenv("BIFROST_TEST_SDL_RUMBLE");
+      unsetenv("BIFROST_TEST_SDL_EVENT");
+      shaking->close();
+      CHECK(shaking->rumble_gamepad(7, 0, 0, 0) == -ENODEV);
+    }
     // Pointer and pad: a press hides it, the mouse shows it, a resting stick's drift leaves it, a full push hides
     // it again; an app's own hidden pointer stays hidden when the mouse moves, and an app shape after the pad hid
     // the pointer does not show it.

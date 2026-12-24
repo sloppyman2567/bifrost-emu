@@ -413,7 +413,7 @@ public final class ManagedServiceBatch {
     // MODE's HOME is withheld); a joystick record carries the axes; an unhandled hat moves the d-pad focus and a
     // handled motion cancels the synthetic key.
     private static void gamepads() throws Exception {
-        FrameworkGamepads pads = new FrameworkGamepads();
+        FrameworkGamepads pads = new FrameworkGamepads(new FrameworkGamepadVibrators((id, strong, weak, ms) -> 0));
         List<int[]> changes = new ArrayList<>();
         Class<?> listenerType = Class.forName("android.hardware.input.IInputDevicesChangedListener");
         Object listener = java.lang.reflect.Proxy.newProxyInstance(listenerType.getClassLoader(),
@@ -2241,13 +2241,129 @@ public final class ManagedServiceBatch {
         check(!reloaded.containsAlias("batch-aes") && reloaded.size() == 0, "keystore deletion");
         System.out.println("MANAGED_KEYSTORE_OK");
     }
-    private static void vibratorAndKeyguard(Context context) throws Exception {
-        android.os.Vibrator vibrator = context.getSystemService(android.os.Vibrator.class);
-        check(vibrator != null && !vibrator.hasVibrator(), "vibrator invented");
-        vibrator.vibrate(android.os.VibrationEffect.createOneShot(20, android.os.VibrationEffect.DEFAULT_AMPLITUDE));
-        vibrator.cancel();
-        Object manager = context.getSystemService(Class.forName("android.os.VibratorManager"));
-        check(((int[]) manager.getClass().getMethod("getVibratorIds").invoke(manager)).length == 0, "vibrator ids invented");
+    // What reached a pad's motors, as {device, strong, weak, milliseconds}; all but the first 0 is a stop.
+    private static final List<int[]> motorRuns = java.util.Collections.synchronizedList(new ArrayList<>());
+    private static String motorRuns() {
+        StringBuilder text = new StringBuilder();
+        synchronized (motorRuns) { for (int[] run : motorRuns) text.append(Arrays.toString(run)); }
+        return text.toString();
+    }
+    private static boolean vibrating(android.os.Vibrator vibrator) throws Exception {
+        return (Boolean) android.os.Vibrator.class.getMethod("isVibrating").invoke(vibrator);
+    }
+    private static void until(java.util.concurrent.Callable<Boolean> done, String message) throws Exception {
+        for (long end = android.os.SystemClock.uptimeMillis() + 10_000; !done.call(); Thread.sleep(5))
+            check(android.os.SystemClock.uptimeMillis() < end, message + ": " + motorRuns());
+    }
+    // Vibration as an app asks for it, through InputDevice, Vibrator and the services to the launcher's own pads, whose motors
+    // are recorded here: the ids and strengths, patterns that end, repeat, are replaced and cancelled, the phone's vibrator on
+    // the pad, the state listener, and a pad that leaves.
+    private static void vibration(Context context) throws Exception {
+        android.os.VibratorManager phones = context.getSystemService(android.os.VibratorManager.class);
+        android.os.Vibrator phone = phones.getDefaultVibrator();
+        check(Arrays.equals(phones.getVibratorIds(), new int[] {0}) && phone.hasVibrator() && phone.hasAmplitudeControl()
+                && phone.areAllEffectsSupported(android.os.VibrationEffect.EFFECT_CLICK)
+                        == android.os.Vibrator.VIBRATION_EFFECT_SUPPORT_NO, "the phone's vibrator");
+        java.lang.reflect.Field field = ManagedLauncher.class.getDeclaredField("gamepads");
+        field.setAccessible(true);
+        FrameworkGamepads pads = (FrameworkGamepads) field.get(null);
+        java.lang.reflect.Field motors = FrameworkGamepadVibrators.class.getDeclaredField("motors");
+        motors.setAccessible(true);
+        Object host = motors.get(pads.vibrators);
+        motors.set(pads.vibrators, (FrameworkGamepadVibrators.Motors) (id, strong, weak, ms) -> {
+            motorRuns.add(new int[] {id, strong, weak, ms});
+            return 0;
+        });
+        phone.vibrate(android.os.VibrationEffect.createOneShot(20, 255));
+        check(motorRuns.isEmpty(), "a vibration without a pad: " + motorRuns());
+        long[] device = new long[55];
+        device[0] = 0x101; device[4] = 1; device[7] = 0x28de; device[8] = 0x1304; device[13] = 3;
+        device[14] = 'P' | 'a' << 8 | 'd' << 16;
+        device[6] = 41; device[9] = 1; device[10] = 1;
+        pads.deviceEvent(device, -1);
+        device[6] = 40; device[9] = 2; device[10] = 3;
+        pads.deviceEvent(device, -1);
+        android.hardware.input.InputManager input = context.getSystemService(android.hardware.input.InputManager.class);
+        until(() -> input.getInputDevice(40) != null, "the pad never reached InputManager");
+        android.view.InputDevice pad = input.getInputDevice(40), still = input.getInputDevice(41);
+        android.os.VibratorManager both = pad.getVibratorManager();
+        android.os.Vibrator one = pad.getVibrator();
+        check(Arrays.equals(both.getVibratorIds(), new int[] {0, 1}) && one.hasVibrator() && one.hasAmplitudeControl()
+                && still.getVibratorManager().getVibratorIds().length == 0 && !still.getVibrator().hasVibrator(),
+                "a pad's vibrators");
+        List<Boolean> states = java.util.Collections.synchronizedList(new ArrayList<>());
+        Class<?> listenerType = Class.forName("android.os.Vibrator$OnVibratorStateChangedListener");
+        Object listener = java.lang.reflect.Proxy.newProxyInstance(listenerType.getClassLoader(), new Class<?>[] {listenerType},
+                (proxy, method, args) -> {
+                    if (method.getName().equals("onVibratorStateChanged")) { states.add((Boolean) args[0]); return null; }
+                    return method.getName().equals("hashCode") ? (Object) 1 : (Object) (proxy == args[0]);
+                });
+        android.os.Vibrator.class.getMethod("addVibratorStateListener", java.util.concurrent.Executor.class, listenerType)
+                .invoke(one, (java.util.concurrent.Executor) Runnable::run, listener);
+        one.vibrate(android.os.VibrationEffect.createOneShot(30, android.os.VibrationEffect.DEFAULT_AMPLITUDE));
+        until(() -> !vibrating(one), "a one-shot did not end");
+        check(motorRuns().equals("[40, 192, 192, 30][40, 0, 0, 0]"), "one-shot: " + motorRuns());
+        until(() -> states.size() == 3, "vibrator states: " + states);
+        check(states.equals(Arrays.asList(false, true, false)), "vibrator states: " + states);
+        android.os.Vibrator.class.getMethod("removeVibratorStateListener", listenerType).invoke(one, listener);
+        motorRuns.clear();
+        both.vibrate(android.os.CombinedVibration.startParallel()
+                .addVibrator(0, android.os.VibrationEffect.createOneShot(30, 255))
+                .addVibrator(1, android.os.VibrationEffect.createWaveform(new long[] {30}, new int[] {51}, -1)).combine());
+        until(() -> !vibrating(one), "two motors did not end");
+        check(motorRuns().equals("[40, 255, 51, 30][40, 0, 0, 0]"), "two motors: " + motorRuns());
+        motorRuns.clear();
+        // Off, then on and off again and again; only its own caller can stop it.
+        one.vibrate(android.os.VibrationEffect.createWaveform(new long[] {10, 20, 10}, new int[] {0, 255, 0}, 1));
+        until(() -> motorRuns.size() >= 7, "a pattern did not repeat");
+        phone.cancel();
+        check(vibrating(one) && motorRuns().startsWith("[40, 0, 0, 10][40, 255, 255, 20][40, 0, 0, 10][40, 255, 255, 20]"),
+                "repeating pattern: " + motorRuns());
+        // A new vibration takes its place, and nothing of the old one is left.
+        motorRuns.clear();
+        one.vibrate(android.os.VibrationEffect.createOneShot(60, 255));
+        until(() -> !vibrating(one), "the replacement did not end");
+        check(motorRuns().endsWith("[40, 255, 255, 60][40, 0, 0, 0]"), "replaced pattern: " + motorRuns());
+        motorRuns.clear();
+        Thread.sleep(60);
+        check(motorRuns.isEmpty(), "a replaced pattern went on: " + motorRuns());
+        one.vibrate(android.os.VibrationEffect.createOneShot(60_000, 255));
+        check(vibrating(one), "a vibrating pad is not vibrating");
+        one.cancel();
+        check(!vibrating(one) && motorRuns().equals("[40, 255, 255, 60000][40, 0, 0, 0]"), "cancel: " + motorRuns());
+        motorRuns.clear();
+        // Repeating steps that all have no length are over at once.
+        one.vibrate(android.os.VibrationEffect.createWaveform(new long[] {20, 0}, new int[] {255, 255}, 1));
+        until(() -> !vibrating(one), "empty steps repeat for ever");
+        motorRuns.clear();
+        // The phone's vibrator plays on the pad, at full strength by default; a predefined effect plays Android's own pattern.
+        phone.vibrate(android.os.VibrationEffect.createOneShot(30, android.os.VibrationEffect.DEFAULT_AMPLITUDE));
+        until(() -> !vibrating(one), "the phone's vibration did not end");
+        check(motorRuns().equals("[40, 255, 255, 30][40, 0, 0, 0]"), "phone vibration: " + motorRuns());
+        motorRuns.clear();
+        phone.vibrate(android.os.VibrationEffect.createPredefined(android.os.VibrationEffect.EFFECT_DOUBLE_CLICK));
+        until(() -> !vibrating(one), "a double click did not end");
+        int on = 0;
+        for (int[] run : motorRuns.toArray(new int[0][])) if (run[1] == 255) on++;
+        check(on == 2, "double click: " + motorRuns());
+        phone.vibrate(android.os.VibrationEffect.createWaveform(new long[] {0, 500, 500}, 0));
+        check(vibrating(one), "the phone's pattern does not play");
+        phone.cancel();
+        check(!vibrating(one), "the phone's pattern was not cancelled");
+        // A pad that leaves stops, and takes its vibrators along.
+        phone.vibrate(android.os.VibrationEffect.createOneShot(60_000, 255));
+        motorRuns.clear();
+        device[4] = 0;
+        pads.deviceEvent(device, -1);
+        device[6] = 41;
+        pads.deviceEvent(device, -1);
+        check(motorRuns().equals("[40, 0, 0, 0]") && !vibrating(one) && both.getVibratorIds().length == 2
+                && pads.vibrators.ids(40).length == 0, "a pad that left: " + motorRuns());
+        motors.set(pads.vibrators, host);
+        check(((FrameworkGamepadVibrators.Motors) host).run(40, 200, 100, 30) == -19, "the host has a pad 40");  // ENODEV
+        System.out.println("MANAGED_VIBRATION_OK");
+    }
+    private static void keyguard(Context context) throws Exception {
         android.app.KeyguardManager keyguard = context.getSystemService(android.app.KeyguardManager.class);
         check(keyguard != null && !keyguard.isKeyguardLocked() && !keyguard.isKeyguardSecure()
                 && !keyguard.isDeviceLocked() && !keyguard.isDeviceSecure()
@@ -2620,7 +2736,7 @@ public final class ManagedServiceBatch {
         notifications(context, packages); audio(context); nativeServices(); power(context); wifi(context); connectivity(context);
         uiMode(context); permissions(context); appOps(context, packages); appWidgets(context); roles(context); shortcuts(context); uriGrants(context);
         lockScreenFlagsAndPlatformPackage(context);
-        battery(context); vibratorAndKeyguard(context); usageAndNetworkStats(context); mediaLocaleLegacyAuth(context); batteryFromSupplies(context); clipboard(context, packages);
+        battery(context); vibration(context); keyguard(context); usageAndNetworkStats(context); mediaLocaleLegacyAuth(context); batteryFromSupplies(context); clipboard(context, packages);
         alarmsAccountsLocation(context);
         keystore();
         accountStore();

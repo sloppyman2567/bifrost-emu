@@ -2,7 +2,7 @@
 // Xbox 360 pad (Vendor_045e_Product_028e.kl): KEYCODE_BUTTON_* keys, sticks X/Y and Z/RZ, triggers
 // and the d-pad as hat axes. Pads other than Microsoft's press BUTTON_L2 and BUTTON_R2 with their triggers too, as their
 // own key layouts have it. This class is the device side InputManagerService and InputDispatcher
-// keep on a device:
+// keep on a device (its motors are FrameworkGamepadVibrators'):
 //  - InputManager's device list and its change listener (IInputDevicesChangedListener pairs),
 //  - an InputDevice per pad (KEYBOARD|GAMEPAD|JOYSTICK, Generic.kcm, the pad's motion ranges),
 //  - key repeat and Generic.kcm fallbacks for buttons the app leaves unhandled (B is BACK).
@@ -44,11 +44,12 @@ final class FrameworkGamepads {
 
     private static final class Pad {
         int id, controller, vendor, product;
-        boolean triggerKeys;
+        boolean triggerKeys, vibrates;
         String name;
         InputDevice device;
     }
 
+    final FrameworkGamepadVibrators vibrators;
     private final Map<Integer, Pad> pads = new TreeMap<>();
     private final ArrayList<Object> listeners = new ArrayList<>();
     // Made on first use: ManagedLauncher builds this class before the main Looper exists.
@@ -57,6 +58,8 @@ final class FrameworkGamepads {
     // InputDispatcher: the fallback each held key was turned into, and the held key that repeats.
     private final Map<Integer, Integer> fallbacks = new TreeMap<>();
     private Runnable repeat;
+
+    FrameworkGamepads(FrameworkGamepadVibrators vibrators) { this.vibrators = vibrators; }
 
     synchronized int[] deviceIds(int virtualKeyboard) {
         int[] ids = new int[pads.size() + 1];
@@ -102,7 +105,8 @@ final class FrameworkGamepads {
     }
 
     // An op-3 device record: word 4 action (1 added, 0 removed), 6 the device id, 7 and 8 the USB ids,
-    // 9 the controller number, 10 whether its triggers are keys too, 13 the name's length and its bytes from word 14.
+    // 9 the controller number, 10 whether its triggers are keys too (bit 0) and whether it can vibrate (bit 1), 13 the name's
+    // length and its bytes from word 14.
     void deviceEvent(long[] e, int virtualKeyboard) throws Exception {
         int[] pairs;
         Object[] targets;
@@ -114,13 +118,16 @@ final class FrameworkGamepads {
                 pad.vendor = (int) e[7];
                 pad.product = (int) e[8];
                 pad.controller = (int) e[9];
-                pad.triggerKeys = e[10] != 0;
+                pad.triggerKeys = (e[10] & 1) != 0;
+                pad.vibrates = (e[10] & 2) != 0;
                 byte[] bytes = new byte[(int) Math.max(0, Math.min(e[13], 255))];
                 for (int i = 0; i < bytes.length; i++) bytes[i] = (byte) (e[14 + i / 8] >>> (8 * (i % 8)));
                 pad.name = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
                 pads.put(id, pad);
+                if (pad.vibrates) vibrators.add(id);
                 System.out.println("APP_GAMEPAD_ADDED " + id + " " + pad.name);
             } else if (pads.remove(id) != null) {
+                vibrators.remove(id);
                 System.out.println("APP_GAMEPAD_REMOVED " + id);
             } else {
                 return;
@@ -260,6 +267,7 @@ final class FrameworkGamepads {
         set(builder, "setDescriptor", String.class, descriptor(pad));
         set(builder, "setExternal", boolean.class, true);
         set(builder, "setSources", int.class, SOURCES);
+        set(builder, "setHasVibrator", boolean.class, pad.vibrates);
         set(builder, "setKeyboardType", int.class, InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC);
         if (characterMap == null) characterMap = FrameworkKeyboard.gamepadCharacterMap();
         set(builder, "setKeyCharacterMap", KeyCharacterMap.class, characterMap);

@@ -299,7 +299,7 @@ int main(int argc, char **argv) {
   // Gamepads through the manager: Android device ids from 2 and controller numbers from 1 (the lowest free one),
   // buttons as KEYBOARD|GAMEPAD keys, consecutive axis changes batched into one joystick motion, a payload for a
   // device never added dropped, and closing the window removing what is left, which native queues never see. Triggers are
-  // BRAKE and GAS too, and on a pad that is not Microsoft's the keys BUTTON_L2 and BUTTON_R2.
+  // BRAKE and GAS too, and on a pad that is not Microsoft's the keys BUTTON_L2 and BUTTON_R2. The second pad has no motors.
   {
     mode("gamepad");
     frost::AndroidSurfaceManager manager(frost::load_android_window_backend(argv[1], error));
@@ -310,12 +310,12 @@ int main(int argc, char **argv) {
     uint64_t input = 0;
     auto device = [&](int32_t action, int32_t id, int32_t controller, const char *name, bool trigger_keys = true) {
       if (manager.queue_get_event(queue, &input, true) != 0) return false;
-      int32_t vendor = -1, product = -1, number = -1;
-      bool keys = !trigger_keys;
+      frost::AndroidSurfaceManager::GamepadInfo pad;
       char text[BIFROST_WINDOW_TEXT_MAX + 1];
-      const int32_t length = manager.event_device(input, vendor, product, number, keys, text);
+      const int32_t length = manager.event_device(input, pad, text);
       const bool ok = manager.event_type(input) == device_type && manager.motion_action(input) == action &&
-                      manager.event_device_id(input) == id && (action == 0 || (number == controller && keys == trigger_keys &&
+                      manager.event_device_id(input) == id && (action == 0 || (pad.controller == controller && pad.trigger_keys == trigger_keys &&
+                      pad.rumbles == (id != 3) &&
                       std::string(text) == name && length == int32_t(std::string(name).size())));
       manager.queue_finish_event(queue, input);
       return ok;
@@ -361,9 +361,18 @@ int main(int argc, char **argv) {
     CHECK(device(0, 2, 0, ""));
     CHECK(device(1, 4, 1, "Third"));
     CHECK(manager.queue_get_event(queue, &input, true) != 0);
+    // The motors by Android device id: a pad that left, one without motors, a motor on without a length, and one that runs.
+    CHECK(manager.rumble_gamepad(2, 0, 0, 0) == -ENODEV && manager.rumble_gamepad(3, 9, 9, 9) == -ENOTSUP);
+    CHECK(manager.rumble_gamepad(4, 9, 0, 0) == -EINVAL && manager.rumble_gamepad(4, 200, 100, 30) == 0);
+    CHECK(contents(log).find("rumble 7 200 100 30\n") != std::string::npos);
     manager.close_host_window();
     CHECK(manager.queue_get_event(queue, &input) != 0);  // two removals, dropped for a native queue
     CHECK(manager.queue_get_event(queue, &input, true) != 0);
+  }
+  {
+    mode("no-rumble");
+    auto still = frost::load_android_window_backend(argv[1], error);
+    CHECK(still && still->rumble_gamepad(5, 0, 0, 0) == -ENOTSUP);
   }
   {
     // An axis out of range is a protocol error; a plugin without poll_gamepad may not report gamepads.

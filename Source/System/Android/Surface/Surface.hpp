@@ -410,6 +410,12 @@ public:
         float x = 0, y = 0, pressure = 1.0f, size = 1.0f;
         int id = 0;
     };
+    // What the app's InputManager learns about a connected gamepad: its USB ids, its controller number, whether its triggers
+    // are the keys BUTTON_L2 and BUTTON_R2 beside their axes, and whether it can vibrate.
+    struct GamepadInfo {
+        int32_t vendor = 0, product = 0, controller = 0;
+        bool trigger_keys = false, rumbles = false;
+    };
     struct InputEvent {
         int32_t type = 0;          // AINPUT_EVENT_TYPE_*
         int32_t device_id = 1;
@@ -434,10 +440,7 @@ public:
         char text[BIFROST_WINDOW_TEXT_MAX + 1] = {};
         // Joystick motion: the gamepad's axes (BIFROST_GAMEPAD_AXIS_* slots).
         float axes[BIFROST_GAMEPAD_AXIS_COUNT] = {};
-        // EVENT_TYPE_DEVICE: action 1 added / 0 removed, the USB ids and the controller
-        // number; the name is the text payload.
-        int32_t vendor_id = 0, product_id = 0, controller_number = 0;
-        bool trigger_keys = false;  // the pad has the keys BUTTON_L2 and BUTTON_R2 beside its trigger axes
+        GamepadInfo gamepad;  // EVENT_TYPE_DEVICE: action 1 added / 0 removed; the name is the text payload
     };
     // Private (not an AINPUT_EVENT_TYPE_*): only the managed launcher starts text
     // input, so native activities never see it.
@@ -491,9 +494,11 @@ public:
     uint32_t event_text(uint64_t h, uint32_t& kind, char* out);
     // A joystick motion's axes (BIFROST_GAMEPAD_AXIS_COUNT values); false for any other event.
     bool event_axes(uint64_t h, float* out);
-    // A device event's USB ids, controller number, whether its triggers are keys too, and name (NUL-terminated, `name`
-    // holds BIFROST_WINDOW_TEXT_MAX + 1 bytes); returns the name's length, -1 if not a device event.
-    int32_t event_device(uint64_t h, int32_t& vendor, int32_t& product, int32_t& controller, bool& trigger_keys, char* name);
+    // What a device event tells about its gamepad, and the name (NUL-terminated, `name` holds BIFROST_WINDOW_TEXT_MAX + 1
+    // bytes); returns the name's length, -1 if not a device event.
+    int32_t event_device(uint64_t h, GamepadInfo& info, char* name);
+    // Runs a connected gamepad's motors, by its Android device id (the backend's rumble_gamepad). Any thread.
+    int rumble_gamepad(int32_t device_id, uint8_t strong, uint8_t weak, uint32_t duration_ms);
 
     // ── Host event pump (driver loop calls this every few ms) ──────────
     // Drains SDL events on the proxy window: translates mouse/touch/
@@ -541,7 +546,7 @@ public:
         uint32_t key = 0;
         int32_t device_id = 0, controller = 0;
         float axes[BIFROST_GAMEPAD_AXIS_COUNT] = {};
-        bool trigger_keys = false;       // its triggers are also the keys BUTTON_L2 and BUTTON_R2
+        bool trigger_keys = false;       // GamepadInfo's
         bool trigger_down[2] = {};       // the left and right one, as last reported
     };
     void queue_trigger_keys_(Gamepad& pad, const float* axes, int64_t time_ns);

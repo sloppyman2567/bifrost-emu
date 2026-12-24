@@ -393,6 +393,10 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   with `generate-key-layout.py`. Nothing in `ManagedLauncher`'s static initialization may need the main Looper. Run
   `make test-android-sdl-backend`, `make test-android-window-plugin` and `MANAGED_GAMEPADS_OK`
   (`ManagedServiceBatch`).
+- Rumble: `FrameworkGamepadVibrators` plays the patterns (both the pads' own vibrators and the phone's, `FrameworkVibrator`), and host
+  op 42 runs one step through `AndroidSurfaceManager::rumble_gamepad` to the backend. It arrives on another thread than the
+  window's: a backend changes its pad list and focus only under its own lock, and the manager calls it without `mu_`, except to
+  ask about a new pad. Stopping on lost focus or a closing window is the backend's job. Its check is `MANAGED_VIBRATION_OK`.
 - The pad cursor (`Window/PadCursor.hpp`, SDL-free) takes the left stick, triggers, A and X while it is on, and Start+Select
   switch it. Whatever it takes it must give back: a chord sends the game the release of the Start or Select it already saw,
   and turning it on releases A and X and centres the stick and triggers for the game. Its events are a mouse's

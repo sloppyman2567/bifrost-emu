@@ -328,6 +328,12 @@ JNIEXPORT jint JNICALL Java_ManagedLauncher_connectedGamepad(JNIEnv *env, jclass
     if (result == 0) (*env)->SetLongArrayRegion(env, out, 0, 55, (const jlong *)data);
     return (jint)result;
 }
+// Runs a gamepad's strong and weak motor (0..255 each) for some milliseconds, or stops them (op 42).
+JNIEXPORT jint JNICALL Java_FrameworkGamepadVibrators_rumble(JNIEnv *env, jclass type, jint device, jint strong, jint weak,
+                                                             jint milliseconds) {
+    (void)env; (void)type;
+    return (jint)bifrost_window(42, device, (long)(uint32_t)milliseconds << 16 | (strong & 255) << 8 | (weak & 255));
+}
 // The open window's display: pixel width, pixel height and density dpi.
 JNIEXPORT jint JNICALL Java_ManagedLauncher_windowMetrics(JNIEnv *env, jclass type, jlongArray out) {
     (void)type;

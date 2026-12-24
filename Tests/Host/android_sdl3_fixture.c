@@ -160,6 +160,18 @@ void SDL_CloseGamepad(SDL_Gamepad *gamepad) {
     record(line);
     free(gamepad);
 }
+/* BIFROST_TEST_SDL_RUMBLE gives the pad motors; each call to them is logged. */
+SDL_PropertiesID SDL_GetGamepadProperties(SDL_Gamepad *gamepad) { return ((struct fake_gamepad *)gamepad)->id; }
+bool SDL_GetBooleanProperty(SDL_PropertiesID props, const char *name, bool fallback) {
+    (void)props;
+    return !strcmp(name, SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN) ? getenv("BIFROST_TEST_SDL_RUMBLE") != NULL : fallback;
+}
+bool SDL_RumbleGamepad(SDL_Gamepad *gamepad, Uint16 low, Uint16 high, Uint32 duration_ms) {
+    char line[64];
+    snprintf(line, sizeof(line), "rumble %u %u %u %u", (unsigned)((struct fake_gamepad *)gamepad)->id, low, high, duration_ms);
+    record(line);
+    return true;
+}
 const char *SDL_GetGamepadName(SDL_Gamepad *gamepad) { (void)gamepad; return "Fake Pad"; }
 Uint16 SDL_GetGamepadVendor(SDL_Gamepad *gamepad) { (void)gamepad; return 0x28de; }
 Uint16 SDL_GetGamepadProduct(SDL_Gamepad *gamepad) { (void)gamepad; return 0x1304; }

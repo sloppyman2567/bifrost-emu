@@ -46,6 +46,7 @@ LAUNCHER_SOURCES = ("ManagedLauncher.java", "ManagedZygote.java", "ActivityProbe
                     "Framework/FrameworkServiceRuntime.java", "Framework/FrameworkTrace.java",
                     "Framework/FrameworkDisplay.java", "Framework/FrameworkInputMethod.java",
                     "Framework/FrameworkKeyboard.java", "Framework/FrameworkKeyLayout.java", "Framework/FrameworkGamepads.java",
+                    "Framework/FrameworkGamepadVibrators.java",
                     "Framework/FrameworkProcessRuntime.java", "Framework/FrameworkJobs.java",
                     "Framework/FrameworkContent.java", "Framework/FrameworkNativeServices.java",
                     "Framework/FrameworkWindows.java", "Framework/FrameworkActivities.java", "Framework/FrameworkRemoteActivities.java", "Framework/FrameworkLinks.java",

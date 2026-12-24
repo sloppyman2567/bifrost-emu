@@ -295,13 +295,25 @@ static int32_t set_clipboard_image(void *instance, const void *png, uint32_t len
     record(line);
     return 0;
 }
+/* Every pad but the second one of pad_script has motors. */
+static int32_t rumble_gamepad(void *instance, uint32_t device, uint32_t strong, uint32_t weak, uint32_t duration_ms) {
+    (void)instance;
+    if (device == 6) return -ENOTSUP;
+    char line[64];
+    snprintf(line, sizeof(line), "rumble %u %u %u %u", device, strong, weak, duration_ms);
+    if (strong || weak) record(line);
+    return 0;
+}
 const bifrost_android_window_plugin_v2 *bifrost_android_window_plugin_get_api(uint32_t host_abi) {
     static bifrost_android_window_plugin_v2 api;
     if (host_abi != BIFROST_ANDROID_WINDOW_ABI_V2 || mode("null-api")) return NULL;
     api = (bifrost_android_window_plugin_v2){2, sizeof(api), "c-fixture",
         create, destroy, open_window, close_window, resize, binding, poll_window,
         show_popup, remove_popup, set_text_input, poll_text, set_task_visible, set_cursor, poll_gamepad,
-        poll_clipboard, set_clipboard, clipboard_image_offered, read_clipboard_image, set_clipboard_image};
+        poll_clipboard, set_clipboard, clipboard_image_offered, read_clipboard_image, set_clipboard_image,
+        rumble_gamepad};
+    // Everything but the motors (before rumble_gamepad was appended).
+    if (mode("no-rumble")) api.struct_size = offsetof(bifrost_android_window_plugin_v2, rumble_gamepad);
     // The clipboard's text without its picture (before clipboard_image_offered was appended).
     if (mode("no-picture")) api.struct_size = offsetof(bifrost_android_window_plugin_v2, clipboard_image_offered);
     // Everything but the clipboard (before poll_clipboard was appended).

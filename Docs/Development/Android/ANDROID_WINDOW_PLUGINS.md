@@ -209,6 +209,20 @@ moving or tapping); mouse motion over the window shows it again, and a pointer t
 hidden. The guest side is in
 [gamepads](ANDROID_RUNTIME_REFERENCE.md#gamepads-2026-11-06).
 
+### Rumble (2026-12-24)
+
+V2 descriptors may append `rumble_gamepad(instance, device, strong, weak, duration_ms)` after `set_clipboard_image`. It runs the
+motors of the pad with that `device` key, `strong` the low-frequency (left) and `weak` the high-frequency (right) one, each 0
+to 255, for `duration_ms` or until the next call. Both 0 stops them. The host also asks that way, right after `ADDED`, whether
+the pad can vibrate: 0 means yes, `-ENOTSUP` no. A pad that is not connected is `-ENODEV`, and a motor turned on while the
+window has no focus is `-EACCES`. Unlike the other callbacks it comes from any thread, also while another call runs, so a
+plugin needs a lock around its list of pads. The plugin stops the motors itself when the window closes or loses focus. Old
+plugins keep loading, and their pads do not vibrate.
+
+The SDL3 backend asks `SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN` when it opens a pad and calls `SDL_RumbleGamepad` (strengths times
+257). SDL ends a rumble by itself when its time is up, at the next event poll and after 65.5 seconds at most, and when the pad is
+closed. The guest side is in [rumble](ANDROID_RUNTIME_REFERENCE.md#rumble-2026-12-24).
+
 ### Visibility (2026-11-07)
 
 A plugin may report `BIFROST_WINDOW_VISIBILITY` (no payload, no new callback): `action` 1 when the window became visible

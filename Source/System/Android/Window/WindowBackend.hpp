@@ -100,6 +100,9 @@ public:
   virtual int poll_text(AndroidWindowText &text) { text = {}; return 0; }
   // Gamepads: each BIFROST_WINDOW_GAMEPAD event has one payload here (see the plugin ABI).
   virtual int poll_gamepad(AndroidWindowGamepad &pad) { pad = {}; return 0; }
+  // A gamepad's strong (low-frequency) and weak motor, each 0..255, for duration_ms or until the next call; both 0 stops them and
+  // answers 0 exactly when the pad can vibrate. Any thread. The backend stops them when the window closes or loses focus.
+  virtual int rumble_gamepad(uint32_t, uint8_t, uint8_t, uint32_t) { return -ENOTSUP; }
   virtual void set_visible(bool) {}
   virtual int set_task_visible(bool) { return -ENOTSUP; }
   // The pointer shape over the window, a BIFROST_WINDOW_CURSOR_* value (-EINVAL for any other).

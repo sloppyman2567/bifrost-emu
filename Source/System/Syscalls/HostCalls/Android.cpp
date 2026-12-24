@@ -118,14 +118,15 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                         data[12] = manager.motion_event_time(event);
                     } else if (data[0] == static_cast<uint64_t>(frost::AndroidSurfaceManager::EVENT_TYPE_DEVICE)) {
                         // A gamepad connected (word 4 = 1) or removed (0), its device id in
-                        // word 6: USB vendor and product in 7 and 8, controller number in 9, whether its
-                        // triggers are keys too in 10, the time in 11 and 12, the name's length in 13 and bytes from 14.
+                        // word 6: USB vendor and product in 7 and 8, controller number in 9, in 10 whether its
+                        // triggers are keys too (bit 0) and whether it can vibrate (bit 1), the time in 11 and 12, the
+                        // name's length in 13 and bytes from 14.
                         char name[BIFROST_WINDOW_TEXT_MAX + 1];
-                        int32_t vendor = 0, product = 0, controller = 0;
-                        bool trigger_keys = false;
-                        const int32_t length = manager.event_device(event, vendor, product, controller, trigger_keys, name);
+                        frost::AndroidSurfaceManager::GamepadInfo pad;
+                        const int32_t length = manager.event_device(event, pad, name);
                         data[4] = manager.motion_action(event);
-                        data[7] = vendor; data[8] = product; data[9] = controller; data[10] = trigger_keys;
+                        data[7] = pad.vendor; data[8] = pad.product; data[9] = pad.controller;
+                        data[10] = (pad.trigger_keys ? 1 : 0) | (pad.rumbles ? 2 : 0);
                         data[11] = manager.motion_down_time(event);
                         data[12] = manager.motion_event_time(event);
                         data[13] = std::max(length, 0);
@@ -428,6 +429,12 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
             else if (cpu.regs[0] == 41) { // Waits until no frame drawn on surface x1 still reads an image of the app.
                 manager.drain_vulkan(cpu.regs[1]);
                 ret_host(0);
+            }
+            else if (cpu.regs[0] == 42) { // Gamepad x1's motors: strong in bits 8..15 of x2, weak in 0..7, milliseconds from 16.
+                const uint64_t packed = cpu.regs[2];
+                if (packed >> 48) ret_host(-EINVAL);
+                else ret_host(manager.rumble_gamepad(static_cast<int32_t>(cpu.regs[1]), static_cast<uint8_t>(packed >> 8),
+                                                     static_cast<uint8_t>(packed), static_cast<uint32_t>(packed >> 16)));
             }
             else if (cpu.regs[0] == 19) { // Managed window order: surface x1 directly below surface x2.
                 ret_host(manager.surface_place_below(manager.surface_handle(cpu.regs[1]),

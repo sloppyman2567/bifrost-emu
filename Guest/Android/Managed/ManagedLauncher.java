@@ -117,7 +117,9 @@ public final class ManagedLauncher {
     private static final FrameworkBroadcasts broadcasts = new FrameworkBroadcasts(packages, battery);
     private static final FrameworkPendingIntents pendingIntents =
             new FrameworkPendingIntents(services, packages, activities, serviceRuntime, broadcasts);
-    private static final FrameworkVibrator vibrator = new FrameworkVibrator(packages);
+    // Host gamepads: InputManager's devices beside the virtual keyboard, their input and their motors.
+    private static final FrameworkGamepads gamepads = new FrameworkGamepads(new FrameworkGamepadVibrators());
+    private static final FrameworkVibrator vibrator = new FrameworkVibrator(packages, gamepads.vibrators);
     private static final FrameworkUsageStats usageStats = new FrameworkUsageStats(packages, appOps);
     private static final FrameworkNetworkStats networkStats = new FrameworkNetworkStats(packages);
     private static final FrameworkMediaMetrics mediaMetricsManager = new FrameworkMediaMetrics();
@@ -264,8 +266,6 @@ public final class ManagedLauncher {
     }
 
     private static InputDevice virtualKeyboard;
-    // Host gamepads: InputManager's devices beside the virtual keyboard, and their input.
-    private static final FrameworkGamepads gamepads = new FrameworkGamepads();
     // The virtual keyboard EventHub always creates (id -1, classes
     // KEYBOARD|ALPHAKEY|DPAD, name "Virtual"): KeyCharacterMap.load falls
     // back to it, and Unity's render thread loads it during startup. Its map
@@ -801,16 +801,18 @@ public final class ManagedLauncher {
                 // A WebView (an ad) asks every gamepad which buttons it has; an exception here killed the app.
                 case "hasKeys":
                     return gamepads.hasKeys((Integer) a[0], (int[]) a[2], (boolean[]) a[3], KeyCharacterMap.VIRTUAL_KEYBOARD);
-                // No device here can vibrate; a gamepad's rumble code asks.
-                case "getVibratorIds": return new int[0];
+                case "getVibratorIds": return gamepads.vibrators.ids((Integer) a[0]);
+                case "isVibrating": return gamepads.vibrators.isVibrating((Integer) a[0]);
+                case "vibrate": gamepads.vibrators.vibrate((Integer) a[0], a[1], (IBinder) a[2]); return null;
+                case "vibrateCombined": gamepads.vibrators.vibrateCombined((Integer) a[0], a[1], (IBinder) a[2]); return null;
+                case "cancelVibrate": gamepads.vibrators.cancel((Integer) a[0], (IBinder) a[1]); return null;
+                case "registerVibratorStateListener": return gamepads.vibrators.register((Integer) a[0], (IInterface) a[1]);
+                case "unregisterVibratorStateListener": return gamepads.vibrators.unregister((Integer) a[0], (IInterface) a[1]);
                 // Host events carry no signature to verify, and the host pointer cannot be captured.
                 case "verifyInputEvent": java.util.Objects.requireNonNull(a[0], "event"); return null;
                 case "requestPointerCapture": java.util.Objects.requireNonNull(a[0], "channel"); return null;
-                case "vibrateCombined":
-                // InputManagerService on devices without a vibrator or sensors: vibration is dropped, no
-                // sensor can be enabled, and one listener per process may still register.
-                case "vibrate":
-                case "cancelVibrate":
+                // InputManagerService on devices without sensors: none can be enabled, and one listener per process may
+                // still register.
                 case "disableSensor": return null;
                 case "enableSensor": return false;
                 case "registerSensorListener": {

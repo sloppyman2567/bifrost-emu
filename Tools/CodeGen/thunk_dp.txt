@@ -1230,6 +1230,14 @@ SDL_GameControllerGetAxis   SDL    ii            -     -              -
 SDL_GameControllerGetButton SDL    ii            -     -              -
 SDL_GameControllerGetJoystick SDL  i             -     -              -
 SDL_GameControllerNameForIndex SDL i             str   -        -
+SDL_GameControllerRumble            SDL    iiii          -     -              -
+SDL_GameControllerRumbleTriggers    SDL    iiii          -     -              -
+SDL_GameControllerHasRumble         SDL    i             -     -              -
+SDL_GameControllerHasRumbleTriggers SDL    i             -     -              -
+SDL_JoystickRumble                  SDL    iiii          -     -              -
+SDL_JoystickRumbleTriggers          SDL    iiii          -     -              -
+SDL_JoystickHasRumble               SDL    i             -     -              -
+SDL_JoystickHasRumbleTriggers       SDL    i             -     -              -
 SDL_JoystickInstanceID      SDL    i             -     -              -
 SDL_GetScancodeName         SDL    i             str   -        -
 SDL_GetPrefPath             SDL    pp            str   -        -

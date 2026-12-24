@@ -33,6 +33,14 @@ Still no cursor? Check the game's **Settings → Controller** in Asgard, save an
 - **Touch cursor always on** starts with the cursor.
 - **Gamepad only** gives Start and Select to the game. The cursor shortcut won't work.
 
+## Vibration
+
+Your controller vibrates when an Android game shakes it, and also when the game would make a phone vibrate. You don't have
+to turn anything on. If you don't like it, look for a vibration switch in the game's own settings.
+
+If you feel nothing, the game may not use vibration, or it may be off in the game. The controller also stays still while another
+window has the focus.
+
 ## Fix the picture
 
 Press **F11** in the game to enter or leave fullscreen. For other changes, open the game's **Settings**

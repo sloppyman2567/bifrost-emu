@@ -1166,16 +1166,12 @@ bool AndroidSurfaceManager::event_axes(uint64_t h, float* out) {
     return true;
 }
 
-int32_t AndroidSurfaceManager::event_device(uint64_t h, int32_t& vendor, int32_t& product,
-                                            int32_t& controller, bool& trigger_keys, char* name) {
+int32_t AndroidSurfaceManager::event_device(uint64_t h, GamepadInfo& info, char* name) {
     std::lock_guard<std::mutex> lk(mu_);
     const InputEvent* ev = find_event(h);
     name[0] = '\0';
     if (!ev || ev->type != EVENT_TYPE_DEVICE) return -1;
-    vendor = ev->vendor_id;
-    product = ev->product_id;
-    controller = ev->controller_number;
-    trigger_keys = ev->trigger_keys;
+    info = ev->gamepad;
     std::memcpy(name, ev->text, ev->text_length + 1);
     return static_cast<int32_t>(ev->text_length);
 }
@@ -1455,6 +1451,17 @@ void AndroidSurfaceManager::queue_trigger_keys_(Gamepad& pad, const float* axes,
     }
 }
 
+int AndroidSurfaceManager::rumble_gamepad(int32_t device_id, uint8_t strong, uint8_t weak, uint32_t duration_ms) {
+    if ((strong || weak) && !duration_ms) return -EINVAL;
+    uint32_t key = 0;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        for (const Gamepad& pad : gamepads_)
+            if (pad.device_id == device_id) key = pad.key;
+    }
+    return key ? window_backend_->rumble_gamepad(key, strong, weak, duration_ms) : -ENODEV;
+}
+
 bool AndroidSurfaceManager::translate_gamepad_(const AndroidWindowGamepad& pad, InputEvent& ev) {
     auto it = std::find_if(gamepads_.begin(), gamepads_.end(),
                            [&](const Gamepad& g) { return g.key == pad.device; });
@@ -1467,14 +1474,13 @@ bool AndroidSurfaceManager::translate_gamepad_(const AndroidWindowGamepad& pad, 
         while (std::any_of(gamepads_.begin(), gamepads_.end(),
                            [&](const Gamepad& g) { return g.controller == added.controller; }))
             ++added.controller;
-        added.trigger_keys = ev.trigger_keys = has_trigger_keys(pad.vendor);
+        added.trigger_keys = has_trigger_keys(pad.vendor);
         gamepads_.push_back(added);
         ev.type = EVENT_TYPE_DEVICE;
         ev.action = 1;
         ev.device_id = added.device_id;
-        ev.vendor_id = static_cast<int32_t>(pad.vendor & 0xffff);
-        ev.product_id = static_cast<int32_t>(pad.product & 0xffff);
-        ev.controller_number = added.controller;
+        ev.gamepad = {static_cast<int32_t>(pad.vendor & 0xffff), static_cast<int32_t>(pad.product & 0xffff), added.controller,
+                      added.trigger_keys, window_backend_->rumble_gamepad(pad.device, 0, 0, 0) == 0};
         ev.text_length = static_cast<uint32_t>(strnlen(pad.name, sizeof(pad.name) - 1));
         std::memcpy(ev.text, pad.name, ev.text_length);
         return true;
