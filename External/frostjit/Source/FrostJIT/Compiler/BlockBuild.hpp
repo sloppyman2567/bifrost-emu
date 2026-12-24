@@ -33,6 +33,8 @@ struct BlockBuild {
     bool has_inlined_leaf = false;  // not one contiguous guest range: no interpreter step counts, and the next pc is cur_pc
     bool has_brcond_skip = false;   // blocks with BRCOND_SKIP skip optimize_ir (op-count stability)
     bool profile_done = false;      // the exit profile had its rounds (Carry/HotSide.cpp)
+    bool counts_loop_length = false;  // a short loop whose profile decides whether the next translation holds the body twice
+    int32_t loop_ticks = 0;           // a short loop translated once: the ticks that find it running before its passes are counted, or 0
     bool repeat_selected = false;   // the profile chose to keep the unconditional repeat inside the block
 
     // What its ops are (classify_block), before the optimizer runs.

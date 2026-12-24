@@ -181,7 +181,8 @@ A lot of code runs only a few times, so the first translation is quick and later
 
 - **Lean** comes first. A block ends at a branch or a system call, where another block already starts, or when it gets too
   long (32 instructions, or two that need the interpreter). A short loop back to its own start may be twice as long. It
-  stays one block, so repeating it is one jump.
+  stays one block, so repeating it is one jump. In a program with several threads, a loop of up to 12 plain integer
+  instructions that runs for many passes gets its body twice, so it checks half as often whether it has to stop.
 - **Carry** is for hot blocks. After 2,048 entries, a block that would come out differently is translated again, now with
   up to 64 instructions. It goes on past up to six conditional branches, whose other sides become exits from the middle of
   the block. It can also follow a short jump, or one call and its return.

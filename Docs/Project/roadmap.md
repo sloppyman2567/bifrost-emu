@@ -37,8 +37,8 @@ a mouse, a keyboard, a touchscreen or a gamepad. Linux games run too; you start 
   [optional Android boot image](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#optional-uri-boot-image) may fix it; try it with real ads.
 - **Locks.** Taking a free lock is three to four times as fast since 2.4.0. Measure what that gives Zenless Zone Zero, which spent 4% to 10% of its
   main thread's time on locks in busy places.
-- **Short loops.** On every pass Bifrost checks whether the thread has to stop, and often saves the comparison flags too. In Zenless Zone Zero that takes
-  about a seventh of the time of the thread that feeds the graphics card.
+- **Short loops.** Since 2.4.0 a short loop that runs for long checks only on every second pass whether its thread has to stop. Measure what that gives
+  Zenless Zone Zero, where the thread that feeds the graphics card spends about a quarter of its time in such loops.
 
 ### More games
 

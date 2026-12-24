@@ -312,7 +312,7 @@ void FrostJIT::emit_loop_entry(BlockBuild& b) {
         schedule_countdown(b.ir_block.insts);
     // A published MT self-loop checks the callback sentinel once per entry here, past the pin preloads and before
     // the body start the back edge jumps to, so an iteration pays no compare for it.
-    if (b.loop_block && mt_active() && !dbg().no_selfloop && !dbg().no_chain) {
+    if ((b.loop_block || loop_copied_) && mt_active() && !dbg().no_selfloop && !dbg().no_chain) {
         emit_selfloop_stop_entry_check(b.start_pc);
         selfloop_stop_hoisted_ = true;
     }

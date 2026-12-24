@@ -388,6 +388,7 @@ public:
     void emit_indirect_branch_probe(uint64_t return_pc = 0);
     bool emit_selfloop_backedge(uint64_t target_pc, bool compact_epoch = false);
     void emit_selfloop_stop_entry_check(uint64_t start_pc);
+    void emit_selfloop_exit(uint64_t target_pc);
     size_t emit_selfloop_stop_compare(uint64_t target_pc, uint8_t condition);
     void emit_selfloop_reconcile_stub();
     void refresh_mt_edges(EdgeTarget& target);  // the caller holds both locks
@@ -679,6 +680,9 @@ private:
 public:
     // Called from a block's trip stub (jit_carry_trip): decides, then retires the block.
     void carry_trip(CarryProfile* profile);
+    void decide_loop_copy(const CarryProfile& profile);
+    // Called from a short loop's exit (jit_count_loop) once enough ticks found it running: its next translation counts passes.
+    void count_loop(int32_t* ticks, uint64_t pc);
     std::atomic<uint64_t> carry_trips{0}, carry_flips{0};
     // ── Lean first, Carry when hot (BIFROST_CARRY_AFTER; Carry/HotSide.cpp) ──────────────────────────────────────
     // With Carry on, a new block is translated the Lean way with an entry budget (one int32 in lean_budgets_) when Carry would translate it
@@ -697,9 +701,11 @@ private:
     size_t carry_trip_jcc_ = SIZE_MAX;
     std::unordered_set<uint64_t> carry_follow_taken_, carry_done_;  // under blocks_mutex_
     std::unordered_map<uint64_t, uint8_t> carry_toggles_, carry_rounds_;
-    PcFilter<11> carry_tripped_;  // the blocks in carry_rounds_ (and so carry_done_) and the branches in carry_follow_taken_
+    std::unordered_map<uint64_t, uint8_t> loop_lengths_;  // a short loop's pc -> what its profiles found (Carry/HotLoop.hpp)
+    PcFilter<11> carry_tripped_;  // the blocks in carry_rounds_ (and so carry_done_) and loop_lengths_ and the branches in carry_follow_taken_
     std::deque<int32_t> lean_budgets_;         // addressed by generated code: never freed before the JIT
     int32_t* lean_budget_ = nullptr;           // this compile
+    int32_t* loop_ticks_ = nullptr;            // this compile: ticks left until a short loop's passes are counted (emit_selfloop_exit), in lean_budgets_ too
     CarryProfile* new_carry_profile();         // reused from a recycled chunk when one is free
     int32_t* new_lean_budget();
     // ── Code chunk recycling (Runtime/CodeCache/CodeRecycling.cpp; state in CodeRecycling.hpp) ──
@@ -1732,6 +1738,8 @@ private:
     // The callback-sentinel compare of a published MT self-loop runs once on entry, not on every iteration
     // (emit_selfloop_stop_entry_check); the back edge then emits no compare of its own.
     bool    selfloop_stop_hoisted_ = false;
+    bool    loop_takes_time_ = false;  // ticks found this short loop running: its body starts on a cache line of its own
+    int     loop_copied_ = 0;  // instructions of the short loop body the block holds twice (BlockFormer::copy_loop_body; it checks for a stop only after the second), or 0
     size_t  selfloop_patch_off_ = 0;     // ST: offset of the back edge's 6-byte `jmp` or `je rel32` slot
     size_t  selfloop_target_off_ = 0;    // where the patched slot jumps: the body, or the reconcile stub
     bool    selfloop_reconcile_after_ = false;  // an ST back-edge still owes its reconcile stub

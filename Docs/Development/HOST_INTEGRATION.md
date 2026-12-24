@@ -144,6 +144,7 @@ terminal replies used for line buffering.
 | `BIFROST_JIT_COMPILERS=N` | How many threads may translate at once in a multithreaded program, 1 to 16 (default: one per CPU, at most 16). 1 lets one thread translate at a time. |
 | `BIFROST_JIT_LARGE_RETIRE_RING` | Shared JITs keep 16,384 retired addresses for budgets of 128 MiB and up, 4,096 otherwise. Set `0` for 4,096 or `1` for 16,384 (+128 KiB). Unset or invalid values use the budget. Per-thread JITs and allocation failures keep 4,096. |
 | `BIFROST_NO_SIDE_EXIT` | Keep a loop whose inner branches are conditional exits (and every Carry block) split into several blocks. |
+| `BIFROST_NO_LOOP_COPY / BIFROST_LOOP_COPY_AFTER=N` | Never translate a short loop's body twice in a row; or decide about it after N timer ticks have found the loop running (default 2; 0 copies every short loop at once, for tests). |
 | `BIFROST_NO_RETURN_RING` | Every guest return looks its target up, instead of pairing guest calls and returns with host ones. |
 | `BIFROST_NO_DIRECT_JUMPS` | Multithreaded blocks read where to jump from memory, instead of having the target in the jump itself. |
 | `BIFROST_NO_POLL_PAGE` | Single-threaded loops compare a counter on every pass, instead of reading the page that a stop request locks. |

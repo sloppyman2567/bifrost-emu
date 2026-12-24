@@ -68,6 +68,15 @@ when the repeat profile and actual IR qualify. Back edges still check for interr
 Eligible untagged multithreaded `CBZ`/`CBNZ` loops fall through to the existing epoch
 check and branch straight back when it matches. This keeps the same poll on each
 repeat. The entry stop check and the exit's guest state are unchanged.
+
+A short multithreaded loop that runs long holds its body twice, so two passes share one
+interruption check, one jump back and one flag save. This is for conditional loops of up to
+12 plain integer instructions. The timer ticks that stop loops also show which ones take time:
+after two of them hit a loop, its next translation counts passes and entries, and the one after
+that gets the second copy if there were 16 or more passes per entry. If not, the loop is counted
+again after 8 more ticks, then 32, and so on. Loops found this way also start on a cache line of
+their own. `BIFROST_LOOP_COPY_AFTER=N` changes the first number of ticks (0: copy at once), and
+`BIFROST_NO_LOOP_COPY=1` turns the copy off. See [HotLoop.hpp](../Source/FrostJIT/Carry/HotLoop.hpp).
 A full-width copy between two pins can keep later readers on the destination pin if it
 is not rewritten before or during their last use. The guest writes and memory accesses
 still happen in order. Exits and faults publish the live pinned values even when their

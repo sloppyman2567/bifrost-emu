@@ -2,6 +2,37 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Short loops with their body twice (2026-12-24)
+
+In the Zenless Zone Zero recording of the section "The four changes below in a game", the thread that feeds the graphics card spent 25% of its samples in
+integer loops of up to 12 instructions that branch to their own start, the main thread 2.5%. Two loops of `libunity.so` (6 and 4 instructions) had 11% and
+7.6% of that thread, with 11 and 15 samples in the entry code against 20,000 to 28,000 in the body: they run for hundreds of passes or more. Every pass paid for a
+stop check and, in most of them, an NZCV save that only a fault handler could see.
+
+Making the check cheaper gave nothing: a loop of this size costs by its number of host operations, so one compare less or a trapping load
+in its place timed the same. Two passes for one check and one save did. Nanoseconds a pass, Ryzen 7 5800X3D, 400 passes a run, tagged addresses on as in Android
+apps, best of 14, same build with `BIFROST_NO_LOOP_COPY=1` for "before":
+
+| Loop | Before | After | After, untagged (before) |
+|---|---:|---:|---:|
+| Unity's search (7 instructions) | 0.70 | 0.58 | 0.47 (0.70) |
+| Sum of 64-bit values (4) | 0.70 | 0.59 | 0.47 (0.69) |
+| `strlen` by bytes (2) | 0.47 | 0.37 | 0.25 (0.30) |
+| Linked list (3) | 1.16 | 1.15 | 0.92 (0.92) |
+
+At 3 and 8 passes a run nothing got slower beyond the noise. The first version copied every short loop at once and made dex2oat 0.56% slower (standard error 0.28, 27
+pairs) with 0.9% more mispredicted branches: its short loops run for a few passes. With the measured choice the difference is 0.2% (standard error 0.2, 48 pairs) and
+the mispredictions are level.
+
+The same loop code took 0.70 or 0.93 ns, and `strlen` 0.47 or 0.70, depending only on where it lay against the 64-byte cache lines. Loops that ticks
+found running now start on a line; the "before" figures above are the well-placed ones.
+
+Not done: leaving out an NZCV save when the code after a block overwrites the flags past a load or store. A handler for a fault in between would see old flags, and
+dex2oat showed no gain (-0.6%, 12 pairs, pairs from -2.4% to +0.7%).
+
+Not measured in a game yet, and not on other processors. Checked with the tests named in `Source/FrostJIT/AGENTS.md`, and with 3,600 random programs with every
+short loop copied. Three broken versions (two source ranges, no single step at a stop address, no save of the previous pass's flags) each fail one of them.
+
 ## Free Bionic mutexes without Bionic (2026-12-24)
 
 The section below found 420 x86 steps for a lock and unlock pair of a free mutex in a game. In a loop over one mutex, called through the PLT,

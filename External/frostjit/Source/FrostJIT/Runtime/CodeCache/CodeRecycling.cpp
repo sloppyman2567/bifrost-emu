@@ -114,8 +114,10 @@ void FrostJIT::note_chunk_publication(uint64_t pc, const BlockEntry& entry, Fros
     // Taken from the compiler, so that a later publication without a compile (a disk-cache install) cannot record them twice.
     if (compiler.carry_profile_) chunk.profiles.push_back(compiler.carry_profile_);
     if (compiler.lean_budget_) chunk.budgets.push_back(compiler.lean_budget_);
+    if (compiler.loop_ticks_) chunk.budgets.push_back(compiler.loop_ticks_);
     compiler.carry_profile_ = nullptr;
     compiler.lean_budget_ = nullptr;
+    compiler.loop_ticks_ = nullptr;
 }
 
 // Under the exclusive table lock, from retire_blocks_locked: the retired block's out-edges leave their targets' lists and

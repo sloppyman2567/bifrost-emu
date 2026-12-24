@@ -12,10 +12,14 @@
 // The same budget and trip serve Lean first, Carry when hot (BIFROST_CARRY_AFTER): a new block that Carry would translate differently is
 // first translated the Lean way with a budget of carry_after entries, and carry_promote then retires it so it is translated with Carry.
 // Code that runs a few times never pays for Carry's translation.
+//
+// A short loop of multithreaded code has a third profile (kLoopLengthProfile, Carry/HotLoop.hpp): it counts passes and entries, and
+// decide_loop_copy picks whether the next translation holds the body twice.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Carry/HotLoop.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include <algorithm>
+#include <cstddef>
 
 namespace arm64emu {
 
@@ -30,6 +34,10 @@ void FrostJIT::emit_carry_budget_check() {
     emit_mov_imm64(RAX, reinterpret_cast<uint64_t>(budget));
     emit_byte(0x83); emit_byte(0x28); emit_byte(0x01);
     carry_trip_jcc_ = emit_jcc_rel32_placeholder(0xE);
+    if (carry_profile_ && (carry_profile_->flipped & kLoopLengthProfile)) {  // add dword [rax+taken],1: an entry
+        emit_byte(0x83); emit_byte(0x40);
+        emit_byte(static_cast<uint8_t>(offsetof(CarryProfile, taken) - offsetof(CarryProfile, budget))); emit_byte(0x01);
+    }
 }
 
 // The out-of-line half: the block gives up its entry, hands the profile to carry_trip (or its budget to carry_promote) and returns to the
@@ -55,6 +63,7 @@ void FrostJIT::emit_carry_trip_stub(uint64_t start_pc) {
 
 void FrostJIT::carry_trip(CarryProfile* p) {
     if (p->tripped.exchange(true)) return;  // another thread's entry got here first; this one just leaves
+    if (p->flipped & kLoopLengthProfile) return decide_loop_copy(*p);
     carry_trips.fetch_add(1, std::memory_order_relaxed);
     const uint64_t passes = static_cast<uint64_t>(kCarryProfileBudget) + (p->budget < 0 ? static_cast<uint64_t>(-static_cast<int64_t>(p->budget)) : 0);
     // Exit i is evaluated only when the exits before it were not taken.
@@ -105,6 +114,31 @@ void FrostJIT::carry_trip(CarryProfile* p) {
     if (!changed || rounds >= 3) carry_done_.insert(block_pc);
     log_invalidation_for_compiles(block_pc, block_pc + 4);
     retire_for_retranslation_locked(block_pc);
+}
+
+extern "C" void jit_count_loop(FrostJIT* jit, int32_t* ticks, uint64_t pc) { jit->count_loop(ticks, pc); }
+
+void FrostJIT::count_loop(int32_t* ticks, uint64_t pc) {
+    if (__atomic_exchange_n(ticks, INT32_MAX, __ATOMIC_RELAXED) > 0) return;  // another thread was first
+    lock_table();
+    std::unique_lock<std::shared_mutex> table(blocks_mutex_, std::adopt_lock);
+    carry_tripped_.add(pc);
+    loop_lengths_[pc] |= kLoopCountNow;
+    log_invalidation_for_compiles(pc, pc + 4);
+    retire_for_retranslation_locked(pc);
+}
+
+// A short loop ran the passes its profile counts: the next translation holds the body once or twice, and counts no more. Threads count
+// without locks, so this is a hint about speed, like every profile.
+void FrostJIT::decide_loop_copy(const CarryProfile& p) {
+    lock_table();
+    std::unique_lock<std::shared_mutex> table(blocks_mutex_, std::adopt_lock);
+    carry_tripped_.add(p.block_pc);
+    uint8_t& known = loop_lengths_[p.block_pc];
+    const uint8_t times_short = known & (kLoopCountNow - 1);
+    known = loop_runs_long(kLoopLengthPasses, p.taken[0]) ? kLoopLong : std::min<uint8_t>(times_short + 1, kLoopCountNow - 1);
+    log_invalidation_for_compiles(p.block_pc, p.block_pc + 4);
+    retire_for_retranslation_locked(p.block_pc);
 }
 
 void FrostJIT::carry_promote(int32_t* budget, uint64_t pc) {

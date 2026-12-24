@@ -164,7 +164,7 @@ struct BlockEntry {
     uint32_t taken_chain_patch_off = 0;   // offset of the taken-path slot
     uint32_t selfloop_patch_off = 0;  // ST `jmp`/`je rel32` slot or MT guarded body edge
     uint32_t emitted_bytes = 0;    // actual host code size
-    int     instr_count = 0;      // number of ARM64 instructions in this block
+    int     instr_count = 0;      // number of ARM64 instructions in this block (a loop body it holds twice counts once)
     int     interp_only_count = 0; // number of ARM instructions to step for interp_only blocks
     int     call_interp_count = 0; // post-optimization IR CALL_INTERP count
     // The instruction words this translation fetched, as a span of

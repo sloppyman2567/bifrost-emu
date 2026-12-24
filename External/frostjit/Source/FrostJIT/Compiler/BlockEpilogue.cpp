@@ -5,6 +5,7 @@
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Compiler/BlockBuild.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <utility>
@@ -256,6 +257,14 @@ BlockEntry FrostJIT::make_block_entry(const BlockBuild& b) {
     entry.taken_chain_target_pc = taken_chain_target_pc_;
     entry.taken_chained = false;
     entry.instr_count = b.instr_count;
+    if (loop_copied_ && inlined_ranges_.size() == 1 && inlined_ranges_[0].first == b.start_pc && inlined_ranges_[0].second <= loop_copied_ &&
+        std::equal(block_words_.begin() + loop_copied_, block_words_.end(), block_words_.begin())) {
+        // Both copies come from the same words, so the block depends on one contiguous range (attach_code_words can then record it, and
+        // an mprotect that changes nothing keeps the block).
+        entry.instr_count = loop_copied_;
+        block_words_.resize(loop_copied_);
+        inlined_ranges_.clear();
+    }
     // Runtime hot-interp promotion uses the same post-optimization IR count
     // as the translate-time interp_only decision. The pre-translation
     // predictor is intentionally only a block-splitting heuristic and may

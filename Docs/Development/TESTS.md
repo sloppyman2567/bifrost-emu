@@ -106,6 +106,14 @@ register as it is. Each case runs once with one thread and again after a second 
 without pins, so `verify_jit.sh` runs it under the threaded oracle and the test checks its own results against plain C. It fails
 (2 checks) on a build that skips storing RSI and RDI at a memory fault exit. It runs no game.
 
+### Short loops with their body twice (2026-12-24)
+
+`External/frostjit/Tests/Unit/jit_loop_copy.c` (`run_tests.sh` entry `jit_loop_copy`) runs five short loops on four threads. Each first runs
+long enough to get its second copy, and then ends after 1 to 9 passes: by its count, by its key or by a fault, which must report the
+registers and flags of the passes that finished. `BIFROST_LOOP_COPY_AFTER=0` gives every short loop its second copy at once; use it with
+`sequence_fuzz.py --programs`, and `test_jit_side_exit.sh` does. `-v` counts instructions and rules the copy out, so don't check it with
+that. `jit_mt_publication` covers the stop rules and that an unchanged `mprotect` keeps such a block. None of them runs a game.
+
 ### Stall lines (2026-11-19)
 
 `Tests/Unit/test_wait_stall.c` and `Scripts/Testing/test_wait_stall.sh` (`run_tests.sh` entry `wait_stall`) check, with the JIT and with

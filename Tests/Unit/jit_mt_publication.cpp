@@ -152,7 +152,7 @@ static bool check_vector_diamond(bool mt) {
 static bool check_entry_order_loops(bool mt) {
     constexpr uint64_t head = 0x90000, stop = 0xa0000;
     // Warm the interior entry first, as CoreMark's list walk does. Every
-    // direct conditional family must still form one five-instruction head.
+    // direct conditional family must still form one five-instruction head,
     const uint32_t branches[] = {0x54ffff81, 0xb5ffff80, 0xb4ffff80,
                                  0x3647ff80, 0x3747ff80, 0x17fffffc};
     for (unsigned kind = 0; kind < sizeof(branches) / sizeof(*branches); ++kind) {
@@ -421,11 +421,25 @@ static bool check_selfloops(uint64_t head) {
         for (unsigned repeat = 0; repeat < 100; ++repeat) j->invalidate_range(head, 4);
         for (auto& t : workers) t.join();
         if (!before.unchanged()) { std::fprintf(stderr, "selfloop kind %u: published bytes changed\n", kind); ++failures; }
+        // Ticks that find the loop running (BIFROST_LOOP_COPY_AFTER), then enough passes to know its length (Carry/HotLoop.hpp; 256 or
+        // 5,000 a run): it is long, so the next translation holds a scalar body twice. That block still depends on its words once: a
+        // protection change that leaves them alone keeps it.
+        for (unsigned tick = 0; tick < dbg().loop_copy_after; ++tick) {
+            CPU cpu; initialize(cpu); jit_grant_lease(cpu);
+            cpu.jit_epoch_seen = g_jit_preempt_epoch.load() - 1;
+            j->call_block(j->lookup_or_translate(*e, head), &cpu, e.get());
+        }
+        for (unsigned repeat = 0; repeat < 70; ++repeat) run();
+        const auto kept = j->lookup_or_translate(*e, head);
+        j->invalidate_range(head, 4, CodeInvalidation::Protect);
+        if (j->lookup_only(head) != kept) { std::fprintf(stderr, "selfloop kind %u: retired by an unchanged protection\n", kind); ++failures; }
         // Expiry and callback sentinels must commit all carried state,
         // including the final comparison flags and dirty vector accumulators.
         // 0: fresh lease, runs to the end. 1: stale epoch, leaves at the first
-        // back-edge. 2: callback sentinel at the head. 3: a ticker advances the
+        // back-edge, which a loop translated twice (BlockFormer::copy_loop_body) reaches after two passes.
+        // 2: callback sentinel at the head: one pass, however the loop was translated. 3: a ticker advances the
         // epoch while the loop runs, so it leaves at an arbitrary iteration.
+        const uint64_t first_poll = kind == 3 || dbg().no_loop_copy ? 1 : 2;
         auto fn = j->lookup_or_translate(*e, head);
         const uint64_t total = kind == 2 ? 256 : 5000;
         unsigned mid_loop_exits = 0;
@@ -445,6 +459,7 @@ static bool check_selfloops(uint64_t head) {
             });
             const uint64_t epoch_before = g_jit_preempt_epoch.load();
             cpu.pc = j->call_block(fn, &cpu, e.get());
+            if (mode == 2 && cpu.pc != head) run_to(j, *e, cpu, head);  // it stepped out of the loop first
             const bool preempted = g_jit_preempt_epoch.load() != epoch_before;
             done.store(true, std::memory_order_relaxed);
             if (ticker.joinable()) ticker.join();
@@ -463,7 +478,7 @@ static bool check_selfloops(uint64_t head) {
             double lo, hi;
             std::memcpy(&lo, &cpu.v[0].lo, 8); std::memcpy(&hi, &cpu.v[0].hi, 8);
             // The JIT's own preemption ticker can end a mode 0 run early too.
-            if (!n || n > total || (mode == 0 && !finished && !preempted) || ((mode == 1 || mode == 2) && n != 1) ||
+            if (!n || n > total || (mode == 0 && !finished && !preempted) || (mode == 1 && n != first_poll) || (mode == 2 && n != 1) ||
                 !pc_ok ||
                 cpu.regs[1] != n * (n - 1) / 2 + 7 + (kind == 4 ? n : 0) ||
                 cpu.regs[0] != (kind == 2 ? n : 5000 - n) ||
@@ -482,7 +497,7 @@ static bool check_selfloops(uint64_t head) {
         j->invalidate_range(head, 4);
         j->lookup_or_translate(*e, head);
         retired.pc = j->call_block(fn, &retired, e.get());
-        if (retired.pc != head || retired.regs[2] != 1) {
+        if (retired.pc != head || retired.regs[2] != first_poll) {
             std::fprintf(stderr, "selfloop kind %u retired: pc=0x%llx n=%llu\n", kind, (unsigned long long)retired.pc, (unsigned long long)retired.regs[2]);
             ++failures;
         }

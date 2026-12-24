@@ -798,6 +798,7 @@ uint64_t (*FrostJIT::install_cached(ExecutionContext& emu, uint64_t start_pc))(C
     make_writable();
     const size_t entry_start = code_buf_used_;
     lean_budget_ = nullptr;
+    loop_ticks_ = nullptr;
     carry_profile_ = nullptr;
     code_buf_overflow_ = false;
     // [setup, unless bare][entry check, if it counts][body]. Never splice inside the translated

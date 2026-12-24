@@ -124,6 +124,35 @@ bool FrostJIT::emit_selfloop_backedge(uint64_t target_pc, bool compact_epoch) {
     // The caller emits the taken cold exit, committing GPRs and vectors.
     return true;
 }
+extern "C" void jit_count_loop(FrostJIT* jit, int32_t* ticks, uint64_t pc);  // Carry/HotSide.cpp
+// The exit of a conditional back edge, with the loop's head in RAX: verification and an expired or revoked MT edge leave here. Commits the
+// iteration without consuming fall-through dirtiness. A tick stops whatever loop is running, so a loop that takes time comes by here
+// every few milliseconds, and counting that costs its passes nothing.
+void FrostJIT::emit_selfloop_exit(uint64_t target_pc) {
+    flush_all_vregs_keep();
+    vec_cache_writeback_all(false);
+    emit_store(CPU_REG, PC_OFF, RAX);
+    if (loop_ticks_) {
+        emit_mov_imm64(RAX, reinterpret_cast<uint64_t>(loop_ticks_));
+        emit_byte(0x83); emit_byte(0x28); emit_byte(0x01);         // sub dword [rax],1
+        const size_t more = emit_jcc_rel32_placeholder(0xF);       // jg
+        const bool calls_out_before = block_calls_out_;            // the pc is stored above
+        emit_mov_imm64(RDI, reinterpret_cast<uint64_t>(core_));
+        emit_mov_imm64(RSI, reinterpret_cast<uint64_t>(loop_ticks_));
+        emit_mov_imm64(RDX, target_pc);
+        emit_call_aligned(reinterpret_cast<void*>(&jit_count_loop), 0, false);
+        block_calls_out_ = calls_out_before;
+        patch_jcc_rel32(more, static_cast<int32_t>(code_buf_used_ - (more + 6)));
+        emit_mov_imm_to_rax(target_pc);
+    }
+    emit_cpu_address(RDI);
+    emit_load_emu(RSI);
+    emit_byte(0x48); emit_byte(0x89); emit_byte(0xEC); // mov rsp, rbp
+    emit_pop(R15); emit_pop(R14); emit_pop(R13);
+    emit_pop(R12); emit_pop(RBP); emit_pop(RBX);
+    emit_ret();
+    emit_selfloop_reconcile_stub();
+}
 // Compares cpu.jit_stop_pc with a self-loop's own head and returns the jcc (je = 0x4: leave on a match). A pc that fits
 // imm32 compares exactly; above that (Android code lives above 2 GiB) there is no imm32 form and loading the pc
 // costs a 10-byte movabs, so the sentinel's low 32 bits are compared: an equal sentinel always matches, and a
@@ -147,17 +176,32 @@ size_t FrostJIT::emit_selfloop_stop_compare(uint64_t target_pc, uint8_t conditio
 void FrostJIT::emit_selfloop_stop_entry_check(uint64_t start_pc) {
     // Not equal (the common case) jumps over the poisoning, so an entry costs a compare and a taken jump.
     const size_t differs = emit_selfloop_stop_compare(start_pc, 0x5);
-    // RAX is free here, as at every entry: seen = epoch + 2^30 (a tick cannot make them equal within a loop run).
-    emit_mov_imm64(RAX, reinterpret_cast<uint64_t>(&g_jit_preempt_epoch));
-    note_host_reloc(HostReloc::Image);
-    emit_byte(0x8B); emit_byte(0x00);                                  // mov eax,[rax]
-    emit_byte(0x05); emit_u32(0x40000000u);                            // add eax,0x40000000
-    emit_store32(CPU_REG, offsetof(CPU, jit_epoch_seen), RAX);  // mov [rbx+seen],eax
+    if (loop_copied_) {
+        // Two passes run before this block's back edge, and only one may. The interpreter takes the first instruction, and the
+        // blocks that follow from there come back to the head over an edge that compares the sentinel.
+        const bool calls_out_before = block_calls_out_;  // the pc is stored here
+        emit_mov_imm64(RAX, start_pc);
+        emit_store(CPU_REG, PC_OFF, RAX);
+        emit_load_emu(RDI);
+        emit_cpu_address(RSI);
+        emit_call_aligned(reinterpret_cast<void*>(&jit_interp_step), 0);
+        emit_load(RAX, CPU_REG, PC_OFF);
+        emit_frame_return(true);
+        block_calls_out_ = calls_out_before;
+    } else {
+        // RAX is free here, as at every entry: seen = epoch + 2^30 (a tick cannot make them equal within a loop run).
+        emit_mov_imm64(RAX, reinterpret_cast<uint64_t>(&g_jit_preempt_epoch));
+        note_host_reloc(HostReloc::Image);
+        emit_byte(0x8B); emit_byte(0x00);                                  // mov eax,[rax]
+        emit_byte(0x05); emit_u32(0x40000000u);                            // add eax,0x40000000
+        emit_store32(CPU_REG, offsetof(CPU, jit_epoch_seen), RAX);  // mov [rbx+seen],eax
+    }
     // The tag mask and guard make the loop body longer. Align its two hot
     // jump targets (entry and back edge) together. The common entry jumps
     // over the gap; the rare sentinel path can safely fall through it.
-    if (data_tbi()) {
-        const size_t gap = (-code_buf_used_) & 15;
+    // A short body that crosses into one more cache line than it must takes up to a cycle more per pass.
+    if (data_tbi() || loop_takes_time_) {
+        const size_t gap = (-code_buf_used_) & (loop_takes_time_ ? 63 : 15);
         for (size_t i = 0; i < gap; ++i) emit_nop();
     }
     patch_jcc_rel32(differs, static_cast<int32_t>(code_buf_used_ - (differs + 6)));
@@ -403,18 +447,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
                 taken_chain_target_pc_ = bp.target;
                 emit_taken_path_epilogue();
             } else {
-                // Verification or an expired/revoked MT edge reaches this exit.
-                // Commit the iteration without consuming fall-through dirtiness.
-                flush_all_vregs_keep();
-                vec_cache_writeback_all(false);
-                emit_store(CPU_REG, PC_OFF, RAX);
-                emit_cpu_address(RDI);
-                emit_load_emu(RSI);
-                emit_byte(0x48); emit_byte(0x89); emit_byte(0xEC); // mov rsp, rbp
-                emit_pop(R15); emit_pop(R14); emit_pop(R13);
-                emit_pop(R12); emit_pop(RBP); emit_pop(RBX);
-                emit_ret();
-                emit_selfloop_reconcile_stub();
+                emit_selfloop_exit(bp.target);
             }
             if (invert) {
                 patch_jcc_rel32(jcc_patch, static_cast<int32_t>(code_buf_used_ - (jcc_patch + 6)));
@@ -462,18 +495,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
                 taken_chain_target_pc_ = bp.target;
                 emit_taken_path_epilogue();
             } else {
-                // Verification or an expired/revoked MT edge reaches this exit.
-                // Commit the iteration without consuming fall-through dirtiness.
-                flush_all_vregs_keep();
-                vec_cache_writeback_all(false);
-                emit_store(CPU_REG, PC_OFF, RAX);
-                emit_cpu_address(RDI);
-                emit_load_emu(RSI);
-                emit_byte(0x48); emit_byte(0x89); emit_byte(0xEC); // mov rsp, rbp
-                emit_pop(R15); emit_pop(R14); emit_pop(R13);
-                emit_pop(R12); emit_pop(RBP); emit_pop(RBX);
-                emit_ret();
-                emit_selfloop_reconcile_stub();
+                emit_selfloop_exit(bp.target);
             }
             return 1;
         }
@@ -667,18 +689,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
                 taken_chain_target_pc_ = bp.target;
                 emit_taken_path_epilogue();
             } else {
-                // Verification or an expired/revoked MT edge reaches this exit.
-                // Commit the iteration without consuming fall-through dirtiness.
-                flush_all_vregs_keep();
-                vec_cache_writeback_all(false);
-                emit_store(CPU_REG, PC_OFF, RAX);
-                emit_cpu_address(RDI);
-                emit_load_emu(RSI);
-                emit_byte(0x48); emit_byte(0x89); emit_byte(0xEC); // mov rsp, rbp
-                emit_pop(R15); emit_pop(R14); emit_pop(R13);
-                emit_pop(R12); emit_pop(RBP); emit_pop(RBX);
-                emit_ret();
-                emit_selfloop_reconcile_stub();
+                emit_selfloop_exit(bp.target);
             }
             if (invert) {
                 patch_jcc_rel32(jcc_patch, static_cast<int32_t>(code_buf_used_ - (jcc_patch + 6)));

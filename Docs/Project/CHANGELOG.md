@@ -37,6 +37,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 - Games that lock and unlock a lot spend much less time on it. When nobody else holds the lock, a pair takes about 9 nanoseconds
   instead of 38. A busy fight in Zenless Zone Zero does that about 750,000 times a second. We haven't measured the gain in the game yet.
+- Short loops that run for a long time are faster in apps with several threads, by about a fifth in our small tests. In
+  Zenless Zone Zero, the thread that feeds the graphics card spends about a quarter of its time in loops like that. We haven't
+  measured the gain in the game yet.
 - Programs that call many small functions run faster. Android's app compiler needs 14% to 21% less processor time.
 - The translated code is smaller, about a quarter in the busiest parts of Unity. That leaves more room in your processor's
   cache.

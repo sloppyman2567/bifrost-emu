@@ -45,6 +45,8 @@ struct CoreDebugFlags {
     bool no_carry_follow = false;  // BIFROST_NO_CARRY_FOLLOW: with Carry, a block never profiles its exits or follows the taken side of one
     uint32_t carry_after = 2048;  // BIFROST_CARRY_AFTER=N: with Carry, a new block is translated the Lean way and again with Carry after N entries (0: with Carry at once)
     bool no_reg_pass_partial = false;  // BIFROST_NO_REG_PASS_PARTIAL: an edge that covers only some entry registers enters the plain entry
+    bool no_loop_copy = false;  // BIFROST_NO_LOOP_COPY: a short loop's body is never translated twice in a row
+    uint32_t loop_copy_after = 2;  // BIFROST_LOOP_COPY_AFTER=N: the preemption ticks that must find a short loop running before its passes are counted (0: twice at once)
     bool no_return_ring = false;  // BIFROST_NO_RETURN_RING: guest returns always look their target up (no host call and ret)
     bool no_direct_jumps = false;  // BIFROST_NO_DIRECT_JUMPS: multithreaded blocks jump through a data word instead of a rewritten rel32
     bool no_side_exit = false;  // BIFROST_NO_SIDE_EXIT: a loop whose only inner branches are CBZ/CBNZ exits stays split into blocks
@@ -226,6 +228,8 @@ struct CoreDebugFlags {
         f.no_reg_pass_partial = env("BIFROST_NO_REG_PASS_PARTIAL");
         f.no_carry_follow = env("BIFROST_NO_CARRY_FOLLOW");
         if (const char* after = std::getenv("BIFROST_CARRY_AFTER")) f.carry_after = static_cast<uint32_t>(std::min<unsigned long>(std::strtoul(after, nullptr, 10), 1u << 30));
+        f.no_loop_copy = env("BIFROST_NO_LOOP_COPY");
+        if (const char* after = std::getenv("BIFROST_LOOP_COPY_AFTER")) f.loop_copy_after = static_cast<uint32_t>(std::min<unsigned long>(std::strtoul(after, nullptr, 10), 1u << 30));
         f.no_return_ring = env("BIFROST_NO_RETURN_RING");
         f.no_direct_jumps = env("BIFROST_NO_DIRECT_JUMPS");
         f.no_side_exit = env("BIFROST_NO_SIDE_EXIT");

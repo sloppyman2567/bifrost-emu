@@ -571,6 +571,7 @@ UNIT_TESTS=(
     "test_memory_permissions|Tests/Unit/test_memory_permissions.elf||30|ALL PASS"
     "jit_host_fault|External/frostjit/Tests/Unit/jit_host_fault.elf||15|ALL PASS|JIT"
     "jit_nzcv_fault|External/frostjit/Tests/Unit/jit_nzcv_fault.elf||30|ALL PASS|JIT"
+    "jit_loop_copy|External/frostjit/Tests/Unit/jit_loop_copy.elf||60|jit_loop_copy: ALL PASS"
     "jit_wild_pointer|External/frostjit/Tests/Unit/jit_wild_pointer.elf||30|ALL PASS|JIT"
     "interp_host_fault|External/frostjit/Tests/Unit/jit_host_fault.elf single||15|ALL PASS|INTERP"
     # Fixed mapping contents, concurrent fd reads during mmap, mremap

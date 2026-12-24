@@ -56,6 +56,8 @@ void FrostJIT::reset_block_state() {
     struct_store_sites_.clear();
     has_selfloop_slot_ = false;
     selfloop_stop_hoisted_ = false;
+    loop_copied_ = 0;
+    loop_takes_time_ = false;
     countdown_pin_ = -1;
     selfloop_patch_off_ = 0;
     selfloop_target_off_ = 0;
@@ -65,6 +67,7 @@ void FrostJIT::reset_block_state() {
     carry_exits_.clear();
     carry_profile_ = nullptr;
     lean_budget_ = nullptr;
+    loop_ticks_ = nullptr;
     carry_trip_jcc_ = SIZE_MAX;
     compiled_side_exits_.clear();
     deferred_side_exits_.clear();
@@ -216,7 +219,19 @@ void FrostJIT::optimize_block(BlockBuild& b) {
 void FrostJIT::plan_carry_profile(BlockBuild& b) {
     // Profile only promoted, contiguous integer loops. A hot header
     // alone does not tell us how many passes execute per entry.
-    static_assert(kCarryMaxExits < 8);  // high bit of flipped marks a loop probe
+    static_assert(kCarryMaxExits <= 6);  // the two high bits of flipped mark a loop's profile
+    if (b.counts_loop_length) {
+        carry_profile_ = new_carry_profile();
+        carry_profile_->block_pc = b.start_pc;
+        carry_profile_->flipped = kLoopLengthProfile;
+        carry_profile_->budget = kLoopLengthPasses;
+        return;
+    }
+    if (b.loop_ticks) {
+        loop_ticks_ = new_lean_budget();
+        *loop_ticks_ = b.loop_ticks;
+        return;
+    }
     b.repeat_candidate = b.carry_hot && b.carry_formation && mt_active() &&
             !dbg().no_chain && !dbg().no_carry_follow &&
             !b.ir_block.insts.empty() && b.ir_block.insts.back().op == IROp::BRCOND_FALLTHRU &&
@@ -569,7 +584,7 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
     // Store footprints serve differential replay alone (Dispatch.cpp, gated by the same flag); building them cost two
     // 4096-entry tables (36 KB cleared) per translated block.
     if (dbg().jit_verify) record_verification_stores(b.ir_block, start_pc, entry);
-    attach_code_words(entry, !b.has_inlined_leaf);
+    attach_code_words(entry, !b.has_inlined_leaf || (loop_copied_ && entry.inlined_ranges_.empty()));
     collect_edges(entry);
     if (!compiled_side_exits_.empty()) ++core_->side_exit_blocks;
     if (!mt_active()) {

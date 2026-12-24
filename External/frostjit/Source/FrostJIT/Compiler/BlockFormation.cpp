@@ -71,9 +71,11 @@ private:
     // Each takes the instructions at cur_pc in its own way and moves past them, or returns false.
     bool inline_leaf(const DecodedInst& d);
     bool follow_jump(const DecodedInst& d, uint32_t inst);
+    bool copy_loop_body(const DecodedInst& d, uint64_t& follow_to);
     bool convert_vector_select(const DecodedInst& d, uint32_t inst);
     bool fuse_exclusive_or(const DecodedInst& d, uint32_t inst);
     bool may_side_exit(const DecodedInst& d, bool& carry_formed);
+    bool leave_where_not_taken(IRInst& branch) const;
     void make_side_exit(const DecodedInst& d, bool carry_formed, uint64_t& follow_to);
     // The ordinary case: one instruction, and the branch it may follow. False: the block stops after it.
     bool translate_one(const DecodedInst& d, uint32_t inst);
@@ -399,6 +401,26 @@ bool FrostJIT::BlockFormer::may_side_exit(const DecodedInst& d, bool& carry_form
     }
     return false;
 }
+// Turns the branch at cur_pc round, into a mid-block exit to the next instruction: the block goes on along the taken side.
+bool FrostJIT::BlockFormer::leave_where_not_taken(IRInst& branch) const {
+    if (branch.op == IROp::BRCOND_ZERO) {
+        BrCondZeroParams p = branch.brcond_zero_params();
+        p.cond ^= 1; p.target = cur_pc + 4;
+        branch = IRInst::make_brcond_zero(branch.src1, p, branch.arm_pc);
+    } else if (branch.op == IROp::BRCOND_BIT) {
+        BrCondBitParams p = branch.brcond_bit_params();
+        p.cond ^= 1; p.target = cur_pc + 4;
+        branch = IRInst::make_brcond_bit(branch.src1, p, branch.arm_pc);
+    } else if (branch.op == IROp::BRCOND && branch.brcond_params().cond < 14) {
+        BrCondParams p = branch.brcond_params();
+        p.cond ^= 1; p.target = cur_pc + 4;
+        branch = IRInst::make_brcond(p, branch.arm_pc);
+    } else {
+        return false;
+    }
+    branch.aux = 1;
+    return true;
+}
 // The branch just translated leaves the block on one side and the block goes on along the other, at follow_to if that is not the next
 // instruction.
 void FrostJIT::BlockFormer::make_side_exit(const DecodedInst& d, bool carry_formed, uint64_t& follow_to) {
@@ -407,29 +429,55 @@ void FrostJIT::BlockFormer::make_side_exit(const DecodedInst& d, bool carry_form
     // The profile said this branch is taken more often than not: the block goes on at its target, and the exit leaves on the other side.
     if (carry_formed && !dbg().no_carry_follow && jit.core_->carry_tripped_.may_contain(cur_pc) &&
         jit.with_table([&](const FrostJIT& t) { return t.carry_follow_taken_.count(cur_pc) != 0; })) {
-        const uint64_t taken_pc = cur_pc + static_cast<uint64_t>(d.imm);
-        bool flipped = false;
-        if (branch.op == IROp::BRCOND_ZERO) {
-            BrCondZeroParams p = branch.brcond_zero_params();
-            p.cond ^= 1; p.target = cur_pc + 4;
-            branch = IRInst::make_brcond_zero(branch.src1, p, branch.arm_pc);
-            flipped = true;
-        } else if (branch.op == IROp::BRCOND_BIT) {
-            BrCondBitParams p = branch.brcond_bit_params();
-            p.cond ^= 1; p.target = cur_pc + 4;
-            branch = IRInst::make_brcond_bit(branch.src1, p, branch.arm_pc);
-            flipped = true;
-        } else if (branch.op == IROp::BRCOND && branch.brcond_params().cond < 14) {
-            BrCondParams p = branch.brcond_params();
-            p.cond ^= 1; p.target = cur_pc + 4;
-            branch = IRInst::make_brcond(p, branch.arm_pc);
-            flipped = true;
+        if (leave_where_not_taken(branch)) {
+            exit.cont = follow_to = cur_pc + static_cast<uint64_t>(d.imm);
+            exit.flipped = true;
         }
-        if (flipped) { exit.cont = taken_pc; exit.flipped = true; follow_to = taken_pc; }
     }
     branch.aux = 1;  // a mid-block exit: the block goes on
     jit.carry_exits_.push_back(exit);
     jit.block_has_side_exit_ = true;
+}
+// The branch just translated closes a short loop: the block goes on with a second copy of the body and closes the loop after that, so one
+// stop check, one jump back and at most one NZCV save serve two passes. A loop of a few instructions spends about half its time on them.
+// Only a loop that runs long gains, so that is measured first (Carry/HotLoop.hpp).
+// Only multithreaded code (ST back edges are cheaper, and their countdown wants the body once), and only plain integer work: loops over
+// vectors and floats have shapes of their own (a sum kept in place, the vector allocator) that a second copy would hide.
+bool FrostJIT::BlockFormer::copy_loop_body(const DecodedInst& d, uint64_t& follow_to) {
+    constexpr int kLongestBody = 12;
+    const int body = instr_count + 1;
+    if (cur_pc + static_cast<uint64_t>(d.imm) != start_pc || jit.loop_copied_ || body > kLongestBody || has_inlined_leaf || followed_call ||
+        carry_exits || !jit.mt_active() || jit.recording_ || jit.block_stats_ || dbg().no_loop_copy || dbg().no_selfloop || dbg().no_chain ||
+        dbg().jit_verify || dbg().jit_slow_stores || dbg().need_store_pc() ||
+        bifrost::CoreDebugFlags::in_ranges(dbg().block_trace, start_pc)) return false;
+    for (const IRInst& op : ir_block.insts) {
+        const OpKind kind = op_info(op.op).kind;
+        const bool plain = kind == OpKind::Alu || kind == OpKind::State || kind == OpKind::Flags || kind == OpKind::Branch ||
+            op.op == IROp::NOP || op.op == IROp::LOAD_MEM || op.op == IROp::STORE_MEM || op.op == IROp::LOAD_PAIR_HI ||
+            op.op == IROp::STORE_PAIR_HI;
+        if (!plain) return false;
+        // A loop with several ways back polls at each of them.
+        if (&op != &ir_block.insts.back() && kind == OpKind::Branch && op.branch_target() == start_pc) return false;
+    }
+    if (dbg().loop_copy_after) {
+        uint8_t known = 0;
+        if (jit.core_->carry_tripped_.may_contain(start_pc)) known = jit.with_table([&](const FrostJIT& t) {
+            const auto found = t.loop_lengths_.find(start_pc);
+            return found == t.loop_lengths_.end() ? uint8_t{0} : found->second;
+        });
+        jit.loop_takes_time_ = known != 0;
+        build.counts_loop_length = known & kLoopCountNow;
+        if (known < kLoopCountNow) build.loop_ticks = loop_ticks_wanted(dbg().loop_copy_after, known);
+        if (known != kLoopLong) return false;
+    }
+    if (!leave_where_not_taken(ir_block.insts.back())) return false;
+    jit.carry_exits_.push_back(CarryExit{cur_pc, start_pc, false, true});
+    jit.block_has_side_exit_ = true;
+    jit.loop_copied_ = body;
+    block_cap = std::max(block_cap, 2 * body);
+    loop_tail_end = start_pc + static_cast<uint64_t>(body) * 4;
+    follow_to = start_pc;
+    return true;
 }
 bool FrostJIT::BlockFormer::translate_one(const DecodedInst& d, uint32_t inst) {
     bool carry_formed = false;
@@ -473,6 +521,7 @@ bool FrostJIT::BlockFormer::translate_one(const DecodedInst& d, uint32_t inst) {
         make_side_exit(d, carry_formed, follow_to);
         ends = false;
     }
+    if (ends && copy_loop_body(d, follow_to)) ends = false;
     if (return_pc && !take_call) {
         for (size_t i = before; i < ir_block.insts.size(); ++i)
             if (!carry_preserves_lr(ir_block.insts[i])) { return_pc = 0; break; }

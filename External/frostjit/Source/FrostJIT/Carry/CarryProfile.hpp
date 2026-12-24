@@ -14,11 +14,11 @@ struct CarryExit {
 };
 struct CarryProfile {
     int32_t budget = 0;                   // passes left: each entry, and each back edge of a block that loops to itself
-    uint32_t taken[kCarryMaxExits] = {};  // times each exit was taken
+    uint32_t taken[kCarryMaxExits] = {};  // times each exit was taken; a short loop's profile counts its entries in the first
     int32_t branch_off[kCarryMaxExits] = {};   // each exit's branch pc minus the block's (negative past a call after a backward jump)
     uint64_t block_pc = 0;
     uint8_t exits = 0;
-    uint8_t flipped = 0;                  // bit i: exit i is already a flipped one
+    uint8_t flipped = 0;                  // bit i: exit i is already a flipped one; the two high bits mark a loop's profile (HotLoop.hpp)
     std::atomic<bool> tripped{false};
 };
 } // namespace arm64emu

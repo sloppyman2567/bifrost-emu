@@ -90,6 +90,13 @@ A new history section can make an older "not measured" or "next section" line wr
   `inlined_ranges_` entries. A stop at either edge, or a nested call depth at the return, leaves through
   a dispatch-only side exit. It must never be patched to the next block. `jit_mt_publication` covers
   stop PCs, changed return targets and invalidation. `jit_reg_pass` checks the PC and LR at a callee fault.
+- A short loop's second copy (`BlockFormer::copy_loop_body`, rules and numbers in `Carry/HotLoop.hpp`): MT only, conditional back edge, integer ops
+  only, no other way back and no exit Carry formed. The first copy's branch becomes a flipped exit (`leave_where_not_taken`); the second stays the block's
+  back edge. `loop_lengths_` holds what is known per pc: `emit_selfloop_exit` counts the ticks that stop the loop (`loop_ticks_`, on the cold exit, never
+  per pass), `count_loop` then asks for a translation with a `kLoopLengthProfile`, and `decide_loop_copy` picks. Do not copy without that measurement: a
+  loop of a few passes gets slower (mispredicted exits). Both copies come from the same words, so `make_block_entry` files the block as one contiguous
+  range of `loop_copied_` instructions; as two ranges every `mprotect` over it would retire it. `BlockEntry::instr_count` is that range, not the copies.
+  `jit_loop_copy`, `jit_mt_publication` and `sequence_fuzz.py --programs` with `BIFROST_LOOP_COPY_AFTER=0` cover it.
 - Lean first, Carry when hot (`BIFROST_CARRY_AFTER`, `carry_promote` in `Carry/HotSide.cpp`): a Lean block that Carry would translate differently gets a
   budget (one `int32_t` in `lean_budgets_`, never a `CarryProfile`: a JIT holds ~700k blocks) through the same check and trip stub, so it has a budget or
   an exit profile, never both. `carry_promote` takes the spent budget with an exchange before the table lock, so entries that race it leave without
@@ -605,7 +612,8 @@ A new history section can make an older "not measured" or "next section" line wr
 - `cpu.jit_stop_pc` is a callback boundary that may name real guest code (`jit_mt_publication` sets it to a loop's own head and expects one
   iteration), so a published MT self-loop must honor it. It cannot change while the loop runs (only this thread sets it), so the loop
   compares it once per entry (`emit_selfloop_stop_entry_check`, before `block_body_start_off_`); if it names the head, the entry moves
-  `cpu.jit_epoch_seen` 2^30 away from the epoch, so the first back edge's poll leaves, after one iteration as before. A block whose
+  `cpu.jit_epoch_seen` 2^30 away from the epoch, so the first back edge's poll leaves, after one iteration as before. A block that holds the
+  body twice (`loop_copied_`) would leave after two, so its entry steps one instruction in the interpreter and leaves instead. A block whose
   prologue ran before the MT decision (`selfloop_stop_hoisted_` false) compares in the back edge instead. For a pc above imm32 the
   compare covers the low 32 bits only (a false hit leaves early, never the reverse); do not load the pc into a register for it, and
   do not drop the check for targets that look unreachable.

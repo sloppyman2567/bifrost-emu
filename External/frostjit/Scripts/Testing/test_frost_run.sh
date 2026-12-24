@@ -11,7 +11,7 @@ fixtures=${2:-$repo/Tests/Unit}
 needs_bifrost=(
     # a signal delivered to the fixture's own handler
     jit_addsub_sp_operand jit_extra_pins jit_flags_exit_dead jit_guard_stubs jit_host_fault jit_ld1r
-    jit_llsc_native jit_mt_compile jit_native_libc jit_neon_cmp jit_nzcv_fault jit_pin_inplace jit_reg_pass
+    jit_llsc_native jit_loop_copy jit_mt_compile jit_native_libc jit_neon_cmp jit_nzcv_fault jit_pin_inplace jit_reg_pass
     jit_selfloop_pins jit_side_exit jit_simd_base_forms jit_simd_recip jit_simd_reserved_forms
     jit_unallocated_dp_register jit_unallocated_encodings jit_wild_pointer jit_window_bounds
     # fork, interval timers or userfaultfd
