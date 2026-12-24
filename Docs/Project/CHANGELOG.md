@@ -84,6 +84,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - A timer or another signal can no longer make a file write fail, which could lose data. Interrupted reads, writes and waits now
   go on by themselves as on Linux.
 - Programs that add up long lists of numbers run faster. The neural network test in CoreMark-Pro takes 12% less time.
+- Updated the CPU core to FrostJIT 1.2.0.
 
 ## [2.2.5] — Add to Steam works on SteamOS (2026-12-23)
 
