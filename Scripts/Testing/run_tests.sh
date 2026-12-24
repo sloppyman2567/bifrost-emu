@@ -393,7 +393,7 @@ UNIT_TESTS=(
     "rev|External/frostjit/Tests/Unit/jit_rev.elf||5|PASS"
     "simd|External/frostjit/Tests/Unit/jit_simd.elf||5|PASS"
     "simd_misc|External/frostjit/Tests/Unit/jit_simd_misc.elf||5|checks passed"
-    "simd_recip|External/frostjit/Tests/Unit/jit_simd_recip.elf||10|45/45 checks passed"
+    "simd_recip|External/frostjit/Tests/Unit/jit_simd_recip.elf||10|53/53 checks passed"
     "simd_faddp|External/frostjit/Tests/Unit/jit_simd_faddp.elf||5|14/14 checks passed"
     "simd_fixconv|External/frostjit/Tests/Unit/jit_simd_fixconv.elf||5|35/35 checks passed"
     # Vector FCVT*: lane results and FPSR in every mode and arrangement, hashed under QEMU.

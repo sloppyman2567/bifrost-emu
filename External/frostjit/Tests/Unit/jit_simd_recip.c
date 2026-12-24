@@ -1,6 +1,7 @@
 // Reciprocal estimates and fused refinement steps. Fixed edge expectations
 // follow Arm pseudocode; corpus hashes were recorded with QEMU (cortex-a53).
 // All S/D scalar and vector forms, aliases, upper zeroing, FPSR, FPCR modes.
+// FrostJIT's native steps run only once FPSR.IXC is set, so the corpus also runs with it set, on ordinary numbers.
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -8,13 +9,14 @@
 #include <setjmp.h>
 
 static int checks, failures;
+static uint64_t status; // FPSR before each instruction
 #define CHECK(c, msg) do { ++checks; if (!(c)) { ++failures; printf("FAIL: %s (line %d)\n", msg, __LINE__); } } while (0)
 #define RUN(ins, dest) __asm__ volatile( \
-    "mrs x9, fpcr\n mrs x10, fpsr\n msr fpcr, %[ctl]\n msr fpsr, xzr\n" \
+    "mrs x9, fpcr\n mrs x10, fpsr\n msr fpcr, %[ctl]\n msr fpsr, %[sts]\n" \
     "ldr q0, [%[a]]\n ldr q1, [%[b]]\n movi v2.16b, #0xa5\n" \
     ins "\n str " dest ", [%[out]]\n mrs %[flags], fpsr\n" \
     "msr fpcr, x9\n msr fpsr, x10\n" \
-    : [flags]"=&r"(flags) : [ctl]"r"((uint64_t)control), [a]"r"(a), [b]"r"(b), [out]"r"(out) \
+    : [flags]"=&r"(flags) : [ctl]"r"((uint64_t)control), [sts]"r"(status), [a]"r"(a), [b]"r"(b), [out]"r"(out) \
     : "x9", "x10", "v0", "v1", "v2", "memory")
 
 static uint32_t run(unsigned op, unsigned alias, uint32_t control,
@@ -136,6 +138,12 @@ static const uint64_t edges64[] = {0,0x8000000000000000ull,1,0x8000000000000001u
     0x3fffffffffffffffull,0x7fefffffffffffffull,0xffefffffffffffffull,
     0x7ff0000000000000ull,0xfff0000000000000ull,0x7ff8123456789abcull,
     0xfff0123456789abcull,0x3ff8000000000000ull,0x4000000000000000ull};
+// Halves to twos of either size; every fourth operand is left as it was, and signs stay for the estimates to refuse.
+static uint64_t ordinary(uint64_t bits, int dbl) {
+    if (!(bits >> 40 & 3)) return bits;
+    if (dbl) return 0x3fe0000000000000ull + (bits & 0x001fffffffffffffull);
+    return 0x3f0000003f000000ull + (bits & 0x01ffffff01ffffffull);
+}
 static uint64_t corpus(uint32_t control) {
     uint64_t state = 0x81a594063f62b87dull, hash = 1469598103934665603ull;
     for (unsigned op=0; op<20; ++op) {
@@ -149,7 +157,10 @@ static uint64_t corpus(uint32_t control) {
                         a[lane]=edges32[(i+2*lane)%16] | (uint64_t)edges32[(i+2*lane+1)%16]<<32;
                         b[lane]=edges32[(15-i+2*lane)%16] | (uint64_t)edges32[(16-i+2*lane)%16]<<32;
                     }
-                } else { a[lane]=random_bits(&state); b[lane]=random_bits(&state); }
+                } else {
+                    a[lane]=random_bits(&state); b[lane]=random_bits(&state);
+                    if (status) { a[lane]=ordinary(a[lane],op%5==2 || op%5==4); b[lane]=ordinary(b[lane],op%5==2 || op%5==4); }
+                }
             }
             for (unsigned alias=0; alias<3; ++alias) {
                 uint32_t flags=run(op,alias,control,a,b,out);
@@ -202,15 +213,22 @@ int main(void) {
     const uint64_t expected[]={0x51a75879b5e7ac19ull,0xe39a5b892ba68055ull,
         0xa355db80c97d7642ull,0xfdd946fcedc250bbull,0xb75bcb1d96fff77bull,
         0x6f0db06909a343a8ull,0x7894c1fee7223c2eull,0xee809a1186405cd8ull};
-    for (unsigned i=0; i<8; ++i) {
-        uint64_t got=corpus(controls[i]);
-        printf("FPCR %08x corpus %016llx\n", controls[i], (unsigned long long)got);
+    const uint64_t expected_set[]={0x1ca71f47ecf6df95ull,0x8b9425a2c1abe2dbull,0x2f4e0e1c510ab6cfull,
+        0xc303b53ae498220aull,0x3dfd4c9f12f19951ull,0x7b83d0966dd0342eull,
+        0x4cf7ddac4b4550ceull,0xcf687cbc43dfe591ull};
+    for (unsigned set=0; set<2; ++set) {
+        status=set ? 0x12 : 0; // IXC and DZC
+        for (unsigned i=0; i<8; ++i) {
+            uint64_t got=corpus(controls[i]);
+            printf("FPCR %08x FPSR %02x corpus %016llx\n", controls[i], (unsigned)status, (unsigned long long)got);
 #ifndef RECIP_ORACLE
-        CHECK(got==expected[i],"QEMU result bits and FPSR corpus");
+            CHECK(got==(set ? expected_set : expected)[i],"QEMU result bits and FPSR corpus");
 #else
-        (void)expected;
+            (void)expected; (void)expected_set;
 #endif
+        }
     }
+    status=0;
     signal(SIGILL,ill);
     UNDEFINED(0x0e60fc02); // FRECPS Q=0,D
     UNDEFINED(0x0ee0fc02); // FRSQRTS Q=0,D

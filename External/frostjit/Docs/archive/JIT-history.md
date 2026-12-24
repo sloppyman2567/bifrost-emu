@@ -2,6 +2,35 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Reciprocal estimates, their steps and UADDLV of bytes are native (2026-12-23)
+
+Zenless Zone Zero called the `Reciprocal` helper 314,000 times a second on its main thread and the `AcrossLong` helper 233,000 times, 0.5 ms of a 17.2 ms
+frame together. Operands sampled from the running game (36,428 calls): FRSQRTS `.4s` 61% and FRSQRTE `.4s` 31%, ordinary numbers in every lane 99.8% of the
+time; FRECPS and FRECPE `.4s` 7%, with a zero lane in two of three. FPSR.IXC and DZC were set on all four threads and FPCR was 0. `AcrossLong` was UADDLV of
+`v.8b` in every sample, which is how a popcount ends.
+
+- **Steps.** `2 - n*m` and `(3 - n*m) * 0.5` with one fused operation. A result below 2 in magnitude (exponent bit 30 clear) excludes NaN, infinity and overflow, and
+  the halving is exact for it. Almost every step is inexact, so the native form runs only once FPSR.IXC is set, when it has nothing to report, and not
+  under FPCR.FZ, where a subnormal input sets IDC.
+- **Estimates.** Arm defines them as 1/x or 1/sqrt(x) at the middle of an interval, rounded to 8 fraction bits. `vsqrtps` and `vdivps` at that middle, rounded by
+  an integer add, give the same value in every rounding mode, without a table.
+- **The other lanes** go to the cold step, which for this kind now calls the helper and not the interpreter.
+
+Ryzen 7 5800X3D with the game running beside it, two runs each:
+
+| Loop | Before | After |
+|---|---:|---:|
+| Normalize a float4: FRSQRTE, two FRSQRTS, multiplies | 122 to 123 ns | 9.8 to 10.2 ns |
+| Reciprocal: FRECPE, one FRECPS | 59 to 63 ns | 3.8 to 4.1 ns |
+| Popcount of 64 bits: CNT, UADDLV | 54 ns | 4.6 to 4.8 ns |
+| Normalize, every lane zero | 145 to 146 ns | 165 ns |
+| Reciprocal, every lane zero | 53 to 54 ns | 71 to 72 ns |
+
+Checked against QEMU, results and FPSR: both estimates over every sign, exponent and leading 9 fraction bits with four patterns below them, and random, special and
+cancelling step operands, in eight FPCR settings with four starting FPSR values; the same with AVX2, FMA3 or the vector cache off and from the disk cache. 4,800
+random sequences of these with integer SIMD (`sequence_fuzz.py`, all FPSR bits) had no mismatch. `jit_simd_recip` gained the corpus with IXC set; four deliberately
+broken builds fail it. The game has not been measured on this build. Scalar forms still take the interpreter; none was in the profile.
+
 ## Two libraries no longer share indirect-branch slots (2026-12-23)
 
 A profile of Zenless Zone Zero's city had the main thread in `run_block` 258,000 times a second, of which 5,500 were system calls. The rest were misses in

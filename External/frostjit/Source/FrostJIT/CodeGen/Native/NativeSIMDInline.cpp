@@ -82,6 +82,10 @@ bool FrostJIT::native_simd_inlinable(uint32_t w) const {
             const unsigned lane = (w >> 22) & 3;
             return !((w >> 28) & 1) && (lane < 2 || (lane == 2 && !((w >> 11) & 1))) && has_avx2();
         }
+        case NativeSimdKind::Reciprocal:
+            return !((w >> 22) & 1) && has_fma3();       // .2s/.4s; .2d keeps the helper
+        case NativeSimdKind::AcrossLong:
+            return ((w >> 22) & 3) == 0 && ((w >> 29) & 1);  // UADDLV of bytes, which ends every popcount
         case NativeSimdKind::PairScalar:
             // ADDP Dd and FADDP; the FP max/min pairs keep the helper.
             return !((w >> 29) & 1) || ((w >> 12) & 31) == 0x0D;
@@ -1143,6 +1147,102 @@ bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
             emit_byte(0x09); emit_modrm_disp(0, CPU_REG, FPSR_OFF); // or [cpu+FPSR], eax
             emit_byte(0xF3); emit_byte(0x0F); emit_byte(0x5B); emit_byte(0xC9); // cvttps2dq xmm1, xmm1 (F3 0F 5B /r)
             store_vec(1, rd, q);
+            finish_simd_fp_guard(special_done);
+            return true;
+        }
+        case NativeSimdKind::AcrossLong: {
+            // UADDLV Hd, Vn.8b/.16b: psadbw against zero sums each half.
+            const int src = held ? xn : 0;
+            if (!held) load_vec(0, rn);
+            if (has_fma3()) {
+                vex(1, 0xEF, 1, 1, 1);                                   // vpxor xmm1
+                vex(1, 0xF6, 0, src, 1);                                 // vpsadbw xmm0, src, xmm1
+            } else {
+                sse2_op(0xEF, 1, 1);
+                sse2_op(0xF6, 0, 1);
+            }
+            if (q) {
+                movdqa(1, 0);
+                sse2_imm(0x73, 1, 3, 8);                                 // psrldq: the upper half's sum
+                sse2_op(0xFE, 0, 1);                                     // paddd
+            }
+            store_vec(0, rd, false);
+            return true;
+        }
+        case NativeSimdKind::Reciprocal: {
+            // Ordinary lanes only; the rest (NaN, infinity, zero, a result out of range) take the helper, which also
+            // knows every FPSR bit. XMM1 collects the lanes that need it.
+            const bool step = (w >> 10) & 1;                             // FRECPS/FRSQRTS, else the estimates
+            const bool sqrt = step ? (w >> 23) & 1 : u;
+            clobber_flags();
+            flush_invalidate_host_regs(1u << RAX);
+            clobber_host_reg(RAX);
+            auto splat = [&](int xmm, uint32_t bits) {
+                emit_mov_imm32_zext(RAX, bits);
+                emit_vmovq_gpr_to_xmm(xmm, RAX);
+                emit_vex3(1, false, 0, 1, xmm, xmm, true, 0x70); emit_byte(0);   // vpshufd
+            };
+            auto source = [&](int scratch, int vreg, int pinned) {
+                if (!fp_cache_active_ && pinned >= 0) return pinned;
+                load_vec(scratch, vreg);
+                return scratch;
+            };
+            if (step) {
+                // FRECPS = 2 - n*m, FRSQRTS = (3 - n*m) / 2, rounded once: halving is exact for a result this size.
+                splat(0, sqrt ? 0x40400000u : 0x40000000u);
+                const int a = source(1, rn, xn), b = source(2, rm, xm);
+                emit_vex_fma(0, a, b, false, true);                      // xmm0 -= n*m
+                if (sqrt) {
+                    splat(1, 0x3F000000u);
+                    emit_vex_fp_binop(0, 0, 1, 0x59, false);             // vmulps by 0.5
+                }
+                // Exponent bit 30 is clear exactly when |result| < 2. That excludes NaN, infinity and every overflow.
+                vex_shift(0x72, 6, 1, 0, 1);
+                vex_shift(0x72, 4, 1, 1, 31);
+                // The result is almost always inexact. IXC accumulates, so once it is set there is nothing to report;
+                // until then, and under FPCR.FZ (IDC), the helper decides. One word holds FZ (bit 0) and IXC (bit 12).
+                static_assert(FPSR_OFF == FPCR_OFF + 4);
+                emit_byte(0x0F); emit_byte(0xB7); emit_modrm_disp(RAX, CPU_REG, FPCR_OFF + 3);  // movzx eax, word
+                emit_byte(0x25); emit_u32(0x1001);                       // and
+                emit_byte(0x35); emit_u32(0x1000);                       // xor: zero when IXC is set and FZ clear
+                emit_vmovq_gpr_to_xmm(2, RAX);
+                vex(1, 0xEB, 1, 1, 2);                                   // vpor
+            } else {
+                // Arm's estimate is 1/x or 1/sqrt(x) at the middle of the interval that x's leading fraction bits name
+                // (8 of them, 7 for the root), rounded to 8 fraction bits. No such value is near a rounding boundary,
+                // so the host's division and square root give it in every rounding mode.
+                const uint8_t low = sqrt ? 16 : 15;
+                const int x = source(0, rn, xn);
+                splat(1, 1u << (low - 1));
+                vex_shift(0x72, 2, 0, x, low);
+                vex_shift(0x72, 6, 0, 0, low);
+                vex(1, 0xEB, 0, 0, 1);                                   // the middle
+                if (sqrt) emit_vex3(1, false, 0, 0, 0, 0, true, 0x51);   // vsqrtps
+                splat(2, 0x3F800000u);
+                emit_vex_fp_binop(0, 2, 0, 0x5E, false);                 // vdivps
+                if (sqrt) vex_shift(0x72, 2, 1, 1, 1);                   // half of the last kept bit: 0x4000
+                vex(1, 0xFE, 0, 0, 1);                                   // vpaddd
+                vex_shift(0x72, 2, 0, 0, 15);
+                vex_shift(0x72, 6, 0, 0, 15);
+                if (sqrt) {
+                    // A positive normal x gives less than 2^63. Zero, a subnormal, a negative or a NaN gives that or
+                    // more, or a sign, which is more again as an unsigned number.
+                    splat(2, 0x5F000000u);
+                    vex(2, 0x3F, 1, 0, 2);                               // vpmaxud
+                    vex(1, 0x76, 1, 1, 0);                               // vpcmpeqd: the result is the larger
+                } else {
+                    // Exponents 1 to 252 have a normal estimate: (|x| << 1) - (1 << 24) is below 0xFC000000 for them.
+                    splat(2, 0x01000000u);
+                    const int again = source(1, rn, xn);
+                    vex_shift(0x72, 6, 1, again, 1);
+                    vex(1, 0xFA, 1, 1, 2);                               // vpsubd
+                    vex_shift(0x72, 4, 1, 1, 26);
+                    vex(1, 0x76, 2, 2, 2);
+                    vex(1, 0x76, 1, 1, 2);                               // six leading ones
+                }
+            }
+            const SimdFpGuard special_done = emit_simd_fp_nan_guard(inst, 4, q, true);
+            store_vec(0, rd, q);
             finish_simd_fp_guard(special_done);
             return true;
         }

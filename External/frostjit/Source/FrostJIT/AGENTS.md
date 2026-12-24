@@ -309,9 +309,11 @@ A new history section can make an older "not measured" or "next section" line wr
 - A native inline integer body takes its VEX path only when every operand is held by the vector cache (`held` in
   `emit_native_simd_inline`, never under the low-half FP cache): XMM0-1 are its only scratch and Vd is written after every
   source is read. The generated fixture pins V0-V2, so a change there also needs a differential over aliased and high registers.
-- FRECPS, FRSQRTS and the estimates stay in the `Reciprocal` helper: it follows FPCR and sets the FPSR exception bits exactly, and
-  `jit_simd_recip` compares both with QEMU. A plain `vfnmadd` gives the right numbers and fails it. `sequence_fuzz.py` ignores those
-  bits by default, so it does not show this.
+- FRECPS, FRSQRTS, FRECPE and FRSQRTE `.2s`/`.4s` are native for ordinary lanes; the rest, and `.2d`, take the `Reciprocal` helper, which follows
+  FPCR and sets the FPSR exception bits exactly. A plain `vfnmadd` gives the right numbers and loses IXC, so the steps run natively only
+  once FPSR.IXC is set (it accumulates) and FPCR.FZ is clear (IDC). The cold step of this kind calls the helper, not the interpreter
+  (`emit_fp_interp_step`): zeros and infinities are ordinary input here. `jit_simd_recip` compares both with QEMU, with FPSR clear and
+  with IXC set; only the second reaches the native steps. `sequence_fuzz.py` ignores the exception bits unless given `--ignore-fpsr 0`.
 - Vector FMLA/FMLS by element are `SIMD_FP_FMA` with a lane (`fp_decode::vector_fp_fma_by_element`,
   checked before the native SIMD table). Single-register LD1R is `LOAD_MEM` + `SIMD_DUP`.
 - `fixed_effects` in `CodeGen/FloatSIMD/SIMD/Dispatch.cpp` describes straight-line bodies with fixed scratch.

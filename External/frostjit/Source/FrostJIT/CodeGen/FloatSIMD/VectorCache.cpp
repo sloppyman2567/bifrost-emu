@@ -75,7 +75,8 @@ bool FrostJIT::vec_inst_operands(const IRInst& inst, uint32_t& reads, uint32_t& 
                 kind == NativeSimdKind::WidenThree || kind == NativeSimdKind::HalvingAdd ||
                 kind == NativeSimdKind::TestBits || kind == NativeSimdKind::AbsDiffAcc ||
                 kind == NativeSimdKind::SatAddSub || kind == NativeSimdKind::SatRoundShift ||
-                kind == NativeSimdKind::PairwiseFp)
+                kind == NativeSimdKind::PairwiseFp ||
+                (kind == NativeSimdKind::Reciprocal && ((w >> 10) & 1)))  // the steps; an estimate has one source
                 read((w >> 16) & 31);
             // A halfword element by index names Vm in four bits (bit 20 belongs to the index).
             if (kind == NativeSimdKind::SatMulHigh)

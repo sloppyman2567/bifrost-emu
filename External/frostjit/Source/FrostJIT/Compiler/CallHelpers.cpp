@@ -6,6 +6,7 @@
 //     (used when the JIT can't codegen an op and falls back to the
 //     interpreter for one instruction)
 #include "FrostJIT/Compiler/FrostJIT.hpp"
+#include "FrostJIT/CodeGen/Native/NativeSIMD.hpp"
 #include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include <cstdint>
@@ -416,7 +417,7 @@ size_t FrostJIT::emit_fp_nan_check(bool is_double) {
     emit_byte(0x0F); emit_byte(0x2E); emit_byte(0xC0);  // ucomis xmm0, xmm0
     return emit_jcc_rel32_placeholder(0xA);             // JP
 }
-// Commit GPRs and pinned vectors, step the interpreter over inst, then
+// Commit GPRs and pinned vectors, step the interpreter over inst (or call its helper), then
 // reload pinned vectors and restore the saved GPRs. Compile-time mappings
 // and dirty flags are left untouched.
 void FrostJIT::emit_fp_interp_step(const IRInst& inst) {
@@ -427,21 +428,30 @@ void FrostJIT::emit_fp_interp_step(const IRInst& inst) {
     vec_cache_writeback_all_pinned(false);
     const int saved[] = {RAX, RCX, RDX, RSI, RDI, R8, R9, R10, R11};
     for (int r : saved) emit_push(r);
-    emit_mov_imm64(RAX, inst.arm_pc);
-    emit_store(CPU_REG, PC_OFF, RAX);
-    emit_load_emu(RDI);
-    emit_cpu_address(RSI);
-    emit_call_aligned(&jit_fp_interp_step, 9);
-    emit_load(RAX, CPU_REG, PC_OFF);
-    emit_mov_imm64(RCX, inst.arm_pc + 4);
-    emit_cmp_reg(RAX, RCX);
-    const size_t resume = emit_jcc_rel32_placeholder(4);
-    // An unexpected decode/fetch fault must leave with the handler's state.
-    emit_byte(0x48); emit_byte(0x89); emit_byte(0xEC); // mov rsp,rbp
-    emit_pop(R15); emit_pop(R14); emit_pop(R13);
-    emit_pop(R12); emit_pop(RBP); emit_pop(RBX);
-    emit_ret();
-    patch_jcc_rel32(resume, static_cast<int32_t>(code_buf_used_ - (resume + 6)));
+    if (inst.op == IROp::SIMD_NATIVE_EXTRA &&
+        classify_native_simd(inst.native_simd_opcode()) == NativeSimdKind::Reciprocal) {
+        // Zeros and infinities are ordinary input for these, so the step is their helper: the same code as the
+        // interpreter's (exec_reciprocal), without the fetch and decode. It cannot fault.
+        emit_cpu_address(RDI);
+        emit_mov_imm32_zext(RSI, inst.native_simd_opcode());
+        emit_call_aligned(native_simd_helper(NativeSimdKind::Reciprocal), 9);
+    } else {
+        emit_mov_imm64(RAX, inst.arm_pc);
+        emit_store(CPU_REG, PC_OFF, RAX);
+        emit_load_emu(RDI);
+        emit_cpu_address(RSI);
+        emit_call_aligned(&jit_fp_interp_step, 9);
+        emit_load(RAX, CPU_REG, PC_OFF);
+        emit_mov_imm64(RCX, inst.arm_pc + 4);
+        emit_cmp_reg(RAX, RCX);
+        const size_t resume = emit_jcc_rel32_placeholder(4);
+        // An unexpected decode/fetch fault must leave with the handler's state.
+        emit_byte(0x48); emit_byte(0x89); emit_byte(0xEC); // mov rsp,rbp
+        emit_pop(R15); emit_pop(R14); emit_pop(R13);
+        emit_pop(R12); emit_pop(RBP); emit_pop(RBX);
+        emit_ret();
+        patch_jcc_rel32(resume, static_cast<int32_t>(code_buf_used_ - (resume + 6)));
+    }
     // Reload every slot (memory is current after the step, including a
     // vector guard's destination), but keep compile-time validity: the hot
     // path skips this reload, so slots it left memory-authoritative after a
