@@ -744,8 +744,8 @@ def settings_dialog(window, app, settings):
             policy = QFormLayout()
             self.amd_etc2 = QCheckBox("Decode ETC2 textures on the GPU")
             self.amd_etc2.setChecked(settings.get("amd_etc2", True))
-            self.amd_etc2.setToolTip("Avoids stutter in OpenGL ES games on AMD graphics cards. It also leaves AMD out of the "
-                                     "graphics card name, because some Unity games avoid ETC2 when they see it. "
+            self.amd_etc2.setToolTip("Avoids stutter and crashes in games that load ETC2 textures on AMD graphics cards. In OpenGL ES "
+                                     "games it also leaves AMD out of the graphics card name, because some Unity games avoid ETC2 when they see it. "
                                      "Turn it off if textures look wrong. Other cards are not affected.")
             policy.addRow("AMD graphics", self.amd_etc2)
             self.gpu_name = Choice(); self.gpu_name.setEditable(True); self.gpu_name.setCompleter(None)

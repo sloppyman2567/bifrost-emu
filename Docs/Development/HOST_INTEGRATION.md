@@ -62,7 +62,7 @@ BIFROST_NO_THUNK_GRAPHICS=1      # Disable GL/EGL/SDL2 thunking
 BIFROST_NO_THUNK_AUDIO=1         # Disable ALSA/PulseAudio thunking
 BIFROST_NO_THUNK_DISPLAY=1       # Disable Vulkan/Wayland thunking
 BIFROST_VK_NO_PLACED=1           # Keep vkMapMemory guest bounces instead of placed maps (A/B)
-BIFROST_ANDROID_AMD_ETC2=0       # Leave ETC2 textures to the OpenGL ES driver and keep AMD in the renderer name. 1 decodes them on any GPU; unset: Android apps on AMD GPUs without ETC2
+BIFROST_ANDROID_AMD_ETC2=0       # Leave ETC2 textures to the OpenGL ES driver and keep AMD in the renderer name. 1 decodes them on any GPU; unset: Android apps on AMD GPUs without ETC2. Unless it is 0, Android apps also start with Mesa's vk_require_etc2=true (RADV offers ETC2 to Vulkan apps); your own vk_require_etc2 wins
 BIFROST_GPU_NAME='Adreno (TM) 750' # The graphics card name guests see in Vulkan and OpenGL (app setting gpu_name); vendor, limits and features stay the card's
 BIFROST_VK_NO_ASTC=1             # Do not offer ASTC LDR textures to Vulkan guests on hosts without ASTC (A/B)
 BIFROST_VK_ASTC_GPU=0            # Transcode ASTC uploads to BC7 on the CPU instead of with compute shaders on the GPU

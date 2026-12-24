@@ -4299,5 +4299,13 @@ thread. Unity 2022.3's OpenGL ES player goes further: it searches the renderer n
 `ATI`, marks ETC2 as unsupported and decodes the textures itself, in translated code. In Umamusume
 that was 79% of the graphics thread's samples in its slowest frames. So the app sees the renderer
 name without its vendor prefix, the texture is stored as RGBA8 and a compute shader decodes each
-upload. `BIFROST_ANDROID_AMD_ETC2=0` (the app setting `amd_etc2` off) turns both off. Vulkan apps
-are not covered: RADV reports no ETC2 unless Mesa's `vk_require_etc2` option is set.
+upload. `BIFROST_ANDROID_AMD_ETC2=0` (the app setting `amd_etc2` off) turns both off.
+
+For Vulkan apps the driver does it: RADV has a compute decoder for ETC2, which Mesa switches on in its Android builds and
+otherwise only with the option `vk_require_etc2`, so `Main.cpp` sets that option for the Android runtime (same switch, and a
+value from the user stays). Khronos's Android baseline profiles (2021 and 2022) require `textureCompressionETC2`, so on a phone
+an engine's decoder for cards without it hardly runs. Zenless Zone Zero's (Unity) reserves upload space for 2 bytes per texel and
+writes 4: 699054 bytes for a 512x512 texture with its mips, against 1048576 for the first level alone. It spills over what follows
+in the 8 MB upload buffer, and near the buffer's end it runs off the mapping and the game stops (2026-12-23, read from the game's
+registers and stack). Other drivers ignore the option, so on a card without ETC2, such as NVIDIA's desktop cards, an app
+still decodes by itself.

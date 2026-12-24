@@ -118,7 +118,7 @@ int main(void) {
     vkGetPhysicalDeviceQueueFamilyProperties(phys, &count, families);
     while (family < count && !(families[family].queueFlags & VK_QUEUE_COMPUTE_BIT)) family++;
     if (family == count) { printf("SKIP: no compute queue\n"); return 77; }
-    CHECK(make_device(1, 1), "vkCreateDevice");
+    CHECK(make_device(1, (VkPhysicalDeviceFeatures){.textureCompressionASTC_LDR = VK_TRUE}), "vkCreateDevice");
     if (g_fail) return 1;
     PFN_vkGetDeviceQueue vkGetDeviceQueue = (PFN_vkGetDeviceQueue)gdpa(dev, "vkGetDeviceQueue");
     vkGetDeviceQueue(dev, family, 0, &queue);

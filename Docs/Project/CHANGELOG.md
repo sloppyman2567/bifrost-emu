@@ -22,6 +22,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   loads were left to the processor, and in one session that took a third of its work.
 - Fixed a crash when a game used texture memory while Bifrost was still reading it. It could also overwrite the game's own
   data.
+- Fixed a crash in Zenless Zone Zero on AMD cards while it loads. The game unpacked some textures by itself and wrote past the end
+  of its memory. Your graphics card does that work now.
 - On X11, the picture keeps up with the window when you drag its edge. We checked this with KDE's window manager only.
 
 ### Android games

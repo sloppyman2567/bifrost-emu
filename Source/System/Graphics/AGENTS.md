@@ -182,7 +182,10 @@
   and is not a GPU with ETC2 (Stoney, Vega 10, Raven), 1 forces it on any GPU with GLES 3.1, 0 is off. It also drops the vendor prefix from
   the guest's `GL_RENDERER` on every AMD GPU, because Unity disables ETC2 on a name containing `AMD` or `ATI`. Never rename the GPU to another
   vendor's on your own: only the user's `gpu_name` does (below). Not covered: R11/RG11 EAC, compressed 3D targets, `glCopyImageSubData` between an ETC2 texture and an uncompressed one, level queries
-  (they answer RGBA8) and Vulkan. Memory is what the driver used: Mesa stores RGBA8 too. `gles_etc2` covers it.
+  (they answer RGBA8). Memory is what the driver used: Mesa stores RGBA8 too. `gles_etc2` covers it.
+- ETC2 for Vulkan guests is the driver's work, not the thunk's: `Main.cpp` sets Mesa's `vk_require_etc2` for the Android runtime
+  before any thread starts (unset or 1; `BIFROST_ANDROID_AMD_ETC2=1` does it for Linux guests too, 0 leaves it out, a user's own value wins),
+  and RADV then offers and decodes it. Drivers without the option (NVIDIA) are not covered: the app sees no ETC2 there. `vulkan_etc2` covers it.
 - `BIFROST_GPU_NAME` (`sys_dbg().gpu_name`, per-app `gpu_name`) is the card name guests get: `deviceName` in
   `vkGetPhysicalDeviceProperties`(2) (`rename_device` in `DisplayThunk/VulkanCall.cpp`) and `GL_RENDERER`. Only the name changes; the
   vendor, limits, features and driver properties stay the driver's, so a game is never told of something the card lacks. Bifrost's own

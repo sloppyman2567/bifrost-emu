@@ -206,13 +206,12 @@ __attribute__((unused)) static int upload_and_fetch(VkFormat format, uint32_t w,
     return 1;
 }
 
-static int make_device(int use_features2, int want_astc) {
+static int make_device(int use_features2, VkPhysicalDeviceFeatures wanted) {
     IFN(vkCreateDevice);
     IFN(vkGetDeviceProcAddr);
     gdpa = (PFN_vkGetDeviceProcAddr)vkGetDeviceProcAddr;
     float prio = 1.f;
     VkDeviceQueueCreateInfo qi = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = family, .queueCount = 1, .pQueuePriorities = &prio};
-    VkPhysicalDeviceFeatures wanted = {.textureCompressionASTC_LDR = want_astc ? VK_TRUE : VK_FALSE};
     VkPhysicalDeviceFeatures2 f2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .features = wanted};
     VkDeviceCreateInfo di = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qi};
     if (use_features2 == 1) di.pNext = &f2; else if (use_features2 == 0) di.pEnabledFeatures = &wanted;  /* 2: no features */
@@ -364,7 +363,7 @@ int main(void) {
                                               "vkCreateDevice naming no features",
                                               "vkCreateDevice with the feature in pEnabledFeatures"};
     for (int form = 0; form < 3; form++) {
-        int ok = make_device(kForms[form], 1);
+        int ok = make_device(kForms[form], (VkPhysicalDeviceFeatures){.textureCompressionASTC_LDR = VK_TRUE});
         CHECK(ok, kFormNames[form]);
         if (!ok) return 1;
         if (form < 2) {  /* keep the last device for the image tests, destroy the others */
