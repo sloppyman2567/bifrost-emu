@@ -166,7 +166,8 @@ A new history section can make an older "not measured" or "next section" line wr
   in memory (`CodeCache/`) and on disk (`DiskCache/`), `Profiling/`, and `Host/`: what FrostJIT and its host ask of each other, with
   fault recovery and forks. Put a new file in one of the five. Sparse host-side tables (fault sites,
   `PcFilter` bits) call `host_pages_no_huge()` (`System/Core/HostPagePolicy.hpp`)
-  right after mapping; the code buffer and guest storage keep the host's THP setting.
+  right after mapping. The code buffer calls `host_pages_huge()`, which matters on a host set to THP `madvise`; guest storage keeps
+  the host's setting.
 - JIT lifetime across fork/exec: a fork child keeps the parent's JIT and translations (a Zygote child
   starts warm). `fork_guest` takes every live instance's locks with its own, all or none
   (`FrostJIT::try_lock_for_fork`), and the child re-creates them and restarts the preemption ticker

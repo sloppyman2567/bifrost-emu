@@ -6,6 +6,7 @@
 #include "FrostJIT/Runtime/DiskCache/CacheRecorder.hpp"
 #include "FrostJIT/Runtime/Profiling/SampleProfile.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
+#include "System/Core/HostPagePolicy.hpp"
 #include <sys/mman.h>
 #include <algorithm>
 #include <atomic>
@@ -51,9 +52,8 @@ FrostJIT::FrostJIT() {
         code_buf_ = nullptr;
     } else {
         code_buf_ = static_cast<uint8_t*>(p);
+        host_pages_huge(code_buf_, code_buf_limit_);
     }
-    // Dense generated code keeps the host's THP setting: huge pages cut iTLB misses. Only the
-    // sparse host tables opt out (HostPagePolicy.hpp).
     // Initialize W^X state. If we started RW (no EXEC), enable W^X and
     // mark the buffer as currently writable (since we just allocated it
     // RW and will write to it during the first translate_block).
