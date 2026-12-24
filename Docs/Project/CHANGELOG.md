@@ -21,14 +21,16 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - Fixed several crashes in Vulkan. Long lists, big shaders and big shader caches are no longer cut off or refused.
 - Games now get an honest answer when they ask whether a Vulkan function exists. If a game that used to start no longer does,
   please report it.
-- Android games that load many textures at once, such as Zenless Zone Zero, have them converted on the graphics card again. Big
-  loads were left to the processor, and in one session that took a third of its work.
+- Android games that load many textures at once, such as Zenless Zone Zero, now have all of them converted on the graphics
+  card. Big loads were left to the processor, and in one session that took a third of its work.
 - Fixed a crash when a game used texture memory while Bifrost was still reading it. It could also overwrite the game's own
   data.
 - Fixed a crash in Zenless Zone Zero on AMD cards while it loads. The game unpacked some textures by itself and wrote past the end
   of its memory. Your graphics card does that work now, in every Android game that uses Vulkan. NVIDIA cards get this too, but we
   haven't tried it on one yet.
 - On X11, the picture keeps up with the window when you drag its edge. We checked this with KDE's window manager only.
+- An Android app that takes a picture of its own Vulkan screen gets an empty one for now, because the game draws straight into the
+  window.
 
 ### Android games
 
@@ -47,18 +49,18 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 ### App library and installer
 
 - You can use the installer with a controller.
-- The gamepad layout works with a mouse. Clicking a setting, **Save** or **Cancel** did nothing before, and a double-click could start
+- The gamepad layout works with a mouse. Clicking most settings, **Save** or **Cancel** did nothing before, and a double-click could start
   the game next to the one you clicked.
 - You can add device properties and type a graphics card name in the gamepad layout's settings. That needed the desktop layout.
 - The blue outline around the selected setting moves with the page when you scroll.
 - While a game keeps your PC awake, your desktop shows the game's name and icon instead of `bifrost-emu`. We checked this on KDE.
-- An update tells you when the Android part hasn't changed, and skips copying it.
+- An update tells you when the Android part hasn't changed, and skips copying it. This starts with the update after 2.3.0.
 - You can choose the graphics card name a game sees: **Settings → Compatibility → Graphics card name**. Some games only know phone
   chips and draw a blurry picture on anything else. With a phone chip's name, Zenless Zone Zero looks notably sharper. It's off
   unless you set it, and online games may have rules against it. The stats show your real card and the name the game sees.
 - A game can think it runs on a Galaxy S24 Ultra: **Settings → Compatibility → Appear as**. Some games only turn on higher
-  resolution or quality for phones they know. It's off unless you pick it, and online games may have rules against it. We checked
-  that an app sees the phone, but not yet what each game does with it.
+  resolution or quality for phones they know. It's off unless you pick it, and online games may have rules against it. With it,
+  Zenless Zone Zero drew its title screen with about 1.8 times as many pixels. We haven't compared other games yet.
 - You can keep a game away from Vulkan: **Settings → Compatibility → Graphics → OpenGL only**. Try it if a game looks wrong or
   crashes with Vulkan. A game made only for Vulkan won't start that way. We checked it with a small app of our own, not with a game yet.
 - **Copy from another app**, also in the Compatibility settings, takes over the phone and the graphics card name you set for another
