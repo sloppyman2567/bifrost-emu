@@ -24,7 +24,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - A game no longer stops while Bifrost makes room for new translated code.
 - Controller triggers work in games that use Unity's newer input system. Those games look for them under an older name, which
   Bifrost didn't send. On most controllers the triggers now count as buttons too, as on a phone. Xbox controllers don't do that
-  on Android either. We haven't tried this in Zenless Zone Zero yet.
+  on Android either. The triggers work in Zenless Zone Zero now.
 
 ### Benchmarks
 

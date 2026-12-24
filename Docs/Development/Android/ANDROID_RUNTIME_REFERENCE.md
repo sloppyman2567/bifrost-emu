@@ -1906,8 +1906,8 @@ the canceled fallback, joystick axes), and the window path
 (`test_managed_native_activity_gets_its_window_and_input`: a pad's B and its BACK fallback, the hat's synthetic
 d-pad). Observed: SDL3 sees the 2026 Steam Controller (Valve `28de:1304`, through its USB puck) with Steam running, and Subway Surfers
 3.70.3 registered it (`APP_GAMEPAD_ADDED 2 Steam Controller`) and is played with it (maintainer's report, 2026-11-06).
-Zenless Zone Zero registered it too, and its triggers did nothing (maintainer's report, 2026-12-24); not tried again with BRAKE, GAS and the
-trigger keys. Other games are not tried with a pad.
+Zenless Zone Zero registered it too, and its triggers did nothing until BRAKE, GAS and the trigger keys were added; L2 and R2 work there now
+(maintainer's reports, 2026-12-24). Other games are not tried with a pad.
 Not implemented: rumble (`InputDevice` vibrators), back paddles, per-game remapping, joystick motion for popup
 windows, and pads in an app that never opens its window.
 
