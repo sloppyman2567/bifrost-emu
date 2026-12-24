@@ -453,8 +453,8 @@ public:
     // Host-only: the count of preemption requests (a queued host signal, a
     // stop) this CPU has answered (jit_take_request, Preemption.hpp).
     uint32_t jit_requests_seen = 0;
-    // Host-only: the Emulator this CPU runs under. Every block prologue stores it
-    // (chain edges skip the prologue but keep the CPU), and generated code loads it
+    // Host-only: the Emulator this CPU runs under. The JIT's entry setup stores it
+    // (chain edges skip the setup but keep the CPU), and generated code loads it
     // from here rather than from a frame slot: the 32 KiB chain-skip frame put that
     // slot a page away from the rest of each native call's stack.
     void* jit_emu = nullptr;

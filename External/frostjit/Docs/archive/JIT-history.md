@@ -2,6 +2,31 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## One entry setup per JIT, and huge pages for the code buffer (2026-12-24)
+
+Both came from checking AMD's Zen 2 and Zen 3 optimization guides (56305, 56665) against a recording of Zenless Zone Zero, where the main thread
+waited for code 40% of its cycles. Measured with `dex2oat64` compiling two of Android's jars on a Ryzen 7 5800X3D, one core each, every build in every
+slot and on every core, cycles in user code; +- is two standard errors. No game was run.
+
+**Huge pages.** 90% of the samples in the 3,000 hottest blocks sit in 1,194 pages of 4 KiB or 63 of 2 MiB, and the first-level iTLB has 64 entries. The buffer
+kept the host's THP setting, so a host set to `madvise` ran it from 4 KiB pages. It now asks (`host_pages_huge`). A `madvise` host was imitated with
+`PR_SET_THP_DISABLE` and `PR_THP_DISABLE_EXCEPT_ADVISED`:
+
+| Cycles against THP `always` | `service-art.jar` | `core-icu4j.jar` |
+|---|---:|---:|
+| `madvise` host, before | +2.9% +- 1.0 | +7.8% +- 2.7 |
+| `madvise` host, after | -0.2% +- 0.9 | +0.1% +- 2.7 |
+
+Asking didn't change the first-touch time of a buffer on a host with THP `always` (longest 256 KiB chunk 0.12 ms). A host short of free memory was not tried.
+
+**Entry setup.** Each block began with 44 bytes that save registers, make the frame and load RBX and R10, though blocks jump to each other past
+them. `emit_entry_setup` now writes that code once per JIT in front of the first block, and `call_block` enters through it. Instruction cache misses fell by 3.3% and
+2.8%, instructions by up to 0.4%; cycles didn't change measurably (0.7% +- 0.9 and -0.4% +- 2.6 in favour of the new build).
+
+**Tried and left out:** moving each block jump's way back to the dispatcher to the end of the block (cycles +0.8% and +1.1%, op cache misses +5% to +7%), an
+`int3` behind each block jump (instruction cache misses +12% and +20%), and starting blocks on a new 64-byte line (-1.1% +- 0.9 and -1.7% +- 2.7, about the size of the
+difference between two runs of one build).
+
 ## Reciprocal estimates, their steps and UADDLV of bytes are native (2026-12-23)
 
 Zenless Zone Zero called the `Reciprocal` helper 314,000 times a second on its main thread and the `AcrossLong` helper 233,000 times, 0.5 ms of a 17.2 ms

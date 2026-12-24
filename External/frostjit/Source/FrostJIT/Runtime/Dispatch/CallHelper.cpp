@@ -113,7 +113,7 @@ extern "C" uint64_t jit_call_helper(CPU* cpu, ExecutionContext* emu, uint64_t ta
                 {
                     const GuestFloatScope float_scope(*cpu);
                     const FrostJIT::StCodeScope st_scope(*jit);
-                    cpu->pc = fn(cpu, emu);
+                    cpu->pc = jit->call_block(fn, cpu, emu);
                 }
                 if (dbg_call_trace_) {
                     fprintf(stderr, "[DBG3] %llu: 0x%llx -> 0x%llx (fn=0x%llx sp=0x%llx x30=0x%llx)\n",

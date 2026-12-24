@@ -54,7 +54,7 @@ void FrostJIT::plan_register_entry(BlockBuild& b) {
         *lean_budget_ = static_cast<int32_t>(dbg().carry_after);
     }
 }
-void FrostJIT::emit_block_prologue(BlockBuild& b) {
+void FrostJIT::emit_entry_setup(uint32_t frame_bytes) {
     emit_push(RBX); emit_push(RBP); emit_push(R12);
     emit_push(R13); emit_push(R14); emit_push(R15);
     emit_byte(0x48); emit_byte(0x89); emit_byte(0xE5); // mov rbp, rsp
@@ -67,7 +67,7 @@ void FrostJIT::emit_block_prologue(BlockBuild& b) {
     // (max_vreg 4095 × 8 B) is never exceeded: vreg_slot_ offsets for a
     // block are always ≤ its own max_vreg, and prepare_block_frame caps at
     // 4095. Disabled mode keeps the old per-block frame.
-    emit_u32(chain_skip_enabled() ? kChainSkipFrameBytes : b.stack_bytes);
+    emit_u32(frame_bytes);
     emit_byte(0x48); emit_byte(0x8D); emit_modrm_disp(CPU_REG, RDI, kCpuBias);  // lea rbx, [rdi+kCpuBias]
     // Stash the ExecutionContext* in CPU::jit_emu. R14 is then FREE
     // for vreg allocation in every block — all emu-consuming codegen sites
@@ -78,6 +78,9 @@ void FrostJIT::emit_block_prologue(BlockBuild& b) {
     // point, so every path that continues in generated code after a call must leave R10 intact (the call sites push and pop it).
     if (window_base_)
         emit_mov_imm64(WIN_REG, reinterpret_cast<uint64_t>(window_base_)), note_host_reloc(HostReloc::Window);
+}
+void FrostJIT::emit_block_prologue(BlockBuild& b) {
+    if (!shared_entry()) emit_entry_setup(chain_skip_enabled() ? kChainSkipFrameBytes : b.stack_bytes);
     // Chain-skip entry (BIFROST_CHAIN_SKIP=1): recorded here, BEFORE the
     // vector-cache prologue loads. Chain edges jump to
     // this offset, skipping the predecessor's frame teardown and THIS
@@ -85,7 +88,7 @@ void FrostJIT::emit_block_prologue(BlockBuild& b) {
     // re-running the vec loads: a chain successor must pin the CURRENT
     // guest vectors (the predecessor's epilogue wrote its dirty vectors
     // back to cpu.v_lo/v_hi). R10 is not reloaded: it is the window base
-    // from the cold entry (loaded above). RBX needs no
+    // from the entry setup. RBX needs no
     // setup — it holds cpu persistently across the chain edge (reserved
     // reg). R14 is allocatable, so emu does NOT flow through
     // a register: the predecessor's epilogue set RSI=emu from CPU::jit_emu,
@@ -142,7 +145,7 @@ void FrostJIT::emit_block_prologue(BlockBuild& b) {
         emit_guest_stat(static_cast<uint32_t>(b.ir_block.count));
     }
     // BIFROST_BLOCK_TRACE: log every cold and chained entry. It runs before anything is cached, so the
-    // caller-saved vreg registers are free; WIN_REG is not (the cold prologue loaded it above and a memory guard
+    // caller-saved vreg registers are free; WIN_REG is not (the entry setup loaded it and a memory guard
     // reads it), so the call saves it like every other call site that continues in generated code.
     // Self-loop iterations re-enter past the prologue and are not logged.
     if (bifrost::CoreDebugFlags::in_ranges(dbg().block_trace, b.start_pc)) {

@@ -38,7 +38,7 @@ struct ProfRunGuard {
 inline uint64_t FrostJIT::run_generated(uint64_t (*fn)(CPU*, ExecutionContext*), CPU& cpu, ExecutionContext& emu) {
     const GuestFloatScope float_scope(cpu);
     const StCodeScope st_scope(*this);
-    return fn(&cpu, &emu);
+    return call_block(fn, &cpu, &emu);
 }
 void FrostJIT::bind_ibl(CPU& cpu) {
     sync_dispatch_cache();

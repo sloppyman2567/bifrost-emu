@@ -1018,7 +1018,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             // overwrite it with a pop.
             // MT code keeps the callee in a revocable data cell (an empty cell
             // reads as this site's slow path), so no stale address is embedded.
-            if (direct_call_enabled()) {
+            if (direct_call_enabled() && !shared_entry()) {  // a direct call needs a callee with a setup of its own
                 // ── Direct BL call ─────────────────────────────────
                 // Emit a patchable `call rel32` slot instead of routing
                 // through jit_call_helper → lookup_call_target. Once the

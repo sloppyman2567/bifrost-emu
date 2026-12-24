@@ -394,10 +394,10 @@ A new history section can make an older "not measured" or "next section" line wr
   the loop does not cut it when the words show the loop closing on this block's start (`selfloop_extent`, or
   `side_exit_loop_extent` for a loop whose inner branches all leave); a tail that loops to itself still splits.
   `jit_mt_publication` (entry-order loops) and `fcmp_loop_exit` cover it.
-- `WIN_REG` (R10) holds the window base for a whole chain: the cold prologue loads it once, and a chain entry, an IBL probe hit or an MT cell
+- `WIN_REG` (R10) holds the window base for a whole chain: the entry setup (`emit_entry_setup`) loads it once, and a chain entry, an IBL probe hit or an MT cell
   jump enters past that load, so nothing reloads it per block. Every path that calls C++ and then continues in generated code must save
   and restore it around the call (`emit_push(WIN_REG)` / `emit_pop(WIN_REG)`, with `emit_call_aligned` told about the push); a path that
-  ends the frame need not. A new call site, or a new entry that skips the cold prologue, keeps that contract. A build with a compare-and-trap
+  ends the frame need not. A new call site, or a new entry that skips the entry setup, keeps that contract. A build with a compare-and-trap
   of R10 at every chain entry (a temporary `cmp r10, imm64; je; ud2` after `chain_entry_off_`, not kept) caught `emit_native_libc_entry`,
   which called its helper without saving R10; `native_libc` and `jit_native_libc` run it.
 - Guest data TBI (`Memory::data_address`) is on for the Android profile, and for a Linux guest from its first `PR_SET_TAGGED_ADDR_CTRL` enable until
@@ -753,12 +753,16 @@ A new history section can make an older "not measured" or "next section" line wr
   code addresses its members. A helper that generated code calls finds its instance with
   `FrostJIT::running(emu)`, never `emu.current_jit()`, and a loop that dispatches blocks must follow the current
   instance (`jit_call_helper` retargets). Never block for long inside generated frames: that holds up recycling and pins a generation.
-- Under chain-skip, Lean exits leave RDI/RSI undefined: every chain target must enter past its
-  prologue's `lea rbx` and emulator store (`chain_entry`), and code on the way (MT chain slot, IBL
+- C++ enters generated code only through `call_block` (or `run_block`), never by calling a block's `fn`. Under chain-skip the entry setup
+  (saved registers, frame, RBX, `jit_emu`, R10) exists once per JIT, in front of its first block (`enter_`), and blocks start with their body.
+  A JIT without cold stubs, one that had compiled before it got them, and every recording give each block its own setup; `install_cached`
+  drops the recorded one where `enter_` exists. Within one JIT the two kinds never mix.
+- Under chain-skip, Lean exits leave RDI/RSI undefined: every chain target must enter past the
+  setup's `lea rbx` and emulator store (`chain_entry`), and code on the way (MT chain slot, IBL
   probe) addresses the CPU through RBX. A new chain target or edge stub
   that needs RDI/RSI must load them itself.
-- Generated code reads the `ExecutionContext*` from `CPU::jit_emu` (`emit_load_emu`); every block
-  prologue stores it (`emit_store_emu`) and a chain edge keeps it because the CPU is the same. Do not
+- Generated code reads the `ExecutionContext*` from `CPU::jit_emu` (`emit_load_emu`); the entry
+  setup stores it (`emit_store_emu`) and a chain edge keeps it because the CPU is the same. Do not
   put it back in a frame slot: the 32 KiB chain-skip frame made that a page away from the rest of
   each native call's stack.
 - The persistent cache (`Runtime/DiskCache/CacheRecording.cpp`) reuses Lean bytes in later processes. An emitter
@@ -844,6 +848,6 @@ A new history section can make an older "not measured" or "next section" line wr
   `emit_call_interp` at block end so the guest owns x8 and the full immediate, including at PC zero.
   `frost_cpu_api` covers trap PC, resume, thread pointers and both execution engines.
 - In Bifrost a non-thunk SVC leaves its block with `cpu.jit_svc_pc` set and C++ runs it (`run_pending_svc`, which
-  clears the field first because `clone` copies the CPU). Anything else that calls a block's `fn` directly
+  clears the field first because `clone` copies the CPU). Anything else that enters a block (`call_block`)
   and then reads `cpu.pc` must run a pending SVC before executing at that pc. Thunk SVCs (`x8 == 0x1000`)
   stay inline.

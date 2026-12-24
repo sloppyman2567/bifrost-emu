@@ -760,15 +760,18 @@ uint64_t (*FrostJIT::install_cached(ExecutionContext& emu, uint64_t start_pc))(C
     }
     if (!ok) return miss(disk_cache_->rejected);
     // A recorded block is a stand-in until it is hot: it counts its entries like a Lean block and is then compiled
-    // again, with everything a recording has to leave out. The first relocation must end the straight-line cold
-    // prologue (the window load in BlockPrologue.cpp); a deferred PC stub at the end of the block is not a common entry
+    // again, with everything a recording has to leave out. The first relocation must end the recorded entry setup
+    // (the window load in emit_entry_setup); a deferred PC stub at the end of the block is not a common entry
     // and must never be split.
     // The code is cheap to install, and a burst of compiles while an app loads costs more than it saves before the first
     // frame: without an explicit threshold it waits longer than a fresh Lean block does.
     static const bool explicit_after = std::getenv("BIFROST_CARRY_AFTER") != nullptr;
+    const size_t setup = !body.relocs.empty() && body.relocs[0].kind == Reloc::Window ? size_t(body.relocs[0].offset) + kRelocBytes : 0;
     const bool count = dbg().carry && dbg().carry_after && !dbg().no_chain && chain_skip_enabled() &&
-        !body.relocs.empty() && body.relocs[0].kind == Reloc::Window && body.chain_entry_off < body.code_bytes &&
-        size_t(body.relocs[0].offset) + kRelocBytes == body.chain_entry_off;
+        setup && body.chain_entry_off < body.code_bytes && setup == body.chain_entry_off;
+    // This JIT's blocks are entered through the shared setup (enter_), so the recorded one stays out.
+    const bool bare = shared_entry();
+    if (bare && (!setup || setup >= body.code_bytes)) return miss(disk_cache_->rejected);
     // Reserve the entry check and the out-of-line trip together. Still
     // check the actual writes below if either emitter grows.
     const size_t required = size_t(body.code_bytes) + (count ? 128 : 0);
@@ -782,14 +785,17 @@ uint64_t (*FrostJIT::install_cached(ExecutionContext& emu, uint64_t start_pc))(C
     lean_budget_ = nullptr;
     carry_profile_ = nullptr;
     code_buf_overflow_ = false;
-    // [cold setup][entry check][body]. Never splice inside the translated
+    // [setup, unless bare][entry check, if it counts][body]. Never splice inside the translated
     // body. Its branches, faults, edges and code addresses stay relative to
     // the same virtual block start; only the first window relocation is in
-    // the cold prefix. A patched direct edge enters at the check too.
-    const uint32_t prefix = count ? body.chain_entry_off : 0;
-    if (count) {
+    // the setup. A patched direct edge enters at the check too.
+    const uint32_t prefix = count || bare ? uint32_t(setup) : 0;
+    if (!bare) {
         memcpy(code_buf_ + entry_start, code, prefix);
         code_buf_used_ += prefix;
+    }
+    const size_t check = code_buf_used_;
+    if (count) {
         frame_return_off_ = SIZE_MAX;
         lean_budget_ = new_lean_budget();
         *lean_budget_ = explicit_after ? static_cast<int32_t>(dbg().carry_after) : 5120;
@@ -829,7 +835,7 @@ uint64_t (*FrostJIT::install_cached(ExecutionContext& emu, uint64_t start_pc))(C
         switch (r.kind) {
             case Reloc::GuestPc: v = start_pc + uint64_t(r.value); break;
             case Reloc::CodeAbs:
-                if (count && r.value < int64_t(prefix)) { ok = false; break; }
+                if (r.value < int64_t(prefix)) { ok = false; break; }
                 v = reinterpret_cast<uint64_t>(dst) + uint64_t(r.value);
                 break;
             case Reloc::Image: v = image.base + uint64_t(r.value); break;
@@ -843,8 +849,8 @@ uint64_t (*FrostJIT::install_cached(ExecutionContext& emu, uint64_t start_pc))(C
             default: ok = false;
         }
         if (!ok || size_t(r.offset) + kRelocBytes > body.code_bytes || (i && r.offset < prefix)) { ok = false; break; }
-        uint8_t* const base = i ? dst : code_buf_ + entry_start;
-        memcpy(base + r.offset, &v, kRelocBytes);
+        if (r.offset >= prefix) memcpy(dst + r.offset, &v, kRelocBytes);
+        else if (!bare) memcpy(code_buf_ + entry_start + r.offset, &v, kRelocBytes);
     }
     for (const FaultRecord& f : body.faults) {
         if (!ok || f.site_off >= body.code_bytes || f.stub_off >= body.code_bytes) { ok = false; break; }
@@ -864,7 +870,7 @@ uint64_t (*FrostJIT::install_cached(ExecutionContext& emu, uint64_t start_pc))(C
     BlockEntry entry;
     entry.fn = reinterpret_cast<uint64_t (*)(CPU*, ExecutionContext*)>(code_buf_ + entry_start);
     if (body.chain_entry_off != UINT32_MAX)
-        entry.chain_entry = reinterpret_cast<uint64_t (*)(CPU*, ExecutionContext*)>(code_buf_ + entry_start + body.chain_entry_off);
+        entry.chain_entry = reinterpret_cast<uint64_t (*)(CPU*, ExecutionContext*)>(code_buf_ + (count ? check : block_start + body.chain_entry_off));
     entry.emitted_bytes = code_buf_used_ - entry_start;
     entry.chain_patch_off = uint32_t(block_start + body.chain_patch_off);
     entry.chain_target_pc = (body.flags & kHasChainTarget) ? start_pc + uint64_t(body.chain_target_rel) : 0;

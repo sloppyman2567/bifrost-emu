@@ -307,12 +307,12 @@ static bool check_ibl_revocation() {
     // The JIT's own ticker can end a lease early, so a miss here earns a retry.
     for (unsigned k = 0; k < 100 && cpu.regs[2] != 1; ++k) {
         reset(); jit_grant_lease(cpu);
-        cpu.pc = fn(&cpu, e.get());
+        cpu.pc = j->call_block(fn, &cpu, e.get());
     }
     if (cpu.regs[2] != 1) { std::fputs("IBL entry was never live\n", stderr); return false; }
     reset(); jit_grant_lease(cpu);
     j->invalidate_range(target, 4);
-    cpu.pc = fn(&cpu, e.get());
+    cpu.pc = j->call_block(fn, &cpu, e.get());
     if (cpu.regs[2] || cpu.pc != target) {
         std::fprintf(stderr, "stale IBL entry ran: pc=0x%llx x2=%llu\n",
                      (unsigned long long)cpu.pc, (unsigned long long)cpu.regs[2]);
@@ -401,7 +401,7 @@ static bool check_selfloops(uint64_t head) {
                 }
             });
             const uint64_t epoch_before = g_jit_preempt_epoch.load();
-            cpu.pc = fn(&cpu, e.get());
+            cpu.pc = j->call_block(fn, &cpu, e.get());
             const bool preempted = g_jit_preempt_epoch.load() != epoch_before;
             done.store(true, std::memory_order_relaxed);
             if (ticker.joinable()) ticker.join();
@@ -438,7 +438,7 @@ static bool check_selfloops(uint64_t head) {
         CPU retired; initialize(retired); jit_grant_lease(retired);
         j->invalidate_range(head, 4);
         j->lookup_or_translate(*e, head);
-        retired.pc = fn(&retired, e.get());
+        retired.pc = j->call_block(fn, &retired, e.get());
         if (retired.pc != head || retired.regs[2] != 1) {
             std::fprintf(stderr, "selfloop kind %u retired: pc=0x%llx n=%llu\n", kind, (unsigned long long)retired.pc, (unsigned long long)retired.regs[2]);
             ++failures;
@@ -482,7 +482,7 @@ static bool check_forward_chains() {
     auto fn = j->lookup_or_translate(*e, base);
     CPU cpu; cpu.pc = base; cpu.regs[30] = stop; cpu.jit_stop_pc = stop;
     cpu.jit_epoch_seen = g_jit_preempt_epoch.load() - 1;
-    cpu.pc = fn(&cpu, e.get());
+    cpu.pc = j->call_block(fn, &cpu, e.get());
     if (cpu.regs[0] != blocks) {
         std::fprintf(stderr, "forward chain: %llu of %u blocks ran with a stale epoch\n",
                      (unsigned long long)cpu.regs[0], blocks);

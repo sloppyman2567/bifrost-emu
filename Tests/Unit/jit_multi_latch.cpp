@@ -48,7 +48,7 @@ static int run(uint32_t first, bool use_carry) {
                 cpu.jit_epoch_seen = g_jit_preempt_epoch.load() - 1;
             if (mode == 2)
                 cpu.jit_stop_pc = head;
-            auto pc = fn(&cpu, e.get());
+            auto pc = j->call_block(fn, &cpu, e.get());
             const auto iters = 120000 - cpu.regs[0];
             const bool early = iters < 120000 && k != 5;
             unsigned flags = early ? (k < 5 ? 8 : k == 7 ? 6 : 2) : 6;

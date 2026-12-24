@@ -128,7 +128,11 @@ public:
         guest_memory_ = mem;
     }
     uint64_t run_block(CPU& cpu, ExecutionContext& emu);
-    // Native entry scope, also usable by embedders calling a compiled fn directly.
+    // Calls a block's fn. Never call one yourself: it may lack the setup its body needs (enter_).
+    uint64_t call_block(uint64_t (*fn)(CPU*, ExecutionContext*), CPU* cpu, ExecutionContext* emu) const {
+        return enter_ ? enter_(cpu, emu, fn) : fn(cpu, emu);
+    }
+    // Native entry scope, also usable by embedders running a compiled fn through call_block.
     // Nested native calls/chains share the current scope; host faults elsewhere
     // are never recovered merely because a scope is active.
     class FaultScope {
@@ -576,6 +580,13 @@ private:
     uint32_t guard_stub_[16][5][2] = {};
     uint32_t fault_exit_stub_ = 0;
     uint32_t frame_exit_stub_ = 0;
+    // The way into generated code from C++ under chain-skip, one copy per JIT (the core's, written before its first block): emit_entry_setup,
+    // then a jump to the block. Blocks chain past their entry, so a setup of their own would only fill the cache line their body starts in.
+    // Null: every block carries the setup. A JIT never mixes the two kinds; a recording carries it and install_cached leaves it out.
+    using EnterFn = uint64_t (*)(CPU*, ExecutionContext*, uint64_t (*)(CPU*, ExecutionContext*));
+    EnterFn enter_ = nullptr;
+    bool shared_entry() const { return core_->enter_ && !recording_; }
+    void emit_entry_setup(uint32_t frame_bytes);
     void emit_cold_stubs();
     bool use_cold_stubs() const { return cold_stubs_ready_ && defer_guards_ && !recording_; }
     static constexpr bool cold_stub_register(int r);

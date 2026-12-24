@@ -118,7 +118,7 @@ int main() {
         check(fn != nullptr);
         if (fn) {
             CPU cpu; cpu.pc = head; cpu.regs[30] = stop; cpu.regs[1] = 3;
-            check(fn(&cpu, emu.get()) == stop && cpu.regs[0] == 8);
+            check(emu->jit()->call_block(fn, &cpu, emu.get()) == stop && cpu.regs[0] == 8);
         }
         // With BIFROST_PROF the translator registers the block and its operations: sampling every byte of it puts the body's
         // samples into operation kinds that account for all of them (the add of a register is ALU, the result is a guest-state
@@ -150,7 +150,7 @@ int main() {
             CPU cpu{};
             cpu.pc = mul; cpu.regs[30] = stop; cpu.regs[0] = 35;
             cpu.regs[2] = uint64_t{1} << 63; cpu.regs[3] = 4;
-            check(multiply(&cpu, emu.get()) == stop && cpu.regs[0] == 44 && cpu.regs[9] == 42);
+            check(emu->jit()->call_block(multiply, &cpu, emu.get()) == stop && cpu.regs[0] == 44 && cpu.regs[9] == 42);
         }
         check(emu->jit()->lookup_or_translate(*emu, pair) != nullptr);
         std::ifstream profile(path);

@@ -234,6 +234,7 @@ void FrostJIT::release_resources() {
     if (code_buf_) {
         munmap(code_buf_, code_buf_limit_ + PollPage::kBytes);
         code_buf_ = nullptr;
+        enter_ = nullptr;
         code_buf_used_ = 0;
         code_next_lease_ = 0;
         code_capacity_ = 0;

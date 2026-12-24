@@ -751,6 +751,13 @@ void FrostJIT::emit_cold_stubs() {
     emit_call_abs(reinterpret_cast<void*>(&jit_fault_step));
     frame_exit_stub_ = static_cast<uint32_t>(code_buf_used_);
     emit_frame_return(false);
+    // Only ahead of every block: one compiled earlier has its own setup.
+    const bool shared_entry = chain_skip_enabled() && core_ == this && start == 0;
+    const size_t enter = code_buf_used_;
+    if (shared_entry) {
+        emit_entry_setup(kChainSkipFrameBytes);
+        emit_byte(0xFF); emit_byte(0xE2);  // jmp rdx
+    }
     if (code_buf_overflow_) {
         code_buf_used_ = start;
         code_buf_overflow_ = false;
@@ -759,6 +766,7 @@ void FrostJIT::emit_cold_stubs() {
     core_->pin_code_range(start, code_buf_used_);
     pair_stubs_ready_ = count == std::size(widths);
     cold_stubs_ready_ = true;
+    if (shared_entry) enter_ = reinterpret_cast<EnterFn>(code_buf_ + enter);
 }
 void FrostJIT::flush_deferred_guards() {
     for (DeferredGuard& g : deferred_guards_) {
