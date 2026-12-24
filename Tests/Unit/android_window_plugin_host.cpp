@@ -298,7 +298,8 @@ int main(int argc, char **argv) {
   }
   // Gamepads through the manager: Android device ids from 2 and controller numbers from 1 (the lowest free one),
   // buttons as KEYBOARD|GAMEPAD keys, consecutive axis changes batched into one joystick motion, a payload for a
-  // device never added dropped, and closing the window removing what is left, which native queues never see.
+  // device never added dropped, and closing the window removing what is left, which native queues never see. Triggers are
+  // BRAKE and GAS too, and on a pad that is not Microsoft's the keys BUTTON_L2 and BUTTON_R2.
   {
     mode("gamepad");
     frost::AndroidSurfaceManager manager(frost::load_android_window_backend(argv[1], error));
@@ -307,26 +308,36 @@ int main(int argc, char **argv) {
     const uint64_t queue = manager.input_queue_handle();
     const int32_t device_type = frost::AndroidSurfaceManager::EVENT_TYPE_DEVICE;
     uint64_t input = 0;
-    auto device = [&](int32_t action, int32_t id, int32_t controller, const char *name) {
+    auto device = [&](int32_t action, int32_t id, int32_t controller, const char *name, bool trigger_keys = true) {
       if (manager.queue_get_event(queue, &input, true) != 0) return false;
       int32_t vendor = -1, product = -1, number = -1;
+      bool keys = !trigger_keys;
       char text[BIFROST_WINDOW_TEXT_MAX + 1];
-      const int32_t length = manager.event_device(input, vendor, product, number, text);
+      const int32_t length = manager.event_device(input, vendor, product, number, keys, text);
       const bool ok = manager.event_type(input) == device_type && manager.motion_action(input) == action &&
-                      manager.event_device_id(input) == id && (action == 0 || (number == controller &&
+                      manager.event_device_id(input) == id && (action == 0 || (number == controller && keys == trigger_keys &&
                       std::string(text) == name && length == int32_t(std::string(name).size())));
       manager.queue_finish_event(queue, input);
       return ok;
     };
-    auto key = [&](int32_t action) {
+    auto key = [&](int32_t action, int32_t id = 2, int32_t code = 96) {
       if (manager.queue_get_event(queue, &input, true) != 0) return false;
       const bool ok = manager.event_type(input) == 1 && manager.event_source(input) == 0x501 &&
-                      manager.event_device_id(input) == 2 && manager.key_code(input) == 96 &&
+                      manager.event_device_id(input) == id && manager.key_code(input) == code &&
                       manager.key_action(input) == action;
       manager.queue_finish_event(queue, input);
       return ok;
     };
-    CHECK(device(1, 2, 1, "Fixture Pad"));
+    // The second pad's triggers, by both names of each axis.
+    auto triggers = [&](float left, float right) {
+      if (manager.queue_get_event(queue, &input, true) != 0) return false;
+      const bool ok = manager.event_type(input) == 2 && manager.event_device_id(input) == 3 &&
+                      manager.motion_axis_value(input, 17, 0) == left && manager.motion_axis_value(input, 23, 0) == left &&
+                      manager.motion_axis_value(input, 18, 0) == right && manager.motion_axis_value(input, 22, 0) == right;
+      manager.queue_finish_event(queue, input);
+      return ok;
+    };
+    CHECK(device(1, 2, 1, "Fixture Pad", false));
     CHECK(key(0));
     CHECK(manager.queue_get_event(queue, &input, true) == 0);
     float axes[BIFROST_GAMEPAD_AXIS_COUNT];
@@ -339,6 +350,14 @@ int main(int argc, char **argv) {
     manager.queue_finish_event(queue, input);
     CHECK(key(1));
     CHECK(device(1, 3, 2, "Second"));
+    CHECK(triggers(0.2f, 0));
+    CHECK(key(0, 3, 104));
+    CHECK(triggers(0.5f, 0));
+    CHECK(key(0, 3, 105));
+    CHECK(triggers(0.2f, 1.0f));
+    CHECK(key(1, 3, 104));
+    CHECK(key(1, 3, 105));
+    CHECK(triggers(0, 0));
     CHECK(device(0, 2, 0, ""));
     CHECK(device(1, 4, 1, "Third"));
     CHECK(manager.queue_get_event(queue, &input, true) != 0);

@@ -22,6 +22,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - Closing a file always takes the same short time. It used to take longer the more files a game had open, so big games slowed
   down the longer you played.
 - A game no longer stops while Bifrost makes room for new translated code.
+- Controller triggers work in games that use Unity's newer input system. Those games look for them under an older name, which
+  Bifrost didn't send. On most controllers the triggers now count as buttons too, as on a phone. Xbox controllers don't do that
+  on Android either. We haven't tried this in Zenless Zone Zero yet.
 
 ### Speed
 

@@ -437,6 +437,7 @@ public:
         // EVENT_TYPE_DEVICE: action 1 added / 0 removed, the USB ids and the controller
         // number; the name is the text payload.
         int32_t vendor_id = 0, product_id = 0, controller_number = 0;
+        bool trigger_keys = false;  // the pad has the keys BUTTON_L2 and BUTTON_R2 beside its trigger axes
     };
     // Private (not an AINPUT_EVENT_TYPE_*): only the managed launcher starts text
     // input, so native activities never see it.
@@ -490,9 +491,9 @@ public:
     uint32_t event_text(uint64_t h, uint32_t& kind, char* out);
     // A joystick motion's axes (BIFROST_GAMEPAD_AXIS_COUNT values); false for any other event.
     bool event_axes(uint64_t h, float* out);
-    // A device event's USB ids, controller number and name (NUL-terminated, `name` holds
-    // BIFROST_WINDOW_TEXT_MAX + 1 bytes); returns the name's length, -1 if not a device event.
-    int32_t event_device(uint64_t h, int32_t& vendor, int32_t& product, int32_t& controller, char* name);
+    // A device event's USB ids, controller number, whether its triggers are keys too, and name (NUL-terminated, `name`
+    // holds BIFROST_WINDOW_TEXT_MAX + 1 bytes); returns the name's length, -1 if not a device event.
+    int32_t event_device(uint64_t h, int32_t& vendor, int32_t& product, int32_t& controller, bool& trigger_keys, char* name);
 
     // ── Host event pump (driver loop calls this every few ms) ──────────
     // Drains SDL events on the proxy window: translates mouse/touch/
@@ -540,7 +541,10 @@ public:
         uint32_t key = 0;
         int32_t device_id = 0, controller = 0;
         float axes[BIFROST_GAMEPAD_AXIS_COUNT] = {};
+        bool trigger_keys = false;       // its triggers are also the keys BUTTON_L2 and BUTTON_R2
+        bool trigger_down[2] = {};       // the left and right one, as last reported
     };
+    void queue_trigger_keys_(Gamepad& pad, const float* axes, int64_t time_ns);
     std::vector<Gamepad> gamepads_;
     int32_t next_gamepad_id_ = 2;
     std::unique_ptr<AndroidWindowBackend> window_backend_;

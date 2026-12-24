@@ -192,7 +192,8 @@ V2 descriptors may append `poll_gamepad(instance, out)` after `set_cursor`. A pl
 `BUTTON` (an Android `KEYCODE_BUTTON_*`, action 0 down or 1 up) or `AXES` (the device's whole axis state). The
 `device` key is opaque, nonzero and stable while the pad is connected. Payloads use Android's terms for an Xbox 360
 pad (`Vendor_045e_Product_028e.kl`, `android-15.0.0_r1`): the axis slots are X/Y (left stick), Z/RZ (right stick),
-the two triggers (0..1) and HAT_X/HAT_Y (the d-pad, -1, 0 or 1); sticks are -1..1 with up and left negative. The host
+the two triggers (0..1) and HAT_X/HAT_Y (the d-pad, -1, 0 or 1); sticks are -1..1 with up and left negative. Report a trigger only as an
+axis: the host adds the `BUTTON_L2`/`BUTTON_R2` presses and the BRAKE and GAS axes that Android would. The host
 answers a `GAMEPAD` event from a plugin without the callback, a zero device, an unknown kind, a bad button action or
 key, an axis outside -1..1 and an unterminated name with `-EPROTO`.
 

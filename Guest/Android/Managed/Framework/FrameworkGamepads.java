@@ -1,6 +1,7 @@
 // Host gamepads as Android 15 input devices (android-15.0.0_r1). The host reports each one like an
 // Xbox 360 pad (Vendor_045e_Product_028e.kl): KEYCODE_BUTTON_* keys, sticks X/Y and Z/RZ, triggers
-// and the d-pad as hat axes. This class is the device side InputManagerService and InputDispatcher
+// and the d-pad as hat axes. Pads other than Microsoft's press BUTTON_L2 and BUTTON_R2 with their triggers too, as their
+// own key layouts have it. This class is the device side InputManagerService and InputDispatcher
 // keep on a device:
 //  - InputManager's device list and its change listener (IInputDevicesChangedListener pairs),
 //  - an InputDevice per pad (KEYBOARD|GAMEPAD|JOYSTICK, Generic.kcm, the pad's motion ranges),
@@ -35,8 +36,15 @@ final class FrameworkGamepads {
             MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y};
     private static final int FIRST_AXIS_WORD = 20;
 
+    // JoystickInputMapper::getCompatAxis: the older axis that mirrors a trigger in motion events and motion ranges, or -1. Unity's
+    // Input System reads the triggers only there.
+    private static int compatAxis(int axis) {
+        return axis == MotionEvent.AXIS_LTRIGGER ? MotionEvent.AXIS_BRAKE : axis == MotionEvent.AXIS_RTRIGGER ? MotionEvent.AXIS_GAS : -1;
+    }
+
     private static final class Pad {
         int id, controller, vendor, product;
+        boolean triggerKeys;
         String name;
         InputDevice device;
     }
@@ -58,9 +66,9 @@ final class FrameworkGamepads {
         return ids;
     }
 
-    // The keys a pad reports (Vendor_045e_Product_028e.kl: the triggers are axes only). IInputManager.hasKeys answers from this:
-    // Chromium's WebView, in an ad, lists the gamepads on its first hover event and asks each which buttons it has, and an
-    // exception out of that kills the app.
+    // The keys every pad reports (Vendor_045e_Product_028e.kl); one with trigger keys has BUTTON_L2 and BUTTON_R2 too.
+    // IInputManager.hasKeys answers from this: Chromium's WebView, in an ad, lists the gamepads on its first hover event and
+    // asks each which buttons it has, and an exception out of that kills the app.
     private static final int[] PAD_KEYS = {KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT,
             KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_X,
             KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_THUMBL,
@@ -72,8 +80,9 @@ final class FrameworkGamepads {
     synchronized boolean hasKeys(int id, int[] keyCodes, boolean[] exists, int virtualKeyboard) {
         final boolean keyboard = id == virtualKeyboard;
         if (!keyboard && !pads.containsKey(id)) return false;
+        final boolean triggers = !keyboard && pads.get(id).triggerKeys;
         for (int i = 0; i < keyCodes.length && i < exists.length; i++) {
-            boolean pad = false;
+            boolean pad = triggers && (keyCodes[i] == KeyEvent.KEYCODE_BUTTON_L2 || keyCodes[i] == KeyEvent.KEYCODE_BUTTON_R2);
             for (int key : PAD_KEYS) pad |= key == keyCodes[i];
             exists[i] = keyboard ? keyCodes[i] > 0 && !KeyEvent.isGamepadButton(keyCodes[i]) : pad;
         }
@@ -93,7 +102,7 @@ final class FrameworkGamepads {
     }
 
     // An op-3 device record: word 4 action (1 added, 0 removed), 6 the device id, 7 and 8 the USB ids,
-    // 9 the controller number, 13 the name's length and its bytes from word 14.
+    // 9 the controller number, 10 whether its triggers are keys too, 13 the name's length and its bytes from word 14.
     void deviceEvent(long[] e, int virtualKeyboard) throws Exception {
         int[] pairs;
         Object[] targets;
@@ -105,6 +114,7 @@ final class FrameworkGamepads {
                 pad.vendor = (int) e[7];
                 pad.product = (int) e[8];
                 pad.controller = (int) e[9];
+                pad.triggerKeys = e[10] != 0;
                 byte[] bytes = new byte[(int) Math.max(0, Math.min(e[13], 255))];
                 for (int i = 0; i < bytes.length; i++) bytes[i] = (byte) (e[14 + i / 8] >>> (8 * (i % 8)));
                 pad.name = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
@@ -229,8 +239,11 @@ final class FrameworkGamepads {
         properties[0].id = 0;
         properties[0].toolType = MotionEvent.TOOL_TYPE_UNKNOWN;
         MotionEvent.PointerCoords[] coords = {new MotionEvent.PointerCoords()};
-        for (int i = 0; i < AXES.length; i++)
-            coords[0].setAxisValue(AXES[i], Float.intBitsToFloat((int) e[FIRST_AXIS_WORD + i]));
+        for (int i = 0; i < AXES.length; i++) {
+            float value = Float.intBitsToFloat((int) e[FIRST_AXIS_WORD + i]);
+            coords[0].setAxisValue(AXES[i], value);
+            if (compatAxis(AXES[i]) >= 0) coords[0].setAxisValue(compatAxis(AXES[i]), value);
+        }
         return MotionEvent.obtain(e[11] / ms, e[12] / ms, MotionEvent.ACTION_MOVE, 1, properties, coords, 0, 0,
                 1f, 1f, (int) e[6], 0, (int) e[5], 0);
     }
@@ -256,8 +269,9 @@ final class FrameworkGamepads {
         for (int axis : AXES) {
             boolean trigger = axis == MotionEvent.AXIS_LTRIGGER || axis == MotionEvent.AXIS_RTRIGGER;
             boolean hat = axis == MotionEvent.AXIS_HAT_X || axis == MotionEvent.AXIS_HAT_Y;
-            range.invoke(builder, axis, InputDevice.SOURCE_JOYSTICK, trigger ? 0f : -1f, 1f,
-                    trigger || hat ? 0f : 4096f / 32767f, 0f, 0f);
+            float min = trigger ? 0f : -1f, flat = trigger || hat ? 0f : 4096f / 32767f;
+            range.invoke(builder, axis, InputDevice.SOURCE_JOYSTICK, min, 1f, flat, 0f, 0f);
+            if (compatAxis(axis) >= 0) range.invoke(builder, compatAxis(axis), InputDevice.SOURCE_JOYSTICK, min, 1f, flat, 0f, 0f);
         }
         return (InputDevice) builder.getClass().getMethod("build").invoke(builder);
     }

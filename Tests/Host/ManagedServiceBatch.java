@@ -441,6 +441,11 @@ public final class ManagedServiceBatch {
                 android.view.InputDevice.SOURCE_JOYSTICK);
         check(z != null && z.getMin() == -1f && z.getMax() == 1f && Math.abs(z.getFlat() - 0.125f) < 0.001f
                 && trigger != null && trigger.getMin() == 0f && trigger.getFlat() == 0f, "gamepad motion ranges");
+        // JoystickInputMapper mirrors the triggers in the older BRAKE and GAS, the only axes Unity reads them from.
+        for (int axis : new int[] {MotionEvent.AXIS_BRAKE, MotionEvent.AXIS_GAS}) {
+            android.view.InputDevice.MotionRange mirror = pad.getMotionRange(axis, android.view.InputDevice.SOURCE_JOYSTICK);
+            check(mirror != null && mirror.getMin() == 0f && mirror.getMax() == 1f, "no range for " + MotionEvent.axisToString(axis));
+        }
         check(pads.device(3) == null, "an unknown id has a device");
         // IInputManager.hasKeys, which Chromium's gamepad list asks of each pad: the pad's buttons, not a keyboard's keys, and
         // nothing for a device that does not exist.
@@ -453,6 +458,15 @@ public final class ManagedServiceBatch {
         check(pads.hasKeys(-1, asked, keyboardHas, -1)
                 && Arrays.equals(keyboardHas, new boolean[] {false, false, true, false, true, true}),
                 "keyboard hasKeys: " + Arrays.toString(keyboardHas));
+        // A pad whose triggers are keys too (word 10) has BUTTON_L2.
+        long[] other = device.clone();
+        other[6] = 5; other[7] = 0x054c; other[8] = 0x0ce6; other[9] = 2; other[10] = 1;
+        pads.deviceEvent(other, -1);
+        check(pads.hasKeys(5, asked, padHas, -1) && Arrays.equals(padHas, new boolean[] {true, true, true, true, false, false}),
+                "hasKeys with trigger keys: " + Arrays.toString(padHas));
+        other[4] = 0;
+        pads.deviceEvent(other, -1);
+        changes.subList(1, changes.size()).clear();
         check(!pads.hasKeys(9, asked, nobodyHas, -1) && Arrays.equals(nobodyHas, new boolean[asked.length]),
                 "an unknown device has keys");
         final int keys = android.view.InputDevice.SOURCE_KEYBOARD | android.view.InputDevice.SOURCE_GAMEPAD;
@@ -503,10 +517,14 @@ public final class ManagedServiceBatch {
         long[] axes = new long[55];
         axes[0] = 2; axes[5] = android.view.InputDevice.SOURCE_JOYSTICK; axes[6] = 2; axes[11] = axes[12] = 5000000; axes[13] = 1;
         axes[20 + 2] = Float.floatToIntBits(0.5f);   // Z
+        axes[20 + 4] = Float.floatToIntBits(0.75f);  // LTRIGGER
+        axes[20 + 5] = Float.floatToIntBits(0.25f);  // RTRIGGER
         axes[20 + 6] = Float.floatToIntBits(-1f);    // HAT_X
         MotionEvent left = FrameworkGamepads.motion(axes);
         check(left.getSource() == android.view.InputDevice.SOURCE_JOYSTICK && left.getDeviceId() == 2
                 && left.getAxisValue(MotionEvent.AXIS_Z) == 0.5f && left.getAxisValue(MotionEvent.AXIS_HAT_X) == -1f
+                && left.getAxisValue(MotionEvent.AXIS_LTRIGGER) == 0.75f && left.getAxisValue(MotionEvent.AXIS_BRAKE) == 0.75f
+                && left.getAxisValue(MotionEvent.AXIS_RTRIGGER) == 0.25f && left.getAxisValue(MotionEvent.AXIS_GAS) == 0.25f
                 && left.getAxisValue(MotionEvent.AXIS_X) == 0f && left.getEventTime() == 5, "joystick axes");
         left.recycle();
         device[4] = 0;

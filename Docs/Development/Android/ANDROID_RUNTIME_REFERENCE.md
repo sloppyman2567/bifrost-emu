@@ -1835,7 +1835,12 @@ InputReader assigns them. Buttons are key events with InputReader's keyboard-map
 reader `InputDevice.cpp`, `android-15.0.0_r1`). Axis changes are `SOURCE_JOYSTICK` `ACTION_MOVE` events with one
 pointer whose coordinates are the axes; a still undelivered motion of the same pad takes the newer state, so a stick
 never crowds buttons out of the queue. Native activities read them through `AInputQueue`, and
-`AMotionEvent_getAxisValue` answers the pad's axis ids (X, Y, Z, RZ, HAT_X/Y, LTRIGGER, RTRIGGER). Connections and
+`AMotionEvent_getAxisValue` answers the pad's axis ids (X, Y, Z, RZ, HAT_X/Y, LTRIGGER, RTRIGGER, and BRAKE and GAS, which
+mirror the triggers as `JoystickInputMapper::getCompatAxis` does). Unity's Input System reads the triggers only from BRAKE and GAS, so
+until 2026-12-24 its games never saw them. Android's key layouts (`data/keyboards/*.kl`, `android-15.0.0_r1`) also give Sony's, Nintendo's, Valve's and
+unknown pads the keys `BUTTON_L2` and `BUTTON_R2`; every Microsoft layout has axes only. SDL reports only the axes, so the manager presses
+those keys itself for a pad whose vendor is not `045e` (`queue_trigger_keys_`: down at a quarter of the way, up at an eighth), ahead of the
+motion that carries the axis. Connections and
 removals are a private device record (event type `0x101`) that only the managed launcher's op 3 takes; closing the
 window removes the pads it had.
 
@@ -1863,7 +1868,7 @@ picture needs a real display and is not covered there). Not tried with a real pa
 created after it.
 
 The op-3 record carries a joystick motion's axes in words 20..27 and a device record as action (word 4), device id
-(6), USB vendor and product (7, 8), controller number (9) and the name (length in 13, bytes from 14).
+(6), USB vendor and product (7, 8), controller number (9), whether the triggers are keys too (10) and the name (length in 13, bytes from 14).
 `FrameworkGamepads` is the device side the launcher otherwise lacks, read from `android-15.0.0_r1`. Its events reach the
 focused window through that window's input channel, like every other event (see
 [input channels](#input-reaches-windows-through-their-input-channels-2026-11-12)):
@@ -1880,7 +1885,7 @@ focused window through that window's input channel, like every other event (see
   `KEYBOARD|GAMEPAD|JOYSTICK`, keyboard type `NON_ALPHABETIC`, generation 1, a SHA-1 descriptor and the key character
   map of `Generic.kcm` (`FrameworkKeyLayout.GAMEPAD_KEYS`, generated with the virtual keyboard's table). Its motion
   ranges are JoystickInputMapper's normalized ones: sticks -1..1 with the key layout's `flat 4096` (0.125), triggers
-  0..1, hats -1..1.
+  0..1 under both names, hats -1..1. `hasKeys` lists `BUTTON_L2` and `BUTTON_R2` for a pad that has them.
 - A button the window finishes unhandled falls back through that map like `InputDispatcher`
   (`afterKeyEventLockedInterruptable`): B sends `BACK`, A, Start and the stick clicks `DPAD_CENTER`, X `DEL`, Y `SPACE`,
   Select `MENU`, each with `FLAG_FALLBACK`, released with its button. The fallback is latched on the initial down and
@@ -1901,7 +1906,8 @@ the canceled fallback, joystick axes), and the window path
 (`test_managed_native_activity_gets_its_window_and_input`: a pad's B and its BACK fallback, the hat's synthetic
 d-pad). Observed: SDL3 sees the 2026 Steam Controller (Valve `28de:1304`, through its USB puck) with Steam running, and Subway Surfers
 3.70.3 registered it (`APP_GAMEPAD_ADDED 2 Steam Controller`) and is played with it (maintainer's report, 2026-11-06).
-Other games are not tried with a pad.
+Zenless Zone Zero registered it too, and its triggers did nothing (maintainer's report, 2026-12-24); not tried again with BRAKE, GAS and the
+trigger keys. Other games are not tried with a pad.
 Not implemented: rumble (`InputDevice` vibrators), back paddles, per-game remapping, joystick motion for popup
 windows, and pads in an app that never opens its window.
 

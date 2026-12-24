@@ -118,13 +118,14 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                         data[12] = manager.motion_event_time(event);
                     } else if (data[0] == static_cast<uint64_t>(frost::AndroidSurfaceManager::EVENT_TYPE_DEVICE)) {
                         // A gamepad connected (word 4 = 1) or removed (0), its device id in
-                        // word 6: USB vendor and product in 7 and 8, controller number in 9,
-                        // the time in 11 and 12, the name's length in 13 and bytes from 14.
+                        // word 6: USB vendor and product in 7 and 8, controller number in 9, whether its
+                        // triggers are keys too in 10, the time in 11 and 12, the name's length in 13 and bytes from 14.
                         char name[BIFROST_WINDOW_TEXT_MAX + 1];
                         int32_t vendor = 0, product = 0, controller = 0;
-                        const int32_t length = manager.event_device(event, vendor, product, controller, name);
+                        bool trigger_keys = false;
+                        const int32_t length = manager.event_device(event, vendor, product, controller, trigger_keys, name);
                         data[4] = manager.motion_action(event);
-                        data[7] = vendor; data[8] = product; data[9] = controller;
+                        data[7] = vendor; data[8] = product; data[9] = controller; data[10] = trigger_keys;
                         data[11] = manager.motion_down_time(event);
                         data[12] = manager.motion_event_time(event);
                         data[13] = std::max(length, 0);

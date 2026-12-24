@@ -28,8 +28,8 @@ struct state {
     int pad_owed;             /* a payload is owed to poll_gamepad */
 };
 /* "gamepad" script, one payload per poll: a pad that presses A and moves its stick twice in a row (one batched
- * motion), a payload for a device never added, a second pad, the first one leaving and a third taking its
- * controller number. */
+ * motion), a payload for a device never added, a second pad, whose triggers are keys too because it isn't Microsoft's, the
+ * first one leaving and a third taking its controller number. */
 static const bifrost_android_window_gamepad_v2 pad_script[] = {
     {BIFROST_GAMEPAD_ADDED, 5, 0, 0, 0x045e, 0x028e, {0}, "Fixture Pad"},
     {BIFROST_GAMEPAD_BUTTON, 5, 96, 0, 0, 0, {0}, ""},
@@ -38,6 +38,10 @@ static const bifrost_android_window_gamepad_v2 pad_script[] = {
     {BIFROST_GAMEPAD_BUTTON, 5, 96, 1, 0, 0, {0}, ""},
     {BIFROST_GAMEPAD_BUTTON, 9, 96, 0, 0, 0, {0}, ""},
     {BIFROST_GAMEPAD_ADDED, 6, 0, 0, 0, 0, {0}, "Second"},
+    {BIFROST_GAMEPAD_AXES, 6, 0, 0, 0, 0, {0, 0, 0, 0, 0.2f, 0, 0, 0}, ""},
+    {BIFROST_GAMEPAD_AXES, 6, 0, 0, 0, 0, {0, 0, 0, 0, 0.5f, 0, 0, 0}, ""},
+    {BIFROST_GAMEPAD_AXES, 6, 0, 0, 0, 0, {0, 0, 0, 0, 0.2f, 1.0f, 0, 0}, ""},
+    {BIFROST_GAMEPAD_AXES, 6, 0, 0, 0, 0, {0}, ""},
     {BIFROST_GAMEPAD_REMOVED, 5, 0, 0, 0, 0, {0}, ""},
     {BIFROST_GAMEPAD_ADDED, 7, 0, 0, 0, 0, {0}, "Third"},
 };

@@ -1167,7 +1167,7 @@ bool AndroidSurfaceManager::event_axes(uint64_t h, float* out) {
 }
 
 int32_t AndroidSurfaceManager::event_device(uint64_t h, int32_t& vendor, int32_t& product,
-                                            int32_t& controller, char* name) {
+                                            int32_t& controller, bool& trigger_keys, char* name) {
     std::lock_guard<std::mutex> lk(mu_);
     const InputEvent* ev = find_event(h);
     name[0] = '\0';
@@ -1175,6 +1175,7 @@ int32_t AndroidSurfaceManager::event_device(uint64_t h, int32_t& vendor, int32_t
     vendor = ev->vendor_id;
     product = ev->product_id;
     controller = ev->controller_number;
+    trigger_keys = ev->trigger_keys;
     std::memcpy(name, ev->text, ev->text_length + 1);
     return static_cast<int32_t>(ev->text_length);
 }
@@ -1253,8 +1254,9 @@ float AndroidSurfaceManager::motion_axis_value(uint64_t h, int axis,
         case 14: return axes[BIFROST_GAMEPAD_AXIS_RZ];
         case 15: return axes[BIFROST_GAMEPAD_AXIS_HAT_X];
         case 16: return axes[BIFROST_GAMEPAD_AXIS_HAT_Y];
-        case 17: return axes[BIFROST_GAMEPAD_AXIS_LTRIGGER];
-        case 18: return axes[BIFROST_GAMEPAD_AXIS_RTRIGGER];
+        // JoystickInputMapper::getCompatAxis: BRAKE and GAS mirror the triggers, and Unity reads only those.
+        case 17: case 23: return axes[BIFROST_GAMEPAD_AXIS_LTRIGGER];
+        case 18: case 22: return axes[BIFROST_GAMEPAD_AXIS_RTRIGGER];
         default: return 0;
         }
     }
@@ -1379,8 +1381,8 @@ void AndroidSurfaceManager::translate_window_event_(const AndroidWindowEvent& e)
         AndroidWindowGamepad pad{};
         if (window_backend_->poll_gamepad(pad) != 1) return;
         std::lock_guard<std::mutex> lk(mu_);
-        if (!translate_gamepad_(pad, ev)) return;
         ev.down_time_ns = ev.event_time_ns = e.time_ms * 1000000;
+        if (!translate_gamepad_(pad, ev)) return;
         // Axis changes batch like Android's moves: a still undelivered motion of the same pad takes the new state,
         // so a stick never crowds buttons out of the queue.
         if (ev.type == IE_TYPE_MOTION && !pending_.empty() && pending_.back().type == IE_TYPE_MOTION &&
@@ -1426,6 +1428,33 @@ void AndroidSurfaceManager::translate_window_event_(const AndroidWindowEvent& e)
     pending_.push_back(ev);
 }
 
+// Android 15's key layouts (data/keyboards/*.kl, android-15.0.0_r1) give Sony's, Nintendo's, Valve's and unknown pads the keys
+// BUTTON_L2 and BUTTON_R2, which the pad presses as its triggers move; every Microsoft pad's triggers are axes only.
+static bool has_trigger_keys(uint32_t vendor) { return (vendor & 0xffff) != 0x045e; }
+
+// The key goes ahead of the motion that carries the axis, as InputReader handles a key before the sync that ends the report.
+void AndroidSurfaceManager::queue_trigger_keys_(Gamepad& pad, const float* axes, int64_t time_ns) {
+    if (!pad.trigger_keys) return;
+    constexpr float kDown = 0.25f, kUp = 0.125f;  // apart, so a trigger held near one of them does not chatter
+    static constexpr struct { int axis, key; } kTriggers[] = {{BIFROST_GAMEPAD_AXIS_LTRIGGER, 104},   // KEYCODE_BUTTON_L2
+                                                              {BIFROST_GAMEPAD_AXIS_RTRIGGER, 105}};  // KEYCODE_BUTTON_R2
+    for (int i = 0; i < 2; ++i) {
+        const float value = axes[kTriggers[i].axis];
+        const bool down = value >= (pad.trigger_down[i] ? kUp : kDown);
+        if (down == pad.trigger_down[i]) continue;
+        pad.trigger_down[i] = down;
+        InputEvent key{};
+        key.type = IE_TYPE_KEY;
+        key.source = SRC_GAMEPAD_KEYS;
+        key.device_id = pad.device_id;
+        key.action = down ? ACT_DOWN : ACT_UP;
+        key.key_code = kTriggers[i].key;
+        key.down_time_ns = key.event_time_ns = time_ns;
+        if (pending_.size() >= 256) pending_.pop_front();
+        pending_.push_back(key);
+    }
+}
+
 bool AndroidSurfaceManager::translate_gamepad_(const AndroidWindowGamepad& pad, InputEvent& ev) {
     auto it = std::find_if(gamepads_.begin(), gamepads_.end(),
                            [&](const Gamepad& g) { return g.key == pad.device; });
@@ -1438,6 +1467,7 @@ bool AndroidSurfaceManager::translate_gamepad_(const AndroidWindowGamepad& pad, 
         while (std::any_of(gamepads_.begin(), gamepads_.end(),
                            [&](const Gamepad& g) { return g.controller == added.controller; }))
             ++added.controller;
+        added.trigger_keys = ev.trigger_keys = has_trigger_keys(pad.vendor);
         gamepads_.push_back(added);
         ev.type = EVENT_TYPE_DEVICE;
         ev.action = 1;
@@ -1465,6 +1495,7 @@ bool AndroidSurfaceManager::translate_gamepad_(const AndroidWindowGamepad& pad, 
         return true;
     }
     if (pad.kind != BIFROST_GAMEPAD_AXES) return false;
+    queue_trigger_keys_(*it, pad.axes, ev.event_time_ns);
     std::copy(std::begin(pad.axes), std::end(pad.axes), it->axes);
     // JoystickInputMapper: one pointer whose coordinates are the axes, X and Y at its position.
     ev.type = IE_TYPE_MOTION;
