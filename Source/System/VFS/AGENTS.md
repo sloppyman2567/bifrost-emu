@@ -71,11 +71,12 @@
 - `/proc/self/{maps,smaps,smaps_rollup,statm}` come from the guest's mappings (`Pseudo/ProcMemoryUsage.cpp`), with the use of each
   taken from the host's smaps of the guest window; a host mapping that spans several guest ones is shared out by size. `limits` is the
   guest's own table. The sums in `statm`, `stat` and `status` come from `set_map_totals_provider`, not from the list: Unity reads `statm` about
-  60 times a second. `numa_maps`, `map_files`, `syscall`, `stack` and `sched` are ENOENT: the host's show the emulator. Check a
+  60 times a second. What they call resident comes from `resident_pages`: the host's count without the file pages the emulator had when the guest
+  started (`note_emulator_pages`, called by `Emulator::run` and `run_android` after the graphics libraries are loaded). Their share moves by tens of MB with the page cache. `numa_maps`, `map_files`, `syscall`, `stack` and `sched` are ENOENT: the host's show the emulator. Check a
   new `/proc/self` name for that before letting it fall through to the host. `test_proc_memory_usage` covers it.
 - A task's `/proc/<pid>/status` is the complete status text with the debugger's name, state, ids, tracer and credentials filled
-  in; `/proc/self/stat` takes state, times, nice, threads, start time and RSS from the host process and `vsize` from the
-  guest mappings. An orphan (its starting parent died) sees parent 1. `Groups:` follows `Gid:` and keeps the kernel's trailing
+  in; `/proc/self/stat` takes state, times, nice and start time from the host process, `vsize` from the
+  guest mappings and `rss` from `resident_pages`. An orphan (its starting parent died) sees parent 1. `Groups:` follows `Gid:` and keeps the kernel's trailing
   space: Crashpad, the crash reporter in Android's WebView, refuses the file otherwise. `test_proc_pid_status` covers it.
 - The maps provider returns a shared immutable list (`Yggdrasil::MapList`) that stays the same object until the guest's
   mappings, `brk` or the stack/vdso ranges change, and `/proc/self/maps` keeps the text built from the last list. Both

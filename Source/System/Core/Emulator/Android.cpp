@@ -90,6 +90,7 @@ void Emulator::load_android_activity(const std::string& path,
 }
 
 int Emulator::run_android() {
+    vfs_.note_emulator_pages();
     auto& amgr = frost::AndroidSurfaceManager::instance();
     if (android_on_create_ == 0 || amgr.activity_addr() == 0) return 1;
     wire_thunk_android_runner_();

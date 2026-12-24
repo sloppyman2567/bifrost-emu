@@ -109,6 +109,7 @@ static void resolve_crash_module(DynamicLinker* dl, uint64_t pc,
 }
 // ── Run loop ──────────────────────────────────────────────────────────
 int Emulator::run() {
+    vfs_.note_emulator_pages();
     frost_request_block_stats(verbose_ || dbg().stats_period > 0.0);
     if (!debugger_->register_task(main_cpu_)) return 1;
     uint64_t count = 0;

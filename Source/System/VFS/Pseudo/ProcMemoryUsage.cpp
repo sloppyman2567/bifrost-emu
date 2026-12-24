@@ -115,18 +115,34 @@ std::string Yggdrasil::proc_smaps_text(bool rollup) const {
     return out;
 }
 
-std::string Yggdrasil::proc_statm_text() const {
-    // size, resident, shared, text, lib (always 0), data, dirty (always 0), in pages. What is resident is the whole process's.
-    const MapTotals totals = map_totals_provider_ ? map_totals_provider_() : MapTotals{};
-    const unsigned long long size = totals.pages, text = totals.text, data = totals.data;
-    unsigned long long host_size = 0, resident = 0, shared = 0;
+// The host's own count for this process, the emulator included.
+static Yggdrasil::ResidentPages host_resident_pages() {
+    unsigned long long size = 0, resident = 0, shared = 0;
     if (FILE* host = fopen("/proc/self/statm", "re")) {
-        if (fscanf(host, "%llu %llu %llu", &host_size, &resident, &shared) != 3) resident = shared = 0;
+        if (fscanf(host, "%llu %llu %llu", &size, &resident, &shared) != 3) resident = shared = 0;
         fclose(host);
     }
-    resident = std::min(resident, size);
+    return {resident, std::min(shared, resident)};
+}
+void Yggdrasil::note_emulator_pages() { emulator_file_pages_ = host_resident_pages().shared; }
+Yggdrasil::ResidentPages Yggdrasil::resident_pages() const {
+    // Programs ask every frame, so this is a sum, not a walk over the guest's pages (smaps has those). It leaves out the libraries
+    // the emulator came with: the host counts 25 to 77 MB for the graphics driver's alone, depending on how the page cache holds
+    // the files. The emulator's private memory (translated code, tables) stays in: it is what running this program costs.
+    const ResidentPages host = host_resident_pages();
+    const uint64_t shared = host.shared - std::min(host.shared, emulator_file_pages_);
+    const uint64_t size = map_totals_provider_ ? map_totals_provider_().pages : 0;
+    const uint64_t all = std::min(host.all - host.shared + shared, size);
+    return {all, std::min(shared, all)};
+}
+std::string Yggdrasil::proc_statm_text() const {
+    // size, resident, shared, text, lib (always 0), data, dirty (always 0), in pages.
+    const MapTotals totals = map_totals_provider_ ? map_totals_provider_() : MapTotals{};
+    const ResidentPages resident = resident_pages();
     char line[160];
-    snprintf(line, sizeof(line), "%llu %llu %llu %llu 0 %llu 0\n", size, resident, std::min(shared, resident), text, data);
+    snprintf(line, sizeof(line), "%llu %llu %llu %llu 0 %llu 0\n", static_cast<unsigned long long>(totals.pages),
+             static_cast<unsigned long long>(resident.all), static_cast<unsigned long long>(resident.shared),
+             static_cast<unsigned long long>(totals.text), static_cast<unsigned long long>(totals.data));
     return line;
 }
 }  // namespace arm64emu::yggdrasil

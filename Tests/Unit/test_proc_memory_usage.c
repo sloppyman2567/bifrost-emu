@@ -120,6 +120,41 @@ static void check_changes(void) {
     close(fd);
     check_totals("after random changes");
 }
+// What statm, stat and status call resident, in kB. Reserving memory must not raise it, and using memory must.
+static void resident_kb(long kb[3]) {
+    const long page = sysconf(_SC_PAGESIZE);
+    long pages = 0;
+    slurp("/proc/self/statm", text, sizeof text);
+    sscanf(text, "%*d %ld", &pages);
+    kb[0] = pages * (page / 1024);
+    slurp("/proc/self/stat", text, sizeof text);
+    const char *at = strrchr(text, ')');
+    for (int field = 2; at && field < 24; field++) at = strchr(at + 1, ' ');
+    kb[1] = at ? atol(at) * (page / 1024) : -1;
+    slurp("/proc/self/status", text, sizeof text);
+    at = strstr(text, "VmRSS:");
+    kb[2] = at ? atol(at + 6) : -1;
+}
+static void check_resident(void) {
+    enum { MB = 1024 };
+    static const char *const names[] = {"statm", "stat", "status"};
+    long before[3], reserved[3], used[3];
+    resident_kb(before);
+    char *area = mmap(0, 256 * MB * MB, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(area != MAP_FAILED, "reserving 256 MB");
+    if (area == MAP_FAILED) return;
+    resident_kb(reserved);
+    memset(area, 1, 64 * MB * MB);
+    resident_kb(used);
+    for (int i = 0; i < 3; i++) {
+        const long idle = reserved[i] - before[i], grown = used[i] - reserved[i];
+        if (before[i] <= 0 || idle > 8 * MB || grown < 56 * MB || grown > 80 * MB || labs(used[i] - used[0]) > 8 * MB) {
+            printf("FAIL %s: %ld kB, %+ld after reserving 256 MB, %+ld after using 64 MB\n", names[i], before[i], idle, grown);
+            failures++;
+        }
+    }
+    munmap(area, 256 * MB * MB);
+}
 int main(void) {
     const long page = sysconf(_SC_PAGESIZE);
     // Its own mapping: different protections on both sides.
@@ -145,6 +180,7 @@ int main(void) {
     CHECK(resident > 0 && resident <= size && size < (4L << 30) / page, "a believable size");
     check_file_totals();
     check_changes();
+    check_resident();
     struct rlimit limit;
     getrlimit(RLIMIT_NOFILE, &limit);
     limit.rlim_cur = 77;

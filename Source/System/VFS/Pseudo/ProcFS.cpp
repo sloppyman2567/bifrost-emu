@@ -187,11 +187,12 @@ std::string Yggdrasil::proc_status_text(const std::string& task_fields) const {
     std::string name = comm_provider_ ? comm_provider_() : "bifrost-emu";
     uint64_t vm_total = map_totals_provider_ ? map_totals_provider_().pages * 4096 : 0;
     if (vm_total == 0) vm_total = 8 * 1024 * 1024;
+    const ResidentPages resident = resident_pages();
     char vm_sz[64], vm_rss[64];
     snprintf(vm_sz,  sizeof(vm_sz),  "%8llu kB",
              static_cast<unsigned long long>(vm_total / 1024));
     snprintf(vm_rss, sizeof(vm_rss), "%8llu kB",
-             static_cast<unsigned long long>(vm_total / 1024));
+             static_cast<unsigned long long>(resident.all * 4));
     std::string s;
     s += "Name:\t" + name + "\n";
     s += "Umask:\t0022\n";
@@ -224,8 +225,8 @@ std::string Yggdrasil::proc_status_text(const std::string& task_fields) const {
     s += "VmPin:\t 0 kB\n";
     s += "VmHWM:";  s += vm_rss; s += "\n";
     s += "VmRSS:";  s += vm_rss; s += "\n";
-    s += "RssAnon:\t 4096 kB\n";
-    s += "RssFile:\t 0 kB\n";
+    s += "RssAnon:\t " + std::to_string((resident.all - resident.shared) * 4) + " kB\n";
+    s += "RssFile:\t " + std::to_string(resident.shared * 4) + " kB\n";
     s += "RssShmem:\t 0 kB\n";
     s += "VmData:"; s += vm_sz;  s += "\n";
     s += "VmStk:\t 128 kB\n";
@@ -294,8 +295,8 @@ std::string Yggdrasil::proc_stat_text(int tid) const {
         if (slash != std::string::npos) comm = comm.substr(slash + 1);
         if (comm.size() > 15) comm = comm.substr(0, 15);
     }
-    // The guest is a host process: its state, CPU times, nice value, start time and
-    // memory sizes are the host's own (a stat file with a zero start time and size is not a process's).
+    // The guest is a host process: its state, CPU times, nice value and start time are the host's own (a stat file with a
+    // zero start time and size is not a process's).
     std::vector<std::string> host_fields(53);
     if (FILE* host = fopen("/proc/self/stat", "r")) {
         char text[1024];
@@ -323,8 +324,9 @@ std::string Yggdrasil::proc_stat_text(int tid) const {
                       // WaitUntilSingleThreaded reads it before a Zygote forks)
                 stat += task_list_provider_ ? std::to_string(task_list_provider_().size()) : from_host(20, "1");
                 break;
-            case 14: case 15: case 16: case 17: case 19: case 22: case 24:
+            case 14: case 15: case 16: case 17: case 19: case 22:
                 stat += from_host(field, "0"); break;
+            case 24: stat += std::to_string(resident_pages().all); break;
             case 4: stat += std::to_string(ids.ppid); break;
             case 5: stat += std::to_string(ids.pgid); break;
             case 6: stat += std::to_string(ids.sid); break;

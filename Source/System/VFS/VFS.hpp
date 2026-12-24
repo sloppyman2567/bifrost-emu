@@ -268,8 +268,13 @@ public:
     // /proc/self/smaps or smaps_rollup, and statm (ProcMemoryUsage.cpp).
     std::string proc_smaps_text(bool rollup) const;
     std::string proc_statm_text() const;
+    // What is in memory, in pages: one answer for statm, stat and status.
+    struct ResidentPages { uint64_t all = 0, shared = 0; };  // shared: of those, the ones a file or a shared mapping backs
+    ResidentPages resident_pages() const;
+    // Call before the guest runs: the emulator's program and libraries that are in memory by now are not the guest's.
+    void note_emulator_pages();
     // /proc/self/stat (`tid` < 0) or /proc/self/task/<tid>/stat: the guest's identity, name and task count over the
-    // host's own state, times and sizes.
+    // host's own state and times.
     std::string proc_stat_text(int tid = -1) const;
     std::string canonical_proc_path(const std::string& path) const;
     // Wire up the graphics backend (for /dev/fb0). May be null if the
@@ -385,6 +390,7 @@ private:
     ::arm64emu::Audio* audio_ = nullptr;
     std::function<MapList()> maps_provider_;
     std::function<MapTotals()> map_totals_provider_;
+    uint64_t emulator_file_pages_ = 0;  // note_emulator_pages
     // The /proc/self/maps text of the list it was built from (`maps_text_`), so a repeated read of an unchanged
     // layout copies a string instead of formatting every line.
     std::mutex maps_text_mu_;  // try-locked only: `Emulator::fork_guest` does not hold it
