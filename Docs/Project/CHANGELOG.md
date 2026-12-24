@@ -36,6 +36,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   switched it off in all apps that use it. One freeze went from about 1.05 to 0.75 seconds.
 - Zenless Zone Zero is now listed as playable. It's stable and can run well, depending on your PC. Moving to another part of the
   city takes about 4 seconds instead of 8 or 9. We haven't tried battles yet.
+- Honkai: Star Rail is now listed as playable too. Battles work, and it runs well on the PC we tried.
 - Games unpack their compressed files about twice as fast.
 - Large Unity games lose less time when the engine and the game's own code call each other. In Zenless Zone Zero that was up to a tenth
   of a slow frame. We haven't measured in the game yet how much this fix gains.

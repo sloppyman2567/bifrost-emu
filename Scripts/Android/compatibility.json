@@ -197,6 +197,16 @@
         "If the loading bar freezes when you maximize the window, restore its previous size."
       ]
     },
+    "com.HoYoverse.hkrpgoversea": {
+      "name": "Honkai: Star Rail",
+      "tested_version": "4.8.0",
+      "status": "playable",
+      "checked": "2026-12-23",
+      "evidence": "Battles work, with good performance. That depends on your PC.",
+      "notes": [
+        "Tested with Bifrost 2.3.0."
+      ]
+    },
     "com.serenityforge.dokidokiliteratureclub": {
       "name": "Doki Doki Literature Club",
       "tested_version": "1.3.11.1",
