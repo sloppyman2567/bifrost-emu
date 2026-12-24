@@ -102,8 +102,8 @@ static int make_pipeline(void) {
         .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST, .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
         .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .maxLod = 16.f};
     if (vkCreateSampler(dev, &sci, NULL, &sampler) != VK_SUCCESS) return 0;
-    VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 16}};
-    VkDescriptorPoolCreateInfo dpi = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 16, .poolSizeCount = 2, .pPoolSizes = ps};
+    VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 64}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 64}};  /* one a mip fetched */
+    VkDescriptorPoolCreateInfo dpi = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 64, .poolSizeCount = 2, .pPoolSizes = ps};
     if (vkCreateDescriptorPool(dev, &dpi, NULL, &dpool) != VK_SUCCESS) return 0;
     VkCommandPoolCreateInfo cpi = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = family};
     return vkCreateCommandPool(dev, &cpi, NULL, &cpool) == VK_SUCCESS;
@@ -218,6 +218,9 @@ static int make_device(int use_features2, VkPhysicalDeviceFeatures wanted) {
     return vkCreateDevice(phys, &di, NULL, &dev) == VK_SUCCESS;
 }
 
+/* An sRGB image samples as linear light; the error is measured back in the encoded values the blocks hold. */
+__attribute__((unused)) static float linear_to_srgb(float c) { return c <= 0.0031308f ? c * 12.92f : 1.055f * powf(c, 1.f / 2.4f) - 0.055f; }
+
 #ifndef VK_ASTC_HELPERS_ONLY
 
 /* One void-extent ASTC block of colour (r, g, b, a): each component is the 16-bit value v * 257. */
@@ -235,9 +238,6 @@ static void block_color(int bx, int by, int mip, int* rgb) {
     const int a = (bx * 7 + by * 13 + mip * 29) % 40;
     rgb[0] = a + 20; rgb[1] = a / 2 + 60; rgb[2] = 200 - a;
 }
-
-/* An sRGB image samples as linear light; the error is measured back in the encoded values the blocks hold. */
-static float linear_to_srgb(float c) { return c <= 0.0031308f ? c * 12.92f : 1.055f * powf(c, 1.f / 2.4f) - 0.055f; }
 
 /* `pad` blocks of unused data end each source row (bufferRowLength); 0 packs the rows, -1 also sends each block as its
  * own region. */

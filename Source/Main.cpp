@@ -791,9 +791,9 @@ int main(int argc, char** argv) {
     const bool linux_desktop_event = !android_runtime && !android_services &&
         android_binder_broker.empty() && android_window_plugin.empty();
     // Android's Vulkan profiles require ETC2, so an engine's own decoder for a card without it hardly runs on a phone (Zenless
-    // Zone Zero's writes past its upload buffer). RADV decodes ETC2 on the card when Mesa's option asks; other drivers ignore it.
-    // Set before anything starts a thread; a value the user set stays.
-    if (const int etc2 = sys_dbg().amd_etc2; etc2 > 0 || (etc2 < 0 && android_runtime)) setenv("vk_require_etc2", "true", 0);
+    // Zone Zero's writes past its upload buffer). RADV decodes ETC2 on the card when Mesa's option asks; for other
+    // drivers VulkanTextures does. Set before anything starts a thread; a value the user set stays.
+    if (sys_dbg().offers_etc2(android_runtime)) setenv("vk_require_etc2", "true", 0);
     Emulator emu(android_binder_broker.empty() ? Memory::WINDOW_SIZE_MAX : Memory::BINDER_REALM_WINDOW_SIZE);
     emu.set_android_runtime(android_runtime);
     emu.set_guest_linker(guest_ld);

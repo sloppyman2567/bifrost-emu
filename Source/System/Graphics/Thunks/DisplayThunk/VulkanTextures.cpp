@@ -1,10 +1,12 @@
-// VulkanAstc.cpp — see VulkanAstc.hpp.
+// VulkanTextures.cpp — see VulkanTextures.hpp.
 #define VK_NO_PROTOTYPES
 #include "../../../../../ThirdParty/VulkanHeaders/include/vulkan/vulkan_core.h"
-#include "System/Graphics/Thunks/DisplayThunk/VulkanAstc.hpp"
+#include "System/Graphics/Thunks/DisplayThunk/VulkanTextures.hpp"
 #include "System/Graphics/Thunks/DisplayThunk/DisplayThunkInternal.hpp"
 #include "System/Graphics/TextureCodec/AstcDecode.hpp"
 #include "System/Graphics/TextureCodec/AstcToBc7.hpp"
+#include "System/Graphics/TextureCodec/EtcDecode.hpp"
+#include "System/Android/Surface/Surface.hpp"
 #include "Generated/TextureCodecSpirv.hpp"
 #include <algorithm>
 #include <atomic>
@@ -32,6 +34,47 @@ bool is_srgb(uint32_t f) { return ((f - kFirstAstc) & 1) != 0; }
 Footprint footprint_of(uint32_t f) { return kFootprints[(f - kFirstAstc) / 2]; }
 uint32_t bc7_for(uint32_t f) { return is_srgb(f) ? VK_FORMAT_BC7_SRGB_BLOCK : VK_FORMAT_BC7_UNORM_BLOCK; }
 
+constexpr uint32_t kFirstEtc = VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK;
+constexpr uint32_t kLastEtc = VK_FORMAT_EAC_R11G11_SNORM_BLOCK;
+bool is_etc(uint32_t f) { return f >= kFirstEtc && f <= kLastEtc; }
+// In the order of the formats from kFirstEtc on, four bytes a texel each.
+struct EtcStorage { texcodec::EtcFormat etc; VkFormat stored; };
+constexpr EtcStorage kEtcStorage[10] = {
+    {texcodec::EtcFormat::Rgb, VK_FORMAT_R8G8B8A8_UNORM}, {texcodec::EtcFormat::Rgb, VK_FORMAT_R8G8B8A8_SRGB},
+    {texcodec::EtcFormat::RgbA1, VK_FORMAT_R8G8B8A8_UNORM}, {texcodec::EtcFormat::RgbA1, VK_FORMAT_R8G8B8A8_SRGB},
+    {texcodec::EtcFormat::RgbaEac, VK_FORMAT_R8G8B8A8_UNORM}, {texcodec::EtcFormat::RgbaEac, VK_FORMAT_R8G8B8A8_SRGB},
+    {texcodec::EtcFormat::R11, VK_FORMAT_R16G16_UNORM}, {texcodec::EtcFormat::R11Signed, VK_FORMAT_R16G16_SNORM},
+    {texcodec::EtcFormat::Rg11, VK_FORMAT_R16G16_UNORM}, {texcodec::EtcFormat::Rg11Signed, VK_FORMAT_R16G16_SNORM}};
+const EtcStorage& etc_storage(uint32_t f) { return kEtcStorage[f - kFirstEtc]; }
+constexpr size_t kEtcTexelBytes = 4;
+// What the Vulkan specification lets a compressed format do; the uncompressed one behind it can do more.
+constexpr VkFormatFeatureFlags kEtcFeatures = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
+    VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_MINMAX_BIT | VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT |
+    VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+constexpr VkImageUsageFlags kEtcUsage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+
+// The format the host keeps an image of format `f` in; `f` itself when that is not this layer's work.
+VkFormat stored_format(uint32_t f, VulkanTextures::Emulated emulated) {
+    if (emulated.astc && is_astc(f)) return static_cast<VkFormat>(bc7_for(f));
+    if (emulated.etc2 && is_etc(f)) return etc_storage(f).stored;
+    return static_cast<VkFormat>(f);
+}
+// Puts the stored formats into a create info; false when it needs none.
+bool replace_image_format(VkImageCreateInfo& info, VulkanTextures::Emulated emulated) {
+    const VkFormat stored = stored_format(info.format, emulated);
+    if (stored == info.format || info.imageType != VK_IMAGE_TYPE_2D) return false;  // ASTC LDR and ETC2 are 2D only
+    // Views of single blocks need a compressed image. ETC2's is not one: such a view is refused, as is storage use.
+    if (is_etc(info.format)) info.flags &= ~VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT;
+    info.format = stored;
+    for (auto* n = reinterpret_cast<VkBaseOutStructure*>(const_cast<void*>(info.pNext)); n; n = n->pNext)
+        if (n->sType == VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO) {
+            auto* list = reinterpret_cast<VkImageFormatListCreateInfo*>(n);
+            auto* formats = const_cast<VkFormat*>(list->pViewFormats);
+            for (uint32_t i = 0; formats && i < list->viewFormatCount; i++) formats[i] = stored_format(formats[i], emulated);
+        }
+    return true;
+}
+
 template <typename T> T handle_cast(uint64_t v) { return reinterpret_cast<T>(static_cast<uintptr_t>(v)); }
 uint64_t to_u64(const void* h) { return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(h)); }
 
@@ -39,7 +82,7 @@ void note_once(const char* what) {
     static std::mutex mu;
     static std::unordered_set<std::string> seen;
     std::lock_guard<std::mutex> g(mu);
-    if (seen.insert(what).second) std::fprintf(stderr, "[vk-astc] %s\n", what);
+    if (seen.insert(what).second) std::fprintf(stderr, "[vk-textures] %s\n", what);
 }
 
 constexpr size_t kBlockBytes = 32u << 20;   // scratch blocks are this big unless one upload needs more
@@ -49,6 +92,7 @@ constexpr int kGpuSlots = 3;
 constexpr uint32_t kGpuMaxUploads = 256;
 struct DecodePush { int32_t width, height, bw, bh, srgb, astc_base, astc_row_uints; };  // Shaders/astc_decode.comp
 struct EncodePush { int32_t width, height, blocks_x, blocks_y, rounds, out_base; };     // Shaders/bc7_mode6.comp
+struct EtcPush { int32_t width, height, format, unused, first_block, row_words, first_texel, unused2; };  // Shaders/etc_decode.comp
 
 // Staging memory is usually a host-visible type without HOST_CACHED (write-combined system memory, or VRAM through the
 // BAR), where every ordinary load is uncached: hashing a texture in place read 86 MB/s (7 MB/s from the BAR) on an
@@ -78,7 +122,7 @@ void copy_from_mapping(uint8_t* dst, const uint8_t* src, size_t n) {
     else std::memcpy(dst, src, n);
 }
 
-// The copy of one upload's ASTC blocks, kept per submitting thread so uploads do not allocate.
+// The copy of one upload's blocks, kept per submitting thread so uploads do not allocate.
 struct SourceCopy {
     std::unique_ptr<uint8_t[]> data;
     size_t capacity = 0;
@@ -91,7 +135,7 @@ struct SourceCopy {
 
 }  // namespace
 
-struct VulkanAstc::State {
+struct VulkanTextures::State {
     DisplayThunkImpl& impl;
     explicit State(DisplayThunkImpl& i) : impl(i) {}
 
@@ -149,14 +193,14 @@ struct VulkanAstc::State {
     } host;
     bool host_resolved = false;
 
-    struct DeviceInfo { uint64_t physical = 0; bool emulate = false; };
-    std::unordered_map<uint64_t, bool> physical_emulates;
+    struct DeviceInfo { uint64_t physical = 0; Emulated emulated; };
+    std::unordered_map<uint64_t, Emulated> physicals;
     std::unordered_map<uint64_t, DeviceInfo> devices;
     std::unordered_map<uint64_t, ImageInfo> images;
     struct Binding { uint64_t memory = 0, offset = 0; };
     std::unordered_map<uint64_t, Binding> buffers;
 
-    // Scratch: BC7 data the guest's copy commands read. Blocks are host-visible, coherent and mapped for good.
+    // Scratch: converted data the guest's copy commands read. Blocks are host-visible, coherent and mapped for good.
     struct Block {
         uint64_t id = 0;
         VkBuffer buffer = VK_NULL_HANDLE;
@@ -179,10 +223,17 @@ struct VulkanAstc::State {
     struct Pending {
         std::shared_ptr<Scratch> scratch;
         uint64_t src_buffer = 0, src_offset = 0;
-        uint8_t block_w = 0, block_h = 0;
+        uint8_t block_w = 0, block_h = 0, block_bytes = 16;
         bool srgb = false;
+        int8_t etc = -1;  // as in ImageInfo
         uint32_t width = 0, height = 0, layers = 1;
         size_t src_row_pitch = 0, src_layer_pitch = 0, dst_offset = 0, dst_layer_bytes = 0;
+        size_t rows() const { return (height + block_h - 1) / block_h; }
+        // What the upload reads. The last row ends at its last block: a bufferRowLength wider than the region must not read
+        // past the buffer.
+        size_t source_bytes() const {
+            return (layers - 1) * src_layer_pitch + (rows() - 1) * src_row_pitch + static_cast<size_t>((width + block_w - 1) / block_w) * block_bytes;
+        }
     };
     std::unordered_map<uint64_t, std::vector<Pending>> pending;   // by command buffer
     std::unordered_map<uint64_t, uint64_t> cmd_pool;              // command buffer -> pool
@@ -195,7 +246,7 @@ struct VulkanAstc::State {
         VkCommandBuffer cmd = VK_NULL_HANDLE;
         VkFence fence = VK_NULL_HANDLE;
         VkDescriptorPool sets = VK_NULL_HANDLE;
-        GpuBuffer input, rgba;  // the uploads' ASTC blocks; one decoded layer at a time
+        GpuBuffer input, rgba;  // the uploads' blocks; one decoded ASTC layer at a time
         bool busy = false;      // submitted, and its fence not yet waited for
     };
     struct Gpu {
@@ -203,9 +254,9 @@ struct VulkanAstc::State {
         uint64_t device = 0, physical = 0;
         uint64_t max_range = 0;  // maxStorageBufferRange: the largest range one binding may have
         VkCommandPool pool = VK_NULL_HANDLE;
-        VkDescriptorSetLayout decode_sets = VK_NULL_HANDLE, encode_sets = VK_NULL_HANDLE;
-        VkPipelineLayout decode_layout = VK_NULL_HANDLE, encode_layout = VK_NULL_HANDLE;
-        VkPipeline decode = VK_NULL_HANDLE, encode = VK_NULL_HANDLE;
+        VkDescriptorSetLayout decode_sets = VK_NULL_HANDLE, encode_sets = VK_NULL_HANDLE;  // encode_sets: the ETC2 decoder's too
+        VkPipelineLayout decode_layout = VK_NULL_HANDLE, encode_layout = VK_NULL_HANDLE, etc_layout = VK_NULL_HANDLE;
+        VkPipeline decode = VK_NULL_HANDLE, encode = VK_NULL_HANDLE, etc = VK_NULL_HANDLE;
         GpuBuffer tables;  // astc_unquantization_tables()
         GpuSlot slots[kGpuSlots];
         int next = 0;
@@ -256,36 +307,49 @@ struct VulkanAstc::State {
         return host.ok;
     }
 
-    bool emulates(uint64_t physical) {
-        if (sys_dbg().vk_no_astc || !physical) return false;
+    Emulated emulated(uint64_t physical) {
+        if (!physical) return {};
         {
             std::lock_guard<std::mutex> g(mu);
-            auto it = physical_emulates.find(physical);
-            if (it != physical_emulates.end()) return it->second;
-            if (!resolve_host()) return false;
+            auto it = physicals.find(physical);
+            if (it != physicals.end()) return it->second;
+            if (!resolve_host()) return {};
         }
         VkPhysicalDevice pd = handle_cast<VkPhysicalDevice>(physical);
         VkPhysicalDeviceFeatures f{};
         host.features(pd, &f);
-        bool yes = !f.textureCompressionASTC_LDR && f.textureCompressionBC;
-        if (yes) {
-            const VkFormatFeatureFlags need = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
-            for (VkFormat fmt : {VK_FORMAT_BC7_UNORM_BLOCK, VK_FORMAT_BC7_SRGB_BLOCK}) {
+        auto usable = [&](std::initializer_list<VkFormat> formats, VkFormatFeatureFlags need) {
+            for (VkFormat format : formats) {
                 VkFormatProperties p{};
-                host.format_properties(pd, fmt, &p);
-                yes = yes && (p.optimalTilingFeatures & need) == need;
+                host.format_properties(pd, format, &p);
+                if ((p.optimalTilingFeatures & need) != need) return false;
             }
-        }
-        if (yes) note_once("host has BC7 but no ASTC: ASTC LDR textures are transcoded to BC7");
+            return true;
+        };
+        constexpr VkFormatFeatureFlags kNeed = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+        Emulated e;
+        e.astc = !sys_dbg().vk_no_astc && !f.textureCompressionASTC_LDR && f.textureCompressionBC &&
+                 usable({VK_FORMAT_BC7_UNORM_BLOCK, VK_FORMAT_BC7_SRGB_BLOCK}, kNeed);
+        // What the specification requires of the formats once textureCompressionETC2 is reported.
+        e.etc2 = !f.textureCompressionETC2 && sys_dbg().offers_etc2(frost::AndroidSurfaceManager::instance().android_runtime()) &&
+                 usable({VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_R16G16_UNORM, VK_FORMAT_R16G16_SNORM},
+                        kNeed | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT | VK_FORMAT_FEATURE_BLIT_SRC_BIT);
+        if (e.astc) note_once("host has BC7 but no ASTC: ASTC LDR textures are transcoded to BC7");
+        if (e.etc2) note_once("host has no ETC2: ETC2 textures are decoded and kept uncompressed");
         std::lock_guard<std::mutex> g(mu);
-        physical_emulates[physical] = yes;
-        return yes;
+        physicals[physical] = e;
+        return e;
     }
 
-    bool device_emulates(uint64_t device) {
+    Emulated device_emulated(uint64_t device) {
         std::lock_guard<std::mutex> g(mu);
         auto it = devices.find(device);
-        return it != devices.end() && it->second.emulate;
+        return it != devices.end() ? it->second.emulated : Emulated{};
+    }
+    bool is_etc_image(uint64_t image) {
+        std::lock_guard<std::mutex> g(mu);
+        auto it = images.find(image);
+        return it != images.end() && it->second.etc >= 0;
     }
 
     // ── scratch blocks ───────────────────────────────────────────────────────────────────────────────────────────
@@ -302,7 +366,7 @@ struct VulkanAstc::State {
         VkBufferCreateInfo bi{};
         bi.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
         bi.size = size;
-        bi.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;  // read by the copy, written by bc7_mode6
+        bi.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;  // read by the copy, written by the shaders
         bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
         if (host.create_buffer(dev, &bi, nullptr, &b->buffer) != VK_SUCCESS) return nullptr;
         VkMemoryRequirements req{};
@@ -423,8 +487,7 @@ struct VulkanAstc::State {
     }
 
     void transcode(const Pending& p) {
-        const size_t rows = (p.height + p.block_h - 1) / p.block_h;
-        const size_t need = (p.layers - 1) * p.src_layer_pitch + rows * p.src_row_pitch;
+        const size_t rows = p.rows(), need = p.source_bytes();
         // Copied out first (see copy_from_mapping): the codec reads every block at least twice.
         const auto t0 = std::chrono::steady_clock::now();
         thread_local SourceCopy copy;
@@ -432,7 +495,13 @@ struct VulkanAstc::State {
         const bool ok = with_source(p.src_buffer, p.src_offset, need, [&](const uint8_t* mapped) {
             copy_from_mapping(src, mapped, need);
         });
-        if (ok) {
+        if (ok && p.etc >= 0) {
+            for (uint32_t l = 0; l < p.layers; l++)
+                for (size_t row = 0; row < rows; row++)  // the codec takes packed blocks: a row of them is
+                    texcodec::etc_decode_image(src + l * p.src_layer_pitch + row * p.src_row_pitch, static_cast<int>(p.width),
+                                               std::min(4, static_cast<int>(p.height - row * 4)), static_cast<texcodec::EtcFormat>(p.etc),
+                                               reinterpret_cast<uint32_t*>(p.scratch->base + p.dst_offset + l * p.dst_layer_bytes) + row * 4 * p.width);
+        } else if (ok) {
             texcodec::Bc7Options options;
             for (uint32_t l = 0; l < p.layers; l++) {
                 const texcodec::AstcRegion region{src + l * p.src_layer_pitch, p.src_row_pitch, p.block_w, p.block_h, p.srgb,
@@ -444,7 +513,7 @@ struct VulkanAstc::State {
                 output_bytes += p.dst_layer_bytes;
                 if (sys_dbg().astc_stats && transcodes++ % 64 == 63) {
                     const texcodec::Bc7Cache::Stats st = cache ? cache->stats() : texcodec::Bc7Cache::Stats{};
-                    std::fprintf(stderr, "[vk-astc] %llu uploads, %.1f MiB ASTC -> %.1f MiB BC7 in %.1f s; cache %llu hits / %llu misses, %.0f MiB held\n",
+                    std::fprintf(stderr, "[vk-textures] %llu uploads, %.1f MiB ASTC -> %.1f MiB BC7 in %.1f s; cache %llu hits / %llu misses, %.0f MiB held\n",
                                  static_cast<unsigned long long>(transcodes.load()), source_bytes.load() / 1048576.0,
                                  output_bytes.load() / 1048576.0, busy_us.load() / 1e6, static_cast<unsigned long long>(st.hits),
                                  static_cast<unsigned long long>(st.misses), st.bytes / 1048576.0);
@@ -513,8 +582,10 @@ struct VulkanAstc::State {
         free_buffer(dev, g.tables);
         if (g.decode) host.destroy_pipeline(dev, g.decode, nullptr);
         if (g.encode) host.destroy_pipeline(dev, g.encode, nullptr);
+        if (g.etc) host.destroy_pipeline(dev, g.etc, nullptr);
         if (g.decode_layout) host.destroy_pipeline_layout(dev, g.decode_layout, nullptr);
         if (g.encode_layout) host.destroy_pipeline_layout(dev, g.encode_layout, nullptr);
+        if (g.etc_layout) host.destroy_pipeline_layout(dev, g.etc_layout, nullptr);
         if (g.decode_sets) host.destroy_set_layout(dev, g.decode_sets, nullptr);
         if (g.encode_sets) host.destroy_set_layout(dev, g.encode_sets, nullptr);
         if (g.pool) host.destroy_command_pool(dev, g.pool, nullptr);  // frees the slots' command buffers
@@ -534,7 +605,7 @@ struct VulkanAstc::State {
         pi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         pi.queueFamilyIndex = family;
         if (host.create_command_pool(dev, &pi, nullptr, &g.pool) != VK_SUCCESS) return false;
-        auto layout = [&](uint32_t bindings, uint32_t push, VkDescriptorSetLayout& sets, VkPipelineLayout& pl) {
+        auto set_layout = [&](uint32_t bindings, VkDescriptorSetLayout& sets) {
             VkDescriptorSetLayoutBinding b[3]{};
             for (uint32_t i = 0; i < bindings; i++) {
                 b[i].binding = i;
@@ -546,7 +617,9 @@ struct VulkanAstc::State {
             li.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
             li.bindingCount = bindings;
             li.pBindings = b;
-            if (host.create_set_layout(dev, &li, nullptr, &sets) != VK_SUCCESS) return false;
+            return host.create_set_layout(dev, &li, nullptr, &sets) == VK_SUCCESS;
+        };
+        auto layout = [&](VkDescriptorSetLayout sets, uint32_t push, VkPipelineLayout& pl) {
             VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, push};
             VkPipelineLayoutCreateInfo pli{};
             pli.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
@@ -574,9 +647,11 @@ struct VulkanAstc::State {
             host.destroy_shader(dev, module, nullptr);
             return ok;
         };
-        if (!layout(3, sizeof(DecodePush), g.decode_sets, g.decode_layout) || !layout(2, sizeof(EncodePush), g.encode_sets, g.encode_layout) ||
+        if (!set_layout(3, g.decode_sets) || !set_layout(2, g.encode_sets) || !layout(g.decode_sets, sizeof(DecodePush), g.decode_layout) ||
+            !layout(g.encode_sets, sizeof(EncodePush), g.encode_layout) || !layout(g.encode_sets, sizeof(EtcPush), g.etc_layout) ||
             !pipeline(texcodec::spirv::kAstcDecode, sizeof(texcodec::spirv::kAstcDecode), g.decode_layout, g.decode) ||
-            !pipeline(texcodec::spirv::kBc7Mode6, sizeof(texcodec::spirv::kBc7Mode6), g.encode_layout, g.encode))
+            !pipeline(texcodec::spirv::kBc7Mode6, sizeof(texcodec::spirv::kBc7Mode6), g.encode_layout, g.encode) ||
+            !pipeline(texcodec::spirv::kEtcDecode, sizeof(texcodec::spirv::kEtcDecode), g.etc_layout, g.etc))
             return false;
         const size_t table_words = texcodec::ASTC_RANGE_COUNT * (256 + 32);
         if (!make_buffer(dev, g.physical, table_words * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, g.tables)) return false;
@@ -612,7 +687,7 @@ struct VulkanAstc::State {
         auto qi = queues.find(queue);
         if (qi == queues.end()) return nullptr;
         auto di = devices.find(qi->second.device);
-        if (di == devices.end() || !di->second.emulate) return nullptr;
+        if (di == devices.end() || !di->second.emulated) return nullptr;
         const auto key = std::make_pair(qi->second.device, qi->second.family);
         auto it = gpus.find(key);
         if (it != gpus.end()) return it->second.get();
@@ -624,14 +699,14 @@ struct VulkanAstc::State {
             gpus[key] = nullptr;
             return nullptr;
         }
-        note_once("ASTC uploads are transcoded to BC7 (mode 6) by compute shaders");
+        note_once("texture uploads are converted by compute shaders (ASTC to BC7 mode 6, ETC2 to RGBA8 or RG16)");
         return (gpus[key] = std::move(made)).get();
     }
 
-    // Records the uploads' transcodes into a command buffer of our own and submits it to `queue`, where the guest's
-    // submit follows. Its last barrier makes the BC7 writes visible to transfers submitted after it on the queue, which
+    // Records the uploads' conversions into a command buffer of our own and submits it to `queue`, where the guest's
+    // submit follows. Its last barrier makes the shaders' writes visible to transfers submitted after it on the queue, which
     // the guest's redirected copies are. Takes 1 to kGpuMaxUploads uploads. Returns null, or why nothing was submitted
-    // and the caller has to transcode them on the CPU.
+    // and the caller has to convert them on the CPU.
     const char* run_gpu(uint64_t queue, std::span<const Pending> work) {
         static constexpr const char* kCallFailed = "a Vulkan call failed";
         Gpu* gp = gpu_for(queue);
@@ -642,17 +717,15 @@ struct VulkanAstc::State {
         GpuSlot& slot = g.slots[g.next];
         if (!settle(dev, slot, 5000)) return "an earlier batch did not finish in 5 s";
         g.next = (g.next + 1) % kGpuSlots;
-        // Each upload's ASTC rows go to the input buffer (16-byte aligned); one layer at a time is decoded to RGBA8.
+        // Each upload's rows of blocks go to the input buffer (16-byte aligned). ETC2 is decoded into the scratch; ASTC goes
+        // through RGBA8, one layer at a time.
         std::vector<size_t> at(work.size());
-        size_t input = 0, rgba = 0;
+        size_t input = 0, rgba = 16;  // a binding has at least some bytes
         for (size_t i = 0; i < work.size(); i++) {
             const Pending& p = work[i];
-            const size_t rows = (p.height + p.block_h - 1) / p.block_h, blocks_x = (p.width + p.block_w - 1) / p.block_w;
-            // The last row ends at its last block: a bufferRowLength wider than the region must not read past the buffer.
-            const size_t need = (p.layers - 1) * p.src_layer_pitch + (rows - 1) * p.src_row_pitch + blocks_x * 16;
             at[i] = input;
-            input += (need + 15) & ~size_t(15);
-            rgba = std::max(rgba, static_cast<size_t>(p.width) * p.height * 4);
+            input += (p.source_bytes() + 15) & ~size_t(15);
+            if (p.etc < 0) rgba = std::max(rgba, static_cast<size_t>(p.width) * p.height * 4);
         }
         auto grow = [&](GpuBuffer& b, size_t size, VkBufferUsageFlags usage) {
             if (b.size >= size) return true;
@@ -694,7 +767,8 @@ struct VulkanAstc::State {
         bind(sets[0], 1, g.tables.buffer, g.tables.size);
         bind(sets[0], 2, slot.rgba.buffer, rgba);
         for (size_t i = 0; i < work.size(); i++) {
-            bind(sets[1 + i], 0, slot.rgba.buffer, rgba);
+            if (work[i].etc >= 0) bind(sets[1 + i], 0, slot.input.buffer, input);
+            else bind(sets[1 + i], 0, slot.rgba.buffer, rgba);
             bind(sets[1 + i], 1, handle_cast<VkBuffer>(work[i].scratch->buffer), work[i].scratch->offset + work[i].scratch->size);
         }
         host.update_sets(dev, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
@@ -714,14 +788,27 @@ struct VulkanAstc::State {
         };
         for (size_t i = 0; i < work.size(); i++) {
             const Pending& p = work[i];
-            const size_t rows = (p.height + p.block_h - 1) / p.block_h, blocks_x = (p.width + p.block_w - 1) / p.block_w;
-            VkBufferCopy copy{p.src_offset, at[i], (p.layers - 1) * p.src_layer_pitch + (rows - 1) * p.src_row_pitch + blocks_x * 16};
+            VkBufferCopy copy{p.src_offset, at[i], p.source_bytes()};
             host.cmd_copy_buffer(cmd, handle_cast<VkBuffer>(p.src_buffer), slot.input.buffer, 1, &copy);
         }
         barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
         bool first = true;
         for (size_t i = 0; i < work.size(); i++) {
             const Pending& p = work[i];
+            source_bytes += (p.layers - 1) * p.src_layer_pitch + p.rows() * p.src_row_pitch;
+            output_bytes += p.dst_layer_bytes * p.layers;
+            if (p.etc >= 0) {
+                host.cmd_bind_pipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.etc);
+                host.cmd_bind_sets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.etc_layout, 0, 1, &sets[1 + i], 0, nullptr);
+                for (uint32_t l = 0; l < p.layers; l++) {
+                    const EtcPush push{static_cast<int32_t>(p.width), static_cast<int32_t>(p.height), p.etc, 0,
+                                       static_cast<int32_t>((at[i] + l * p.src_layer_pitch) / 4), static_cast<int32_t>(p.src_row_pitch / 4),
+                                       static_cast<int32_t>((p.dst_offset + l * p.dst_layer_bytes) / 4), 0};
+                    host.cmd_push(cmd, g.etc_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+                    host.cmd_dispatch(cmd, (p.width + 7) / 8, (p.height + 7) / 8, 1);
+                }
+                continue;
+            }
             const int bx = static_cast<int>((p.width + 3) / 4), by = static_cast<int>((p.height + 3) / 4);
             const uint32_t groups = static_cast<uint32_t>((bx * by + 63) / 64), gx = std::min<uint32_t>(groups, 1024), gy = (groups + gx - 1) / gx;
             for (uint32_t l = 0; l < p.layers; l++) {
@@ -742,10 +829,8 @@ struct VulkanAstc::State {
                 host.cmd_push(cmd, g.encode_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(ep), &ep);
                 host.cmd_dispatch(cmd, gx, gy, 1);
             }
-            source_bytes += (p.layers - 1) * p.src_layer_pitch + ((p.height + p.block_h - 1) / p.block_h) * p.src_row_pitch;
-            output_bytes += p.dst_layer_bytes * p.layers;
         }
-        // Everything submitted after this on the queue (the guest's copies) sees the BC7 blocks.
+        // Everything submitted after this on the queue (the guest's copies) sees the converted data.
         barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
         if (host.end(cmd) != VK_SUCCESS) return kCallFailed;
         VkSubmitInfo submit{};
@@ -756,7 +841,7 @@ struct VulkanAstc::State {
         slot.busy = true;
         const uint64_t before = gpu_uploads.fetch_add(work.size());
         if (sys_dbg().astc_stats && before / 64 != (before + work.size()) / 64)
-            std::fprintf(stderr, "[vk-astc] %llu uploads on the GPU, %.1f MiB ASTC -> %.1f MiB BC7 (mode 6)\n",
+            std::fprintf(stderr, "[vk-textures] %llu uploads on the GPU, %.1f MiB -> %.1f MiB\n",
                          static_cast<unsigned long long>(before + work.size()), source_bytes.load() / 1048576.0, output_bytes.load() / 1048576.0);
         return nullptr;
     }
@@ -778,13 +863,13 @@ struct VulkanAstc::State {
             if (sys_dbg().vk_astc_gpu) {
                 const char* why = run_gpu(queue, batch);
                 if (!why) continue;
-                note_once((std::string("the CPU transcodes a batch of ASTC uploads: ") + why).c_str());
+                note_once((std::string("the CPU converts a batch of texture uploads: ") + why).c_str());
             }
             for (const Pending& p : batch) transcode(p);
         }
     }
 
-    // Drops the pending transcodes of command buffers; scratch is returned when its last holder lets go.
+    // Drops the pending uploads of command buffers; scratch is returned when its last holder lets go.
     void drop_cmds(const std::vector<uint64_t>& cmds, bool forget_pool) {
         std::vector<std::vector<Pending>> doomed;
         {
@@ -804,7 +889,7 @@ struct VulkanAstc::State {
     }
 
     // ── buffer to image copies ───────────────────────────────────────────────────────────────────────────────────
-    // Redirects the regions to a BC7 scratch buffer and records what to transcode into it at submit. Returns false
+    // Redirects the regions to a scratch buffer and records what to convert into it at submit. Returns false
     // when no region can be honoured (the copy is then dropped).
     template <typename Region>
     bool redirect_copy(uint64_t cmd, uint64_t& src_buffer, uint64_t image, Region* regions, uint32_t& count) {
@@ -819,6 +904,9 @@ struct VulkanAstc::State {
         std::vector<Plan> plan;
         size_t total = 0;
         uint32_t kept = 0;
+        const auto stored_bytes = [&](uint32_t w, uint32_t h) {
+            return img.etc >= 0 ? static_cast<size_t>(w) * h * kEtcTexelBytes : texcodec::bc7_image_bytes(w, h);
+        };
         for (uint32_t i = 0; i < count; i++) {
             Region& r = regions[i];
             const uint32_t mip = r.imageSubresource.mipLevel;
@@ -828,8 +916,8 @@ struct VulkanAstc::State {
                                  r.imageExtent.height > 0 &&
                                  (r.imageExtent.width % 4 == 0 || r.imageOffset.x + r.imageExtent.width == mw) &&
                                  (r.imageExtent.height % 4 == 0 || r.imageOffset.y + r.imageExtent.height == mh);
-            if (!aligned) { note_once("an ASTC copy region is not 4-texel aligned: it is dropped"); continue; }
-            const size_t layer_bytes = texcodec::bc7_image_bytes(r.imageExtent.width, r.imageExtent.height);
+            if (!aligned) { note_once("a compressed copy region is not 4-texel aligned: it is dropped"); continue; }
+            const size_t layer_bytes = stored_bytes(r.imageExtent.width, r.imageExtent.height);
             const size_t bytes = layer_bytes * r.imageSubresource.layerCount;
             plan.push_back({i, (bytes + 15) & ~size_t(15)});
             total += plan.back().bytes;
@@ -839,7 +927,7 @@ struct VulkanAstc::State {
         count = kept;
         if (!kept) return false;
         std::shared_ptr<Scratch> scratch = alloc_scratch(img.device, total);
-        if (!scratch) { note_once("no scratch memory for an ASTC upload: the copy is dropped"); count = 0; return false; }
+        if (!scratch) { note_once("no scratch memory for a texture upload: the copy is dropped"); count = 0; return false; }
         std::vector<Pending> made;
         size_t running = scratch->offset;
         for (uint32_t k = 0; k < kept; k++) {
@@ -848,14 +936,15 @@ struct VulkanAstc::State {
             p.scratch = scratch;
             p.src_buffer = src_buffer;
             p.src_offset = r.bufferOffset;
-            p.block_w = img.block_w; p.block_h = img.block_h; p.srgb = img.srgb;
+            p.block_w = img.block_w; p.block_h = img.block_h; p.srgb = img.srgb; p.etc = img.etc;
+            if (p.etc >= 0) p.block_bytes = static_cast<uint8_t>(texcodec::etc_block_bytes(static_cast<texcodec::EtcFormat>(p.etc)));
             p.width = r.imageExtent.width; p.height = r.imageExtent.height;
             p.layers = r.imageSubresource.layerCount;
             const uint32_t row_len = r.bufferRowLength ? r.bufferRowLength : r.imageExtent.width;
             const uint32_t img_h = r.bufferImageHeight ? r.bufferImageHeight : r.imageExtent.height;
-            p.src_row_pitch = static_cast<size_t>((row_len + img.block_w - 1) / img.block_w) * 16;
+            p.src_row_pitch = static_cast<size_t>((row_len + img.block_w - 1) / img.block_w) * p.block_bytes;
             p.src_layer_pitch = static_cast<size_t>((img_h + img.block_h - 1) / img.block_h) * p.src_row_pitch;
-            p.dst_layer_bytes = texcodec::bc7_image_bytes(p.width, p.height);
+            p.dst_layer_bytes = stored_bytes(p.width, p.height);
             p.dst_offset = running;
             made.push_back(std::move(p));
             r.bufferOffset = running;
@@ -873,7 +962,7 @@ struct VulkanAstc::State {
 
 // ── the public face ──────────────────────────────────────────────────────────────────────────────────────────────
 
-uint8_t VulkanAstc::hook_for(const std::string& full) {
+uint8_t VulkanTextures::hook_for(const std::string& full) {
     std::string name = full;
     if (name.size() > 3 && name.compare(name.size() - 3, 3, "KHR") == 0) name.resize(name.size() - 3);
     static const std::pair<const char*, Hook> kTable[] = {
@@ -892,55 +981,73 @@ uint8_t VulkanAstc::hook_for(const std::string& full) {
         {"vkResetCommandBuffer", kResetCommandBuffer}, {"vkResetCommandPool", kResetCommandPool},
         {"vkDestroyCommandPool", kDestroyCommandPool}, {"vkCmdExecuteCommands", kExecuteCommands},
         {"vkGetDeviceQueue", kGetDeviceQueue}, {"vkGetDeviceQueue2", kGetDeviceQueue2},
+        {"vkGetDeviceImageMemoryRequirements", kDeviceImageRequirements},
+        {"vkCmdCopyImage", kCopyImage}, {"vkCmdCopyImage2", kCopyImage2},
+        {"vkCmdCopyImageToBuffer", kCopyImageToBuffer}, {"vkCmdCopyImageToBuffer2", kCopyImageToBuffer2},
     };
     for (const auto& e : kTable)
         if (name == e.first) return e.second;
     return kNone;
 }
 
-VulkanAstc::VulkanAstc(DisplayThunkImpl& impl) : s_(std::make_unique<State>(impl)) {}
-VulkanAstc::~VulkanAstc() {
+VulkanTextures::VulkanTextures(DisplayThunkImpl& impl) : s_(std::make_unique<State>(impl)) {}
+VulkanTextures::~VulkanTextures() {
     if (!s_) return;
     std::lock_guard<std::mutex> g(s_->mu);
     s_->shutdown = true;
 }
 
-bool VulkanAstc::emulates(uint64_t physical) { return s_->emulates(physical); }
+void VulkanTextures::begin_command_buffer(uint64_t cmd) { s_->drop_cmds({cmd}, false); }
 
-void VulkanAstc::begin_command_buffer(uint64_t cmd) { s_->drop_cmds({cmd}, false); }
-
-void VulkanAstc::patch_features2(uint64_t physical, uint8_t* node) {
+void VulkanTextures::patch_features2(uint64_t physical, uint8_t* node) {
     int32_t type = 0;
     std::memcpy(&type, node, 4);
-    if (type != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 || !emulates(physical)) return;
-    reinterpret_cast<VkPhysicalDeviceFeatures2*>(node)->features.textureCompressionASTC_LDR = VK_TRUE;
+    if (type != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2) return;
+    const Emulated e = s_->emulated(physical);
+    VkPhysicalDeviceFeatures& features = reinterpret_cast<VkPhysicalDeviceFeatures2*>(node)->features;
+    if (e.astc) features.textureCompressionASTC_LDR = VK_TRUE;
+    if (e.etc2) features.textureCompressionETC2 = VK_TRUE;
 }
 
-bool VulkanAstc::before(uint8_t hook, uint64_t* args, Call& call) {
+namespace {
+// Whether an ETC2 image of this kind exists: 2D, optimally tiled, sampled and copied, with no views of single blocks.
+bool etc_image_possible(uint64_t type, uint64_t tiling, uint64_t usage, uint64_t flags) {
+    return static_cast<uint32_t>(type) == VK_IMAGE_TYPE_2D && static_cast<uint32_t>(tiling) == VK_IMAGE_TILING_OPTIMAL &&
+           !(static_cast<uint32_t>(usage) & ~kEtcUsage) && !(flags & VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT);
+}
+// The host's answer for the stored format, cut to what a compressed one offers.
+template <typename Properties> void only_etc_features(Properties& p) {
+    p.linearTilingFeatures = p.bufferFeatures = 0;
+    p.optimalTilingFeatures &= kEtcFeatures;
+}
+}  // namespace
+
+bool VulkanTextures::before(uint8_t hook, uint64_t* args, Call& call) {
     State& s = *s_;
     switch (hook) {
     case kCreateDevice: {  // (physical, pCreateInfo, pAllocator, pDevice)
         auto* info = reinterpret_cast<VkDeviceCreateInfo*>(args[1]);
-        if (!info || !s.emulates(args[0])) break;
-        // The guest asks for ASTC; the host has BC. Enable the one it can and withhold the other.
+        const Emulated e = info ? s.emulated(args[0]) : Emulated{};
+        if (!e) break;
+        // The guest asks for what the host lacks: withhold it, and enable the BC formats that ASTC images use.
+        const auto patch = [&](VkPhysicalDeviceFeatures& f) {
+            if (e.astc) { f.textureCompressionASTC_LDR = VK_FALSE; f.textureCompressionBC = VK_TRUE; }
+            if (e.etc2) f.textureCompressionETC2 = VK_FALSE;
+        };
         bool patched = false;
         for (auto* n = reinterpret_cast<VkBaseOutStructure*>(const_cast<void*>(info->pNext)); n; n = n->pNext)
             if (n->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2) {
-                auto* f = reinterpret_cast<VkPhysicalDeviceFeatures2*>(n);
-                f->features.textureCompressionASTC_LDR = VK_FALSE;
-                f->features.textureCompressionBC = VK_TRUE;
+                patch(reinterpret_cast<VkPhysicalDeviceFeatures2*>(n)->features);
                 patched = true;
             }
         if (info->pEnabledFeatures) {
-            auto* f = const_cast<VkPhysicalDeviceFeatures*>(info->pEnabledFeatures);
-            f->textureCompressionASTC_LDR = VK_FALSE;
-            f->textureCompressionBC = VK_TRUE;
+            patch(*const_cast<VkPhysicalDeviceFeatures*>(info->pEnabledFeatures));
             patched = true;
         }
         if (!patched) {  // the guest named no features: give the call a set of its own, valid until it returns
             static thread_local VkPhysicalDeviceFeatures own;
             own = VkPhysicalDeviceFeatures{};
-            own.textureCompressionBC = VK_TRUE;
+            patch(own);
             info->pEnabledFeatures = &own;
         }
         break;
@@ -963,40 +1070,67 @@ bool VulkanAstc::before(uint8_t hook, uint64_t* args, Call& call) {
         }
         break;
     }
-    case kFormatProperties: case kFormatProperties2: case kImageFormatProperties:  // (physical, format, ...)
-        if (is_astc(static_cast<uint32_t>(args[1])) && s.emulates(args[0])) args[1] = bc7_for(static_cast<uint32_t>(args[1]));
+    case kFormatProperties: case kFormatProperties2: case kImageFormatProperties: {
+        const uint32_t format = static_cast<uint32_t>(args[1]);  // (physical, format, ...)
+        if (!is_astc(format) && !is_etc(format)) break;
+        const Emulated e = s.emulated(args[0]);
+        args[1] = stored_format(format, e);
+        call.etc2_query = e.etc2 && is_etc(format);
+        // (physical, format, type, tiling, usage, flags, pImageFormatProperties)
+        if (hook == kImageFormatProperties && call.etc2_query && !etc_image_possible(args[2], args[3], args[4], args[5])) {
+            call.result = static_cast<uint32_t>(VK_ERROR_FORMAT_NOT_SUPPORTED);
+            return false;
+        }
         break;
+    }
     case kImageFormatProperties2: {  // (physical, pImageFormatInfo, pProperties)
         auto* info = reinterpret_cast<VkPhysicalDeviceImageFormatInfo2*>(args[1]);
-        if (info && is_astc(info->format) && s.emulates(args[0])) info->format = static_cast<VkFormat>(bc7_for(info->format));
+        if (!info || (!is_astc(info->format) && !is_etc(info->format))) break;
+        const Emulated e = s.emulated(args[0]);
+        call.etc2_query = e.etc2 && is_etc(info->format);
+        if (call.etc2_query && !etc_image_possible(info->type, info->tiling, info->usage, info->flags)) {
+            call.result = static_cast<uint32_t>(VK_ERROR_FORMAT_NOT_SUPPORTED);
+            return false;
+        }
+        info->format = stored_format(info->format, e);
         break;
     }
     case kCreateImage: {  // (device, pCreateInfo, pAllocator, pImage)
         auto* info = reinterpret_cast<VkImageCreateInfo*>(args[1]);
-        if (!info || !is_astc(info->format) || !s.device_emulates(args[0])) break;
-        if (info->imageType != VK_IMAGE_TYPE_2D) break;  // ASTC LDR is 2D only
+        const VkFormat format = info ? info->format : VK_FORMAT_UNDEFINED;
+        if ((!is_astc(format) && !is_etc(format)) || !replace_image_format(*info, s.device_emulated(args[0]))) break;
         call.image.valid = true;
         call.image.device = args[0];
-        call.image.srgb = is_srgb(info->format);
-        const Footprint fp = footprint_of(info->format);
+        call.image.srgb = is_astc(format) && is_srgb(format);  // ASTC's decoder needs it; ETC2 decodes alike
+        if (is_etc(format)) call.image.etc = static_cast<int8_t>(etc_storage(format).etc);
+        const Footprint fp = is_astc(format) ? footprint_of(format) : Footprint{4, 4};
         call.image.block_w = fp.w; call.image.block_h = fp.h;
         call.image.width = info->extent.width; call.image.height = info->extent.height;
         call.image.mips = info->mipLevels; call.image.layers = info->arrayLayers;
-        info->format = static_cast<VkFormat>(bc7_for(info->format));
-        for (auto* n = reinterpret_cast<VkBaseOutStructure*>(const_cast<void*>(info->pNext)); n; n = n->pNext)
-            if (n->sType == VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO) {
-                auto* list = reinterpret_cast<VkImageFormatListCreateInfo*>(n);
-                auto* formats = const_cast<VkFormat*>(list->pViewFormats);
-                for (uint32_t i = 0; formats && i < list->viewFormatCount; i++)
-                    if (is_astc(formats[i])) formats[i] = static_cast<VkFormat>(bc7_for(formats[i]));
-            }
+        break;
+    }
+    case kDeviceImageRequirements: {  // (device, pInfo, pMemoryRequirements)
+        auto* info = reinterpret_cast<VkDeviceImageMemoryRequirements*>(args[1]);
+        if (info && info->pCreateInfo) replace_image_format(*const_cast<VkImageCreateInfo*>(info->pCreateInfo), s.device_emulated(args[0]));
         break;
     }
     case kCreateImageView: {  // (device, pCreateInfo, pAllocator, pView)
         auto* info = reinterpret_cast<VkImageViewCreateInfo*>(args[1]);
-        if (info && is_astc(info->format) && s.device_emulates(args[0])) info->format = static_cast<VkFormat>(bc7_for(info->format));
+        if (info && (is_astc(info->format) || is_etc(info->format))) info->format = stored_format(info->format, s.device_emulated(args[0]));
         break;
     }
+    // An ETC2 image has more bytes here than the guest counts: a copy out of it would run past the guest's buffer.
+    case kCopyImage: case kCopyImage2: {  // (cmd, srcImage, srcLayout, dstImage, ...) or (cmd, pCopyImageInfo)
+        auto* info = reinterpret_cast<const VkCopyImageInfo2*>(args[1]);
+        const uint64_t from = hook == kCopyImage ? args[1] : to_u64(info->srcImage), to = hook == kCopyImage ? args[3] : to_u64(info->dstImage);
+        if (s.is_etc_image(from) == s.is_etc_image(to)) break;
+        note_once("a copy between an ETC2 image and one of another format is dropped");
+        return false;
+    }
+    case kCopyImageToBuffer: case kCopyImageToBuffer2:  // (cmd, srcImage, ...) or (cmd, pCopyImageToBufferInfo)
+        if (!s.is_etc_image(hook == kCopyImageToBuffer ? args[1] : to_u64(reinterpret_cast<const VkCopyImageToBufferInfo2*>(args[1])->srcImage))) break;
+        note_once("a copy of an ETC2 image to a buffer is dropped");
+        return false;
     case kDestroyImage: {
         std::lock_guard<std::mutex> g(s.mu);
         s.images.erase(args[1]);
@@ -1072,20 +1206,38 @@ bool VulkanAstc::before(uint8_t hook, uint64_t* args, Call& call) {
     return true;
 }
 
-void VulkanAstc::after(uint8_t hook, const uint64_t* args, uint64_t ret, Call& call) {
+void VulkanTextures::after(uint8_t hook, const uint64_t* args, uint64_t ret, Call& call) {
     State& s = *s_;
     const bool ok = static_cast<int32_t>(ret) == 0;
     switch (hook) {
     case kFeatures: {  // (physical, pFeatures): void; the staged copy now holds the host's answer
         auto* f = reinterpret_cast<VkPhysicalDeviceFeatures*>(args[1]);
-        if (f && s.emulates(args[0])) f->textureCompressionASTC_LDR = VK_TRUE;
+        const Emulated e = f ? s.emulated(args[0]) : Emulated{};
+        if (e.astc) f->textureCompressionASTC_LDR = VK_TRUE;
+        if (e.etc2) f->textureCompressionETC2 = VK_TRUE;
         break;
     }
+    case kFormatProperties:  // (physical, format, pFormatProperties)
+        if (call.etc2_query && args[2]) only_etc_features(*reinterpret_cast<VkFormatProperties*>(args[2]));
+        break;
+    case kFormatProperties2:
+        for (auto* n = call.etc2_query ? reinterpret_cast<VkBaseOutStructure*>(args[2]) : nullptr; n; n = n->pNext) {
+            if (n->sType == VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2) only_etc_features(reinterpret_cast<VkFormatProperties2*>(n)->formatProperties);
+            else if (n->sType == VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3) only_etc_features(*reinterpret_cast<VkFormatProperties3*>(n));
+        }
+        break;
+    case kImageFormatProperties:  // a compressed image has one sample
+        if (ok && call.etc2_query && args[6]) reinterpret_cast<VkImageFormatProperties*>(args[6])->sampleCounts = VK_SAMPLE_COUNT_1_BIT;
+        break;
+    case kImageFormatProperties2:
+        if (ok && call.etc2_query && args[2])
+            reinterpret_cast<VkImageFormatProperties2*>(args[2])->imageFormatProperties.sampleCounts = VK_SAMPLE_COUNT_1_BIT;
+        break;
     case kCreateDevice:
         if (ok && args[3]) {
             std::lock_guard<std::mutex> g(s.mu);
-            const bool emulate = s.physical_emulates.count(args[0]) && s.physical_emulates[args[0]];
-            s.devices[*reinterpret_cast<const uint64_t*>(args[3])] = {args[0], emulate};
+            const auto known = s.physicals.find(args[0]);
+            s.devices[*reinterpret_cast<const uint64_t*>(args[3])] = {args[0], known != s.physicals.end() ? known->second : Emulated{}};
         }
         break;
     case kCreateImage:

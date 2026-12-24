@@ -1,8 +1,9 @@
 // EtcDecode.cpp — see EtcDecode.hpp. Bit positions are those of the Khronos Data Format Specification's ETC2 chapter,
 // with the 64-bit colour block read as two big-endian words: `hi` holds bits 63..32 and `lo` bits 31..0.
 #include "System/Graphics/TextureCodec/EtcDecode.hpp"
+#include "Generated/TextureCodecSpirv.hpp"
 #include <algorithm>
-#include <cstdio>
+#include <cstdlib>
 
 namespace arm64emu::texcodec {
 namespace {
@@ -102,95 +103,55 @@ void decode_colour(const uint8_t* block, bool punch_through, uint32_t out[16]) {
         }
 }
 
-void decode_alpha(const uint8_t* block, uint32_t out[16]) {
-    const int base = block[0], multiplier = block[1] >> 4;
+// The 16 table modifiers of an EAC block, row-major.
+void eac_modifiers(const uint8_t* block, int out[16]) {
     const int8_t* modifiers = kEacModifiers[block[1] & 15];
     const uint64_t indices = static_cast<uint64_t>(block[2] << 8 | block[3]) << 32 | big_endian(block + 4);
     for (int x = 0; x < 4; x++)
-        for (int y = 0; y < 4; y++) {
-            const int modifier = modifiers[indices >> (45 - 3 * (x * 4 + y)) & 7];
-            const uint32_t alpha = static_cast<uint32_t>(std::clamp(base + modifier * multiplier, 0, 255));
-            out[y * 4 + x] = (out[y * 4 + x] & 0xFFFFFFu) | alpha << 24;
-        }
+        for (int y = 0; y < 4; y++) out[y * 4 + x] = modifiers[indices >> (45 - 3 * (x * 4 + y)) & 7];
 }
 
-constexpr const char* kShaderHead = R"(#version 310 es
-// Bifrost: ETC2 to RGBA8. Must match EtcDecode.cpp.
-layout(local_size_x = 8, local_size_y = 8) in;
-precision highp int;
-layout(std430, binding = 0) readonly buffer Blocks { uint blocks[]; };
-layout(std430, binding = 1) writeonly buffer Texels { uint texels[]; };
-layout(location = 0) uniform ivec4 image;  // width, height, format, 0
-)";
-constexpr const char* kShaderBody = R"(
-uint big_endian(uint v) { return (v >> 24) | ((v >> 8) & 0xff00u) | ((v << 8) & 0xff0000u) | (v << 24); }
-int bits(uint v, int low, int count) { return int(bitfieldExtract(v, low, count)); }
-uint opaque(ivec3 c) { uvec3 q = uvec3(clamp(c, 0, 255)); return 0xff000000u | q.b << 16 | q.g << 8 | q.r; }
-uint colour(uint hi, uint lo, int x, int y, bool punch_through) {
-    int texel = x * 4 + y, index = bits(lo, texel, 1) | bits(lo, texel + 16, 1) << 1;
-    bool is_opaque = !punch_through || (hi & 2u) != 0u, differential = punch_through || (hi & 2u) != 0u;
-    bool second = ((hi & 1u) != 0u ? y : x) > 1;
-    ivec3 base;
-    if (!differential) {
-        base = (second ? ivec3(bits(hi, 24, 4), bits(hi, 16, 4), bits(hi, 8, 4))
-                       : ivec3(bits(hi, 28, 4), bits(hi, 20, 4), bits(hi, 12, 4))) * 17;
-    } else {
-        ivec3 a = ivec3(bits(hi, 27, 5), bits(hi, 19, 5), bits(hi, 11, 5));
-        ivec3 b = a + ((ivec3(bits(hi, 24, 3), bits(hi, 16, 3), bits(hi, 8, 3)) ^ 4) - 4);
-        if ((b.r & ~31) != 0) {
-            ivec3 c1 = ivec3(bits(hi, 27, 2) << 2 | bits(hi, 24, 2), bits(hi, 20, 4), bits(hi, 16, 4)) * 17;
-            ivec3 c2 = ivec3(bits(hi, 12, 4), bits(hi, 8, 4), bits(hi, 4, 4)) * 17;
-            int d = distances[bits(hi, 2, 2) << 1 | bits(hi, 0, 1)];
-            if (index == 0) return opaque(c1);
-            if (index == 2) return is_opaque ? opaque(c2) : 0u;
-            return opaque(c2 + (index == 1 ? d : -d));
-        }
-        if ((b.g & ~31) != 0) {
-            ivec3 c1 = ivec3(bits(hi, 27, 4), bits(hi, 24, 3) << 1 | bits(hi, 20, 1), bits(hi, 19, 1) << 3 | bits(hi, 15, 3));
-            ivec3 c2 = ivec3(bits(hi, 11, 4), bits(hi, 7, 4), bits(hi, 3, 4));
-            bool order = (c1.r << 8 | c1.g << 4 | c1.b) >= (c2.r << 8 | c2.g << 4 | c2.b);
-            int d = distances[bits(hi, 2, 1) << 2 | bits(hi, 0, 1) << 1 | (order ? 1 : 0)];
-            if (index == 2 && !is_opaque) return 0u;
-            return opaque((index < 2 ? c1 : c2) * 17 + ((index & 1) == 0 ? d : -d));
-        }
-        if ((b.b & ~31) != 0) {
-            ivec3 o = ivec3(bits(hi, 25, 6), bits(hi, 24, 1) << 6 | bits(hi, 17, 6),
-                            bits(hi, 16, 1) << 5 | bits(hi, 11, 2) << 3 | bits(hi, 7, 3));
-            ivec3 h = ivec3(bits(hi, 2, 5) << 1 | bits(hi, 0, 1), bits(lo, 25, 7), bits(lo, 19, 6));
-            ivec3 v = ivec3(bits(lo, 13, 6), bits(lo, 6, 7), bits(lo, 0, 6));
-            ivec3 left = ivec3(2, 1, 2), right = ivec3(4, 6, 4);
-            o = (o << left) | (o >> right); h = (h << left) | (h >> right); v = (v << left) | (v >> right);
-            return opaque((x * (h - o) + y * (v - o) + 4 * o + 2) >> 2);
-        }
-        base = second ? b : a;
-        base = (base << 3) | (base >> 2);
+void decode_alpha(const uint8_t* block, uint32_t out[16]) {
+    const int base = block[0], multiplier = block[1] >> 4;
+    int modifiers[16];
+    eac_modifiers(block, modifiers);
+    for (int i = 0; i < 16; i++) {
+        const uint32_t alpha = static_cast<uint32_t>(std::clamp(base + modifiers[i] * multiplier, 0, 255));
+        out[i] = (out[i] & 0xFFFFFFu) | alpha << 24;
     }
-    if (!is_opaque && index == 2) return 0u;
-    if (!is_opaque && index == 0) return opaque(base);
-    int table = second ? bits(hi, 2, 3) : bits(hi, 5, 3), m = modifiers[table * 2 + (index & 1)];
-    return opaque(base + (index >= 2 ? -m : m));
 }
-uint alpha(uint hi, uint lo, int x, int y) {
-    int shift = 45 - 3 * (x * 4 + y);
-    uint index = (shift >= 32 ? hi >> (shift - 32) : shift > 29 ? (lo >> shift) | (hi << (32 - shift)) : lo >> shift) & 7u;
-    int m = bitfieldExtract(int(eac[bits(hi, 16, 4) * 2 + int(index >> 2)]), int(index & 3u) * 8, 8);
-    return uint(clamp(bits(hi, 24, 8) + m * bits(hi, 20, 4), 0, 255));
-}
-void main() {
-    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
-    if (p.x >= image.x || p.y >= image.y) return;
-    ivec2 b = p >> 2, t = p & 3;
-    int words = image.z == 2 ? 4 : 2, at = (b.y * ((image.x + 3) >> 2) + b.x) * words;
-    uint hi = big_endian(blocks[at]), lo = big_endian(blocks[at + 1]), c;
-    if (image.z == 2) {
-        c = colour(big_endian(blocks[at + 2]), big_endian(blocks[at + 3]), t.x, t.y, false);
-        c = (c & 0xffffffu) | alpha(hi, lo, t.x, t.y) << 24;
-    } else {
-        c = colour(hi, lo, t.x, t.y, image.z == 1);
+
+// An 11-bit channel, widened to 16 bits (UNORM or SNORM), into the bits of each texel from `shift` up.
+void decode_channel(const uint8_t* block, bool is_signed, int shift, uint32_t out[16]) {
+    const int multiplier = block[1] >> 4, scale = multiplier ? multiplier * 8 : 1;
+    const int base = is_signed ? std::max<int>(static_cast<int8_t>(block[0]), -127) * 8 : block[0] * 8 + 4;
+    int modifiers[16];
+    eac_modifiers(block, modifiers);
+    for (int i = 0; i < 16; i++) {
+        int v = base + modifiers[i] * scale;
+        if (is_signed) {
+            v = std::clamp(v, -1023, 1023);
+            const int magnitude = std::abs(v) << 5 | std::abs(v) >> 5;
+            v = v < 0 ? -magnitude : magnitude;
+        } else {
+            v = std::clamp(v, 0, 2047);
+            v = v << 5 | v >> 6;
+        }
+        out[i] |= static_cast<uint32_t>(static_cast<uint16_t>(v)) << shift;
     }
-    texels[p.y * image.x + p.x] = c;
 }
-)";
+
+void decode_block(const uint8_t* block, EtcFormat format, uint32_t out[16]) {
+    switch (format) {
+    case EtcFormat::Rgb: case EtcFormat::RgbA1: return decode_colour(block, format == EtcFormat::RgbA1, out);
+    case EtcFormat::RgbaEac: decode_colour(block + 8, false, out); return decode_alpha(block, out);
+    case EtcFormat::R11: case EtcFormat::Rg11: case EtcFormat::R11Signed: case EtcFormat::Rg11Signed: break;
+    }
+    const bool is_signed = format == EtcFormat::R11Signed || format == EtcFormat::Rg11Signed;
+    std::fill_n(out, 16, 0u);
+    decode_channel(block, is_signed, 0, out);
+    if (etc_block_bytes(format) == 16) decode_channel(block + 8, is_signed, 16, out);
+}
 
 }  // namespace
 
@@ -199,8 +160,7 @@ void etc_decode_image(const uint8_t* blocks, int width, int height, EtcFormat fo
     for (int y = 0; y < height; y += 4)
         for (int x = 0; x < width; x += 4, blocks += bytes) {
             uint32_t texels[16];
-            decode_colour(blocks + (bytes - 8), format == EtcFormat::RgbA1, texels);
-            if (format == EtcFormat::RgbaEac) decode_alpha(blocks, texels);
+            decode_block(blocks, format, texels);
             const int columns = std::min(4, width - x), rows = std::min(4, height - y);
             for (int row = 0; row < rows; row++)
                 std::copy_n(texels + row * 4, columns, rgba + static_cast<size_t>(y + row) * width + x);
@@ -208,24 +168,7 @@ void etc_decode_image(const uint8_t* blocks, int width, int height, EtcFormat fo
 }
 
 std::string etc_compute_source() {
-    // The tables come from the ones above, so the two decoders cannot drift apart there.
-    std::string source = kShaderHead;
-    const auto table = [&](const char* type, const char* name, int count, auto&& value) {
-        char text[64];
-        std::snprintf(text, sizeof(text), "const %s %s[%d] = %s[%d](", type, name, count, type, count);
-        source += text;
-        for (int i = 0; i < count; i++) source += (i ? ", " : "") + value(i);
-        source += ");\n";
-    };
-    table("int", "modifiers", 16, [](int i) { return std::to_string(kModifiers[i / 2][i & 1]); });
-    table("int", "distances", 8, [](int i) { return std::to_string(kDistances[i]); });
-    table("uint", "eac", 32, [](int i) {  // four signed bytes a word
-        uint32_t word = 0;
-        for (int k = 0; k < 4; k++)
-            word |= static_cast<uint32_t>(static_cast<uint8_t>(kEacModifiers[i / 2][(i & 1) * 4 + k])) << (8 * k);
-        return std::to_string(word) + "u";
-    });
-    return source + kShaderBody;
+    return std::string("#version 310 es\nprecision highp int;\n") + spirv::kEtcDecodeGlsl;
 }
 
 }  // namespace arm64emu::texcodec

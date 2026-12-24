@@ -29,7 +29,7 @@
 #   Unit            focused guest and host JIT regressions
 #   Integration     Tests/Apps/*.elf + Tests/Asm/*.elf
 #   ASTC on the CPU texture uploads with GPU transcoding off
-#   ETC2 textures for Vulkan  the driver decoding ETC2 for a Vulkan app
+#   ETC2 textures for Vulkan  decoded by the driver, by a shader of ours and on the CPU
 #   Graphics card name  a chosen card name in the Vulkan queries
 #   Sandbox         BIFROST_ROOT path boundary; rootfs guest startup cwd
 #   Per-thread JIT  cross-thread invalidation without the shared JIT
@@ -1536,12 +1536,19 @@ if [ "$RUN_INTEGRATION" = "1" ]; then
         "vulkan_astc_map_race|Tests/Apps/test_vulkan_astc_map_race.elf||60|VULKAN ASTC MAP RACE PASSED"
     RUN_ENV=("${OLD_RUN_ENV[@]}")
 fi
-# ETC2 from the driver, as Android apps get it (vk_require_etc2, Source/Main.cpp); test_gles_etc2.sh covers OpenGL ES.
+# ETC2 for Vulkan as Android apps get it: from RADV (vk_require_etc2, Source/Main.cpp), and as on a driver without the
+# option (NVIDIA's), from the thunk's shader and its CPU decoder. test_gles_etc2.sh covers OpenGL ES.
 if [ "$RUN_INTEGRATION" = "1" ]; then
     OLD_RUN_ENV=("${RUN_ENV[@]}")
     RUN_ENV=("BIFROST_ANDROID_AMD_ETC2=1" "${RUN_ENV[@]}")
     run_category "ETC2 textures for Vulkan" \
         "vulkan_etc2|Tests/Apps/test_vulkan_etc2.elf||60|VULKAN ETC2 TEST PASSED"
+    RUN_ENV=("vk_require_etc2=false" "${RUN_ENV[@]}")
+    run_category "ETC2 textures for Vulkan, decoded by Bifrost" \
+        "vulkan_etc2_shader|Tests/Apps/test_vulkan_etc2.elf||60|VULKAN ETC2 TEST PASSED"
+    RUN_ENV=("BIFROST_VK_ASTC_GPU=0" "${RUN_ENV[@]}")
+    run_category "ETC2 textures for Vulkan, decoded on the CPU" \
+        "vulkan_etc2_cpu|Tests/Apps/test_vulkan_etc2.elf||60|VULKAN ETC2 TEST PASSED"
     RUN_ENV=("${OLD_RUN_ENV[@]}")
 fi
 # A chosen graphics card name (the app setting gpu_name) in every Vulkan query; test_gles_etc2.sh covers OpenGL ES.

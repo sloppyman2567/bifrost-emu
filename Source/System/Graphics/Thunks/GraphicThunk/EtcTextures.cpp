@@ -277,6 +277,7 @@ void EtcTextures::upload(const Context& context, const Upload& image) {
                 f.glBindBufferBase(kStorageBuffer, 1, buffers[1]);
                 f.glBufferData(kStorageBuffer, static_cast<intptr_t>(image.width) * rows * 4, nullptr, kStreamCopy);
                 f.glUniform4i(0, image.width, rows, static_cast<int>(image.format), 0);
+                f.glUniform4i(1, 0, static_cast<int>(etc_image_bytes(image.format, image.width, 4) / 4), 0, 0);
                 f.glDispatchCompute(static_cast<unsigned>(image.width + 7) / 8, static_cast<unsigned>(rows + 7) / 8, 1);
                 f.glMemoryBarrier(kPixelBufferBarrier);
                 f.glBindBuffer(kUnpackBuffer, buffers[1]);

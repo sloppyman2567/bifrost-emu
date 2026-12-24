@@ -91,7 +91,7 @@ void DisplayThunk::register_function_(const char* const* sonames, uint32_t n_son
     if (spec.lib == thunk::LibFamily::VK) {
         entry.vk = thunk::vk_find_command(spec.name);
         entry.vk_arm = spec.policy == thunk::Policy::VK_ARM;
-        entry.vk_hook = VulkanAstc::hook_for(entry.name);
+        entry.vk_hook = VulkanTextures::hook_for(entry.name);
     }
     for (uint32_t i = 0; i < n_sonames; i++) {
         size_t lib = 0;

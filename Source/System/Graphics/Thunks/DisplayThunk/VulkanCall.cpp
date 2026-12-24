@@ -177,7 +177,7 @@ void DisplayThunk::vk_call_(CPU& cpu, const SymbolEntry& entry, bool trace) {
     float floats[4];
     for (int i = 0; i < 4; i++) std::memcpy(&floats[i], &cpu.v[i].lo, sizeof(float));
     VkStage stage;
-    VkMarshal marshal(*d.mem, stage, VulkanAstc::rewrites(entry.vk_hook));
+    VkMarshal marshal(*d.mem, stage, VulkanTextures::rewrites(entry.vk_hook));
     bool deferred = false;
     if (info.nrefs && !marshal_arguments(info, args, *d.mem, stage, marshal, deferred)) {
         note_refused(info.name, "guest memory is not accessible, first pointer", cpu.regs[info.refs[0].arg], cpu);
@@ -186,9 +186,9 @@ void DisplayThunk::vk_call_(CPU& cpu, const SymbolEntry& entry, bool trace) {
     }
 
     // ── before ──
-    VulkanAstc::Call astc_call;
-    VulkanAstc* const astc = entry.vk_hook ? d.astc() : nullptr;
-    if (astc && !astc->before(entry.vk_hook, args, astc_call)) { cpu.regs[0] = astc_call.result; return; }
+    VulkanTextures::Call texture_call;
+    VulkanTextures* const textures = entry.vk_hook ? d.textures() : nullptr;
+    if (textures && !textures->before(entry.vk_hook, args, texture_call)) { cpu.regs[0] = texture_call.result; return; }
     uint32_t instance_version = 0;
     DisplayThunkImpl::VkPlacedDeviceRequest placed;
     const uint64_t device_info = args[1];
@@ -223,7 +223,7 @@ void DisplayThunk::vk_call_(CPU& cpu, const SymbolEntry& entry, bool trace) {
     case VkCmd::vkDestroyRenderPass: d.vk_render_passes_.erase(&args[1], 1); break;
     case VkCmd::vkDestroyFramebuffer: d.vk_framebuffers_.erase(&args[1], 1); break;
     case VkCmd::vkBeginCommandBuffer:
-        if (!sys_dbg().vk_no_astc) d.astc()->begin_command_buffer(args[0]);  // a reset: pending ASTC copies end
+        d.textures()->begin_command_buffer(args[0]);  // a reset: pending texture uploads end
         break;
     case VkCmd::vkCmdBindDescriptorSets:
         // Null sets are valid with graphics pipeline libraries; an unknown one crashes the driver.
@@ -261,7 +261,7 @@ void DisplayThunk::vk_call_(CPU& cpu, const SymbolEntry& entry, bool trace) {
 
     // ── after ──
     const bool ok = !info.returns_result || static_cast<int32_t>(ret) == 0;
-    if (astc) astc->after(entry.vk_hook, args, ret, astc_call);
+    if (textures) textures->after(entry.vk_hook, args, ret, texture_call);
     if (ok) switch (cmd) {
     case VkCmd::vkCreateInstance: d.vk_instance_created(*host<uint64_t>(args[2]), instance_version); break;
     case VkCmd::vkEnumeratePhysicalDevices:
@@ -298,8 +298,8 @@ void DisplayThunk::vk_call_(CPU& cpu, const SymbolEntry& entry, bool trace) {
         break;
     case VkCmd::vkGetPhysicalDeviceFeatures2:
         for (auto* node = host<VkBaseOutStructure>(args[1]); node; node = node->pNext) {
-            if (node->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 && !sys_dbg().vk_no_astc)
-                d.astc()->patch_features2(args[0], reinterpret_cast<uint8_t*>(node));
+            if (node->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2)
+                d.textures()->patch_features2(args[0], reinterpret_cast<uint8_t*>(node));
             // Acceleration structure work on the CPU reads host pointers from the guest's structs: not offered.
             else if (node->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR)
                 reinterpret_cast<VkPhysicalDeviceAccelerationStructureFeaturesKHR*>(node)->accelerationStructureHostCommands = VK_FALSE;

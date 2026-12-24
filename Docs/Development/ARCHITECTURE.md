@@ -388,8 +388,8 @@ Large host adapters are split by the APIs or protocols they implement. Paths her
 - `Graphics/Thunks/DisplayThunk/`: Vulkan and Wayland. `VulkanCall.cpp` runs a Vulkan command with the argument plan generated
   from `vk.xml`, `VulkanStaging.cpp` hands its structures to the driver, `VulkanHostFunctions.cpp` finds the driver's function
   for each device, and `Vulkan.cpp` has the commands that need code of their own (memory maps, presents, lookups).
-  `VulkanPlacedMemory.cpp` maps Vulkan memory straight into the guest window and `VulkanAstc.cpp` keeps ASTC images as BC7 on
-  hosts without ASTC.
+  `VulkanPlacedMemory.cpp` maps Vulkan memory straight into the guest window and `VulkanTextures.cpp` keeps ASTC images as
+  BC7 and ETC2 images uncompressed on hosts without those formats.
 - `Graphics/TextureCodec/`: the ETC1/ETC2 and ASTC decoders and the BC7 encoder, on the CPU and as shaders in `Shaders/`
   (compiled into `Include/Generated/TextureCodecSpirv.hpp`). It uses no Vulkan or guest types; see its `AGENTS.md`.
 - `Graphics/Display/DisplayProxy/`: SDL windows (`HostWindow.cpp`), X11 and Wayland forwarding. The files implement one

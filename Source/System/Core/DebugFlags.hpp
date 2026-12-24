@@ -60,7 +60,7 @@ struct DebugFlags {
     unsigned astc_threads = 0; // BIFROST_ASTC_THREADS — transcoder threads per upload (1..64; 0 = half the host's cores, at most 8)
     unsigned astc_cache_mb = 256; // BIFROST_ASTC_CACHE_MB — finished BC7 transcodes kept for re-uploads (0 = off, at most 4096)
     bool astc_stats = false;   // BIFROST_ASTC_STATS — log transcoded and cached volume every 64 uploads
-    bool vk_astc_gpu = true;   // BIFROST_VK_ASTC_GPU=0 — transcode ASTC uploads on the CPU instead of in compute shaders on the GPU
+    bool vk_astc_gpu = true;   // BIFROST_VK_ASTC_GPU=0 — convert ASTC and ETC2 uploads on the CPU instead of in compute shaders on the GPU
     // BIFROST_TEXT_SCRIPT — key and text events pushed into the Android window's SDL queue once
     // text input starts: "down:H,text:h;up:H;edit:ni;text:..." (steps by ';' 100 ms apart, items
     // in a step pushed together; down:/up: take an SDL scancode name). For input tests.
@@ -76,8 +76,10 @@ struct DebugFlags {
     bool render_log = true;
     // BIFROST_ANDROID_AMD_ETC2=0/1: ETC2 textures decoded by Bifrost and no AMD/ATI prefix in the GLES renderer name
     // (GraphicThunk/EtcTextures.hpp). 1 decodes on any GPU. Unset (-1): Android apps on an AMD GPU without ETC2.
-    // For Vulkan it asks Mesa's RADV to offer ETC2 (vk_require_etc2, set in Main.cpp), in the same cases.
+    // For Vulkan, on any GPU without ETC2, it offers the guest ETC2 in the same cases (offers_etc2): Mesa's RADV decodes
+    // it when asked (vk_require_etc2, set in Main.cpp), for other drivers Bifrost does (DisplayThunk/VulkanTextures.hpp).
     int amd_etc2 = -1;
+    bool offers_etc2(bool android) const { return amd_etc2 < 0 ? android : amd_etc2 != 0; }
     // BIFROST_GPU_NAME=text: the graphics card name guests are told (Vulkan's deviceName, GL_RENDERER) instead of the
     // driver's, for a game that picks its quality by name. Only the name: vendor, limits and features stay the driver's.
     std::string gpu_name;

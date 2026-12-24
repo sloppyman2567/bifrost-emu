@@ -744,10 +744,11 @@ def settings_dialog(window, app, settings):
             policy = QFormLayout()
             self.amd_etc2 = QCheckBox("Decode ETC2 textures on the GPU")
             self.amd_etc2.setChecked(settings.get("amd_etc2", True))
-            self.amd_etc2.setToolTip("Avoids stutter and crashes in games that load ETC2 textures on AMD graphics cards. In OpenGL ES "
-                                     "games it also leaves AMD out of the graphics card name, because some Unity games avoid ETC2 when they see it. "
+            self.amd_etc2.setToolTip("Avoids stutter and crashes in games that load ETC2 textures, which most PC graphics cards can't read. "
+                                     "In OpenGL ES games on AMD cards it also leaves AMD out of the graphics card name, because some Unity "
+                                     "games avoid ETC2 when they see it. "
                                      "Turn it off if textures look wrong. Other cards are not affected.")
-            policy.addRow("AMD graphics", self.amd_etc2)
+            policy.addRow("ETC2 textures", self.amd_etc2)
             self.gpu_name = Choice(); self.gpu_name.setEditable(True); self.gpu_name.setCompleter(None)
             self.gpu_name.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
             saved_name = settings.get("gpu_name", "")
@@ -894,7 +895,7 @@ def settings_dialog(window, app, settings):
                     choice("Notifications", self.notifications)]
             if managed: rows.append(toggle("Let this app use your Google account", self.google))
             rows += [toggle("Show in the desktop's application menu", self.menu),
-                     toggle("Decode ETC2 textures on the GPU (AMD)", self.amd_etc2),
+                     toggle("Decode ETC2 textures on the GPU", self.amd_etc2),
                      choice("Graphics card name", self.gpu_name),
                      choice("JIT disk cache", self.disk_cache), choice("JIT disk cache size", self.disk_cache_mb),
                      choice("JIT Carry", self.carry)]

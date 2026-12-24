@@ -4287,7 +4287,7 @@ ASTC textures reach the host through the same thunk: a host GPU without ASTC but
 is offered to the app as having ASTC LDR, each ASTC image is kept as a BC7 image on the
 host and the app's blocks are transcoded when the upload is submitted: by compute shaders on
 the host GPU (BC7 mode 6), or on the CPU with `BIFROST_VK_ASTC_GPU=0`
-(`DisplayThunk/VulkanAstc.cpp`, codecs in `Source/System/Graphics/TextureCodec`; the
+(`DisplayThunk/VulkanTextures.cpp`, codecs in `Source/System/Graphics/TextureCodec`; the
 contract is in the graphics `AGENTS.md`). Zenless Zone Zero's Unity logged "'ASTC_6x6' is
 not supported on this platform. Decompressing texture." until then and no longer does.
 `BIFROST_VK_NO_ASTC=1`, `BIFROST_VK_ASTC_GPU=0`, `BIFROST_ASTC_THREADS`, `BIFROST_ASTC_CACHE_MB`
@@ -4301,11 +4301,12 @@ that was 79% of the graphics thread's samples in its slowest frames. So the app 
 name without its vendor prefix, the texture is stored as RGBA8 and a compute shader decodes each
 upload. `BIFROST_ANDROID_AMD_ETC2=0` (the app setting `amd_etc2` off) turns both off.
 
-For Vulkan apps the driver does it: RADV has a compute decoder for ETC2, which Mesa switches on in its Android builds and
+For Vulkan apps on AMD cards the driver does it: RADV has a compute decoder for ETC2, which Mesa switches on in its Android builds and
 otherwise only with the option `vk_require_etc2`, so `Main.cpp` sets that option for the Android runtime (same switch, and a
 value from the user stays). Khronos's Android baseline profiles (2021 and 2022) require `textureCompressionETC2`, so on a phone
 an engine's decoder for cards without it hardly runs. Zenless Zone Zero's (Unity) reserves upload space for 2 bytes per texel and
 writes 4: 699054 bytes for a 512x512 texture with its mips, against 1048576 for the first level alone. It spills over what follows
 in the 8 MB upload buffer, and near the buffer's end it runs off the mapping and the game stops (2026-12-23, read from the game's
-registers and stack). Other drivers ignore the option, so on a card without ETC2, such as NVIDIA's desktop cards, an app
-still decodes by itself.
+registers and stack). Other drivers ignore the option. When the host still reports no ETC2, as NVIDIA's desktop driver
+does, the thunk that converts ASTC takes ETC2 too (`VulkanTextures.cpp`): the ten formats are kept as RGBA8, or RG16 for EAC, and
+decoded by a compute shader at submit. That was run on an RX 7600 with `vk_require_etc2=false`, not on an NVIDIA card.

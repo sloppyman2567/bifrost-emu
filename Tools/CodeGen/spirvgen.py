@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Generate Include/Generated/TextureCodecSpirv.hpp: the texture codec's compute shaders as SPIR-V words.
+"""Generate Include/Generated/TextureCodecSpirv.hpp: the texture codec's compute shaders as SPIR-V words,
+and as text those that OpenGL ES compiles too.
 
     python3 Tools/CodeGen/spirvgen.py            # compile with glslc and write the header
     python3 Tools/CodeGen/spirvgen.py --check    # fail if a shader changed since the header was written
@@ -19,7 +20,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 SHADER_DIR = 'Source/System/Graphics/TextureCodec/Shaders'
 OUT = 'Include/Generated/TextureCodecSpirv.hpp'
 # (source file, C++ name)
-SHADERS = [('astc_decode.comp', 'kAstcDecode'), ('bc7_mode6.comp', 'kBc7Mode6')]
+SHADERS = [('astc_decode.comp', 'kAstcDecode'), ('bc7_mode6.comp', 'kBc7Mode6'), ('etc_decode.comp', 'kEtcDecode')]
+# Shaders OpenGL ES compiles as well: their text goes along, without the #version line.
+GLSL = {'etc_decode.comp': 'kEtcDecodeGlsl'}
 
 
 def sha256(path):
@@ -53,6 +56,11 @@ def generate():
             lines.append('    ' + ', '.join('0x%08x' % w for w in words[i:i + 8]) + ',')
         lines.append('};')
         lines.append('')
+        if name in GLSL:
+            version_line, text = open(os.path.join(ROOT, path)).read().split('\n', 1)
+            assert version_line.startswith('#version') and ')GLSL"' not in text
+            lines.append('inline constexpr char %s[] = R"GLSL(%s)GLSL";' % (GLSL[name], text))
+            lines.append('')
     lines.append('}  // namespace arm64emu::texcodec::spirv')
     with open(os.path.join(ROOT, OUT), 'w') as f:
         f.write('\n'.join(lines) + '\n')

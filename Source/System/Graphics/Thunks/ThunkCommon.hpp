@@ -90,7 +90,7 @@ struct SymbolEntry {
     // the name string on every one of the ~1.5M thunk calls/s.
     bool        tracks_state = false;
     // Vulkan only: the command's generated description (its VkCmd and argument plan), whether a hand arm serves it
-    // instead of the plan, and which ASTC-emulation hook (VulkanAstc::Hook) it takes, 0 for none.
+    // instead of the plan, and which texture hook (VulkanTextures::Hook) it takes, 0 for none.
     const thunk::VkCommandInfo* vk = nullptr;
     bool        vk_arm = false;
     uint8_t     vk_hook = 0;

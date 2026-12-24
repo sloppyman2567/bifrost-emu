@@ -183,9 +183,16 @@
   the guest's `GL_RENDERER` on every AMD GPU, because Unity disables ETC2 on a name containing `AMD` or `ATI`. Never rename the GPU to another
   vendor's on your own: only the user's `gpu_name` does (below). Not covered: R11/RG11 EAC, compressed 3D targets, `glCopyImageSubData` between an ETC2 texture and an uncompressed one, level queries
   (they answer RGBA8). Memory is what the driver used: Mesa stores RGBA8 too. `gles_etc2` covers it.
-- ETC2 for Vulkan guests is the driver's work, not the thunk's: `Main.cpp` sets Mesa's `vk_require_etc2` for the Android runtime
-  before any thread starts (unset or 1; `BIFROST_ANDROID_AMD_ETC2=1` does it for Linux guests too, 0 leaves it out, a user's own value wins),
-  and RADV then offers and decodes it. Drivers without the option (NVIDIA) are not covered: the app sees no ETC2 there. `vulkan_etc2` covers it.
+- ETC2 for Vulkan guests (`sys_dbg().offers_etc2`: the Android runtime by default, `BIFROST_ANDROID_AMD_ETC2=1` for Linux guests too, 0
+  for none). `Main.cpp` sets Mesa's `vk_require_etc2` before any thread starts (a user's own value wins), and RADV then offers and
+  decodes it. On a host that still reports no `textureCompressionETC2` (NVIDIA) `DisplayThunk/VulkanTextures.cpp` does, next to ASTC below:
+  the ten ETC2 and EAC formats are kept as RGBA8 or RG16 (four bytes a texel, lossless, as RADV stores them) and one shader,
+  `etc_decode.comp`, writes the scratch directly. The stored format can do more than a compressed one, so queries are cut to what ETC2
+  allows (`only_etc_features`, `etc_image_possible`, one sample). It also holds more bytes than the guest counts: a copy of such an image
+  to a buffer, or to or from an image of another format, is dropped with a note, never passed on. `vulkan_etc2` (RADV),
+  `vulkan_etc2_shader` and `vulkan_etc2_cpu` cover it, against sums from RADV's decoder. RADV takes a signed EAC base of -128 as it is, where the
+  specification says -127: ours follows the specification. Checked with the Khronos validation layer (synchronization included) on an RX 7600,
+  not run on an NVIDIA card.
 - `BIFROST_GPU_NAME` (`sys_dbg().gpu_name`, per-app `gpu_name`) is the card name guests get: `deviceName` in
   `vkGetPhysicalDeviceProperties`(2) (`rename_device` in `DisplayThunk/VulkanCall.cpp`) and `GL_RENDERER`. Only the name changes; the
   vendor, limits, features and driver properties stay the driver's, so a game is never told of something the card lacks. Bifrost's own
@@ -193,7 +200,7 @@
   out of `compatibility.json`. Zenless Zone Zero draws its title at 1176x472 of 3440x1384 under a Radeon name and at 1568x632 as
   `Adreno (TM) 750` (2026-12-23). `vulkan_gpu_name` and `test_gles_etc2.sh` cover it.
 - `GL_CURRENT_PROGRAM` is answered by the tracker, which says 0 once the app deletes the current program, while the driver keeps it (known bug).
-- ASTC LDR for Vulkan guests on a host without it (`DisplayThunk/VulkanAstc.cpp`, codecs in
+- ASTC LDR for Vulkan guests on a host without it (`DisplayThunk/VulkanTextures.cpp`, codecs in
   [TextureCodec](TextureCodec/AGENTS.md)): when the host reports no `textureCompressionASTC_LDR` but has
   `textureCompressionBC` and sampleable BC7, the guest is told ASTC works. Hooks are chosen per symbol at registration
   (`SymbolEntry::vk_hook`) and run on the staged arguments: feature and format queries answer for the BC7 equivalent
