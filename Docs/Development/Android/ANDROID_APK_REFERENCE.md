@@ -362,7 +362,9 @@ For the emulator flag, **Off** stores `property.ro.kernel.qemu=0`; arbitrary sav
 are preserved as a Custom choice. Native-only apps show the device controls
 disabled because that launch path does not consume them.
 
-Add or remove properties in **Compatibility** or use the CLI.
+Add or remove properties in **Compatibility** or use the CLI. **Copy from another app** there lists the apps that have
+properties or a graphics card name of their own and puts the chosen app's in place of this one's; the emulator flag stays. Like
+the property list, the console layout does not have it.
 Duplicate names, invalid property names and invalid values keep the dialog open
 with an error. **Restore defaults** stages removal of all saved choices;
 Save applies it and Cancel discards it. Changes never clear app data. The

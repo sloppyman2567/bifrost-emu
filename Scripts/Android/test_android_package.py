@@ -1231,6 +1231,24 @@ class LauncherProfileTests(unittest.TestCase):
         dialog.accept()
         self.assertEqual(dialog.result(), 1)
 
+    def test_another_apps_device_replaces_this_ones_until_cancelled(self):
+        from android_settings import save
+        phone = {"property.ro.product.model": "2611FPNFAG", "property.ro.soc.model": "SM8975", "gpu_name": "Adreno (TM) 850"}
+        for name, settings in (("org.other.phone", {**phone, "property.ro.kernel.qemu": "0", "network": "offline"}),
+                               ("org.other.plain", {"network": "offline"})):
+            (self.window.state / name).mkdir(); save(self.window.state / name, settings)
+        self.window.apps = [self.app, {"package": "org.other.phone", "label": "Rock & Roll"}, {"package": "org.other.plain", "label": "Plain"}]
+        mine = {"property.ro.product.device": "e3q", "property.ro.kernel.qemu": "1", "back_key": "none"}
+        dialog = self.edit(dict(mine))
+        actions = dialog.copy_from.menu().actions()
+        self.assertEqual([action.text() for action in actions], ["Rock && Roll (2611FPNFAG, Adreno (TM) 850)"])
+        self.assertEqual(dialog.result_settings(), mine)
+        actions[0].trigger()
+        # The device and the card name only; the emulator flag and the other settings stay this app's.
+        self.assertEqual(dialog.result_settings(), {**phone, "property.ro.kernel.qemu": "1", "back_key": "none"})
+        self.dialog.close(); self.window.apps = [self.app]
+        self.assertFalse(self.edit({}).copy_from.isEnabled())
+
     def test_custom_values_are_preserved_and_native_apps_cannot_edit_device_properties(self):
         self.app["launcher"] = "native_activity"
         dialog = self.edit({"property.ro.kernel.qemu": "custom", "property.debug.fixture": "1"})

@@ -43,6 +43,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - You can choose the graphics card name a game sees: **Settings → Compatibility → Graphics card name**. Some games only know phone
   chips and draw a blurry picture on anything else. With a phone chip's name, Zenless Zone Zero looks notably sharper. It's off
   unless you set it, and online games may have rules against it. The stats show your real card and the name the game sees.
+- **Copy from another app**, also in the Compatibility settings, takes over the phone and the graphics card name you set for another
+  app.
+- The stats in the game window name the Bifrost version on a line of its own.
 - The card of a running app counts the seconds you've played. App settings start with the ones you're most likely to need:
   window, frame rate, resolution, rotation and controller.
 

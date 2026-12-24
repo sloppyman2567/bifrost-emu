@@ -600,7 +600,7 @@ def settings_dialog(window, app, settings):
     from qt_binding.QtCore import QSize, Qt, QTimer, QUrl
     from qt_binding.QtGui import QDesktopServices, QIcon, QPalette
     from qt_binding.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame,
-                                 QFormLayout, QHeaderView, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
+                                 QFormLayout, QHeaderView, QHBoxLayout, QLabel, QMenu, QPushButton, QScrollArea, QSizePolicy,
                                  QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
     import android_settings
     from android_package import API
@@ -747,7 +747,7 @@ def settings_dialog(window, app, settings):
             self.amd_etc2.setToolTip("Avoids stutter and crashes in games that load ETC2 textures, which most PC graphics cards can't read. "
                                      "In OpenGL ES games on AMD cards it also leaves AMD out of the graphics card name, because some Unity "
                                      "games avoid ETC2 when they see it. "
-                                     "Turn it off if textures look wrong. Other cards are not affected.")
+                                     "Turn it off if textures look wrong.")
             policy.addRow("ETC2 textures", self.amd_etc2)
             self.gpu_name = Choice(); self.gpu_name.setEditable(True); self.gpu_name.setCompleter(None)
             self.gpu_name.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
@@ -815,7 +815,23 @@ def settings_dialog(window, app, settings):
             actions = QHBoxLayout()
             add = QPushButton("Add property"); add.clicked.connect(lambda: self.add_property())
             remove = QPushButton("Remove selected"); remove.clicked.connect(self.remove_properties)
-            actions.addWidget(add); actions.addWidget(remove); actions.addStretch(); compat.addLayout(actions)
+            actions.addWidget(add); actions.addWidget(remove)
+            # The apps that have a device of their own, each with what it says it is.
+            self.copy_from = QPushButton("Copy from another app"); others = QMenu(self.copy_from)
+            for other in getattr(window, "apps", ()):
+                if other["package"] == app["package"]: continue
+                profile = android_settings.load(window.state / other["package"])
+                device = android_settings.properties(profile); device.pop("ro.kernel.qemu", None)
+                card = profile.get("gpu_name")
+                if not device and not card: continue
+                about = ", ".join(filter(None, (device.get("ro.product.model"), card))) or f"{len(device)} properties"
+                others.addAction(f"{other['label']} ({about})".replace("&", "&&")).triggered.connect(
+                    lambda _=False, device=device, card=card: self.copy_device(device, card))
+            self.copy_from.setMenu(others); self.copy_from.setEnabled(not others.isEmpty())
+            self.copy_from.setToolTip("Use the device properties and the graphics card name of another app in place of this one's. "
+                                      "Nothing changes until you save." if self.copy_from.isEnabled() else
+                                      "No other app has device properties or a graphics card name")
+            actions.addWidget(self.copy_from); actions.addStretch(); compat.addLayout(actions)
             hint = dim(QLabel("Remove an override to use the runtime default. Values may be empty. "
                               "Properties are preserved when the runtime is rebuilt; changing them may require rebuilding it."))
             hint.setWordWrap(True); compat.addWidget(hint)
@@ -836,7 +852,7 @@ def settings_dialog(window, app, settings):
             managed = app.get("launcher") == "managed_activity"
             if not managed:
                 self.emulator.setEnabled(False); self.properties.setEnabled(False); self.bionic_time.setEnabled(False)
-                add.setEnabled(False); remove.setEnabled(False)
+                add.setEnabled(False); remove.setEnabled(False); self.copy_from.setEnabled(False)
                 note.setText("Device property overrides apply to managed Android apps. This app uses the native Activity runtime.")
 
             self.error = QLabel(); self.error.setWordWrap(True); self.error.hide(); layout.addWidget(self.error)
@@ -964,6 +980,13 @@ def settings_dialog(window, app, settings):
             self.properties.setItem(row, 0, QTableWidgetItem(name))
             self.properties.setItem(row, 1, QTableWidgetItem(value))
             self.properties.setCurrentCell(row, 0)
+
+        def copy_device(self, device, card):
+            """Show another app's device in place of this one's: a mix of two would be a phone that doesn't exist."""
+            self.properties.setRowCount(0)
+            for name, value in sorted(device.items()): self.add_property(name, value)
+            self.properties.setCurrentCell(0, 0)
+            self.gpu_name.setCurrentIndex(self.gpu_name.findText(card or "")); self.gpu_name.setEditText(card or "")
 
         def remove_properties(self):
             for row in sorted({i.row() for i in self.properties.selectedIndexes()}, reverse=True):

@@ -254,12 +254,15 @@ int main() {
          "Subway Surfers\n"
          "Emulator 13% CPU \xC2\xB7 2.1 GB\n"
          "AMD Ryzen 7 5800X3D\n"
-         "AMD Radeon RX 7600\t2.0.0-beta.1\n");
+         "AMD Radeon RX 7600\n"
+         "bifrost-emu 2.0.0-beta.1\n");
   {
-    // A card name the user chose for the game stands below the real one, whole.
+    // A card name the user chose for the game stands between the real one and the version, whole.
     OverlayStats spoofed = stats;
     spoofed.spoofed_gpu = "Adreno (TM) 750";
-    assert(flat(overlay_rows(spoofed)) == text + "Spoofed as Adreno (TM) 750\n");
+    std::string expected = text;
+    expected.insert(expected.rfind("bifrost-emu"), "Spoofed as Adreno (TM) 750\n");
+    assert(flat(overlay_rows(spoofed)) == expected);
   }
   {
     // MangoHud's colours: a label per metric, white figures that turn amber from 80 percent and red from 95
@@ -304,7 +307,8 @@ int main() {
          "\n"
          "Emulator --% CPU \xC2\xB7 --\n"
          "AMD Ryzen 7 5800X3D\n"
-         "llvmpipe\t2.0.0-beta.1\n");
+         "llvmpipe\n"
+         "bifrost-emu 2.0.0-beta.1\n");
 
   // Text measures per glyph: digits share one width (so figures align), and a wider letter is wider.
   assert(near(detail::text_width("0", 20), detail::text_width("7", 20)));

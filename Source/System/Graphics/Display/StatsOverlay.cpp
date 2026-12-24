@@ -1,4 +1,5 @@
 #include "System/Graphics/Display/StatsOverlay.hpp"
+#include "Bifrost/Version.hpp"
 #include "Generated/OverlayFont.hpp"
 #include <algorithm>
 #include <cctype>
@@ -501,9 +502,9 @@ std::vector<OverlayRow> overlay_rows(const OverlayStats &s) {
   // The host CPU by name, shortened the way the title shows it, so an Intel and an AMD machine each read plainly.
   if (!s.cpu_name.empty())
     rows.push_back(note_row(overlay_text(detail::short_cpu_name(s.cpu_name)), kDim));
-  rows.push_back(note_row(s.gpu_name.empty() ? "" : overlay_text(detail::short_gpu_name(s.gpu_name)), kDim,
-                          overlay_text(s.version)));
+  if (!s.gpu_name.empty()) rows.push_back(note_row(overlay_text(detail::short_gpu_name(s.gpu_name)), kDim));
   if (!s.spoofed_gpu.empty()) rows.push_back(note_row("Spoofed as " + overlay_text(s.spoofed_gpu), kDim));
+  rows.push_back(note_row(CODENAME + (" " + overlay_text(s.version)), kDim));
   return rows;
 }
 
