@@ -503,6 +503,7 @@ std::vector<OverlayRow> overlay_rows(const OverlayStats &s) {
     rows.push_back(note_row(overlay_text(detail::short_cpu_name(s.cpu_name)), kDim));
   rows.push_back(note_row(s.gpu_name.empty() ? "" : overlay_text(detail::short_gpu_name(s.gpu_name)), kDim,
                           overlay_text(s.version)));
+  if (!s.spoofed_gpu.empty()) rows.push_back(note_row("Spoofed as " + overlay_text(s.spoofed_gpu), kDim));
   return rows;
 }
 

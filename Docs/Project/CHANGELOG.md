@@ -39,7 +39,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - An update tells you when the Android part hasn't changed, and skips copying it.
 - You can choose the graphics card name a game sees: **Settings → Compatibility → Graphics card name**. Some games only know phone
   chips and draw a blurry picture on anything else. With a phone chip's name, Zenless Zone Zero's title screen gets about 78% more
-  pixels. It's off unless you set it, and online games may have rules against it.
+  pixels. It's off unless you set it, and online games may have rules against it. The stats show your real card and the name
+  the game sees.
 - The card of a running app counts the seconds you've played. App settings start with the ones you're most likely to need:
   window, frame rate, resolution, rotation and controller.
 

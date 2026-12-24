@@ -256,6 +256,12 @@ int main() {
          "AMD Ryzen 7 5800X3D\n"
          "AMD Radeon RX 7600\t2.0.0-beta.1\n");
   {
+    // A card name the user chose for the game stands below the real one, whole.
+    OverlayStats spoofed = stats;
+    spoofed.spoofed_gpu = "Adreno (TM) 750";
+    assert(flat(overlay_rows(spoofed)) == text + "Spoofed as Adreno (TM) 750\n");
+  }
+  {
     // MangoHud's colours: a label per metric, white figures that turn amber from 80 percent and red from 95
     // (temperatures at 80 and 90 degrees).
     const auto rows = overlay_rows(stats);

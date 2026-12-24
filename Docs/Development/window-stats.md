@@ -127,7 +127,8 @@ from 16 to 40 pixels (25 pixels in a 1384-pixel-tall window). The panel shows, f
 - a dim footer: the app's own title, `Emulator` with this process's CPU share and session RAM, the host CPU by name,
   and the shortened GPU name with the emulator version at the right edge (`llvmpipe` identifies a software renderer). A guest that presents through
   Vulkan has no GL renderer string, so the name comes from the host Vulkan loader's device
-  (`AMD Radeon RX 9060 XT (RADV GFX1200)`), not the kernel driver (`amdgpu`), which names no card.
+  (`AMD Radeon RX 9060 XT (RADV GFX1200)`), not the kernel driver (`amdgpu`), which names no card. With a chosen graphics card name
+  (`gpu_name`), a last line says `Spoofed as` and that name; the title and the separate window add it after the real card.
 
 Text keeps its case. Accented Latin letters print without the accent (`Pokémon` as `Pokemon`), dashes and curly quotes as
 their ASCII forms, and other characters as `?`. A title or GPU name too long for the panel ends in an ellipsis, and a title

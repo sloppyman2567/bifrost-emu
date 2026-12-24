@@ -186,7 +186,7 @@
 - `BIFROST_GPU_NAME` (`sys_dbg().gpu_name`, per-app `gpu_name`) is the card name guests get: `deviceName` in
   `vkGetPhysicalDeviceProperties`(2) (`rename_device` in `DisplayThunk/VulkanCall.cpp`) and `GL_RENDERER`. Only the name changes; the
   vendor, limits, features and driver properties stay the driver's, so a game is never told of something the card lacks. Bifrost's own
-  decisions (ETC2, window stats) read the driver's name, never this one. Only a user sets it: `android_settings.valid_default` keeps it
+  decisions (ETC2, window stats) read the driver's name, never this one; the stats show both. Only a user sets it: `android_settings.valid_default` keeps it
   out of `compatibility.json`. Zenless Zone Zero draws its title at 1176x472 of 3440x1384 under a Radeon name and at 1568x632 as
   `Adreno (TM) 750` (2026-12-23). `vulkan_gpu_name` and `test_gles_etc2.sh` cover it.
 - `GL_CURRENT_PROGRAM` is answered by the tracker, which says 0 once the app deletes the current program, while the driver keeps it (known bug).

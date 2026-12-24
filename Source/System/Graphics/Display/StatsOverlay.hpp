@@ -16,6 +16,7 @@ struct OverlayImage {
 };
 struct OverlayStats {
   std::string version, app, backend, gpu_name, cpu_name;
+  std::string spoofed_gpu;  // the card name the guest is told instead of gpu_name (BIFROST_GPU_NAME); empty: the real one
   double fps = 0;
   bool active = false;  // false: no frame for two seconds
   int width = 0, height = 0;

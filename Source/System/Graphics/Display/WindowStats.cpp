@@ -95,7 +95,7 @@ struct Packet {
   double process_percent{-1};
   uint64_t panel_vram_used{}, panel_vram_total{};
   bool panel_vram_known{}, ram_known{}, nvidia_vram{};
-  char app[160]{}, panel_gpu[160]{};
+  char app[160]{}, panel_gpu[160]{}, spoofed_gpu[160]{};
   float frame_ms[kFrameHistory]{};  // the graph's frame times, oldest first
   unsigned frame_count{};
 };
@@ -103,6 +103,7 @@ struct Packet {
 static OverlayStats overlay_stats(const Packet &p, bool active) {
   OverlayStats stats;
   stats.version = VERSION; stats.app = p.app; stats.backend = p.backend; stats.gpu_name = p.panel_gpu;
+  stats.spoofed_gpu = p.spoofed_gpu;
   stats.cpu_name = p.cpu;
   stats.fps = p.fps; stats.active = active;
   stats.width = p.w; stats.height = p.h; stats.frames = p.frames;
@@ -639,7 +640,11 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
                               : !host_gpu.empty() ? host_gpu : sensors.gpu_driver;
   snprintf(packet.panel_gpu, sizeof(packet.panel_gpu), "%s", gpu_name.c_str());
   snprintf(packet.cpu, sizeof(packet.cpu), "%s", cpu.c_str());
-  snprintf(packet.gpu, sizeof(packet.gpu), "%s", gpu_name.empty() ? "unavailable" : gpu_name.c_str());
+  // The real card, and the name the guest gets when the user chose another (the app setting gpu_name).
+  const std::string &spoofed = sys_dbg().gpu_name;
+  const std::string gpu_text = (gpu_name.empty() ? "unavailable" : gpu_name) + (spoofed.empty() ? "" : ", spoofed as " + spoofed);
+  snprintf(packet.spoofed_gpu, sizeof(packet.spoofed_gpu), "%s", spoofed.c_str());
+  snprintf(packet.gpu, sizeof(packet.gpu), "%s", gpu_text.c_str());
   packet.frames = state.clock.frames;
   packet.last_ns = state.clock.last_ns;
   packet.fps = state.clock.active_fps(now);
@@ -666,7 +671,7 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
              packet.fps, packet.w, packet.h, (unsigned long long)packet.frames,
              packet.ram / 1e6, packet.total_ram / 1e6);
     title = state.decorated = state.title + suffix + " | " + cpu + " | " +
-        (gpu_name.empty() ? "unavailable" : gpu_name) + (packet.nvidia_vram ? " | VRAM (whole GPU) " : " | VRAM ") +
+        gpu_text + (packet.nvidia_vram ? " | VRAM (whole GPU) " : " | VRAM ") +
         (packet.nvidia_vram && !packet.vram_known ? "unavailable" :
          detail::vram_text(packet.used_vram, packet.vram, packet.vram_known));
   }
