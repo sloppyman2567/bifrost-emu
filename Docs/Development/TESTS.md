@@ -131,6 +131,9 @@ nothing to wait for succeed while a timer sends signals all the time. It takes a
 It also checks ordinary `EINTR`, a non-restarted `poll`, a short read, a handler that changes the fd in its saved context,
 and a handler that leaves with `siglongjmp`. The same fixture runs natively and through QEMU. Android guests take the same path.
 
+`test_child_wait_signals` checks that a handler ends `waitpid` and `waitid` while the child still runs, that a stream of other signals
+doesn't push out a `SIGCHLD`, and that a forked child gets none of its parent's waiting signals. It runs natively too.
+
 ### Signals and `stop()` during a JIT loop (2026-12-18)
 
 `Tests/Apps/test_alarm_spin.c` (`run_tests.sh` entry `alarm_spin`) sets an alarm and spins in `main` until its handler runs,
@@ -170,7 +173,8 @@ bash Scripts/Testing/test_syscall_sequences.sh 1000 1100 500    # first seed, la
 ```
 
 A failure names the area, seed and call. The program works in an empty directory that its links can't lead out of. It leaves out answers
-that depend on the machine, calls that wait, threads, and calls with two mistakes at once, where only the order of the checks differs.
+that depend on the machine, calls that wait, threads, and calls with two mistakes at once, where only the order of the checks differs. Linux
+7.4 changed that order for a read or write at a negative position in a closed file.
 2.2.3 differed from Linux in 129 of the 144 runs. `test_receive_bounds` holds the serious findings as a direct test.
 
 ### Calls that games make every frame (2026-12-23)

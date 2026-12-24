@@ -14,7 +14,7 @@ bool Emulator::linux_autoreaps_children() const {
 void Emulator::retire_linux_child_locked(pid_t pid, bool discarded) {
     // A waiter can return before the queued host SIGCHLD is drained. Keep enough
     // retired children to classify that notification, without growing the registry.
-    recently_reaped_linux_children_[recently_reaped_linux_child_++ % HOST_SIGNAL_QUEUE_CAP] = {pid, discarded};
+    recently_reaped_linux_children_[recently_reaped_linux_child_++ % HostSignalQueue::CAPACITY] = {pid, discarded};
     if (discarded && (linux_child_observers_.contains(0) || linux_child_observers_.contains(pid)))
         observed_discarded_linux_children_.insert(pid);
     linux_children_.erase(pid);
@@ -87,9 +87,9 @@ bool Emulator::finish_linux_child_wait(pid_t pid, bool reaped) {
 bool Emulator::linux_child_discarded_locked(pid_t pid) const {
     if (pid <= 0) return false;
     if (observed_discarded_linux_children_.contains(pid)) return true;
-    for (size_t n = 0; n < HOST_SIGNAL_QUEUE_CAP; ++n) {
+    for (size_t n = 0; n < HostSignalQueue::CAPACITY; ++n) {
         const auto& child = recently_reaped_linux_children_[
-            (recently_reaped_linux_child_ - 1 - n) % HOST_SIGNAL_QUEUE_CAP];
+            (recently_reaped_linux_child_ - 1 - n) % HostSignalQueue::CAPACITY];
         if (child.pid == pid) return child.discarded;
     }
     return false;

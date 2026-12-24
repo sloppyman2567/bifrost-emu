@@ -28,7 +28,7 @@
 //
 // Host-to-guest signal forwarding:
 //   Host signals (SIGINT, SIGTERM, SIGHUP, SIGCHLD, SIGWINCH, SIGALRM, ...)
-//   are caught by a host signal handler, queued in a lock-free SPSC ring
+//   are caught by a host signal handler, queued in a HostSignalQueue
 //   (async-signal-safe), and drained between instructions in the run loop
 //   and at syscall boundaries. This unbreaks guest programs that poll a
 //   signal-pending flag (e.g., toybox sh's `sig_process_pending()`).
@@ -992,7 +992,7 @@ void Emulator::host_signal_handler(int signo) {
     // Called from the host kernel in a signal context. We can't call
     // deliver_signal() from here (it would touch guest memory and mutexes
     // — not async-signal-safe). Instead enqueue the signal number in the
-    // lock-free MPMC queue; every vCPU's run loop drains it, and
+    // lock-free HostSignalQueue; every vCPU's run loop drains it, and
     // queue_host_signal moves the JIT's preemption epoch so a loop in
     // generated code returns to that run loop.
     if (g_active_emu_) {
@@ -1038,16 +1038,9 @@ void Emulator::host_linux_signal_handler(int signo, siginfo_t* info, void* conte
     errno = saved_errno;
 }
 void Emulator::queue_host_signal(const CPU::PendingSig& signal) {
-    // Lock-free MPMC enqueue (async-signal-safe: atomics only, no locks).
-    // Every vCPU's host thread can be in a forwarded-signal handler at
-    // once; the queue's per-slot sequence numbers make each producer claim
-    // a unique slot and publish it only after the write is complete, so a
-    // consumer can never observe a torn or unwritten slot.
     if (!host_signal_queue_.push(signal)) {
-        // Queue full — drop. POSIX allows signal loss when the queue is
-        // full. Only log if tracing is on (write() is async-signal-safe).
-        if (signal_trace_enabled()) {
-            const char msg[] = "[signal] host signal queue full — dropping\n";
+        if (signal_trace_enabled()) {  // write() is async-signal-safe
+            const char msg[] = "[signal] no room for a real-time host signal: dropped\n";
             write(2, msg, sizeof(msg) - 1);
         }
         return;
@@ -1156,17 +1149,12 @@ void Emulator::install_host_signal_handlers() {
     for (int sig : kResetToDefault) {
         ::signal(sig, SIG_DFL);
     }
-    // Install one host handler that forwards to the guest via the SPSC
-    // queue. SA_RESTART is intentionally NOT set — we want blocking
+    // Install one host handler that forwards to the guest through
+    // host_signal_queue_. SA_RESTART is intentionally NOT set — we want blocking
     // syscalls to be interrupted so the run loop can drain signals.
     //
-    // which means only the SAME signal is blocked during its handler. This
-    // created a re-entrancy race in queue_host_signal: if SIGTERM arrived
-    // while SIGINT's handler was running, both invocations could read the
-    // same tail index, both write to the same slot, and both store tail+1
-    // — losing one of the signals. We now fill sa_mask with ALL forwardable
-    // signals so the host kernel serializes our handler invocations.
-    // This makes queue_host_signal non-reentrant, eliminating the race.
+    // Every signal is blocked while the handler runs, so handlers on one
+    // thread don't nest.
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = &Emulator::host_signal_handler;
@@ -1270,10 +1258,6 @@ void Emulator::install_host_signal_handlers() {
 }
 bool Emulator::drain_host_signals(CPU& cpu) {
     begin_signal_check();
-    // Lock-free MPMC dequeue. Each pop() atomically claims a distinct slot
-    // whose producer has already published the signal — so multiple vCPUs
-    // draining concurrently never process the same slot (the old
-    // load-then-store on head allowed exactly that).
     const bool trace = signal_trace_enabled();
     bool any_delivered = false;
     if (linux_child_exit_pending_.exchange(false, std::memory_order_acq_rel)) {

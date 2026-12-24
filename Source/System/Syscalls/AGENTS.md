@@ -32,9 +32,14 @@
   returns: a file write or a read with data at hand never sees EINTR. A mask handed to such a call must leave the kick
   unblocked (`Emulator::unblock_host_wakeup`).
   `drain_host_signals` opens the window (`begin_signal_check`); the forwarding and kick handlers close it. A signal the kernel
-  gives to a helper thread (the debugger's, a driver's) is passed on by kicking the main guest thread. A private futex wait is a
+  gives to a helper thread of a driver is passed on by kicking the main guest thread. That can be late (`waitpid` returned before its SIGCHLD
+  was pending), so block every signal in a helper thread of our own. A private futex wait is a
   condition variable, which no signal wakes: the process's first thread looks for one every 100 ms (`signal_since_check`). FIFO `open`, Binder and
   `rt_sigsuspend` still have the gap. `test_process_groups` covers it with 180 unsynchronized kills.
+- `HostSignalQueue` holds what the host sent until a guest thread takes it. An ordinary signal has a place of its own and waits there once, as
+  on Linux, so a stream of one can't push out another; only a real-time signal can find no room. `fork_guest` blocks signals around
+  the fork and empties the child's copy. A loop that polls the kernel (`wait4` and `waitid` do in a process that has forked, to ask the
+  debugger as well) never gets EINTR from it: test `signal_since_check` and sleep through `blocking_syscall`. `test_child_wait_signals` covers these.
 - Whether a private futex wait was woken is `FutexSlot::wakes`, never the result of `cv.wait_until`: that says timeout for a wake that arrives
   once the time is up, and the wake is lost (`pthread_join` slept forever at a 100 ms look). Wake through `FutexSlot::wake` or `wake_all`,
   under the slot's lock, not through `cv`. The last two checks of `test_futex_timed` aim wakes at the look and at a deadline.

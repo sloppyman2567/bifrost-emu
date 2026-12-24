@@ -1,4 +1,5 @@
 #include "System/Core/GuestDebugger.hpp"
+#include "System/Core/BlockingSyscall.hpp"
 #include "System/Core/Emulator.hpp"
 #include "System/Core/CPU.hpp"
 #include "System/Core/Signals.hpp"
@@ -82,9 +83,9 @@ void wake(Shared* shared) {
     shared->epoch.fetch_add(1, std::memory_order_release);
     ::syscall(SYS_futex, &shared->epoch, 1 /* FUTEX_WAKE, process-shared */, INT32_MAX, nullptr, nullptr, 0);
 }
+constexpr timespec kPause{0, 10 * 1000 * 1000};
 void pause(Shared* shared, uint32_t epoch) {
-    const timespec timeout{0, 10 * 1000 * 1000};
-    ::syscall(SYS_futex, &shared->epoch, 0 /* FUTEX_WAIT */, epoch, &timeout, nullptr, 0);
+    ::syscall(SYS_futex, &shared->epoch, 0 /* FUTEX_WAIT */, epoch, &kPause, nullptr, 0);
 }
 bool dead_process(int pid) {
     // A zombie still answers kill(pid, 0). Check its state as well so a
@@ -201,6 +202,13 @@ struct GuestDebugger::Impl {
     }
     void start_service() {
         if (service) return;
+        // A signal sent to the process is for the guest's threads, so this thread never takes one. Passed on from here, a SIGCHLD could
+        // come after the wait for its child had returned.
+        struct SignalsBlocked {
+            sigset_t previous;
+            SignalsBlocked() { sigset_t all; sigfillset(&all); pthread_sigmask(SIG_SETMASK, &all, &previous); }
+            ~SignalsBlocked() { pthread_sigmask(SIG_SETMASK, &previous, nullptr); }
+        } while_it_starts;
         service = std::make_unique<std::thread>([this] {
             while (!shutdown.load(std::memory_order_acquire)) {
                 // A process keeps one pid for its lifetime, so read it once per pass instead of
@@ -767,7 +775,10 @@ void GuestDebugger::reaped(int tid) {
         if (t.host_pid == tid && !t.tracer) t.state = kExited;  // killed: it couldn't say so itself
     }
 }
-void GuestDebugger::wait_change() { pause(impl_->shared, impl_->shared->epoch.load(std::memory_order_acquire)); }
+void GuestDebugger::wait_change() {
+    Shared* shared = impl_->shared;
+    blocking_syscall(SYS_futex, &shared->epoch, 0 /* FUTEX_WAIT */, shared->epoch.load(std::memory_order_acquire), &kPause, nullptr, 0);
+}
 bool GuestDebugger::status(int tid, std::string& text) const {
     auto& d = *impl_; Lock lock(d.shared);
     auto* t = d.find(tid);

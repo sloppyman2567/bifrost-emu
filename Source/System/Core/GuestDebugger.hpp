@@ -47,6 +47,7 @@ public:
     bool take_wait(int selector, bool stopped, bool exited, bool consume,
                    int& tid, int& status);
     void reaped(int tid);
+    // Until something changed, a signal came (BlockingSyscall.hpp) or 10 ms are over.
     void wait_change();
     bool status(int tid, std::string& text) const;
 private:

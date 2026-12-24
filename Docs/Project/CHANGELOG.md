@@ -52,6 +52,12 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - **Copy report** now says what the game was spoofed as, and which phone, chip and graphics card it saw. Without spoofing it
   names Bifrost's own device. A run from before this update doesn't have these lines.
 
+### Fixes
+
+- A program that waits for another one it started now reacts right away when it gets a signal, for example a request to stop. Before, it
+  only noticed once the wait was over.
+- Signals no longer get lost when many arrive at once.
+
 ## [2.3.0] — ray tracing, faster Vulkan and shorter freezes (2026-12-23)
 
 ### Graphics

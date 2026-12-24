@@ -349,7 +349,7 @@ Paths are relative to the repository root.
 | CLI and configuration | `Source/Main.cpp`, `Source/System/Core/Config.cpp` |
 | Emulator startup and lifetime | `Source/System/Core/Emulator/`: `Lifecycle.cpp` (the run loop), `ElfLoading.cpp`, `GuestStartup.cpp` (environment, vDSO, first stack), `Android.cpp`, `ThunkWiring.cpp`, `GuestTimers.cpp` (POSIX timers), `GuestChildren.cpp`, `ResourceLimits.cpp`, `MemoryBreakdown.cpp` (memory report) |
 | Guest threads and fork | `Source/System/Core/Threads.cpp`; the clone and futex calls are in `Source/System/Syscalls/Process/Threads.cpp`, exec in `Exec.cpp` beside it |
-| Guest signals and waiting | `Source/System/Core/Signals.cpp`, `BlockingSyscall.*` (host calls that wait, without losing a signal that arrives just before) |
+| Guest signals and waiting | `Source/System/Core/Signals.cpp`, `HostSignalQueue.hpp` (signals from the host until a guest thread takes them), `BlockingSyscall.*` (host calls that wait, without losing a signal that arrives just before) |
 | Decode and reference execution | `External/frostjit/Source/Interpreter/Decoder/`, `Core/` (`Interpreter.hpp` entry points), `FloatSIMD/` |
 | Host-native `memcpy`/`memmove`/`memset` | `Source/System/Core/NativeLibc.cpp` (registry and host routines; the header `NativeLibc.hpp` is the core's), `Source/System/Loader/DynamicLinker/Symbols.cpp` (symbols), `External/frostjit/Source/FrostJIT/Compiler/CallHelpers.cpp` (`emit_native_libc_entry`); see the [JIT guide](../../External/frostjit/Docs/JIT.md#host-native-memcpy-memmove-memset-and-inflate) |
 | Free Bionic mutexes | `External/frostjit/Source/FrostJIT/CodeGen/Native/NativeMutex.cpp` (the emitted code), `Source/System/Core/NativeLibc.cpp` (which builds of Bionic are known) |

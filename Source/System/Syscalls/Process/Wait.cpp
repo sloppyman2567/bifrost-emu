@@ -21,6 +21,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 namespace arm64emu {
+// Whether a wait that asks the debugger as well has to end: it polls the kernel, which then never reports EINTR itself.
+static bool interrupted(Emulator& emu, CPU& cpu) {
+    return emu.group_exit_requested() || cpu.has_unblocked_pending_signals() || signal_since_check();
+}
 static pid_t guest_wait4(Emulator& emu, CPU& cpu, pid_t pid, int* status,
                          int options, struct rusage* usage) {
     auto wait = [&](int flags) {
@@ -48,7 +52,7 @@ static pid_t guest_wait4(Emulator& emu, CPU& cpu, pid_t pid, int* status,
         }
         if (result < 0 && !emu.debugger().has_tracees(pid)) return result;
         if (options & WNOHANG) return 0;
-        if (emu.group_exit_requested() || cpu.has_unblocked_pending_signals()) {
+        if (interrupted(emu, cpu)) {
             errno = EINTR; return -1;
         }
         emu.debugger().wait_change();
@@ -96,7 +100,7 @@ static int guest_waitid(Emulator& emu, CPU& cpu, idtype_t type, id_t id,
         }
         if (result < 0 && !emu.debugger().has_tracees(selector)) return result;
         if (options & WNOHANG) { memset(info, 0, sizeof(*info)); return 0; }
-        if (emu.group_exit_requested() || cpu.has_unblocked_pending_signals()) { errno = EINTR; return -1; }
+        if (interrupted(emu, cpu)) { errno = EINTR; return -1; }
         emu.debugger().wait_change();
     }
 }

@@ -1026,7 +1026,13 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
         }
     }
     const pid_t forking_pid = ::getpid();
+    // Signals wait in the kernel meanwhile: the child drops its copy of the queue before it can receive one of its own.
+    sigset_t all, previous;
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &previous);
     pid_t child_pid = ::fork();
+    if (child_pid == 0) host_signal_queue_.reset_in_fork_child();
+    pthread_sigmask(SIG_SETMASK, &previous, nullptr);
     debugger_->fork_return(child_pid, parent_cpu);
     if (sdl_iconv_lock.owns_lock()) sdl_iconv_lock.unlock();
     else if (child_pid == 0 && graphics) graphics->abandon_sdl_iconv_after_fork();

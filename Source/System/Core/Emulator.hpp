@@ -14,6 +14,7 @@
 #include "Bifrost/Types.hpp"
 #include "Bifrost/Version.hpp"
 #include "FrostJIT/FrostCPU.hpp"
+#include "System/Core/HostSignalQueue.hpp"
 #include "System/Core/BlockingSyscall.hpp"
 #include "System/Core/CPU.hpp"
 #include "System/Core/GuestDebugger.hpp"
@@ -789,75 +790,7 @@ private:
     // ── Signal delivery ───────────────────────────────────────────────
     SignalTable signals_;
     // ── Host-to-guest signal forwarding ───────────────────────────────
-    // Producers are host signal handlers (async-signal context, so no
-    // locks), and consumers are every vCPU's drain. A bounded lock-free
-    // MPMC queue (Vyukov): each slot carries a sequence number, so a
-    // producer only publishes after writing its slot and a consumer only
-    // claims a slot after the producer released it. The previous
-    // fetch_add(tail)-then-write-slot design published `tail` BEFORE the
-    // slot store (consumer could read stale/torn data), and its
-    // load+store on `head` let two consumers drain the same slot.
-    static constexpr size_t HOST_SIGNAL_QUEUE_CAP = 64;  // power of two
-    struct HostSignalQueue {
-        struct Cell {
-            std::atomic<size_t> seq;
-            CPU::PendingSig signal{};
-        };
-        Cell cells[HOST_SIGNAL_QUEUE_CAP];
-        HostSignalQueue() {
-            for (size_t i = 0; i < HOST_SIGNAL_QUEUE_CAP; i++) {
-                cells[i].seq.store(i, std::memory_order_relaxed);
-            }
-        }
-        // Enqueue from a signal handler. Returns false if the queue is
-        // full (signal dropped — POSIX allows loss on overflow).
-        bool push(const CPU::PendingSig& signal) {
-            size_t pos = tail_.load(std::memory_order_relaxed);
-            for (;;) {
-                Cell& c = cells[pos & (HOST_SIGNAL_QUEUE_CAP - 1)];
-                const size_t seq = c.seq.load(std::memory_order_acquire);
-                const long diff = static_cast<long>(seq) - static_cast<long>(pos);
-                if (diff == 0) {
-                    if (tail_.compare_exchange_weak(pos, pos + 1,
-                            std::memory_order_relaxed)) {
-                        c.signal = signal;
-                        c.seq.store(pos + 1, std::memory_order_release);
-                        return true;
-                    }
-                } else if (diff < 0) {
-                    return false;
-                } else {
-                    pos = tail_.load(std::memory_order_relaxed);
-                }
-            }
-        }
-        // Dequeue one signal. Returns false if empty.
-        bool pop(CPU::PendingSig& out) {
-            size_t pos = head_.load(std::memory_order_relaxed);
-            for (;;) {
-                Cell& c = cells[pos & (HOST_SIGNAL_QUEUE_CAP - 1)];
-                const size_t seq = c.seq.load(std::memory_order_acquire);
-                const long diff =
-                    static_cast<long>(seq) - static_cast<long>(pos + 1);
-                if (diff == 0) {
-                    if (head_.compare_exchange_weak(pos, pos + 1,
-                            std::memory_order_relaxed)) {
-                        out = c.signal;
-                        c.seq.store(pos + HOST_SIGNAL_QUEUE_CAP,
-                                    std::memory_order_release);
-                        return true;
-                    }
-                } else if (diff < 0) {
-                    return false;
-                } else {
-                    pos = head_.load(std::memory_order_relaxed);
-                }
-            }
-        }
-    private:
-        std::atomic<size_t> head_{0};
-        std::atomic<size_t> tail_{0};
-    };
+    // Host signal handlers fill it, every vCPU's drain empties it.
     HostSignalQueue host_signal_queue_;
     std::atomic<uint64_t> shared_sigpending_{0};
     std::vector<std::weak_ptr<yggdrasil::SignalFdNode>> linux_signalfds_;  // guarded by threads_mu_
@@ -878,7 +811,7 @@ private:
     std::mutex linux_children_mu_;
     std::unordered_map<pid_t, bool> linux_children_;
     struct RetiredLinuxChild { pid_t pid = 0; bool discarded = false; };
-    std::array<RetiredLinuxChild, HOST_SIGNAL_QUEUE_CAP> recently_reaped_linux_children_{};
+    std::array<RetiredLinuxChild, HostSignalQueue::CAPACITY> recently_reaped_linux_children_{};
     // WNOWAIT can see an exit just before another waiter or a SIGCHLD drain
     // retires it. Keep matching discarded outcomes for in-flight observers.
     std::unordered_map<pid_t, size_t> linux_child_observers_;

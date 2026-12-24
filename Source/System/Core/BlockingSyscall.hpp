@@ -30,6 +30,6 @@ template <typename... Args> long blocking_syscall(long number, Args... args) {
 bool interrupt_blocking_syscall(void* ucontext);
 // The caller is about to look at the signal queues: only later signals interrupt this thread's next blocking call.
 void begin_signal_check();
-// A handler has run on this thread since then. For a wait that no signal can end (a condition variable's).
+// A handler has run on this thread since then. For a wait that no signal can end (a condition variable's, or one that polls).
 bool signal_since_check();
 }  // namespace arm64emu
