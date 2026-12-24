@@ -44,6 +44,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 - You can use the installer with a controller.
 - The blue outline around the selected setting moves with the page when you scroll.
+- While a game keeps your PC awake, your desktop shows the game's name and icon instead of `bifrost-emu`. We checked this on KDE.
 - An update tells you when the Android part hasn't changed, and skips copying it.
 - You can choose the graphics card name a game sees: **Settings → Compatibility → Graphics card name**. Some games only know phone
   chips and draw a blurry picture on anything else. With a phone chip's name, Zenless Zone Zero looks notably sharper. It's off

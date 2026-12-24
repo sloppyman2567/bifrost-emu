@@ -640,6 +640,8 @@ The window, systemd scope and desktop record all use `asgard-PACKAGE`. The recor
 `NoDisplay=true` hides it from the menu. The game uses its own PNG, or Asgard converts an adaptive, JPEG
 or WebP icon to `desktop-icon.png` with Qt. If there’s no usable icon, the desktop can use a generic one.
 An explicit `SDL_APP_ID` overrides the window ID.
+While a game runs, SDL asks the desktop to stay awake. That request carries the same ID, so KDE's power widget
+shows the record's name and icon. Set `SDL_APP_NAME` to use another name there.
 
 Install and icon refresh update the record. Uninstall removes it. Older installs get a missing record on their
 next launch, or run `asgard desktop` to update all games now. Automatic updates only apply to the default

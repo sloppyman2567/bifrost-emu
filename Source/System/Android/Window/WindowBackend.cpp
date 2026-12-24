@@ -64,7 +64,7 @@ PadCursorMode current_pad_cursor_mode() {
 // SDL2 guest thunks remain linked to SDL2. Resolve every SDL3 entry through its
 // own DSO, as sdl2-compat does, rather than interposing overlapping SDL names.
 #define SDL3_FUNCTIONS(X) \
-  X(InitSubSystem) X(QuitSubSystem) X(SetHint) X(GetError) \
+  X(InitSubSystem) X(QuitSubSystem) X(SetHint) X(ResetHint) X(GetError) \
   X(CreateWindowWithProperties) X(CreateProperties) X(DestroyProperties) \
   X(SetStringProperty) X(SetNumberProperty) X(SetBooleanProperty) \
   X(DestroyWindow) X(GetWindowProperties) X(HideWindow) X(ShowWindow) X(RaiseWindow) X(RestoreWindow) \
@@ -1054,7 +1054,14 @@ public:
     if (window_) return -EBUSY;
     if (!sdl_.load()) return -ENOSYS;
     sdl_.SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
-    if (!sdl_.InitSubSystem(SDL_INIT_VIDEO)) return fail("video initialization");
+    // Starting video makes SDL ask the desktop to stay awake, in the name of the application: this program's file name
+    // unless told otherwise. A desktop looks that name up as a menu entry to show the app's own name and icon, so
+    // meanwhile it is the app's entry (SDL_APP_ID). Afterwards it is not: the sound mixer shows the name as it is.
+    const char *entry = std::getenv("SDL_APP_ID");
+    if (entry && *entry) sdl_.SetHint(SDL_HINT_APP_NAME, entry);  // SDL_APP_NAME, if set, wins
+    const bool video = sdl_.InitSubSystem(SDL_INIT_VIDEO);
+    sdl_.ResetHint(SDL_HINT_APP_NAME);
+    if (!video) return fail("video initialization");
     // How this app's window was when it last closed. A maximised one opens maximised, before the app starts, so the app's
     // first size is the one it keeps: a game that lays out its first screen once (Cocos2d-x) or is not resizable (its panel
     // is the opening size) is never told a second one. A portrait window opens in its own shape and is maximised afterwards

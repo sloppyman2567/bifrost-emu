@@ -695,5 +695,16 @@ int main() {
     CHECK(first->resize(320, 240, true) == 0);
     first->close(); first->close(); first.reset();
   }
+  // The desktop is asked to stay awake in the name of the app's menu entry; what starts later has SDL's own name again.
+  {
+    std::ofstream(log, std::ios::trunc).close();
+    setenv("SDL_APP_ID", "asgard-org.example.game", 1);
+    auto named = frost::make_sdl_android_window_backend();
+    CHECK(named->open("named", 800, 600) == 0);
+    unsetenv("SDL_APP_ID");
+    const std::string calls = contents(log), name = "app-name asgard-org.example.game\n";
+    CHECK(calls.find(name + "video-init\n") == 0 && calls.find(name, name.size()) == std::string::npos);
+    CHECK(calls.find("gamepad-init\n") != std::string::npos);
+  }
   std::puts("android_sdl_backend_lifetime: SDL3 checks and 256 teardown cycles passed");
 }

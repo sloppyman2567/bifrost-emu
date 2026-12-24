@@ -123,7 +123,18 @@ static void record(const char *event) {
     FILE *file = path ? fopen(path, "a") : NULL;
     if (file) { fprintf(file, "%s\n", event); fclose(file); }
 }
+/* The application name is logged where SDL would hand it to the desktop: each subsystem's start, while it is set. */
+static char app_name[64];
+bool SDL_SetHint(const char *name, const char *value) {
+    if (!strcmp(name, SDL_HINT_APP_NAME)) snprintf(app_name, sizeof(app_name), "app-name %s", value);
+    return true;
+}
+bool SDL_ResetHint(const char *name) {
+    if (!strcmp(name, SDL_HINT_APP_NAME)) app_name[0] = 0;
+    return true;
+}
 bool SDL_InitSubSystem(SDL_InitFlags flags) {
+    if (app_name[0]) record(app_name);
     if (flags & SDL_INIT_GAMEPAD) {
         if (getenv("BIFROST_TEST_SDL_GAMEPAD_FAIL")) return false;
         record("gamepad-init");
@@ -152,7 +163,6 @@ void SDL_CloseGamepad(SDL_Gamepad *gamepad) {
 const char *SDL_GetGamepadName(SDL_Gamepad *gamepad) { (void)gamepad; return "Fake Pad"; }
 Uint16 SDL_GetGamepadVendor(SDL_Gamepad *gamepad) { (void)gamepad; return 0x28de; }
 Uint16 SDL_GetGamepadProduct(SDL_Gamepad *gamepad) { (void)gamepad; return 0x1304; }
-bool SDL_SetHint(const char *name, const char *value) { (void)name; (void)value; return true; }
 const char *SDL_GetError(void) { return "injected SDL3 failure"; }
 /* System cursors: each call is logged with the SDL cursor id, so a test sees exactly what the backend asked for. */
 struct fake_cursor { int id; };
