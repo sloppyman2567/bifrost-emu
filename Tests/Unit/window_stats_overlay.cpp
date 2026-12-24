@@ -70,15 +70,16 @@ int main() {
     assert(!detail::parse_kb_field("Pss_Anon: 2 kB\n", "Pss:", bytes));
     const fs::path session = fs::temp_directory_path() / ("bifrost-session-" + std::to_string(getpid()));
     fs::remove_all(session);
-    const auto process = [&](int pid, int ppid, const std::string &cmdline, int pss_kb, int rss_kb = 0) {
+    const auto process = [&](int pid, int ppid, const std::string &cmdline, int pss_kb, int rss_kb = 0, int swap_kb = 0) {
       const fs::path dir = session / std::to_string(pid);
       put(dir / "stat", std::to_string(pid) + " (a b) S " + std::to_string(ppid) + " 1 1\n");
       put(dir / "cmdline", cmdline);
-      if (pss_kb) put(dir / "smaps_rollup", "0 [rollup]\nRss: 999999 kB\nPss: " + std::to_string(pss_kb) + " kB\n");
-      if (rss_kb) put(dir / "status", "Name: a\nVmRSS: " + std::to_string(rss_kb) + " kB\n");
+      const std::string swap = std::to_string(swap_kb) + " kB\n";
+      if (pss_kb) put(dir / "smaps_rollup", "0 [rollup]\nRss: 999999 kB\nPss: " + std::to_string(pss_kb) + " kB\nSwap: 888888 kB\nSwapPss: " + swap);
+      if (rss_kb) put(dir / "status", "Name: a\nVmRSS: " + std::to_string(rss_kb) + " kB\nVmSwap: " + swap);
     };
     const std::string realm = "--android-binder-broker\0/s\0"s;
-    process(10, 5, "emu\0"s + realm, 1000);                       // the app, started by its launcher
+    process(10, 5, "emu\0"s + realm, 1000, 0, 300);                       // the app, started by its launcher
     process(5, 1, "python3\0--binder-broker\0/s\0"s, 64);         // the launcher is not emulator memory
     process(20, 1, "emu\0--asgard-broker\0/s\0"s, 200);           // broker
     process(21, 20, "emu\0--asgard-service-parent\0" "20\0"s + realm, 30);  // realm service
@@ -86,15 +87,16 @@ int main() {
     process(31, 30, "tool\0"s, 7);                                // a realm member's child
     process(11, 10, "helper\0"s, 50);                             // the app's own descendants
     process(12, 11, "helper\0"s, 5);
-    process(40, 1, "emu\0--android-binder-broker\0/other\0"s, 8000);  // another realm
+    process(40, 1, "emu\0--android-binder-broker\0/other\0"s, 8000, 0, 900);  // another realm
     process(41, 1, "unrelated\0"s, 16000);
-    process(32, 30, "old-kernel\0"s, 0, 90);                      // no smaps_rollup: VmRSS
+    process(32, 30, "old-kernel\0"s, 0, 90, 20);                 // no smaps_rollup: VmRSS
     process(33, 30, ""s, 0);                                      // a kernel thread or zombie has no figures
     put(session / "self/cmdline", "not a pid");
-    assert(session_memory(session.string(), session_members(session.string(), 10)) == uint64_t(1000 + 200 + 30 + 400 + 7 + 50 + 5 + 90) * 1024);
-    assert(session_memory(session.string(), session_members(session.string(), 41)) == uint64_t(16000) * 1024);  // no realm: only itself and descendants
-    assert(session_memory(session.string(), session_members(session.string(), 11)) == uint64_t(50 + 5) * 1024);
-    assert(session_members((session / "missing").string(), 10).empty() && session_memory(session.string(), {}) == 0);
+    const auto app = session_memory(session.string(), session_members(session.string(), 10));
+    assert(app.ram == uint64_t(1000 + 200 + 30 + 400 + 7 + 50 + 5 + 90) * 1024 && app.swap == uint64_t(300 + 20) * 1024);
+    assert(session_memory(session.string(), session_members(session.string(), 41)).ram == uint64_t(16000) * 1024);  // no realm: only itself and descendants
+    assert(session_memory(session.string(), session_members(session.string(), 11)).ram == uint64_t(50 + 5) * 1024);
+    assert(session_members((session / "missing").string(), 10).empty() && session_memory(session.string(), {}).ram == 0);
     // Their GPU use: every member's DRM clients on the rendering GPU, each client once, nobody else's.
     const std::string gpu = "/sys/devices/pci0000:00/0000:03:00.0";
     const auto drm = [&](int pid, int fd, const char *id, const char *pdev, int vram_mib, const char *ns) {
@@ -120,7 +122,7 @@ int main() {
     assert(detail::vram_on_gpu({}, gpu) == -1);
     assert(detail::vram_on_gpu({"drm-client-id: 3\ndrm-pdev: 0000:03:00.0\n"}, gpu) == -1);  // the driver does not say
     fs::remove_all(session);
-    assert(session_memory("/proc", session_members("/proc", getpid())) > 0);
+    assert(session_memory("/proc", session_members("/proc", getpid())).ram > 0);
   }
   double celsius = 0;
   assert(detail::plausible_temperature(71250, celsius) && near(celsius, 71.25));
@@ -287,7 +289,28 @@ int main() {
     assert(flat(overlay_rows(gpu)).find("Emulator 13% CPU \xC2\xB7 2.1 GB \xC2\xB7 22% GPU \xC2\xB7 3.1 GB\n") != std::string::npos);
     gpu.emulator_gpu_percent = -1;
     assert(flat(overlay_rows(gpu)).find("\xC2\xB7 --% GPU \xC2\xB7 3.1 GB\n") != std::string::npos);
-    assert(render_overlay(overlay_rows(gpu), 24).w == render_overlay(overlay_rows(stats), 24).w);
+    const auto one_line = render_overlay(overlay_rows(gpu), 24);
+    assert(one_line.w == render_overlay(overlay_rows(stats), 24).w);
+    // A panel too narrow for the whole line has the GPU's part in a line below it, and the RAM's in one of its own when
+    // swap makes the rest too wide as well.
+    const int line = std::lround(1.35 * 0.64 * 24);
+    gpu.backend = "SDL2"; gpu.emulator_vram = -1;
+    const int plain = render_overlay(overlay_rows(gpu), 24).h;
+    gpu.emulator_vram = 3120000000;
+    const auto two_lines = render_overlay(overlay_rows(gpu), 24);
+    assert(two_lines.w < one_line.w && two_lines.h == plain + line);
+    gpu.emulator_swap = 2740000000ULL;
+    assert(render_overlay(overlay_rows(gpu), 24).h == plain + 2 * line);
+    gpu.backend = "Android EGL (OpenGL ES)";
+    assert(render_overlay(overlay_rows(gpu), 24).h == plain);
+    gpu.emulator_swap = 0;
+    gpu.backend = stats.backend;
+    // What the kernel swapped out follows the RAM it left, from 50 MB on.
+    gpu.emulator_swap = 2740000000ULL;
+    assert(flat(overlay_rows(gpu)).find(" \xC2\xB7 2.1 GB + 2.7 swap \xC2\xB7 --% GPU") != std::string::npos);
+    gpu.emulator_swap = 49000000;
+    assert(flat(overlay_rows(gpu)).find("swap") == std::string::npos);
+    assert(detail::swap_text(2740000000ULL) == " + 2740 MB swap" && detail::swap_text(49000000).empty());
   }
   {
     // A card name the user chose for the game stands between the real one and the version, whole.

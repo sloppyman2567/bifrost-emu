@@ -84,7 +84,7 @@ size_t Clock::recent_frames(float *out, size_t capacity) const {
 }
 struct Packet {
   uint64_t frames{}, last_ns{}, xwindow{};
-  uint64_t ram{}, total_ram{}, vram{}, used_vram{}, used_ram{};
+  uint64_t ram{}, swap{}, total_ram{}, vram{}, used_vram{}, used_ram{};
   bool vram_known{};
   double fps{};
   double cpu_percent{-1}, cpu_temp{-1}, gpu_percent{-1}, gpu_temp{-1};
@@ -113,7 +113,7 @@ static OverlayStats overlay_stats(const Packet &p, bool active) {
   stats.sensors.gpu_percent = p.gpu_percent; stats.sensors.gpu_temp = p.gpu_temp;
   stats.sensors.process_percent = p.process_percent;
   stats.sensors.ram_known = p.ram_known; stats.sensors.ram_used = p.used_ram; stats.sensors.ram_total = p.total_ram;
-  stats.emulator_ram = p.ram;
+  stats.emulator_ram = p.ram; stats.emulator_swap = p.swap;
   stats.emulator_gpu_percent = p.emulator_gpu_percent; stats.emulator_vram = p.emulator_vram;
   stats.vram_known = p.panel_vram_known; stats.vram_used = p.panel_vram_used; stats.vram_total = p.panel_vram_total;
   stats.nvidia_vram = p.nvidia_vram;
@@ -195,6 +195,12 @@ std::string detail::pick_gpu_device(const std::vector<DrmClient> &clients) {
   for (const auto &[device, bytes] : resident)
     if (best.empty() || bytes > most) { best = device; most = bytes; }
   return best;
+}
+
+std::string detail::swap_text(uint64_t swap) {
+  char text[40];
+  snprintf(text, sizeof(text), " + %.0f MB swap", swap / 1e6);
+  return swap_shown(swap) ? text : "";
 }
 
 std::string detail::vram_text(uint64_t used, uint64_t total, bool known) {
@@ -607,7 +613,7 @@ static void record_present(State &state, const char *backend, uint64_t now, void
 // What the whole session uses, read away from the render path. session_memory() walks page tables, and the mmap lock it
 // holds there is one the guest's own mmap calls wait for, so it runs every fifth second; the GPU's figures run every
 // second. A forked child starts its own sampler.
-static std::atomic<uint64_t> session_ram{0};
+static std::atomic<uint64_t> session_ram{0}, session_swap{0};
 static std::atomic<int64_t> session_vram{-1};
 static std::atomic<double> session_gpu_percent{-1};
 static std::atomic<const std::string *> session_gpu{nullptr};  // the rendering GPU's sysfs device; never freed
@@ -615,7 +621,7 @@ static std::atomic<pid_t> session_sampler_pid{0};
 static void start_session_sampler() {
   const pid_t pid = getpid();
   if (session_sampler_pid.exchange(pid) == pid) return;
-  session_ram = 0; session_vram = -1; session_gpu_percent = -1;
+  session_ram = 0; session_swap = 0; session_vram = -1; session_gpu_percent = -1;
   // Signals sent to the process are for the guest's threads, so this one never takes them.
   sigset_t all, previous;
   sigfillset(&all);
@@ -627,7 +633,8 @@ static void start_session_sampler() {
       for (unsigned second = 0;; ++second) {
         if (second % 5 == 0) {
           members = session_members("/proc", pid);
-          session_ram = session_memory("/proc", members);
+          const auto memory = session_memory("/proc", members);
+          session_ram = memory.ram; session_swap = memory.swap;
         }
         if (const std::string *gpu = session_gpu) {
           const auto clients = session_drm_clients("/proc", members);
@@ -660,7 +667,7 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
     }
     ram = rss;
   }
-  packet.ram = ram; packet.total_ram = total;
+  packet.ram = ram; packet.swap = session_swap; packet.total_ram = total;
   if (state.device.empty() && (!state.device_ns || now - state.device_ns >= 1000000000ULL)) {
     state.device_ns = now;
     state.device = detail::pick_gpu_device(drm_clients());
@@ -743,10 +750,10 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
   if (sys_dbg().window_stats_title) {
     char suffix[256];
     snprintf(suffix, sizeof(suffix),
-             " | bifrost-emu %s | %s %.1f FPS | %dx%d | frame %llu | RAM %.0f/%.0f MB", VERSION,
+             " | bifrost-emu %s | %s %.1f FPS | %dx%d | frame %llu | RAM %.0f/%.0f MB%s", VERSION,
              now - state.clock.last_ns > 2000000000ULL ? "idle" : api_label(state.backend).c_str(),
              packet.fps, packet.w, packet.h, (unsigned long long)packet.frames,
-             packet.ram / 1e6, packet.total_ram / 1e6);
+             packet.ram / 1e6, packet.total_ram / 1e6, detail::swap_text(packet.swap).c_str());
     title = state.decorated = state.title + suffix + " | " + cpu + " | " +
         gpu_text + (packet.whole_vram ? " | VRAM (whole GPU) " : " | VRAM ") +
         (packet.whole_vram && !packet.vram_known ? "unavailable" :
@@ -1230,7 +1237,8 @@ int ui_main(int fd) {
           y += 24;
         }
       }
-      snprintf(line, sizeof(line), "EMULATOR RAM %.0f / %.0f MB SYSTEM TOTAL", p.ram / 1e6, p.total_ram / 1e6);
+      snprintf(line, sizeof(line), "EMULATOR RAM %.0f / %.0f MB SYSTEM TOTAL%s", p.ram / 1e6, p.total_ram / 1e6,
+               detail::swap_text(p.swap).c_str());
       text(renderers[i], line, y);
       snprintf(line, sizeof(line), p.whole_vram ? "VRAM (WHOLE GPU) %s" : "VRAM %s - EXPERIMENTAL",
                p.whole_vram && !p.vram_known ? "unavailable" :

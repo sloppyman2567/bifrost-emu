@@ -25,6 +25,8 @@ bool sum_drm_clients(const std::vector<DrmClient> &clients,
 // not say.
 int64_t vram_on_gpu(const std::vector<std::string> &fdinfo, const std::string &device);
 std::string vram_text(uint64_t used, uint64_t total, bool known);
+// What follows the emulator's RAM figure: " + 2700 MB swap", or nothing while next to none is swapped out.
+std::string swap_text(uint64_t swap);
 // The GPU this process renders with, from the DRM clients it holds open: the sysfs device with the most
 // resident memory (the only one when there is a single). Empty when it holds none.
 std::string pick_gpu_device(const std::vector<DrmClient> &clients);

@@ -42,10 +42,13 @@ and helper using the same broker socket); anything else counts itself. Descendan
 those processes are included, and the launcher script is not. Each process contributes
 its proportional share from `/proc/PID/smaps_rollup` (PSS), so pages they share count
 once, and it covers emulator and guest allocations but not the guest's reserved
-address space. Two apps in one realm therefore both show the realm's total, and
-swapped-out pages are not counted. Where `smaps_rollup` cannot be read (an old kernel, a
+address space. Two apps in one realm therefore both show the realm's total. What
+the kernel moved out to swap is no longer in that figure and follows it from 50 MB on
+(`RAM 5000/33567 MB + 2700 MB swap` in the title), counted by the same shares (`SwapPss`).
+The kernel leaves swapped-out shared memory (memfds, tmpfs) out of it. With compressed swap
+in RAM (zram) that memory still takes some room there. Where `smaps_rollup` cannot be read (an old kernel, a
 process that is not dumpable, restricted `/proc`), that process counts its `VmRSS`, which
-counts shared pages in full. A background thread samples every 5 seconds, because the
+counts shared pages in full, and its `VmSwap`. A background thread samples every 5 seconds, because the
 read walks page tables (about 37 ms in total for a 2.7 GB game on the development
 machine) and holds a lock the guest's `mmap` calls wait for. Until its first sample,
 and if the thread cannot start, the value is this process's `VmRSS`. CPU share remains
@@ -124,8 +127,9 @@ from 16 to 40 pixels (25 pixels in a 1384-pixel-tall window). The panel shows, f
   degrees Celsius;
 - `Frametime` with the lowest and highest time in the graph, and a green line graph of the last 120 frames, 0 to 50 ms from
   bottom to top, the newest frame at the right edge (empty while idle);
-- a dim footer: the app's own title, `Emulator` with this process's CPU share, session RAM, and the session's GPU load and
-  VRAM (left out when the driver does not report them), the host CPU by name,
+- a dim footer: the app's own title, `Emulator` with this process's CPU share, session RAM and swap (`5.0 GB + 2.7 swap`),
+  and the session's GPU load and VRAM (left out when the driver does not report them), on up to three lines where the panel
+  is too narrow for one, the host CPU by name,
   the shortened GPU name (`llvmpipe` identifies a software renderer) and, on the last line, `bifrost-emu` with its version. A guest that presents through
   Vulkan has no GL renderer string, so the name comes from the host Vulkan loader's device
   (`AMD Radeon RX 9060 XT (RADV GFX1200)`), not the kernel driver (`amdgpu`), which names no card. With a chosen graphics card name

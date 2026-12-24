@@ -420,15 +420,18 @@ std::set<long> session_members(const std::string &proc_root, long self) {
   return members;
 }
 
-uint64_t session_memory(const std::string &proc_root, const std::set<long> &members) {
-  const auto file = [&](long pid, const char *name) { return read_member_file(proc_root, pid, name); };
-  uint64_t total = 0;
-  for (const long pid : members) {
+SessionMemory session_memory(const std::string &proc_root, const std::set<long> &members) {
+  SessionMemory total;
+  const auto add = [&](const std::string &text, const char *ram, const char *swap) {
     uint64_t bytes = 0;
-    if (detail::parse_kb_field(file(pid, "smaps_rollup"), "Pss:", bytes) ||
-        detail::parse_kb_field(file(pid, "status"), "VmRSS:", bytes))
-      total += bytes;
-  }
+    if (!detail::parse_kb_field(text, ram, bytes)) return false;
+    total.ram += bytes;
+    if (detail::parse_kb_field(text, swap, bytes)) total.swap += bytes;
+    return true;
+  };
+  for (const long pid : members)
+    if (!add(read_member_file(proc_root, pid, "smaps_rollup"), "Pss:", "SwapPss:"))
+      add(read_member_file(proc_root, pid, "status"), "VmRSS:", "VmSwap:");
   return total;
 }
 

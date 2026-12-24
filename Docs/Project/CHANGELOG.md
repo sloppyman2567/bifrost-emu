@@ -68,6 +68,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - The stats in the game window show how much of the graphics card and its memory the game uses, after its CPU and RAM. The window
   title shows the game's graphics memory in Vulkan games too. On NVIDIA cards, Vulkan games now also show the card's load, temperature
   and memory. We haven't tried that on an NVIDIA card yet.
+- The stats also show how much of a game's memory your PC has moved to swap, for example `5.0 GB + 2.7 swap`. Until now that part
+  just went missing, so a game could seem to use less memory the longer it ran.
 - The stats in the game window name the Bifrost version on a line of its own.
 - The card of a running app counts the seconds you've played. App settings start with the ones you're most likely to need:
   window, frame rate, resolution, rotation and controller.

@@ -23,7 +23,7 @@ struct OverlayStats {
   uint64_t frames = 0;
   SensorReading sensors;
   // What the emulator's own processes use; -1 when the driver does not say.
-  uint64_t emulator_ram = 0;
+  uint64_t emulator_ram = 0, emulator_swap = 0;
   double emulator_gpu_percent = -1;
   int64_t emulator_vram = -1;
   uint64_t vram_used = 0, vram_total = 0;
@@ -50,6 +50,9 @@ struct OverlayRow {
   std::vector<OverlayCell> cells;
   std::vector<float> samples;
   uint32_t color = 0xFFFFFFFF;
+  // Note: the separators in cells[0] (offsets) where it may go on in a line below, the first choice first. Each is used
+  // only if the text around it is still too wide; without one the text is cut.
+  std::vector<size_t> wrap;
 };
 std::vector<OverlayRow> overlay_rows(const OverlayStats &stats);
 // Font size in pixels for a window this many pixels tall (16 to 40).
@@ -62,6 +65,8 @@ namespace detail {
 const uint16_t *glyph_columns(unsigned char c);
 // "AMD Ryzen 7 5800X3D 8-Core Processor" -> "AMD Ryzen 7 5800X3D"; "Radeon RX 7600 (radeonsi, ...)" -> "Radeon RX 7600".
 std::string short_cpu_name(const std::string &name);
+// Whether swap is worth a figure: from 50 MB, the least that does not read as 0.0 GB.
+constexpr bool swap_shown(uint64_t bytes) { return bytes >= 50000000; }
 std::string short_gpu_name(const std::string &name);
 // Text as the overlay prints it: printable ASCII and the UTF-8 degree sign, middle dot and ellipsis kept, accented
 // Latin letters without the accent, dashes and curly quotes as ASCII, control characters as spaces, other non-ASCII

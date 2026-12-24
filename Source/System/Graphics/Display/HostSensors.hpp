@@ -128,10 +128,14 @@ std::string realm_socket(const std::string &cmdline);
 // The processes of the emulator session `self` belongs to: its Binder realm (broker, services, every app and helper)
 // when it has one, and each member's descendants.
 std::set<long> session_members(const std::string &proc_root, long self);
-// Their memory in bytes. Each process counts its proportional share (PSS), so pages they share are counted once; VmRSS
-// stands in where smaps_rollup cannot be read. Zero when nothing can be read. Walks every member's page tables (tens
-// of ms for a large game), so never call it on a render path.
-uint64_t session_memory(const std::string &proc_root, const std::set<long> &members);
+// Their memory in bytes: what is in RAM, and what the kernel moved out to swap. Each process counts its proportional
+// share (PSS, SwapPss), so pages they share are counted once; VmRSS and VmSwap stand in where smaps_rollup cannot be
+// read. The kernel leaves swapped-out shared memory (memfds, tmpfs) out of both swap figures. Zero when nothing can be
+// read. Walks every member's page tables (tens of ms for a large game), so never call it on a render path.
+struct SessionMemory {
+  uint64_t ram = 0, swap = 0;
+};
+SessionMemory session_memory(const std::string &proc_root, const std::set<long> &members);
 // The fdinfo text of every DRM descriptor these processes hold; a client open twice appears twice.
 std::vector<std::string> session_drm_clients(const std::string &proc_root, const std::set<long> &members);
 class HostSensors {

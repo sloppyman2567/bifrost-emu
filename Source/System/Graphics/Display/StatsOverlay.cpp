@@ -74,6 +74,7 @@ struct Special {
   const char *utf8;
   uint32_t code;
 };
+constexpr char kDot[] = " \xC2\xB7 ";  // between the figures of a small line
 constexpr Special kSpecial[] = {{"\xC2\xB0", 0xB0}, {"\xC2\xB7", 0xB7}, {"\xE2\x80\xA6", 0x2026}};  // degree, dot, ellipsis
 constexpr const char *kEllipsis = "\xE2\x80\xA6";
 // U+00C0..U+00FF without their accents ("Pok\xC3\xA9mon" prints as "Pokemon"), and U+2010..U+201F as ASCII.
@@ -452,7 +453,7 @@ int overlay_font_px(int window_height) {
 std::vector<OverlayRow> overlay_rows(const OverlayStats &s) {
   using detail::overlay_text;
   const auto &r = s.sensors;
-  const std::string degrees = "\xC2\xB0" "C", dot = " \xC2\xB7 ";
+  const std::string degrees = "\xC2\xB0" "C", dot = kDot;
   std::vector<OverlayRow> rows;
   // MangoHud's first row: the graphics path, the frame rate and the frame time.
   OverlayRow first = table_row({{fit(overlay_text(s.backend), kBackendChars), "", kEngineLabel, "", ""}});
@@ -497,11 +498,15 @@ std::vector<OverlayRow> overlay_rows(const OverlayStats &s) {
   const std::string app = overlay_text(s.app);
   if (std::any_of(app.begin(), app.end(), [](char c) { return isalnum(static_cast<unsigned char>(c)); }))
     rows.push_back(note_row(app, kText));
-  std::string own = "Emulator " + percent(r.process_percent) + " CPU" + dot +
-                    (s.emulator_ram ? gigabytes(s.emulator_ram) + " GB" : std::string("--"));
+  std::string own = "Emulator " + percent(r.process_percent) + " CPU";
+  const size_t ram_at = own.size();
+  own += dot + (s.emulator_ram ? gigabytes(s.emulator_ram) + " GB" : std::string("--"));
+  if (detail::swap_shown(s.emulator_swap)) own += " + " + gigabytes(s.emulator_swap) + " swap";
+  const size_t gpu_at = own.size();
   if (s.emulator_vram >= 0)
     own += dot + percent(s.emulator_gpu_percent) + " GPU" + dot + gigabytes(static_cast<uint64_t>(s.emulator_vram)) + " GB";
   rows.push_back(note_row(own, kDim));
+  rows.back().wrap = {gpu_at, ram_at};
   // The host CPU by name, shortened the way the title shows it, so an Intel and an AMD machine each read plainly.
   if (!s.cpu_name.empty())
     rows.push_back(note_row(overlay_text(detail::short_cpu_name(s.cpu_name)), kDim));
@@ -511,7 +516,7 @@ std::vector<OverlayRow> overlay_rows(const OverlayStats &s) {
   return rows;
 }
 
-OverlayImage render_overlay(const std::vector<OverlayRow> &rows, int font_px) {
+OverlayImage render_overlay(const std::vector<OverlayRow> &given, int font_px) {
   const double S = std::max(8, font_px), U = S * kUnitSize, N = S * kNoteSize;
   const auto cap_of = [](double px) { return font::kCapHeight * px / font::kUnitsPerEm; };
   const double pad_x = std::round(0.5 * S), pad_y = std::round(0.4 * S);
@@ -520,7 +525,7 @@ OverlayImage render_overlay(const std::vector<OverlayRow> &rows, int font_px) {
   const int gap_height = static_cast<int>(std::lround(0.3 * S)), graph_height = static_cast<int>(std::lround(2.0 * S));
   // Table columns: the labels at the left, then the figures right-aligned with each unit left-aligned after them.
   std::vector<double> number_w, unit_w;
-  for (const auto &row : rows) {
+  for (const auto &row : given) {
     if (row.kind != OverlayRow::Table) continue;
     number_w.resize(std::max(number_w.size(), row.cells.size()), 0);
     unit_w.resize(number_w.size(), 0);
@@ -536,6 +541,26 @@ OverlayImage render_overlay(const std::vector<OverlayRow> &rows, int font_px) {
     table_w += column_w[c] + (c ? column_gap : 0);
   }
   const double inner_w = std::max(table_w, 9 * S);
+  // A small line that is too wide for the panel goes on below where it may wrap.
+  std::vector<OverlayRow> rows;
+  for (const auto &row : given) {
+    std::vector<std::pair<size_t, size_t>> lines;  // [begin, end) of the text
+    if (!row.wrap.empty()) lines.emplace_back(0, row.cells[0].text.size());
+    const auto part = [&](const auto &line) { return row.cells[0].text.substr(line.first, line.second - line.first); };
+    for (const size_t at : row.wrap)
+      for (size_t i = 0; i < lines.size(); ++i) {
+        const auto line = lines[i];
+        if (at <= line.first || at >= line.second || width_of(part(line), N) <= inner_w) continue;
+        lines[i].second = at;
+        lines.insert(lines.begin() + i + 1, {at + strlen(kDot), line.second});
+        break;
+      }
+    rows.push_back(row);
+    for (size_t i = 0; i < lines.size(); ++i) {
+      if (i) rows.push_back(row);
+      rows.back().cells[0].text = part(lines[i]);
+    }
+  }
   int content_h = 0;
   for (const auto &row : rows)
     content_h += row.kind == OverlayRow::Table ? table_pitch : row.kind == OverlayRow::Note ? note_pitch
