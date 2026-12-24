@@ -1,6 +1,6 @@
 # Roadmap
 
-Source version: **2.3.0**.
+Source version: **2.4.0**.
 
 What we want to work on next. Nothing here is a promise or a release date. What already changed is in the [changelog](CHANGELOG.md), and older plans
 are in the [archive](../archive/roadmap-2026-11-25.md).
@@ -35,11 +35,14 @@ a mouse, a keyboard, a touchscreen or a gamepad. Linux games run too; you start 
   Setting **Frame rate** to `60 Hz` helps until then.
 - **Missed input in Melon Sandbox.** The game can stop reading input for a moment while its ads load. An
   [optional Android boot image](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#optional-uri-boot-image) may fix it; try it with real ads.
-- **A full code cache.** Other threads wait while the JIT clears out old code. Measure for how long.
+- **Locks.** In busy places in Zenless Zone Zero the game spends 4% to 10% of its main thread's time locking and unlocking. Bifrost could do the
+  common case itself. How often two threads want the same lock isn't measured yet.
+- **Short loops.** On every pass Bifrost checks whether the thread has to stop, and often saves the comparison flags too. In Zenless Zone Zero that takes
+  about a seventh of the time of the thread that feeds the graphics card.
 
 ### More games
 
-- Zenless Zone Zero: try battles, and find a way to draw its picture at full size.
+- Zenless Zone Zero: find a way to draw its picture at full size.
 - Solar Smash: its memory use can still grow as banner ads change, and it can freeze if you maximize the window while pressing Play.
 - Firefox and YouTube: try videos, signing in, narrow windows and longer sessions. One restored Firefox tab stayed black once, and we don't know why yet.
 - Try more game engines, with resizing and pausing.

@@ -2,10 +2,35 @@
   <header class="page-head">
     <h1>Changelog</h1>
     <nav class="jump" aria-label="Versions">
-      <a href="#v2-3-0">2.3.0</a><a href="#v2-2-5">2.2.5</a><a href="#v2-2-4">2.2.4</a><a href="#v2-2-3">2.2.3</a><a href="#v2-2-2">2.2.2</a><a href="#v2-2-1">2.2.1</a><a href="#v2-2-0">2.2.0</a><a href="#v2-1-0">2.1.0</a><a href="#v2-0-1">2.0.1</a><a href="#v2-0-0">2.0.0</a><a href="#release-candidates">Earlier</a>
+      <a href="#v2-4-0">2.4.0</a><a href="#v2-3-0">2.3.0</a><a href="#v2-2-5">2.2.5</a><a href="#v2-2-4">2.2.4</a><a href="#v2-2-3">2.2.3</a><a href="#v2-2-2">2.2.2</a><a href="#v2-2-1">2.2.1</a><a href="#v2-2-0">2.2.0</a><a href="#v2-1-0">2.1.0</a><a href="#v2-0-1">2.0.1</a><a href="#v2-0-0">2.0.0</a><a href="#release-candidates">Earlier</a>
     </nav>
   </header>
-  <details class="release" id="v2-3-0" open>
+  <details class="release" id="v2-4-0" open>
+    <summary>
+      <h2 id="version-2-4-0-title">Bifrost 2.4.0</h2>
+      <time datetime="2026-12-24">Dec 24, 2026</time>
+    </summary>
+    <h3>Android games</h3>
+    <ul>
+      <li>Zenless Zone Zero freezes for much less time in its city. In one session there after this update, no frame took longer than about 60 ms. Before, waiting for new textures alone could stop the game for up to half a second. We’ve tried puzzles and battles now too, and they work. How smooth it is depends on your PC.</li>
+      <li>Games no longer wait while Bifrost converts textures for your graphics card. It also converts many small ones together, which takes much less time. We’ve only tried this on an AMD card.</li>
+      <li>Writing into graphics memory is hundreds of times faster in some places. Bifrost used to read that memory first, which is very slow. Fights in Zenless Zone Zero do this a lot.</li>
+      <li>Closing a file always takes the same short time. It used to take longer the more files a game had open, so big games slowed down the longer you played.</li>
+      <li>A game no longer stops while Bifrost makes room for new translated code.</li>
+    </ul>
+    <h3>Speed</h3>
+    <ul>
+      <li>Programs that call many small functions run faster. Android’s app compiler needs 14% to 21% less processor time.</li>
+      <li>The translated code is smaller, about a quarter in the busiest parts of Unity. That leaves more room in your processor’s cache.</li>
+      <li>On systems that hand out large memory pages only on request, programs run about 3% to 8% faster.</li>
+    </ul>
+    <h3>App library</h3>
+    <ul>
+      <li><strong>Copy report</strong> now says what the game was spoofed as, and which phone, chip and graphics card it saw. Without spoofing it names Bifrost’s own device. A run from before this update doesn’t have these lines.</li>
+    </ul>
+    <p>Update games in place to <a href="$repo/blob/main/Docs/Players/Saves.md">keep your saves</a>.</p>
+  </details>
+  <details class="release" id="v2-3-0">
     <summary>
       <h2 id="version-2-3-0-title">Bifrost 2.3.0</h2>
       <time datetime="2026-12-23">Dec 23, 2026</time>

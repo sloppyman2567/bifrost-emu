@@ -8,6 +8,33 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
+## [2.4.0] — shorter freezes in big games (2026-12-24)
+
+### Android games
+
+- Zenless Zone Zero freezes for much less time in its city. In one session there after this update, no frame took longer than
+  about 60 ms. Before, waiting for new textures alone could stop the game for up to half a second. We've tried puzzles and
+  battles now too, and they work. How smooth it is depends on your PC.
+- Games no longer wait while Bifrost converts textures for your graphics card. It also converts many small ones together,
+  which takes much less time. We've only tried this on an AMD card.
+- Writing into graphics memory is hundreds of times faster in some places. Bifrost used to read that memory first, which is
+  very slow. Fights in Zenless Zone Zero do this a lot.
+- Closing a file always takes the same short time. It used to take longer the more files a game had open, so big games slowed
+  down the longer you played.
+- A game no longer stops while Bifrost makes room for new translated code.
+
+### Speed
+
+- Programs that call many small functions run faster. Android's app compiler needs 14% to 21% less processor time.
+- The translated code is smaller, about a quarter in the busiest parts of Unity. That leaves more room in your processor's
+  cache.
+- On systems that hand out large memory pages only on request, programs run about 3% to 8% faster.
+
+### App library
+
+- **Copy report** now says what the game was spoofed as, and which phone, chip and graphics card it saw. Without spoofing it
+  names Bifrost's own device. A run from before this update doesn't have these lines.
+
 ## [2.3.0] — ray tracing, faster Vulkan and shorter freezes (2026-12-23)
 
 ### Graphics
