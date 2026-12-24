@@ -2805,6 +2805,9 @@ class LauncherLibraryTests(unittest.TestCase):
             report = self.qt.clipboard().text()
             self.assertIn("The app tried to pick a photo, and Bifrost can't do that yet.", report)
             self.assertIn("ActivityNotFoundException", report)
+            self.assertNotIn("Spoofed as", report)                                  # this run kept no record of its device
+            app["session"]["device"] = {"phone": "s24-ultra"}; self.window.copy_report.click()
+            self.assertIn("- Spoofed as: Galaxy S24 Ultra", self.qt.clipboard().text())
             self.assertIn("Report copied", self.window.notice_text.text())
             log.unlink(); self.window.copy_report.click()
             self.assertIn("log is gone", self.window.notice_text.text())
@@ -4513,7 +4516,7 @@ class SettingsIdentityTests(unittest.TestCase):
             selected = prepare(app)
             self.assertFalse(selected.samefile(shared))
             self.assertEqual(selected.read_bytes(), b"fast")
-            self.assertEqual(selection, {"bionic_time": "inverse-v1", "bionic_time_fallback": None})
+            self.assertEqual(selection, {"bionic_time": "inverse-v1", "bionic_time_fallback": None, "device": {}})
             self.assertEqual(prepare(app).read_bytes(), b"fast")  # warm launch
             self.assertEqual(prepare(other).read_bytes(), b"base")
             (work / kit.COMPONENT / "libc.so").write_bytes(b"oops")
@@ -4534,11 +4537,11 @@ class SettingsIdentityTests(unittest.TestCase):
             (framework / "bifrost-framework.json").write_text('{"files": {"system/etc/new.xml": {}}}')
             shared = prepare(other)
             self.assertEqual(prepare(app).read_bytes(), b"fast")
-            self.assertEqual(selection, {"bionic_time": "inverse-v1", "bionic_time_fallback": None})
-            android_settings.save(app, {"bionic_time": "stock"})
+            self.assertEqual(selection, {"bionic_time": "inverse-v1", "bionic_time_fallback": None, "device": {}})
+            android_settings.save(app, {"bionic_time": "stock", "gpu_name": "Adreno (TM) 750"})
             with patch.object(kit, "read_component", side_effect=AssertionError("stock must not probe")):
                 self.assertTrue(prepare(app).samefile(shared))
-            self.assertEqual(selection, {"bionic_time": "stock", "bionic_time_fallback": None})
+            self.assertEqual(selection, {"bionic_time": "stock", "bionic_time_fallback": None, "device": {"gpu_name": "Adreno (TM) 750"}})
             self.assertEqual(save.read_text(), "keep")
             self.assertEqual(stock.read_bytes(), b"base")
 

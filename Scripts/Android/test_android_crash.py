@@ -8,6 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import android_crash as crash
+import android_settings
 
 NOISE = "12-21 23:01:34.547 1493753     5 I app_process64: heap.cc:2964 Background concurrent mark compact GC freed 9693KB"
 EXIT = ["12-21 23:01:34.592 1493753 1493753 I app_process64: OpenjdkJvm.cc:343 System.exit called, status: 1",
@@ -84,6 +85,27 @@ class CrashTests(unittest.TestCase):
                               [window, "[crash] signal 11 pc=0x7000 libgame.so+0x120"], "bifrost-emu 2.2.0")
         self.assertIn("libgame.so+0x120", native)
         self.assertNotIn("private page", native)
+
+    def test_the_report_says_which_device_the_app_saw(self):
+        def lines(**settings):
+            device = android_settings.device_facts(android_settings.device_settings({"frame_rate": "60", **settings}))
+            text = crash.report({"label": "Fixture", "package": "org.bifrost.fixture"}, "Crashed", None, 1, [], "bifrost-emu 2.4.0", device)
+            return [line for line in text.splitlines() if line.startswith(("- Spoofed", "- Device"))]
+        self.assertEqual(lines(), [
+            "- Spoofed as: nothing, it's Bifrost's own device",
+            "- Device the app saw: model Bifrost Emulator, brand Bifrost, manufacturer Bifrost, device bifrost, product name bifrost, "
+            "graphics card under its real name"])
+        spoofed, seen = lines(phone="s24-ultra")
+        self.assertEqual(spoofed, "- Spoofed as: Galaxy S24 Ultra (Snapdragon 8 Gen 3)")
+        for fact in ("model SM-S928B", "chip SM8650", "graphics card Adreno (TM) 750"): self.assertIn(fact, seen)
+        spoofed, seen = lines(phone="s24-ultra", gpu_name="Adreno (TM) 830")
+        self.assertIn("changes of your own", spoofed); self.assertIn("graphics card Adreno (TM) 830", seen)
+        spoofed, seen = lines(**{"property.ro.product.model": "Phone 9", "property.ro.serialno": "SECRET1"})
+        self.assertEqual(spoofed, "- Spoofed as: a device of your own")
+        self.assertIn("model Phone 9", seen); self.assertIn("also changed: ro.serialno", seen); self.assertNotIn("SECRET1", seen)
+        source = Path(__file__).resolve().parents[2] / "Source/System/Android/Properties/Properties.cpp"
+        for name, value in android_settings.OWN_DEVICE.items():      # the emulator's own list says the same
+            self.assertIn(f'{{"{name.rsplit(".", 1)[1]}", "{value}"}}', source.read_text())
 
     def test_the_report_names_the_processor_and_every_graphics_card(self):
         with tempfile.TemporaryDirectory() as directory:

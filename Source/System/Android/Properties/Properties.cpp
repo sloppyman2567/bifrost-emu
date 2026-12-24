@@ -208,6 +208,7 @@ std::map<std::string, std::string> load_android_properties(const std::string& ro
     // only the partition copies, so Build.MODEL and the rest would read "unknown". Bifrost reports its own
     // generic identity, the one the Linux rootfs uses (Scripts/Setup/setup-rootfs.sh), on the plain keys and
     // on every partition's copy so they agree. ro.build.fingerprint stays the image's: it names the build that runs.
+    // OWN_DEVICE in Scripts/Android/android_settings.py repeats these names for crash reports.
     static const std::pair<const char*, const char*> kIdentity[] = {
         {"brand", "Bifrost"}, {"manufacturer", "Bifrost"}, {"model", "Bifrost Emulator"},
         {"device", "bifrost"}, {"name", "bifrost"},

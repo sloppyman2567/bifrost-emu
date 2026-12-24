@@ -165,14 +165,14 @@ def graphics(root="/"):
     return "; ".join([card for card in cards if card] + [f"Mesa {version}" for version in sorted(mesa)] + ([f"NVIDIA {nvidia}"] if nvidia else []))
 
 
-def report(app, outcome, duration, exit_code, lines, version):
-    """A Markdown report of a run that went wrong, for an issue or a chat."""
+def report(app, outcome, duration, exit_code, lines, version, device=()):
+    """A Markdown report of a run that went wrong, for an issue or a chat. `device`: android_settings.device_facts of that run."""
     trace = uncaught(lines) or [line for line in lines if NATIVE.search(line)][-25:]
     if len(trace) > 60: trace = trace[:40] + [f"... {len(trace) - 60} more lines ..."] + trace[-20:]
     facts = [("App", f"{app['label']} {app.get('version') or ''}".strip() + f" ({app['package']})"), ("What happened", outcome),
              ("Details", (finding(lines) or {}).get("what")),
              ("Ran for", (duration or "unknown") + (f", exit status {exit_code}" if exit_code is not None else "")),
-             ("Bifrost", version), ("System", system()), ("CPU", processor()), ("Graphics", graphics())]
+             ("Bifrost", version), *device, ("System", system()), ("CPU", processor()), ("Graphics", graphics())]
     text = "**Bifrost crash report**\n\n" + "\n".join(f"- {name}: {value}" for name, value in facts if value) + "\n"
     if trace: text += "\n```text\n" + "\n".join(line.replace("```", "'''")[:300] for line in trace) + "\n```\n"
     return private(text)

@@ -73,6 +73,9 @@ PHONE_DEVICES = {
                    "ro.product.device": "e3q", "ro.product.name": "e3qxxx",
                    "ro.soc.manufacturer": "QTI", "ro.soc.model": "SM8650"}, "Adreno (TM) 750"),
 }
+# What an app reads when none of that is set. Keep in step with kIdentity in Source/System/Android/Properties/Properties.cpp.
+OWN_DEVICE = {"ro.product.brand": "Bifrost", "ro.product.manufacturer": "Bifrost", "ro.product.model": "Bifrost Emulator",
+              "ro.product.device": "bifrost", "ro.product.name": "bifrost"}
 CHOICES = {"bionic_time": ("stock", "inverse-v1"),
            "window_stats_mode": tuple(name for name, _ in STATS_MODES),
            "back_key": tuple(name for name, _ in BACK_KEYS),
@@ -216,6 +219,28 @@ def phone_device(settings):
 def device_properties(settings):
     """Every property a launch sets for the app's device: the chosen phone's, under the ones the user saved."""
     return {**phone_device(settings)[0], **properties(settings)}
+
+
+def device_settings(settings):
+    """The settings that decide which device the app sees. A launch keeps them in its session record for `device_facts`."""
+    return {key: value for key, value in settings.items() if key in ("phone", "gpu_name") or property_name(key)}
+
+
+def device_facts(settings):
+    """The report's lines on the device an app was told it runs on: what it was spoofed as, and the names the app read."""
+    chosen, saved = settings.get("phone", "own"), properties(settings)
+    card = settings.get("gpu_name") or phone_device(settings)[1]
+    named = {key for key, _ in DEVICE_PROPERTIES}
+    # Any other property only by name: its value can be a serial number.
+    others = sorted(set(saved) - named)
+    custom = settings.get("gpu_name") or set(saved) - {"ro.kernel.qemu"}
+    if chosen in PHONE_DEVICES: spoofed = dict(PHONES)[chosen] + (", with changes of your own" if custom else "")
+    else: spoofed = "a device of your own" if custom else "nothing, it's Bifrost's own device"
+    seen = {**OWN_DEVICE, **device_properties(settings)}
+    names = [f"{title.lower()} {seen[key]}" for key, title in DEVICE_PROPERTIES if seen.get(key)]
+    names.append(f"graphics card {card}" if card else "graphics card under its real name")
+    if others: names.append("also changed: " + " ".join(others))
+    return [("Spoofed as", spoofed), ("Device the app saw", ", ".join(names))]
 
 
 def vulkan_driver(settings):

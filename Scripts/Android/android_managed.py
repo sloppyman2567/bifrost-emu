@@ -1393,7 +1393,8 @@ def prepare_root(app, metadata, code, installed_root, framework, art, adapters, 
                 "properties": property_overrides}
     bionic, fallback = bionic_profile(settings, identity, framework)
     if report is not None:
-        report.update(bionic_time="inverse-v1" if bionic is not None else "stock", bionic_time_fallback=fallback)
+        report.update(bionic_time="inverse-v1" if bionic is not None else "stock", bionic_time_fallback=fallback,
+                      device=android_settings.device_settings(settings))
     if fallback:
         print(f"{metadata['package']}: Android time conversion: stock (fallback: {fallback})", file=sys.stderr)
     managed = app / "managed"

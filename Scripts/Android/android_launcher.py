@@ -23,7 +23,7 @@ import android_paths
 from android_package import PACKAGE, ROOT
 from android_settings import (BACK_KEYS, DEVICE_PROPERTIES, ENTER_KEYS, GPU_NAMES, GRAPHICS_APIS, JIT_CARRIES, JIT_DISK_CACHE_SIZES, JIT_DISK_CACHES, NETWORKS, PHONES, RESOLUTIONS, ROTATIONS, FRAME_RATES, STATS_MODES, WINDOW_MODES,
                               CONTROLLERS, NOTIFICATIONS,
-                              load as load_settings, save as save_settings)
+                              device_facts, load as load_settings, save as save_settings)
 from android_processes import media_destinations, shared_folder
 from android_sessions import session_log
 
@@ -477,8 +477,10 @@ def explain_ending(session, findings=(), self_killed=False):
 def crash_report(app, version):
     """The last run's report for the person to send (android_crash.report)."""
     session = app["session"]; described = describe_session(session)
+    device = session.get("device")  # none from a run that ended before its device was settled, or of a Bifrost before 2.4.0
     return android_crash.report({**app, "version": app.get("version_name")}, described["outcome"], described["duration"],
-                                session.get("exit_code"), read_log(session_log(session)), version)
+                                session.get("exit_code"), read_log(session_log(session)), version,
+                                device_facts(device) if isinstance(device, dict) else ())
 
 
 def saved_folders(app):
@@ -2620,7 +2622,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.open_folder.clicked.connect(lambda: self.open_path(str(Path(log).parent)
                 if (log := session_log(self.drawer_app()["session"])) else None))
             self.copy_report = QPushButton("Copy report"); self.copy_report.setObjectName("ghost")
-            self.copy_report.setToolTip("Copies what went wrong, your system, CPU and graphics card, without your user name, mail address or web addresses")
+            self.copy_report.setToolTip("Copies what went wrong, the device the app saw, your system, CPU and graphics card, without your user name, "
+                                        "mail address or web addresses")
             self.copy_report.clicked.connect(self.copy_crash_report)
             layout.addWidget(self.copy_report); layout.addWidget(self.open_log); layout.addWidget(self.open_folder)
             self.drawer.hide()
