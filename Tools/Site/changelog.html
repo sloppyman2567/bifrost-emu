@@ -13,25 +13,41 @@
     <h3>Graphics</h3>
     <ul>
       <li>Games and programs that use Vulkan can now use ray tracing if your graphics card has it. We tested it with programs of our own, not with a game yet.</li>
+      <li>Android games that use Vulkan draw straight into their window. Until now the processor copied every picture twice, and the game had to wait for it. With vertical sync on, these games now also keep to your screen’s refresh rate. We ran Zenless Zone Zero this way on Wayland and a small app of our own on X11. We haven’t tried an NVIDIA card yet.</li>
       <li>Bifrost spends 3 to 7 times less time on each Vulkan command. We haven’t measured yet how much of that a game notices.</li>
       <li>Fixed several crashes in Vulkan. Long lists, big shaders and big shader caches are no longer cut off or refused.</li>
       <li>Games now get an honest answer when they ask whether a Vulkan function exists. If a game that used to start no longer does, please report it.</li>
+      <li>Android games that load many textures at once, such as Zenless Zone Zero, have them converted on the graphics card again. Big loads were left to the processor, and in one session that took a third of its work.</li>
+      <li>Fixed a crash when a game used texture memory while Bifrost was still reading it. It could also overwrite the game’s own data.</li>
+      <li>Fixed a crash in Zenless Zone Zero on AMD cards while it loads. The game unpacked some textures by itself and wrote past the end of its memory. Your graphics card does that work now, in every Android game that uses Vulkan. NVIDIA cards get this too, but we haven’t tried it on one yet.</li>
       <li>On X11, the picture keeps up with the window when you drag its edge. We checked this with KDE’s window manager only.</li>
     </ul>
     <h3>Android games</h3>
     <ul>
       <li>Umamusume freezes for less time while it starts. Bifrost has a fast way of converting times, and a mistake had switched it off in all apps that use it. One freeze went from about 1.05 to 0.75 seconds.</li>
+      <li>Zenless Zone Zero is now listed as playable. It’s stable and can run well, depending on your PC. Moving to another part of the city takes about 4 seconds instead of 8 or 9. We haven’t tried battles yet.</li>
+      <li>Honkai: Star Rail is now listed as playable too. Battles work, and it runs well on the PC we tried.</li>
       <li>Games unpack their compressed files about twice as fast.</li>
+      <li>Large Unity games lose less time when the engine and the game’s own code call each other. In Zenless Zone Zero that was up to a tenth of a slow frame. We haven’t measured in the game yet how much this fix gains.</li>
+      <li>The math that games use to normalize directions and count bits runs about 12 times faster. In Zenless Zone Zero it took about half a millisecond of each frame, and more in slow ones.</li>
       <li>Some CPU instructions that Umamusume’s lobby uses a lot, and that Bifrost handled slowly, are now translated.</li>
     </ul>
     <h3>App library and installer</h3>
     <ul>
       <li>You can use the installer with a controller.</li>
+      <li>The blue outline around the selected setting moves with the page when you scroll.</li>
+      <li>While a game keeps your PC awake, your desktop shows the game’s name and icon instead of <code>bifrost-emu</code>. We checked this on KDE.</li>
       <li>An update tells you when the Android part hasn’t changed, and skips copying it.</li>
+      <li>You can choose the graphics card name a game sees: <strong>Settings → Compatibility → Graphics card name</strong>. Some games only know phone chips and draw a blurry picture on anything else. With a phone chip’s name, Zenless Zone Zero looks notably sharper. It’s off unless you set it, and online games may have rules against it. The stats show your real card and the name the game sees.</li>
+      <li>You can keep a game away from Vulkan: <strong>Settings → Compatibility → Graphics → OpenGL only</strong>. Try it if a game looks wrong or crashes with Vulkan. A game made only for Vulkan won’t start that way. We checked it with a small app of our own, not with a game yet.</li>
+      <li><strong>Copy from another app</strong>, also in the Compatibility settings, takes over the phone and the graphics card name you set for another app.</li>
+      <li>The stats in the game window show how much of the graphics card and its memory the game uses, after its CPU and RAM. The window title shows the game’s graphics memory in Vulkan games too. NVIDIA’s own driver doesn’t report these numbers.</li>
+      <li>The stats in the game window name the Bifrost version on a line of its own.</li>
       <li>The card of a running app counts the seconds you’ve played. App settings start with the ones you’re most likely to need: window, frame rate, resolution, rotation and controller.</li>
     </ul>
     <h3>Fixes</h3>
     <ul>
+      <li>When an Android app crashes, the crash reporter in Android’s WebView can now read the app’s process information. It used to give up without a report, because Bifrost left the list of groups out.</li>
       <li>A program or game that has finished no longer stays open because one of its threads is stuck. It closes after a second.</li>
       <li>A timer or another signal can no longer make a file write fail, which could lose data. Interrupted reads, writes and waits now go on by themselves as on Linux.</li>
       <li>Programs that add up long lists of numbers run faster. The neural network test in CoreMark-Pro takes 12% less time.</li>
