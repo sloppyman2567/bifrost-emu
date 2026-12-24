@@ -372,6 +372,7 @@ void FrostJIT::scan_covered_guards(const std::vector<IRInst>& insts) {
             const IRInst& prev = insts[j];
             const bool prev_mem = prev.op == IROp::LOAD_MEM || prev.op == IROp::STORE_MEM;
             if (prev.aux == 1 && (prev.op == IROp::BRCOND_ZERO || prev.op == IROp::BRCOND_BIT || prev.op == IROp::BRCOND)) continue;
+            if (prev.op == IROp::BR_EXPECT || (prev.op == IROp::BRCOND_FALLTHRU && prev.aux)) continue;
             if (!has_trait(prev.op, kInline)) break;
             // A load into the base moves the address under every later access; so does any other write to it.
             if (prev.dest == base && prev.op != IROp::STORE_MEM) break;
@@ -586,9 +587,8 @@ bool FrostJIT::scan_loop_carried_flags(const std::vector<IRInst>& insts) {
         // it before any explicit reader. Match emit_memory_guard.
         // An interpreter step or a memory helper can also read NZCV.
         bool consumer = has_trait(inst.op, kFaults) || inst.reads_nzcv();
-        if (inst.op == IROp::BRCOND_FALLTHRU)
-            consumer = inst.fallthru_params().edge != FollowedEdge::None;  // a callback stop sees the flags
         // A mid-block exit leaves with NZCV visible to its target; the branch that ends the block is the loop's own edge.
+        if (inst.op == IROp::BR_EXPECT) consumer = true;  // another target sees them
         if (inst.op == IROp::BRCOND_ZERO || inst.op == IROp::BRCOND_BIT)
             consumer = inst.aux == 1 && !flag_setter_seen && !exit_flags_dead(inst.branch_target());
         if (consumer && !flag_setter_seen) {

@@ -218,6 +218,20 @@ keeps rewriting a function the others call, and one forks three times. A model i
 sets the sizes. One run rarely shows a race: loop it, with a small `kCodeChunk` ([contract](../../External/frostjit/Source/FrostJIT/AGENTS.md)). It does not cover
 signals other than its own faults, code-cache recycling and renewal (`jit_generations`) or a game.
 
+### Regions (2026-12-24)
+
+`Scripts/Testing/test_jit_regions.sh` (`run_tests.sh` entry `jit_regions`, about 1 s) runs `jit_return_ring`, `jit_late_registers`, `jit_nzcv_fault` and
+`jit_carry_follow` with `BIFROST_REGIONS=1` and thresholds low enough for regions to form: as they are, with IR validation, without register passing and
+without the return ring. `-v` must report regions there, and none without the switch or with `BIFROST_REGIONS=0`. `jit_late_registers` faults between two writes of a
+constant to the same registers, in a leaf and with x30 among them, and its handler must see the first one. To put every JIT test under regions, set the same three variables
+for the runner:
+
+```sh
+BIFROST_REGIONS=1 BIFROST_CARRY_AFTER=32 BIFROST_REGION_AFTER=128 bash Scripts/Testing/run_tests.sh --unit --filter 'jit|thread|signal'
+```
+
+`jit_cache` fails that way, because it checks which counters a cache keeps with the ordinary thresholds. Not covered: a game.
+
 ### Carry follows the hot side of an exit (2026-11-24)
 
 `External/frostjit/Tests/Unit/jit_carry_follow.c` and `Scripts/Testing/test_jit_carry_follow.sh` (`run_tests.sh` entry `jit_carry_follow`, also a threaded oracle in

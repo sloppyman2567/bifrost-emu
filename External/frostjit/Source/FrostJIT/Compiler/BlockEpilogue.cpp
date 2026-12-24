@@ -105,6 +105,7 @@ void FrostJIT::emit_block_epilogue(BlockBuild& b) {
         if (expired != SIZE_MAX) patch_jcc_rel8(expired, static_cast<int8_t>(code_buf_used_ - (expired + 2)));
         // A register branch's slot is never patched (dynamic target); try
         // the indirect-branch table instead of returning to the dispatcher.
+        if (indirect_exit_) emit_carry_target_sample();
         if (indirect_exit_ && !dbg().no_chain) {
             if (b.ir_block.ends_in_ret && uses_return_ring()) emit_ring_return();
             emit_indirect_branch_probe(return_pc);

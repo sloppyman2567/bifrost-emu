@@ -321,6 +321,9 @@ void FrostJIT::dump_code_cache_stats() {
         fprintf(stderr, "[JIT] carry calls followed: %llu, returns followed: %llu\n",
                 (unsigned long long)carry_calls_followed.load(std::memory_order_relaxed),
                 (unsigned long long)carry_returns_followed.load(std::memory_order_relaxed));
+        fprintf(stderr, "[JIT] regions: %llu, guest instructions %llu, indirect branches followed %llu, usual targets known %zu\n",
+                (unsigned long long)regions_formed.load(std::memory_order_relaxed), (unsigned long long)region_instrs.load(std::memory_order_relaxed),
+                (unsigned long long)region_expects.load(std::memory_order_relaxed), carry_targets_.size());
         fprintf(stderr, "[JIT] carry jumps followed: %llu\n", (unsigned long long)carry_jumps_followed.load(std::memory_order_relaxed));
     }
     if (dbg().carry && !dbg().no_reg_pass)

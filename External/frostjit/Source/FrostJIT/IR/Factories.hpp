@@ -741,6 +741,23 @@ inline IRInst IRInst::make_brcond_fallthru(uint64_t target, uint64_t arm_pc, Fol
 inline BrCondFallthruParams IRInst::fallthru_params() const {
     return BrCondFallthruParams{imm, static_cast<FollowedEdge>(aux)};
 }
+// A followed indirect branch: imm=the pc the block goes on at, aux=the kind of branch.
+struct BrExpectParams {
+    uint64_t target = 0;
+    FollowedEdge edge = FollowedEdge::Jump;
+};
+inline IRInst IRInst::make_br_expect(uint16_t src, uint64_t target, uint64_t arm_pc, FollowedEdge edge) {
+    IRInst inst{};
+    inst.op = IROp::BR_EXPECT;
+    inst.src1 = src;
+    inst.aux = static_cast<uint16_t>(edge);
+    inst.imm = target;
+    inst.arm_pc = arm_pc;
+    return inst;
+}
+inline BrExpectParams IRInst::br_expect_params() const {
+    return BrExpectParams{imm, static_cast<FollowedEdge>(aux)};
+}
 // Mid-block conditional skip (leaf inlining): cond=ARM condition,
 // imm=region op count (patched after translation via set_skip_count).
 inline IRInst IRInst::make_brcond_skip(uint8_t cond, uint64_t arm_pc) {

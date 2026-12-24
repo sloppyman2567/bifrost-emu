@@ -40,12 +40,14 @@ void FrostJIT::emit_return_ring_setup() {
     emit_u32(frame_exit_stub_ - static_cast<uint32_t>(code_buf_used_ + 4));
     emit_push(RAX);
 }
-// The guest call being compiled has set x30 to `pc` with a store of its own. That store is never left pending, because it writes a constant
-// (STORE_REG in Memory.cpp), so memory holds the value, and so does x30's register if it still has one.
+// The guest call being compiled has set x30 to `pc` with a store of its own, and memory holds the value already, as does x30's register if it
+// still has one. Not when only the exits write it (plan_carry_writes).
 bool FrostJIT::x30_stored_as(uint64_t pc) const {
     for (size_t i = cur_op_index_; i-- > 0;) {
         const IRInst& op = (*cur_insts_)[i];
         if (op.op == IROp::STORE_REG && op.dest == 30) {
+            for (const CarryWrite& w : carry_writes_)
+                if (w.store == static_cast<int>(i) && w.through > w.store) return false;  // left to the exits
             const auto value = jit_consts_.find(op.src1);
             return value != jit_consts_.end() && value->second == pc;
         }
@@ -88,6 +90,13 @@ void FrostJIT::emit_ring_return() {
     emit_byte(0x48); emit_byte(0x39); emit_byte(0x44); emit_byte(0x24); emit_byte(0x08);   // cmp [rsp+8], rax
     emit_byte(0x75); emit_byte(0x01);                                                      // jne past the ret
     emit_ret();
+}
+// A followed RET to the caller of this block: it goes on at `target` (a host register) without a host `ret`, so the pair comes off here.
+void FrostJIT::emit_ring_drop(int target) {
+    emit_byte(static_cast<uint8_t>(0x48 | (target >= 8 ? 4 : 0)));                         // cmp [rsp+8], target
+    emit_byte(0x39); emit_byte(modrm(1, target & 7, 4)); emit_byte(0x24); emit_byte(0x08);
+    emit_byte(0x75); emit_byte(0x05);                                                      // jne past the lea
+    emit_byte(0x48); emit_byte(0x8D); emit_byte(0x64); emit_byte(0x24); emit_byte(0x10);   // lea rsp, [rsp+16]
 }
 // A call that Carry follows while its RET is left to another block: the callee's code goes on behind the landing.
 void FrostJIT::emit_followed_call(uint64_t return_pc) {

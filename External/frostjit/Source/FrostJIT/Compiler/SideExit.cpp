@@ -10,12 +10,14 @@
 // target, so patching, back references, MT edges, unpatching and invalidation need no second kind of slot.
 #include "FrostJIT/Compiler/BlockAnalysis.hpp"
 #include "FrostJIT/Compiler/FrostJIT.hpp"
+#include "FrostJIT/Carry/HotLoop.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include <cstdint>
 #include <vector>
 #include <algorithm>
 #include <cstring>
+#include <stdexcept>
 
 namespace arm64emu {
 
@@ -108,7 +110,7 @@ int FrostJIT::compile_cbz_side_exit(const IRInst& inst) {
     emit_byte(0x85); emit_byte(modrm(3, s1 & 7, s1 & 7));  // test s1, s1
     const size_t jcc = emit_jcc_rel32_placeholder(bp.cond == 0 ? 4 /*JE*/ : 5 /*JNE*/);
     deferred_side_exits_.push_back({jcc, bp.target, capture_guard_state()});
-    deferred_side_exits_.back().branch_pc = inst.arm_pc;
+    deferred_side_exits_.back().exit_index = take_carry_exit(inst.arm_pc);
     block_has_side_exit_ = true;
     return 0;
 }
@@ -123,7 +125,7 @@ int FrostJIT::compile_bit_side_exit(const IRInst& inst) {
     emit_byte(0x0F); emit_byte(0xBA); emit_byte(modrm(3, 4, s1 & 7)); emit_byte(bp.bit);  // bt s1, bit
     const size_t jcc = emit_jcc_rel32_placeholder(bp.cond == 0 ? 3 /*JNC: bit clear*/ : 2 /*JC: bit set*/);
     deferred_side_exits_.push_back({jcc, bp.target, capture_guard_state()});
-    deferred_side_exits_.back().branch_pc = inst.arm_pc;
+    deferred_side_exits_.back().exit_index = take_carry_exit(inst.arm_pc);
     block_has_side_exit_ = true;
     return 0;
 }
@@ -166,7 +168,7 @@ int FrostJIT::compile_cond_side_exit(const IRInst& inst) {
     bool repeat = bp.target == current_start_pc_ && selfloop_stop_hoisted_ &&
         keep_store_dest_ && !carry_profile_ && !lean_budget_ && !block_stats_ &&
         !vec_allocator_active_ && !vec_cache_active_ && !fp_cache_active_ &&
-        !rp_mirrors_ && carry_writes_.empty() && data_tbi();
+        !rp_mirrors_ && !carry_holds_sources_ && data_tbi();
     if (repeat) {
         for (int v = 0; v < 31; ++v)
             if (arch_pin_[v] >= 0 && vreg_home_[v] != arch_pin_[v]) repeat = false;
@@ -212,13 +214,41 @@ int FrostJIT::compile_cond_side_exit(const IRInst& inst) {
     }
     const size_t jcc = emit_jcc_rel32_placeholder(cc);
     DeferredSideExit exit{jcc, bp.target, capture_guard_state()};
-    exit.branch_pc = inst.arm_pc;
+    exit.exit_index = take_carry_exit(inst.arm_pc);
     exit.flags_in_host = flags_in_host_ && !direct_mask;  // a direct test left nothing in RFLAGS
     exit.flags_from_sub = flags_from_sub_;
     exit.flags_match_pstate = flags_match_pstate_;
     exit.need_cmc = need_cmc;
     if (need_cmc) emit_byte(0xF5);  // the continuing path sees the flags as they were
     deferred_side_exits_.push_back(std::move(exit));
+    block_has_side_exit_ = true;
+    return 0;
+}
+
+// A followed BR, BLR or RET: one compare with the pc the block goes on at. Any other target leaves through the indirect lookup, from the
+// state captured here.
+int FrostJIT::compile_expected_branch(const IRInst& inst) {
+    const BrExpectParams p = inst.br_expect_params();
+    clobber_flags(false, /*preserve_gprs=*/true);
+    clobber_host_reg(RAX);
+    GprScope scratch(*this);
+    scratch.hold(RAX);
+    const int target = ensure_vreg(inst.src1);
+    if (p.target <= INT32_MAX) {
+        emit_alu_imm(target, 7, static_cast<int32_t>(p.target));  // cmp
+    } else {
+        emit_mov_imm64(RAX, p.target);
+        emit_cmp_reg(target, RAX);
+    }
+    DeferredSideExit other{emit_jcc_rel32_placeholder(5), 0, capture_guard_state()};
+    other.exit_index = take_carry_exit(inst.arm_pc);
+    other.dynamic_target = inst.src1;
+    other.dynamic_edge = p.edge;
+    other.return_pc = p.edge == FollowedEdge::Call ? inst.arm_pc + 4 : 0;
+    deferred_side_exits_.push_back(std::move(other));
+    // The return ring follows the path: a return to the caller of this block takes its pair off, a call that stays open puts one on.
+    if (p.edge == FollowedEdge::ReturnOut && uses_return_ring()) emit_ring_drop(target);
+    if (p.edge == FollowedEdge::Call && take_open_call()) emit_followed_call(inst.arm_pc + 4);
     block_has_side_exit_ = true;
     return 0;
 }
@@ -233,8 +263,6 @@ void FrostJIT::flush_deferred_side_exits() {
     const uint64_t saved_layout = rp_taken_layout_;
     for (const DeferredSideExit& exit : deferred_side_exits_) {
         patch_jcc_rel32(exit.branch, static_cast<int32_t>(code_buf_used_ - (exit.branch + 6)));
-        if (exit.depth_branch != SIZE_MAX)
-            patch_jcc_rel32(exit.depth_branch, static_cast<int32_t>(code_buf_used_ - (exit.depth_branch + 6)));
         GuardState state = exit.state;
         swap_guard_state(state);
         emit_carry_writes(exit.state.op_index);
@@ -255,11 +283,28 @@ void FrostJIT::flush_deferred_side_exits() {
         // emit_taken_path_epilogue won't store them again. swap_guard_state
         // restores the main path's dirty bits; loop-carried pins still flush here.
         vec_cache_writeback_all_pinned(true);
-        if (exit.dispatch_only) {
-            // The stop comparison already committed NZCV. Never chain
-            // past the host boundary, even if the target is translated.
-            emit_mov_imm_to_rax(exit.target);
+        const auto count_taken = [&] {
+            if (!carry_profile_ || carry_profile_->to_region) return;
+            // The profile leaves out the exits that are not profiled, in the same order.
+            int slot = -1;
+            for (int i = 0; i <= exit.exit_index; ++i)
+                if ((carry_profile_->flipped & kCarryRepeatProfile) || carry_exits_[i].eligible) ++slot;
+            if (exit.exit_index < 0 || (!(carry_profile_->flipped & kCarryRepeatProfile) && !carry_exits_[exit.exit_index].eligible)) return;
+            emit_mov_imm64(RAX, reinterpret_cast<uint64_t>(&carry_profile_->taken[slot]));
+            emit_byte(0x83); emit_byte(0x00); emit_byte(0x01);  // add dword [rax], 1
+        };
+        if (exit.dynamic_target >= 0) {
+            // NZCV went to memory before the compare. The target's register is still the captured one: the stores only read.
+            const int host = vreg_home_[exit.dynamic_target];
+            if (host < 0) throw std::logic_error("a followed branch lost its target");
+            count_taken();
+            emit_mov_reg(RAX, host);
             emit_store(CPU_REG, PC_OFF, RAX);
+            if (!dbg().no_chain) {
+                const bool ring = uses_return_ring();
+                if (ring && (exit.dynamic_edge == FollowedEdge::Return || exit.dynamic_edge == FollowedEdge::ReturnOut)) emit_ring_return();
+                emit_indirect_branch_probe(ring ? exit.return_pc : 0);
+            }
             emit_frame_return(true);
             swap_guard_state(state);
             continue;
@@ -277,14 +322,7 @@ void FrostJIT::flush_deferred_side_exits() {
         flags_match_pstate_ = saved_match;
         // RAX is about to carry the target PC: its occupant is already stored above, and must not be stored again as a PC.
         invalidate_host_regs(1u << RAX);
-        if (carry_profile_) {  // count the taken exit
-            for (int i = 0; i < carry_profile_->exits; ++i) {
-                if (carry_profile_->block_pc + static_cast<int64_t>(carry_profile_->branch_off[i]) != exit.branch_pc) continue;
-                emit_mov_imm64(RAX, reinterpret_cast<uint64_t>(&carry_profile_->taken[i]));
-                emit_byte(0x83); emit_byte(0x00); emit_byte(0x01);  // add dword [rax], 1
-                break;
-            }
-        }
+        count_taken();
         taken_chain_target_pc_ = exit.target;
         const uint64_t layout = carry_loop_side_reg_pass_ ? rp_carry_side_layout(exit.target) : 0;
         emit_taken_path_epilogue(layout);

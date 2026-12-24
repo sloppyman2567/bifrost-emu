@@ -53,7 +53,8 @@ static inline const char* cond_name(uint8_t c) {
 }
 // A direct branch normally ends the block. Carry may keep going
 // through a call or a return with a proven target.
-enum class FollowedEdge : uint16_t { None, Call, Return };
+// ReturnOut: a RET to the caller of the block, not of a call the block followed.
+enum class FollowedEdge : uint16_t { None, Call, Return, Jump, ReturnOut };
 
 // A single IR instruction.
 struct IRInst {
@@ -248,6 +249,8 @@ struct IRInst {
     struct BrCondBitParams brcond_bit_params() const;
     static IRInst make_brcond_fallthru(uint64_t target, uint64_t arm_pc, FollowedEdge edge = FollowedEdge::None);
     struct BrCondFallthruParams fallthru_params() const;
+    static IRInst make_br_expect(uint16_t src, uint64_t target, uint64_t arm_pc, FollowedEdge edge);
+    struct BrExpectParams br_expect_params() const;
     static IRInst make_brcond_skip(uint8_t cond, uint64_t arm_pc);
     struct BrCondSkipParams brcond_skip_params() const;
     static IRInst make_bl_call(uint64_t target, uint64_t arm_pc);

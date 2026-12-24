@@ -101,8 +101,10 @@ IR_OP(BRCOND,             None,       None,   None,  Reads,       Branch, kKeeps
 IR_OP(BRCOND_ZERO,        None,       Value,  None,  Keeps,       Branch, kKeepsXmm)
 // if ((src1 >> bit) & 1) == (cond == NE): pc = imm
 IR_OP(BRCOND_BIT,         None,       Value,  None,  Keeps,       Branch, kKeepsXmm)
-// Direct B/BL. aux 1/2 (FollowedEdge): a followed BL or proven RET, a stop check instead of a block end.
+// Direct B/BL. aux (FollowedEdge): the block goes on past it, at a followed BL or a RET or BLR whose target is known.
 IR_OP(BRCOND_FALLTHRU,    None,       None,   None,  Keeps,       Branch, kKeepsXmm)
+// A followed BR, BLR or RET: the block goes on at imm if src1 is that pc, else it leaves for src1. aux = FollowedEdge.
+IR_OP(BR_EXPECT,          None,       Value,  None,  Keeps,       Branch, kKeepsXmm)
 // Mid-block conditional skip (leaf inlining): if cond, jump over the next `imm` IR ops. Does not end the block, both paths stay
 // inline. Used to flatten a leaf's forward branch; arm_pc = the branch's ARM PC.
 IR_OP(BRCOND_SKIP,        None,       None,   None,  Reads,       Branch, kKeepsXmm)

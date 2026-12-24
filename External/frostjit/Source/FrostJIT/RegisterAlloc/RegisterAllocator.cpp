@@ -502,7 +502,7 @@ int FrostJIT::avoid_gpr_clobbers(int v, int candidate, int excl1, int excl2) {
 void FrostJIT::relocate_simd_temps(uint16_t clobbers) {
     uint16_t candidates = dirty_host_regs_ & clobbers & ~unavailable_gprs();
     // Freeing RAX under live flags can force a push/pop around LAHF.
-    if (!candidates || flags_in_host_ || nzcv_lazy_.active || !carry_writes_.empty() || !cur_insts_) return;
+    if (!candidates || flags_in_host_ || nzcv_lazy_.active || carry_holds_sources_ || !cur_insts_) return;
     const unsigned blocked = unavailable_gprs() | clobbers | (1u << RAX) | (1u << RCX);
     while (candidates) {
         const int from = __builtin_ctz(candidates);

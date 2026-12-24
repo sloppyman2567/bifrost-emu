@@ -43,6 +43,9 @@ struct CoreDebugFlags {
     bool no_reg_pass = false;  // BIFROST_NO_REG_PASS: with Carry, chain edges enter the successor through its normal entry (no guest registers passed in host registers)
     bool reg_pass_through = false;  // BIFROST_REG_PASS_THROUGH=1: with Carry, a block also loads registers it does not touch when every predecessor holds them, to hand them on (a loss on CoreMark and the small benchmarks)
     bool no_carry_follow = false;  // BIFROST_NO_CARRY_FOLLOW: with Carry, a block never profiles its exits or follows the taken side of one
+    bool regions = false;  // BIFROST_REGIONS=1 (experimental): with Carry, a promoted block that keeps running goes on through several calls and the usual target of an indirect branch
+    int region_after = 4096;  // BIFROST_REGION_AFTER=N: entries of a promoted block before it becomes a region
+    int region_insts = 128;  // BIFROST_REGION_INSTS=N: how many guest instructions a region gets (32..512)
     uint32_t carry_after = 2048;  // BIFROST_CARRY_AFTER=N: with Carry, a new block is translated the Lean way and again with Carry after N entries (0: with Carry at once)
     bool no_reg_pass_partial = false;  // BIFROST_NO_REG_PASS_PARTIAL: an edge that covers only some entry registers enters the plain entry
     bool no_loop_copy = false;  // BIFROST_NO_LOOP_COPY: a short loop's body is never translated twice in a row
@@ -226,6 +229,9 @@ struct CoreDebugFlags {
         f.no_reg_pass = env("BIFROST_NO_REG_PASS");
         f.reg_pass_through = env("BIFROST_REG_PASS_THROUGH");
         f.no_reg_pass_partial = env("BIFROST_NO_REG_PASS_PARTIAL");
+        if (const char* regions = std::getenv("BIFROST_REGIONS")) f.regions = std::strcmp(regions, "0") != 0;
+        if (const char* n = std::getenv("BIFROST_REGION_AFTER")) f.region_after = static_cast<int>(std::clamp(std::strtol(n, nullptr, 10), 1L, 1L << 30));
+        if (const char* n = std::getenv("BIFROST_REGION_INSTS")) f.region_insts = static_cast<int>(std::clamp(std::strtol(n, nullptr, 10), 32L, 512L));
         f.no_carry_follow = env("BIFROST_NO_CARRY_FOLLOW");
         if (const char* after = std::getenv("BIFROST_CARRY_AFTER")) f.carry_after = static_cast<uint32_t>(std::min<unsigned long>(std::strtoul(after, nullptr, 10), 1u << 30));
         f.no_loop_copy = env("BIFROST_NO_LOOP_COPY");

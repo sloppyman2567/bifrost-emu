@@ -372,7 +372,14 @@ public:
     void emit_return_landing(uint64_t pc);
     void emit_ring_return();
     void emit_followed_call(uint64_t return_pc);
-    bool followed_call_open_ = false;  // this block follows a call whose RET it leaves to another block
+    // This compile's followed calls, in order: whether its RET is left to another block. They are compiled in the same order.
+    std::vector<bool> followed_calls_open_;
+    size_t followed_call_next_ = 0;
+    bool take_open_call() {
+        const size_t i = followed_call_next_++;
+        return i < followed_calls_open_.size() && followed_calls_open_[i] && uses_return_ring();
+    }
+    void emit_ring_drop(int target);
     // MT preemption poll (loads only); returns the jne-to-cold patch offset.
     size_t emit_preempt_poll(int cpu_reg, int scratch);
     void emit_preempt_compare(int cpu_reg, int scratch);  // leaves the flags for a JNE on expiry
@@ -673,6 +680,14 @@ private:
         for (const CarryExit& e : carry_exits_) if (e.pc == pc) return &e;
         return nullptr;
     }
+    // The position in carry_exits_ of the exit being compiled: they are compiled in the order they were formed, and a region can hold
+    // a branch twice.
+    size_t carry_exit_next_ = 0;
+    int take_carry_exit(uint64_t pc) {
+        for (size_t i = carry_exit_next_; i < carry_exits_.size(); ++i)
+            if (carry_exits_[i].pc == pc) { carry_exit_next_ = i + 1; return static_cast<int>(i); }
+        return -1;
+    }
     uint64_t carry_continuation(uint64_t pc) const {
         const CarryExit* e = carry_exit_at(pc);
         return e ? e->cont : pc + 4;
@@ -701,8 +716,18 @@ private:
     size_t carry_trip_jcc_ = SIZE_MAX;
     std::unordered_set<uint64_t> carry_follow_taken_, carry_done_;  // under blocks_mutex_
     std::unordered_map<uint64_t, uint8_t> carry_toggles_, carry_rounds_;
+    // Under blocks_mutex_: the usual target of a BR, BLR or RET by its pc, once a profile knew (else kNoUsualTarget).
+    std::unordered_map<uint64_t, uint64_t> carry_targets_;
+    std::unordered_set<uint64_t> code_stops_;     // under blocks_mutex_: stop pcs a host put into real code (keep_stop_apart)
+    std::atomic<bool> has_code_stops_{false};
+    void keep_stop_apart(uint64_t pc);
+    std::unordered_set<uint64_t> carry_regions_;  // under blocks_mutex_: promoted blocks that kept running and are regions from now on
+    // Under blocks_mutex_: how often a conditional branch on a profiled path was taken, in 1/255, by its pc.
+    std::unordered_map<uint64_t, uint8_t> carry_bias_;
     std::unordered_map<uint64_t, uint8_t> loop_lengths_;  // a short loop's pc -> what its profiles found (Carry/HotLoop.hpp)
-    PcFilter<11> carry_tripped_;  // the blocks in carry_rounds_ (and so carry_done_) and loop_lengths_ and the branches in carry_follow_taken_
+    // The blocks in carry_rounds_ (and so carry_done_), loop_lengths_ and carry_regions_, and the branches in carry_follow_taken_,
+    // carry_targets_ and carry_bias_.
+    PcFilter<11> carry_tripped_;
     std::deque<int32_t> lean_budgets_;         // addressed by generated code: never freed before the JIT
     int32_t* lean_budget_ = nullptr;           // this compile
     int32_t* loop_ticks_ = nullptr;            // this compile: ticks left until a short loop's passes are counted (emit_selfloop_exit), in lean_budgets_ too
@@ -754,17 +779,20 @@ private:
     PcFilter<16> tagged_accesses_;             // pcs of accesses that keep their gate (keep_access_gate), on the core
     void emit_carry_budget_check();
     void emit_carry_trip_stub(uint64_t start_pc);
+    void emit_carry_target_sample();
     // Retires the block at pc so the next dispatch translates it again, keeping the predecessors it is chained from (under the table lock).
     void retire_for_retranslation_locked(uint64_t pc);
     std::atomic<uint64_t> side_exit_blocks{0};  // blocks translated with a mid-block exit (-v)
     std::atomic<uint64_t> carry_calls_followed{0}, carry_returns_followed{0};
     static bool carry_preserves_lr(const IRInst& op);
+    std::atomic<uint64_t> regions_formed{0}, region_instrs{0}, region_expects{0};  // blocks that follow an indirect branch or two calls (-v)
     std::atomic<uint64_t> carry_jumps_followed{0};  // unconditional jumps a Carry translation went on through (-v)
     static constexpr uint64_t kSideExitKeyBit = 1ull << 63;
     static uint64_t side_exit_key(uint64_t pc, size_t index) { return kSideExitKeyBit | (pc << 8) | index; }
     // Scan from the block start for a loop whose only inner branches are CBZ/CBNZ exits (BlockFormation.cpp).
     int side_exit_loop_extent(uint64_t start_pc, int limit, std::vector<uint64_t>& exits);
     void flush_deferred_side_exits();
+    int compile_expected_branch(const IRInst& inst);
     int compile_cbz_side_exit(const IRInst& inst);
     int compile_bit_side_exit(const IRInst& inst);
     int compile_cond_side_exit(const IRInst& inst);

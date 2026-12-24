@@ -34,6 +34,9 @@ private:
     // before scratch/frame growth becomes excessive. Calls retain their
     // independent limits. The diagnostic cap permits matched A/B runs.
     const int lean_limit = dbg().jit_block_limit ? dbg().jit_block_limit : 32;
+    // A region: a promoted block that kept running, and goes on through several calls, their returns and the usual target of an indirect
+    // branch. Without one a block follows at most one direct call.
+    const bool region;
     // Only a promoted path can grow through more block boundaries. Keep
     // the original loop probe, IR density, call and side-exit limits.
     const int max_block_insts;
@@ -54,10 +57,14 @@ private:
     uint64_t split_skip_pc = 0;  // a followed branch's target: its code is copied even when a block starts there
     bool followed_run = false;
     uint64_t first_run_end = 0;  // once a branch or jump was followed: the end of the run that starts at start_pc
-    // Follow at most one direct call. The callee and continuation each
-    // start a dependency range, including the RET in the callee's range.
+    // The callee and continuation of a followed call each start a dependency range, including the RET in the callee's.
+    const int max_exits;
     bool followed_call = false;
-    uint64_t return_pc = 0;
+    // The calls the path is inside of. X30 still holds return_pc if `proven`: no op since the call may have written it (carry_preserves_lr).
+    struct OpenCall { uint64_t entry, return_pc; bool proven; size_t first_range, index; };  // first_range: where its code starts in inlined_ranges_
+    std::vector<OpenCall> open_calls;
+    int followed_indirect = 0, followed_calls = 0;
+    bool tail_known = false;  // the indirect branch that ends a block that is not a region has a usual target
     // A loop body up to twice the Lean cap stays one block (selfloop_extent).
     int block_cap = max_block_insts;
     bool loop_probed = false;
@@ -65,7 +72,11 @@ private:
     static constexpr int32_t kNoBlock = -1;
     int32_t block_at(uint64_t pc) const;
     bool block_holds(uint64_t pc) const;
-    bool can_follow(uint64_t pc) const;
+    bool holds_since(size_t first, uint64_t pc) const;
+    bool can_follow(uint64_t pc) const { return !block_holds(pc) && followable(pc); }
+    bool followable(uint64_t pc) const;
+    bool can_call(uint64_t pc) const;
+    bool can_return(uint64_t pc) const;
     bool within_cap();
     bool stops_at_known_block();
     // Each takes the instructions at cur_pc in its own way and moves past them, or returns false.
@@ -77,6 +88,19 @@ private:
     bool may_side_exit(const DecodedInst& d, bool& carry_formed);
     bool leave_where_not_taken(IRInst& branch) const;
     void make_side_exit(const DecodedInst& d, bool carry_formed, uint64_t& follow_to);
+    bool budget_reached() const;
+    bool regions_allowed() const {
+        return carry_formation && dbg().regions && !dbg().no_carry_follow && chain_skip_enabled() && !dbg().no_bl_call &&
+               !dbg().no_chain && !dbg().need_store_pc();
+    }
+    bool block_words_end_in_call() const { return !jit.block_words_.empty() && (jit.block_words_.back() & 0xfc000000u) == 0x94000000u; }
+    void lose_return_address();
+    void enter_call(uint64_t entry);
+    void leave_call();
+    float reach = 1;            // the share of a region's passes that are still on its path
+    bool go_taken = false;      // the side of the conditional branch at cur_pc that a region goes on along
+    bool stays_likely(const DecodedInst& d);
+    uint64_t expected_target(const DecodedInst& d) const;
     // The ordinary case: one instruction, and the branch it may follow. False: the block stops after it.
     bool translate_one(const DecodedInst& d, uint32_t inst);
 };
@@ -84,7 +108,10 @@ void FrostJIT::form_block(BlockBuild& b) { BlockFormer(*this, b).run(); }
 FrostJIT::BlockFormer::BlockFormer(FrostJIT& j, BlockBuild& b)
     : jit(j), build(b), emu(b.emu), ir_block(b.ir_block), start_pc(b.start_pc), cur_pc(b.cur_pc), instr_count(b.instr_count),
       has_inlined_leaf(b.has_inlined_leaf), carry_formation(b.carry_formation),
-      max_block_insts(b.carry_hot && carry_formation && !dbg().jit_block_limit ? 64 : lean_limit), merge_known(b.carry_hot) {
+      region(b.region),
+      max_block_insts(b.carry_hot && carry_formation && !dbg().jit_block_limit ? (region ? dbg().region_insts : 64) : lean_limit),
+      merge_known(b.carry_hot),
+      max_exits(region ? kRegionMaxExits : kCarryMaxExits) {
     cur_pc = start_pc;
     if (carry_formation && jit.core_->carry_tripped_.may_contain(start_pc)) jit.with_table([&](const FrostJIT& t) {
         const auto found = t.carry_rounds_.find(start_pc);
@@ -108,10 +135,14 @@ int32_t FrostJIT::BlockFormer::block_at(uint64_t pc) const {
             ? static_cast<int32_t>(tail.instr_count) : 0;
     });
 }
-// Whether the block already holds the instruction at pc: the run from start_pc and each followed range, the current one up to cur_pc.
+// Whether the path already ran the instruction at pc since it entered the function it is in, so that going there would close a loop. A
+// region can hold a function twice, once for each call; without calls it is the run from start_pc and each followed range.
 bool FrostJIT::BlockFormer::block_holds(uint64_t pc) const {
-    if (pc >= start_pc && pc < (followed_run ? first_run_end : cur_pc + 4)) return true;
-    for (size_t i = 0; i < jit.inlined_ranges_.size(); ++i) {
+    if (region && !open_calls.empty()) return holds_since(open_calls.back().first_range, pc);
+    return (pc >= start_pc && pc < (followed_run ? first_run_end : cur_pc + 4)) || holds_since(0, pc);
+}
+bool FrostJIT::BlockFormer::holds_since(size_t first, uint64_t pc) const {
+    for (size_t i = first; i < jit.inlined_ranges_.size(); ++i) {
         const uint64_t from = jit.inlined_ranges_[i].first;
         const uint64_t end = i + 1 == jit.inlined_ranges_.size() && followed_run
             ? cur_pc + 4 : from + static_cast<uint64_t>(jit.inlined_ranges_[i].second) * 4;
@@ -119,8 +150,21 @@ bool FrostJIT::BlockFormer::block_holds(uint64_t pc) const {
     }
     return false;
 }
-bool FrostJIT::BlockFormer::can_follow(uint64_t pc) const {
-    if (!pc || block_holds(pc) || !jit.window_base_ || !jit.guest_memory_ ||
+// A return goes on in the code around the call, which this path has not run yet unless it was inside the call at pc before.
+bool FrostJIT::BlockFormer::can_return(uint64_t pc) const {
+    if (open_calls.size() < 2) return can_follow(pc);
+    return !holds_since(open_calls[open_calls.size() - 2].first_range, pc) && followable(pc);
+}
+// A call may copy a function the block already holds, so that each call goes on through a copy of its own. Not one it is inside of.
+bool FrostJIT::BlockFormer::can_call(uint64_t pc) const {
+    if (!region) return can_follow(pc);
+    if (pc == start_pc) return false;
+    for (const OpenCall& call : open_calls) if (call.entry == pc) return false;
+    return followable(pc);
+}
+bool FrostJIT::BlockFormer::followable(uint64_t pc) const {
+    if (pc < CPU::kStopPcLimit || !jit.window_base_ || !jit.guest_memory_ ||
+        (jit.core_->has_code_stops_.load(std::memory_order_acquire) && jit.with_table([&](const FrostJIT& t) { return t.code_stops_.count(pc) != 0; })) ||
         (!dbg().no_native_libc && emu.native_libc_kind(pc) != NativeLibcKind::None) ||
         bifrost::CoreDebugFlags::in_ranges(dbg().block_trace, pc)) return false;
     const uint64_t at = jit.fetch_address(pc);
@@ -291,7 +335,8 @@ bool FrostJIT::BlockFormer::inline_leaf(const DecodedInst& d) {
 bool FrostJIT::BlockFormer::follow_jump(const DecodedInst& d, uint32_t inst) {
     if (!carry_formation || d.cls != InstClass::B || instr_count + 2 >= block_cap) return false;
     const uint64_t target = cur_pc + static_cast<uint64_t>(d.imm);
-    if (target != start_pc && !block_holds(target) &&
+    // A region goes on through any jump: its branches have choices of their own, and it is made for blocks that are worth the copy.
+    if (region ? target != start_pc && can_follow(target) : target != start_pc && !block_holds(target) &&
         (dbg().no_native_libc || emu.native_libc_kind(target) == NativeLibcKind::None) &&
         jit.jump_tail_length(target, start_pc, std::min(kCarryJumpTail, block_cap - instr_count - 1)) >= 0) {
         jit.block_words_.push_back(inst);
@@ -368,7 +413,7 @@ bool FrostJIT::BlockFormer::fuse_exclusive_or(const DecodedInst& d, uint32_t ins
             for (int j = 1; j < 4; ++j) w[j] = jit.fetch_code(cur_pc + 4 * j);
         } catch (...) { readable = false; }
         if (readable && translate_exclusive_or(ir_block, w, cur_pc)) {
-            return_pc = 0;  // as after any op carry_preserves_lr does not know
+            lose_return_address();  // as after any op carry_preserves_lr does not know
             for (uint32_t word : w) jit.block_words_.push_back(word);
             instr_count += 4;
             ir_block.count = instr_count;
@@ -378,6 +423,23 @@ bool FrostJIT::BlockFormer::fuse_exclusive_or(const DecodedInst& d, uint32_t ins
         }
     }
     return false;
+}
+// A region goes on past a conditional branch along the side the profiles saw more often, while enough of its passes stay on the path:
+// what comes after a branch that goes either way would be a copy that few passes run. A branch no profile saw counts as one of those.
+bool FrostJIT::BlockFormer::stays_likely(const DecodedInst& d) {
+    float taken = 0.5f;
+    if (jit.core_->carry_tripped_.may_contain(cur_pc)) jit.with_table([&](const FrostJIT& t) {
+        const auto seen = t.carry_bias_.find(cur_pc);
+        if (seen != t.carry_bias_.end()) taken = static_cast<float>(seen->second) / 255;
+        else if (t.carry_follow_taken_.count(cur_pc)) taken = 0.51f;
+    });
+    const uint64_t target = cur_pc + static_cast<uint64_t>(d.imm);
+    go_taken = taken > 0.5f;
+    if (target == start_pc || (go_taken && !can_follow(target))) return false;
+    const float stay = go_taken ? taken : 1 - taken;
+    if (reach * stay < kRegionMinReach) return false;
+    reach *= stay;
+    return true;
 }
 // Whether the branch at cur_pc becomes a mid-block exit: one of a loop that stays one block, or one that Carry forms.
 bool FrostJIT::BlockFormer::may_side_exit(const DecodedInst& d, bool& carry_formed) {
@@ -394,7 +456,7 @@ bool FrostJIT::BlockFormer::may_side_exit(const DecodedInst& d, bool& carry_form
         }
     }
     if (std::find(side_exit_pcs.begin(), side_exit_pcs.end(), cur_pc) != side_exit_pcs.end()) return true;
-    if (carry_formation && d.imm > 0 && carry_exits < kCarryMaxExits && instr_count + 2 < max_block_insts) {
+    if (carry_formation && (region ? stays_likely(d) : d.imm > 0) && carry_exits < max_exits && instr_count + 2 < max_block_insts) {
         carry_formed = true;
         ++carry_exits;
         return true;
@@ -427,8 +489,8 @@ void FrostJIT::BlockFormer::make_side_exit(const DecodedInst& d, bool carry_form
     IRInst& branch = ir_block.insts.back();
     CarryExit exit{cur_pc, cur_pc + 4, carry_formed, false};
     // The profile said this branch is taken more often than not: the block goes on at its target, and the exit leaves on the other side.
-    if (carry_formed && !dbg().no_carry_follow && jit.core_->carry_tripped_.may_contain(cur_pc) &&
-        jit.with_table([&](const FrostJIT& t) { return t.carry_follow_taken_.count(cur_pc) != 0; })) {
+    if (carry_formed && !dbg().no_carry_follow && (region ? go_taken : jit.core_->carry_tripped_.may_contain(cur_pc) &&
+        jit.with_table([&](const FrostJIT& t) { return t.carry_follow_taken_.count(cur_pc) != 0; }))) {
         if (leave_where_not_taken(branch)) {
             exit.cont = follow_to = cur_pc + static_cast<uint64_t>(d.imm);
             exit.flipped = true;
@@ -479,20 +541,61 @@ bool FrostJIT::BlockFormer::copy_loop_body(const DecodedInst& d, uint64_t& follo
     follow_to = start_pc;
     return true;
 }
+// Dense code would need too many temporaries. A region is longer, so it gets more of them; the frame has room for 4,096.
+bool FrostJIT::BlockFormer::budget_reached() const {
+    if (region) return instr_count >= 32 && (g_alloc.next >= 1024 || ir_block.insts.size() >= 1536);
+    return block_translation_budget_reached(ir_block, instr_count, g_alloc.next);
+}
+// The path goes on in the function a call at cur_pc enters, or behind the call it is inside of.
+void FrostJIT::BlockFormer::enter_call(uint64_t entry) {
+    if (!open_calls.empty()) open_calls.back().proven = false;
+    open_calls.push_back({entry, cur_pc + 4, true, jit.inlined_ranges_.size(), jit.followed_calls_open_.size()});
+    jit.followed_calls_open_.push_back(true);
+}
+void FrostJIT::BlockFormer::leave_call() {
+    jit.followed_calls_open_[open_calls.back().index] = false;
+    open_calls.pop_back();
+}
+void FrostJIT::BlockFormer::lose_return_address() {
+    if (open_calls.empty()) return;
+    if (region) open_calls.back().proven = false;
+    else open_calls.clear();
+}
+// Where a region goes on after the indirect branch at cur_pc: the return of the call the path is inside of, else the branch's usual target.
+// 0: nowhere.
+uint64_t FrostJIT::BlockFormer::expected_target(const DecodedInst& d) const {
+    uint64_t known = kNoUsualTarget;
+    bool decided = false;
+    if (jit.core_->carry_tripped_.may_contain(cur_pc)) jit.with_table([&](const FrostJIT& t) {
+        const auto found = t.carry_targets_.find(cur_pc);
+        if (found != t.carry_targets_.end()) { known = found->second; decided = true; }
+    });
+    if (d.cls == InstClass::RET && d.rn == 30 && !open_calls.empty()) return open_calls.back().return_pc;
+    // The block ends here, and its profile finds out, if there is room to use the answer.
+    if (!decided && (!region || (instr_count + 8 < max_block_insts && carry_exits < max_exits))) build.tail_pc = cur_pc;
+    return known;
+}
 bool FrostJIT::BlockFormer::translate_one(const DecodedInst& d, uint32_t inst) {
     bool carry_formed = false;
     const bool side_exit = may_side_exit(d, carry_formed);
     uint64_t follow_to = 0;
     const size_t before = ir_block.insts.size();
     const bool room = instr_count + 1 < block_cap;
-    const bool take_call = d.cls == InstClass::BL && !followed_call && build.carry_hot && carry_formation &&
-        chain_skip_enabled() && !dbg().no_bl_call && !dbg().no_chain && !dbg().need_store_pc() && room &&
-        can_follow(cur_pc + static_cast<uint64_t>(d.imm));
-    const bool take_return = return_pc && d.cls == InstClass::RET && d.rn == 30 && room && can_follow(return_pc);
+    const bool take_call = d.cls == InstClass::BL && (region ? open_calls.size() < kRegionMaxDepth : !followed_call) && build.carry_hot &&
+        carry_formation && chain_skip_enabled() && !dbg().no_bl_call && !dbg().no_chain && !dbg().need_store_pc() && room &&
+        can_call(cur_pc + static_cast<uint64_t>(d.imm));
+    const bool take_return = !open_calls.empty() && open_calls.back().proven && d.cls == InstClass::RET && d.rn == 30 && room &&
+        can_return(open_calls.back().return_pc);
+    const bool indirect = d.cls == InstClass::BR || d.cls == InstClass::BLR || d.cls == InstClass::RET;
+    uint64_t expected = indirect && !take_return && regions_allowed() && build.carry_hot ? expected_target(d) : 0;
+    if (!region) { tail_known = expected != 0; expected = 0; }  // it only learns the target
+    const bool by_call = d.cls == InstClass::RET && d.rn == 30 && !open_calls.empty();
+    if (expected && (!room || carry_exits >= max_exits || (d.cls == InstClass::BLR && open_calls.size() >= kRegionMaxDepth) ||
+                     !(d.cls == InstClass::BLR ? can_call(expected) : by_call ? can_return(expected) : can_follow(expected)))) expected = 0;
     bool ends = false;
     if (take_return) {
-        follow_to = return_pc;
-        return_pc = 0;
+        follow_to = open_calls.back().return_pc;
+        leave_call();
         ir_block.insts.push_back(IRInst::make_brcond_fallthru(follow_to, cur_pc, FollowedEdge::Return));
         jit.core_->carry_returns_followed.fetch_add(1, std::memory_order_relaxed);
     } else {
@@ -505,10 +608,23 @@ bool FrostJIT::BlockFormer::translate_one(const DecodedInst& d, uint32_t inst) {
             ends = ir_block.ends_with_branch = false;
             ir_block.return_pc = 0;
             followed_call = true;
-            return_pc = cur_pc + 4;
+            ++followed_calls;
+            enter_call(follow_to);
             jit.core_->carry_calls_followed.fetch_add(1, std::memory_order_relaxed);
+        } else if (expected && ends && ir_block.insts.back().op == IROp::BR) {
+            const bool call = d.cls == InstClass::BLR, ret = d.cls == InstClass::RET && d.rn == 30;
+            follow_to = expected;
+            ir_block.insts.back() = IRInst::make_br_expect(ir_block.insts.back().src1, expected, cur_pc,
+                                                           call ? FollowedEdge::Call : !ret ? FollowedEdge::Jump : by_call ? FollowedEdge::Return : FollowedEdge::ReturnOut);
+            ends = ir_block.ends_with_branch = ir_block.ends_in_ret = false;
+            ir_block.return_pc = 0;
+            ++carry_exits;
+            ++followed_indirect;
+            if (by_call) leave_call();
+            if (call) enter_call(follow_to);
         }
     }
+    const bool entered_call = follow_to && !open_calls.empty() && open_calls.back().return_pc == cur_pc + 4;
     if (follow_to) jit.block_has_side_exit_ = true;
     // A B.cond right after an FP_CMP is one only as an exit of a loop that then stays one block: the compare leaves
     // SUB-convention host flags for it instead of the raw ucomis flags it fuses with a block-ending branch (FP_CMP in
@@ -522,14 +638,14 @@ bool FrostJIT::BlockFormer::translate_one(const DecodedInst& d, uint32_t inst) {
         ends = false;
     }
     if (ends && copy_loop_body(d, follow_to)) ends = false;
-    if (return_pc && !take_call) {
+    if (!open_calls.empty() && open_calls.back().proven && !entered_call) {
         for (size_t i = before; i < ir_block.insts.size(); ++i)
-            if (!carry_preserves_lr(ir_block.insts[i])) { return_pc = 0; break; }
+            if (!carry_preserves_lr(ir_block.insts[i])) { lose_return_address(); break; }
     }
     if (jit_analysis::has_call_interp(ir_block, before)) call_interp_count++;
     // Track BL_CALL count for block splitting (BLR_CALL too — both
     // keep the block alive past the call and grow register pressure).
-    if (d.cls == InstClass::BL || d.cls == InstClass::BLR) bl_call_count++;
+    if ((d.cls == InstClass::BL || d.cls == InstClass::BLR) && !(region && entered_call)) bl_call_count++;
     jit.block_words_.push_back(inst);
     instr_count++;
     ir_block.count = instr_count;
@@ -562,7 +678,7 @@ bool FrostJIT::BlockFormer::translate_one(const DecodedInst& d, uint32_t inst) {
     return true;
 }
 void FrostJIT::BlockFormer::run() {
-    while (within_cap() && !block_translation_budget_reached(ir_block, instr_count, g_alloc.next)) {
+    while (within_cap() && !budget_reached()) {
         if (stops_at_known_block()) break;
         uint32_t inst;
         try {
@@ -578,9 +694,22 @@ void FrostJIT::BlockFormer::run() {
             break;
         }
         if (!translate_one(d, inst)) break;
+        // Behind an ISB the program may expect code that another thread wrote before it: leave through an edge, which a rewrite revokes.
+        if ((inst & 0xfffff0ffu) == 0xd50330dfu) { jit.chain_target_pc_ = cur_pc; break; }
     }
-    const bool size_limited = instr_count >= max_block_insts ||
-        block_translation_budget_reached(ir_block, instr_count, g_alloc.next);
-    if (size_limited) jit.core_->block_profile.max_size++;
+    if (instr_count >= max_block_insts || budget_reached()) jit.core_->block_profile.max_size++;
+    // A region would go on where this block ends: at a call, an indirect branch or the size limit. Not a loop, or one a branch closes.
+    if (build.carry_hot && !region && regions_allowed() && !ir_block.insts.empty()) {
+        const IRInst& last = ir_block.insts.back();
+        const bool conditional = last.op == IROp::BRCOND || last.op == IROp::BRCOND_ZERO || last.op == IROp::BRCOND_BIT;
+        build.wants_region = (last.op == IROp::BR && (build.tail_pc || tail_known)) || (last.op == IROp::BRCOND_FALLTHRU && last.branch_target() > start_pc && !last.aux) ||
+                             (block_words_end_in_call() && last.branch_target() != start_pc) ||
+                             (instr_count >= max_block_insts && !(conditional && last.aux != 1));
+    }
+    if (region && (followed_indirect || followed_calls > 1)) {
+        jit.core_->regions_formed.fetch_add(1, std::memory_order_relaxed);
+        jit.core_->region_instrs.fetch_add(static_cast<uint64_t>(instr_count), std::memory_order_relaxed);
+        jit.core_->region_expects.fetch_add(static_cast<uint64_t>(followed_indirect), std::memory_order_relaxed);
+    }
 }
 } // namespace arm64emu

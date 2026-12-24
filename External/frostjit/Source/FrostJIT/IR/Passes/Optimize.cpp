@@ -212,13 +212,10 @@ static bool long_constant(uint64_t v) {
 // ── The main optimizer ────────────────────────────────────────────────
 void optimize_ir(IRBlock& block) {
     if (block.insts.empty()) return;
-    // Blocks with an ATOMIC (LSE) op skip the arm_reg_cache load-forwarding
-    // (FWD) for the ENTIRE block: CAS has an implicit input Rs in imm,
-    // not a regular IR source. Keep its architectural value current. FWD is a ~5.6% speedup on compute loops; atomics are rare there.
-    // LDXR/STXR/STLR_FAST take and return vregs, and SIMD_NATIVE_STRUCT /
-    // SIMD_NATIVE_EXTRA / CALL_INTERP / SVC are barriers inside the pass
-    // (they clear the caches and the pending dead stores), so those blocks
-    // keep forwarding on both sides of the op.
+    // ATOMIC (an LSE op; CAS reads Rs, which its row doesn't name), SIMD_NATIVE_STRUCT, SIMD_NATIVE_EXTRA, CALL_INTERP and SVC are
+    // barriers inside the pass (kAnyGpr: they clear the caches and the pending dead stores), so a block keeps forwarding on both
+    // sides of one. LDXR/STXR/STLR_FAST take and return vregs. Without BIFROST_REGIONS an ATOMIC still turns forwarding off for
+    // its whole block: atomics are rare in a short one, and only regions were tested without that.
     static bool fwd_off_ = dbg().no_fwd;
     bool fwd_requested = !fwd_off_;
     // BIFROST_FWD_RANGES bisects FWD bugs by block start address.
@@ -241,7 +238,7 @@ void optimize_ir(IRBlock& block) {
             stores |= bit;
         }
     }
-    bool fwd_enabled = fwd_requested && !block_has_atomics;
+    const bool fwd_enabled = fwd_requested && (!block_has_atomics || dbg().regions);
     block.fwd_enabled = fwd_enabled;
     static thread_local OptimizerTables tables;
     ConstMap& consts = tables.consts;
@@ -274,6 +271,8 @@ void optimize_ir(IRBlock& block) {
                     block.insts[*pending].op = IROp::NOP;
                 }
                 last_store_to.set(inst.dest, i);
+            } else if (inst.op == IROp::BRCOND_FALLTHRU && inst.aux) {
+                // A followed edge: the path goes on, and nothing leaves here.
             } else if (has_trait(inst.op, kFaults | kAnyGpr) || op_info(inst.op).kind == OpKind::Branch) {
                 // Something outside the block can see every guest register here: a
                 // callee, the interpreter, the next block, or a signal handler when
@@ -370,6 +369,14 @@ void optimize_ir(IRBlock& block) {
         switch (inst.op) {
             case IROp::NOP:
                 break;
+            case IROp::BR_EXPECT: {
+                // The return of a call the path followed, with x30 still (or again) the constant that call wrote: nothing to compare.
+                // Not a return out of the block, which takes a pair off the return ring.
+                const BrExpectParams p = inst.br_expect_params();
+                if (p.edge != FollowedEdge::ReturnOut && consts.has(inst.src1) && consts.get(inst.src1) == p.target)
+                    inst = IRInst::make_brcond_fallthru(p.target, inst.arm_pc, p.edge);
+                break;
+            }
             case IROp::IMM:
                 invalidate_vreg_in_cache(inst.dest);
                 consts.set(inst.dest, inst.imm);
@@ -409,8 +416,7 @@ void optimize_ir(IRBlock& block) {
                 // correctness bug that crashed `toybox ls /`.
                 //
                 // On by default (BIFROST_NO_FWD=1 opts out; bench_mips gets
-                // ~10% from it). Disabled for blocks containing ATOMIC ops (see
-                // block_has_atomics above).
+                // ~10% from it), except where fwd_enabled says no.
                 const uint16_t* cached_slot = fwd_enabled ? arm_reg_cache.find(ar) : nullptr;
                 if (cached_slot) {
                     const uint16_t cached = *cached_slot;

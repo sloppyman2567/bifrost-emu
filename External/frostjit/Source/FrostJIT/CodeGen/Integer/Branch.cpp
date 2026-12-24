@@ -702,18 +702,12 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
         case IROp::BRCOND_FALLTHRU: {
             const BrCondFallthruParams bp = inst.fallthru_params();
             if (bp.edge != FollowedEdge::None) {
-                // The target is known, but a host callback can stop at
-                // either edge. A nested caller must also see its return.
-                clobber_flags(false, /*preserve_gprs=*/true);
-                DeferredSideExit exit{emit_selfloop_stop_compare(bp.target, 4), bp.target, capture_guard_state()};
-                exit.dispatch_only = true;
-                if (bp.edge == FollowedEdge::Return) {
-                    emit_byte(0x48); emit_byte(0x83);
-                    emit_modrm_disp(7, CPU_REG, offsetof(CPU, jit_call_depth)); emit_byte(0);
-                    exit.depth_branch = emit_jcc_rel32_placeholder(5);  // jne
+                // Nothing to test on the way: no path goes through a callback's stop pc (keep_stop_apart), and code that
+                // follows calls has no nested native callers (it needs chain-skip, where BL_CALL is off).
+                if (bp.edge == FollowedEdge::Call && take_open_call()) {
+                    clobber_flags(false, /*preserve_gprs=*/true);
+                    emit_followed_call(inst.arm_pc + 4);
                 }
-                deferred_side_exits_.push_back(std::move(exit));
-                if (bp.edge == FollowedEdge::Call && followed_call_open_) emit_followed_call(inst.arm_pc + 4);
                 return 0;
             }
             // Only selected Carry regions hoist the stop check for a
@@ -740,6 +734,8 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             chain_target_pc_ = bp.target;
             return 1;
         }
+        case IROp::BR_EXPECT:
+            return compile_expected_branch(inst);
         case IROp::CALL_INTERP:
             emit_call_interp(inst.arm_pc, false);
             return 0;

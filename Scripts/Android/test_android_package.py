@@ -487,6 +487,9 @@ class LauncherArgumentTests(unittest.TestCase):
             for value, expected in (("on", "1"), ("off", "0")):
                 self.assertEqual(launch_changes({"jit_carry": value}), ([], {"BIFROST_CARRY": expected}))
             self.assertEqual(launch_changes({"jit_carry": "default"}), ([], {}))
+            for value, expected in (("on", "1"), ("off", "0")):
+                self.assertEqual(launch_changes({"jit_regions": value}), ([], {"BIFROST_REGIONS": expected}))
+            self.assertEqual(launch_changes({"jit_regions": "default"}), ([], {}))
             native = dict(app, launcher="native_activity")
             self.assertNotIn("--trace-apk", launch_request(native, trace=True))
             # Saved choices apply to every launch, below the command line and the environment.

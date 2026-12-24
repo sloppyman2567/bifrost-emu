@@ -211,7 +211,7 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
     // or an implicit input to a fault snapshot.
     const bool consume = same < 0 && load && !mp.offset && tagged && !bzhi && defer_guards_ &&
         !decoded.is_vec && decoded.cls != InstClass::LDP && decoded.cls != InstClass::LDAR &&
-        !rp_mirrors_ && carry_writes_.empty() && !(outer & (1u << address)) &&
+        !rp_mirrors_ && !carry_holds_sources_ && !(outer & (1u << address)) &&
         inst.src1 > 32 && inst.src1 != inst.dest && reg_vreg_[address] == inst.src1 &&
         vreg_last_use_this_op(inst.src1);
     if (same >= 0) {
@@ -1002,11 +1002,13 @@ int FrostJIT::compile_ir_mem(const IRInst& inst) {
                 rp_unbind(inst.dest);
                 for (CarryWrite& w : carry_writes_) {
                     if (w.store != static_cast<int>(cur_op_index_)) continue;
-                    // A rematerializable constant has no spill slot contents.
-                    if (jit_consts_.count(inst.src1)) {
+                    // A rematerializable constant has no spill slot contents: the exits write it themselves.
+                    const auto constant = jit_consts_.find(inst.src1);
+                    if (w.constant != (constant != jit_consts_.end())) {
                         w.through = w.store;
                         break;
                     }
+                    if (w.constant) w.value = constant->second;
                     kill_vreg(inst.dest);
                     return 0;
                 }

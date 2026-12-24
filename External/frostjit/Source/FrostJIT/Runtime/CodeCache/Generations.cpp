@@ -264,6 +264,9 @@ void FrostJIT::release_resources() {
     clear(carry_follow_taken_);
     clear(carry_done_);
     clear(carry_toggles_);
+    clear(carry_targets_);
+    clear(carry_regions_);
+    clear(carry_bias_);
     clear(carry_rounds_);
     clear(loop_lengths_);
     clear(lean_budgets_);

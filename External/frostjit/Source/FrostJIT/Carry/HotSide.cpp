@@ -61,6 +61,26 @@ void FrostJIT::emit_carry_trip_stub(uint64_t start_pc) {
     emit_frame_return(false);
 }
 
+// Before the lookup of the indirect branch that ends a profiled region: RAX = the target, RCX is free. A majority vote (Boyer and Moore):
+// the candidate gains on a match, loses otherwise, and is replaced when it has no lead. Other threads may race it; it is a hint.
+void FrostJIT::emit_carry_target_sample() {
+    if (!carry_profile_ || !carry_profile_->tail_pc) return;
+    constexpr int kTarget = offsetof(CarryProfile, tail_target), kLead = offsetof(CarryProfile, tail_lead);
+    emit_mov_imm64(RCX, reinterpret_cast<uint64_t>(carry_profile_));
+    emit_byte(0x48); emit_byte(0x3B); emit_modrm_disp(RAX, RCX, kTarget);  // cmp rax,[rcx+target]
+    const size_t other = emit_jcc_rel8_placeholder(5);
+    emit_byte(0x83); emit_modrm_disp(0, RCX, kLead); emit_byte(1);         // add dword [rcx+lead],1
+    emit_byte(0xEB); emit_byte(0);
+    const size_t same = code_buf_used_;
+    patch_jcc_rel8(other, static_cast<int8_t>(code_buf_used_ - (other + 2)));
+    emit_byte(0x83); emit_modrm_disp(5, RCX, kLead); emit_byte(1);         // sub dword [rcx+lead],1
+    const size_t keep = emit_jcc_rel8_placeholder(9);                      // jns
+    emit_store(RCX, kTarget, RAX);
+    emit_byte(0xC7); emit_modrm_disp(0, RCX, kLead); emit_u32(1);          // mov dword [rcx+lead],1
+    patch_jcc_rel8(keep, static_cast<int8_t>(code_buf_used_ - (keep + 2)));
+    if (!code_buf_overflow_) code_buf_[same - 1] = static_cast<uint8_t>(code_buf_used_ - same);
+}
+
 void FrostJIT::carry_trip(CarryProfile* p) {
     if (p->tripped.exchange(true)) return;  // another thread's entry got here first; this one just leaves
     if (p->flipped & kLoopLengthProfile) return decide_loop_copy(*p);
@@ -78,6 +98,34 @@ void FrostJIT::carry_trip(CarryProfile* p) {
     std::unique_lock<std::shared_mutex> table(blocks_mutex_, std::adopt_lock);
     const uint64_t block_pc = p->block_pc;
     carry_tripped_.add(block_pc);
+    // A region that goes on past these branches later asks how often each was taken (BlockFormation.cpp).
+    uint64_t arrived = dbg().regions ? passes : 0;
+    for (int i = 0; i < p->exits && arrived >= 32; ++i) {
+        const uint64_t branch = block_pc + static_cast<int64_t>(p->branch_off[i]), left_here = std::min<uint64_t>(p->taken[i], arrived);
+        const uint64_t went = p->flipped & (1u << i) ? arrived - left_here : left_here;
+        carry_tripped_.add(branch);
+        carry_bias_[branch] = static_cast<uint8_t>(went * 255 / arrived);
+        arrived -= left_here;
+    }
+    // `reached` passes got to the indirect branch at the end. A target with three quarters of them leads by half.
+    const auto learn_tail = [&](uint64_t reached) {
+        if (!p->tail_pc || reached < 32) return false;
+        const bool usual = static_cast<uint64_t>(std::max(p->tail_lead, 0)) * 2 >= reached && p->tail_target != kNoUsualTarget && !(p->tail_target & 3);
+        carry_tripped_.add(p->tail_pc);
+        carry_targets_.try_emplace(p->tail_pc, usual ? p->tail_target : kNoUsualTarget);
+        return usual;
+    };
+    if (p->to_region) {
+        learn_tail(static_cast<uint64_t>(dbg().region_after));
+        // It ends at an indirect branch that goes everywhere: a region would end there too.
+        const auto tail = p->tail_pc ? carry_targets_.find(p->tail_pc) : carry_targets_.end();
+        if (tail == carry_targets_.end() || tail->second != kNoUsualTarget) carry_regions_.insert(block_pc);
+        carry_rounds_.erase(block_pc);  // its exits are profiled anew, over the longer path
+        carry_done_.erase(block_pc);
+        log_invalidation_for_compiles(block_pc, block_pc + 4);
+        retire_for_retranslation_locked(block_pc);
+        return;
+    }
     uint8_t& rounds = carry_rounds_[block_pc];
     if (p->flipped & kCarryRepeatProfile) {
         // All exits leave this loop: passes minus exits estimates repeats.

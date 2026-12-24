@@ -72,7 +72,10 @@ public:
     // every block exit reads, then SP and x0-x25. Keep the order; FrostJIT.cpp checks the offsets.
     // Host-managed return boundary for guest SDL thread functions. Nested
     // native call dispatch must unwind when a nonlocal jump reaches it.
+    // 0 for none. Below kStopPcLimit, where Linux maps nothing (vm.mmap_min_addr), no code has it. One above may name real code:
+    // the JIT keeps its followed paths off such a pc once a native entry has shown it (FrostJIT::keep_stop_apart).
     uint64_t jit_stop_pc = 0;
+    static constexpr uint64_t kStopPcLimit = 0x10000;
     // Bound host frames independently of the guest's stack. At the limit,
     // native callers unwind without resuming their guest continuations;
     // the outer dispatcher continues at the already committed CPU.pc.

@@ -40,6 +40,22 @@ inline uint64_t FrostJIT::run_generated(uint64_t (*fn)(CPU*, ExecutionContext*),
     const StCodeScope st_scope(*this);
     return call_block(fn, &cpu, &emu);
 }
+// A followed call or return does not test for jit_stop_pc. A host that stops at real code shows the pc here before it enters: the blocks
+// that go on through it are retired, and no path is formed through it again.
+void FrostJIT::keep_stop_apart(uint64_t pc) {
+    {
+        lock_table_shared();
+        std::shared_lock<std::shared_mutex> table(blocks_mutex_, std::adopt_lock);
+        if (code_stops_.count(pc)) return;
+    }
+    {
+        lock_table();
+        std::unique_lock<std::shared_mutex> table(blocks_mutex_, std::adopt_lock);
+        code_stops_.insert(pc);
+        has_code_stops_.store(true, std::memory_order_release);
+    }
+    invalidate_range(pc, 4, CodeInvalidation::CacheMaintenance);
+}
 void FrostJIT::bind_ibl(CPU& cpu) {
     sync_dispatch_cache();
     if (!tls_ibl_) {
@@ -47,7 +63,10 @@ void FrostJIT::bind_ibl(CPU& cpu) {
         reset_ibl(tls_cache_generation_);
     }
     // The probe does not test for jit_stop_pc, so its table must not hold that pc from an earlier run.
-    if (__builtin_expect(cpu.jit_stop_pc != 0, 0)) ibl_erase(cpu.jit_stop_pc);
+    if (__builtin_expect(cpu.jit_stop_pc != 0, 0)) {
+        ibl_erase(cpu.jit_stop_pc);
+        if (cpu.jit_stop_pc >= CPU::kStopPcLimit) keep_stop_apart(cpu.jit_stop_pc);
+    }
     cpu.jit_ibl_table = cpu.jit_call_depth ? &no_targets_ : tls_ibl_.get();
 }
 uint64_t FrostJIT::run_block(CPU& cpu, ExecutionContext& emu) {

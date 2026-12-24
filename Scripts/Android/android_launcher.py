@@ -22,7 +22,7 @@ import android_crash
 import android_gamepad
 import android_paths
 from android_package import PACKAGE, ROOT
-from android_settings import (BACK_KEYS, DEVICE_PROPERTIES, ENTER_KEYS, GPU_NAMES, GRAPHICS_APIS, JIT_CARRIES, JIT_DISK_CACHE_SIZES, JIT_DISK_CACHES, NETWORKS, PHONES, RESOLUTIONS, ROTATIONS, FRAME_RATES, STATS_MODES, WINDOW_MODES,
+from android_settings import (BACK_KEYS, DEVICE_PROPERTIES, ENTER_KEYS, GPU_NAMES, GRAPHICS_APIS, JIT_CARRIES, JIT_DISK_CACHE_SIZES, JIT_DISK_CACHES, JIT_REGIONS, NETWORKS, PHONES, RESOLUTIONS, ROTATIONS, FRAME_RATES, STATS_MODES, WINDOW_MODES,
                               CONTROLLERS, NOTIFICATIONS,
                               device_facts, load as load_settings, save as save_settings)
 from android_processes import media_destinations, shared_folder
@@ -835,6 +835,13 @@ def settings_dialog(window, app, settings):
             self.carry.setToolTip("The JIT keeps guest registers in host registers across branches and between blocks. "
                                   "Faster code, but translating takes longer. Code loaded from the JIT disk cache gets it once it runs often. Default is on")
             policy.addRow("JIT Carry", self.carry)
+            self.regions = Choice()
+            for name, text in JIT_REGIONS: self.regions.addItem(text, name)
+            self.regions.setCurrentIndex(max(0, self.regions.findData(settings.get("jit_regions", "default"))))
+            self.regions.setToolTip("Translate busy code in longer pieces, straight through the functions it calls. This can shorten the "
+                                    "pauses when a big game opens a menu. It's new and has run in few games: turn it off if a "
+                                    "game crashes or gets slower. Needs JIT Carry. Default is off")
+            policy.addRow("JIT regions", self.regions)
             self.bionic_time = Choice()
             default = "Fast" if defaults.get("bionic_time") == "inverse-v1" else "Stock"
             self.bionic_time.addItem(f"App default ({default})", None)
@@ -904,7 +911,7 @@ def settings_dialog(window, app, settings):
             report.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse); compat.addWidget(report)
             tabs.addTab(Page(compatibility), "Compatibility")
             self.choices = {"window_stats_mode": self.stats_mode, "back_key": self.back, "enter_key": self.enter,
-                            "jit_disk_cache": self.disk_cache, "jit_disk_cache_mb": self.disk_cache_mb, "jit_carry": self.carry, "network": self.network,
+                            "jit_disk_cache": self.disk_cache, "jit_disk_cache_mb": self.disk_cache_mb, "jit_carry": self.carry, "jit_regions": self.regions, "network": self.network,
                             "window_mode": self.window_mode, "resolution": self.resolution,
                             "rotation": self.rotation, "controller": self.controller, "frame_rate": self.frame_rate,
                             "notifications": self.notifications, "graphics_api": self.graphics_api, "phone": self.phone}
@@ -923,7 +930,7 @@ def settings_dialog(window, app, settings):
             for button in buttons.buttons(): button.setIcon(QIcon())
             buttons.accepted.connect(self.accept); buttons.rejected.connect(self.reject); layout.addWidget(buttons)
             self.initial = (self.stats.isChecked(), self.stats_mode.currentData(), self.back.currentData(),
-                            self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(),
+                            self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(), self.regions.currentData(),
                             self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                             self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
                             self.clipboard.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked(),
@@ -977,7 +984,7 @@ def settings_dialog(window, app, settings):
                      *([choice("Appear as", self.phone)] if managed else []),
                      choice("Graphics card name", self.gpu_name, self.choose_card),
                      choice("JIT disk cache", self.disk_cache), choice("JIT disk cache size", self.disk_cache_mb),
-                     choice("JIT Carry", self.carry)]
+                     choice("JIT Carry", self.carry), choice("JIT regions", self.regions)]
             if managed: rows += [choice("Time conversion", self.bionic_time), choice("Android emulator flag", self.emulator)]
             self.device_rows, before = None, len(rows)
             clear, uninstall = self.removals
@@ -1162,7 +1169,7 @@ def settings_dialog(window, app, settings):
             self.settings = {}
             self.stats.setChecked(False); self.stats_mode.setCurrentIndex(self.stats_mode.findData("normal"))
             self.back.setCurrentIndex(0); self.enter.setCurrentIndex(0); self.disk_cache.setCurrentIndex(0)
-            self.disk_cache_mb.setCurrentIndex(0); self.carry.setCurrentIndex(0); self.network.setCurrentIndex(0); self.window_mode.setCurrentIndex(0)
+            self.disk_cache_mb.setCurrentIndex(0); self.carry.setCurrentIndex(0); self.regions.setCurrentIndex(0); self.network.setCurrentIndex(0); self.window_mode.setCurrentIndex(0)
             self.resolution.setCurrentIndex(0); self.rotation.setCurrentIndex(0); self.controller.setCurrentIndex(0); self.frame_rate.setCurrentIndex(0)
             self.menu.setChecked(self.menu_default); self.clipboard.setChecked(True); self.google.setChecked(self.google_default)
             self.notifications.setCurrentIndex(0); self.graphics_api.setCurrentIndex(0); self.phone.setCurrentIndex(0)
@@ -1173,7 +1180,7 @@ def settings_dialog(window, app, settings):
                 elif key == "clipboard": self.clipboard.setChecked(value)
                 elif key == "google_account": self.google.setChecked(value)
             self.initial = (self.stats.isChecked(), self.stats_mode.currentData(), self.back.currentData(),
-                            self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(),
+                            self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(), self.regions.currentData(),
                             self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                             self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
                             self.clipboard.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked(),
@@ -1184,11 +1191,11 @@ def settings_dialog(window, app, settings):
 
         def result_settings(self):
             result = {k: v for k, v in self.settings.items() if not android_settings.property_name(k)}
-            for key, value, initial in zip(("window_stats", "window_stats_mode", "back_key", "enter_key", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry",
+            for key, value, initial in zip(("window_stats", "window_stats_mode", "back_key", "enter_key", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry", "jit_regions",
                      "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "clipboard", "notifications",
                      "menu_entry", "google_account", "graphics_api", "phone"),
                     (self.stats.isChecked(), self.stats_mode.currentData(), self.back.currentData(),
-                     self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(),
+                     self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(), self.regions.currentData(),
                      self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                      self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
                      self.clipboard.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked(),

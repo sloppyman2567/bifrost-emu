@@ -59,6 +59,28 @@ eligible fresh translation; it doesn't exercise the normal promotion path.
 `BIFROST_JIT_BLOCK_LIMIT` overrides the ordinary length limits. Blocks loaded
 from the [disk cache](#persistent-translation-cache) are promoted the same way, after more entries.
 
+Every block ends at an `ISB`, because the program may expect code there that another thread has just written.
+
+### Regions (experimental, off by default)
+
+`BIFROST_REGIONS=1` adds a third step. A promoted block that a longer path would go on from counts 4,096 more
+entries and is then translated once more, as a path of up to 128 guest instructions. It goes on through
+calls (up to 8 deep), their returns, jumps and the usual target of an indirect branch. That target is found by a
+majority vote while the block counts. At a conditional branch it follows the more common side, and it ends where fewer than half of its
+passes would still be on it. A function called twice is in it twice.
+
+- **Indirect branches** become one compare with the expected target (`BR_EXPECT`). Any other target leaves
+  through a side exit and the usual lookup. A return whose address is a known constant needs no compare.
+- **The host return stack** follows the path: a call that stays open puts its pair on, and a return to the block's own caller
+  takes one off.
+- **Constants** that the path writes to guest registers and overwrites later are written only by the exits in between.
+- **Load forwarding** also runs in blocks with an atomic instruction, which it otherwise skips.
+
+A region is a copy, so it costs translation time and code cache. `BIFROST_REGION_AFTER=N` changes the
+entries it waits for and `BIFROST_REGION_INSTS=N` its length; `-v` counts the regions. The code is in
+`Compiler/BlockFormation.cpp`, `Carry/HotSide.cpp` and `Compiler/SideExit.cpp`. The
+[history](archive/JIT-history.md#regions-as-an-option-2026-12-24) has the measurements.
+
 ### Loop pins
 
 A self-loop can keep selected guest general-purpose registers in fixed host registers
@@ -127,10 +149,10 @@ guest instruction boundary. Preserve that contract before folding a write or mov
 past a branch or memory operation. In eligible Carry blocks a register write that
 a later write replaces can stay in a temporary, even across a conditional select.
 This also works across a direct call or return that Carry follows inside
-the block. The stop check at either edge, a side exit or a faulting load
+the block; nothing leaves the block at such an edge. A side exit or a faulting load
 (including LDAR) publishes the value at that instruction. Carry limits
 longer extensions when the last recovery point needs many registers.
-A real call out to a helper ends the region.
+A real call out to a helper ends the path.
 
 ### Registered native memory faults
 
@@ -342,14 +364,6 @@ then the longest unused go until the rest fits. A cache that a process has open 
 `--jit-disk-cache=verify` checks records against another compile at a shifted address; it is not the interpreter replay
 switch. See [CacheRecording.cpp](../Source/FrostJIT/Runtime/DiskCache/CacheRecording.cpp) and Bifrost's cold and warm procedure
 (`Docs/Development/PROFILING.md`).
-
-## Planned codegen: retaining guest state across regions
-
-Current Carry follows bounded paths, not arbitrary nested calls or indirect branches.
-Longer regions that keep guest state resident across those boundaries are not enabled: a first version was
-built and measured on 2026-12-22, gained too little and was set aside. The
-[design notes](archive/JIT-history.md#region-planning-what-solar-smashs-block-edges-cost-2026-12-08)
-explain the measurements behind it.
 
 ## Standalone CPU library
 

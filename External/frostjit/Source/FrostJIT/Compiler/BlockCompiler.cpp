@@ -52,7 +52,8 @@ void FrostJIT::reset_block_state() {
     chain_target_pc_ = 0;
     unchainable_end_ = false;
     indirect_exit_ = false;
-    followed_call_open_ = false;
+    followed_calls_open_.clear();
+    followed_call_next_ = 0;
     struct_store_sites_.clear();
     has_selfloop_slot_ = false;
     selfloop_stop_hoisted_ = false;
@@ -65,6 +66,7 @@ void FrostJIT::reset_block_state() {
     block_has_side_exit_ = false;
     carry_loop_side_reg_pass_ = false;
     carry_exits_.clear();
+    carry_exit_next_ = 0;
     carry_profile_ = nullptr;
     lean_budget_ = nullptr;
     loop_ticks_ = nullptr;
@@ -82,6 +84,7 @@ void FrostJIT::reset_block_state() {
     block_calls_out_ = false;
     rp_mirrors_ = false;
     carry_writes_.clear();
+    carry_holds_sources_ = false;
     rp_entry_ = false;
     rp_entry_layout_ = 0;
     rp_entry_n_ = 0;
@@ -241,7 +244,7 @@ void FrostJIT::plan_carry_profile(BlockBuild& b) {
             (dbg().no_native_libc || b.emu.native_libc_kind(b.start_pc) == NativeLibcKind::None) &&
             hot_carry_loop(b.ir_block.insts, b.start_pc);
     // The profile of a block with exits Carry formed (Carry/HotSide.cpp), unless it had its rounds.
-    if (b.carry_formation && !dbg().no_carry_follow && block_has_side_exit_ && !b.profile_done) {
+    if (b.carry_formation && !dbg().no_carry_follow && block_has_side_exit_ && !b.profile_done && !b.region) {
         int n = 0;
         bool fits = true;
         for (const CarryExit& e : carry_exits_)
@@ -258,6 +261,14 @@ void FrostJIT::plan_carry_profile(BlockBuild& b) {
                 ++carry_profile_->exits;
             }
         }
+    }
+    // Nothing left to learn about its exits: it counts entries until it is worth a region, and meanwhile learns where it goes next.
+    if (!carry_profile_ && b.wants_region) {
+        carry_profile_ = new_carry_profile();
+        carry_profile_->block_pc = b.start_pc;
+        carry_profile_->to_region = true;
+        carry_profile_->tail_pc = b.tail_pc;
+        carry_profile_->budget = dbg().region_after;
     }
 }
 void FrostJIT::compile_block_ops(const BlockBuild& b) {
@@ -530,6 +541,8 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
     b.side_exits_allowed = !dbg().no_side_exit && !dbg().no_selfloop && !dbg().jit_verify && !dbg().enable_leaf_inline &&
                            !(mt_active() && dbg().no_chain) && !recording_;
     b.carry_formation = b.carry_now && b.side_exits_allowed;
+    b.region = carry_hot && b.carry_formation && core_->carry_tripped_.may_contain(start_pc) &&
+               with_table([&](const FrostJIT& t) { return t.carry_regions_.count(start_pc) != 0; });
     form_block(b);
     if (b.instr_count == 0) {
         make_executable();  // W^X: balance the make_writable() above
@@ -542,15 +555,6 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
     }
     classify_block(b);
     optimize_block(b);
-    if (uses_return_ring()) {
-        bool call = false, ret = false;
-        for (const IRInst& inst : b.ir_block.insts) {
-            if (inst.op != IROp::BRCOND_FALLTHRU) continue;
-            call |= inst.fallthru_params().edge == FollowedEdge::Call;
-            ret |= inst.fallthru_params().edge == FollowedEdge::Return;
-        }
-        followed_call_open_ = call && !ret;
-    }
     b.stack_bytes = prepare_block_frame(b.ir_block);  // the prologue chooses between this frame and the shared chain frame
     plan_carry_profile(b);
     emit_block_prologue(b);

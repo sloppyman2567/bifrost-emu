@@ -2,6 +2,42 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Regions as an option (2026-12-24)
+
+The version set aside on 2026-12-22 (it gained 0 to 5% and cost the script interpreter 8%) was measured again on code closer to a game: a
+stand-in for the menu of Zenless Zone Zero, which clones, connects, searches, lays out and drops 420 objects of 60 kinds. Half its time is in 93 pieces of
+code; in the recorded menu it was 122. There the old version saved 8% of the time per menu, and 14% with the address checks of Android apps. It was brought to 2.4.0
+and improved, and is off unless `BIFROST_REGIONS=1`, as the maintainer decided.
+
+Same build, regions on against off, Android mode, after warm-up:
+
+| | x86 instructions per menu | Time per menu |
+|---|---:|---:|
+| As brought over | -8.0% | -9.1% |
+| Without tests at followed calls, folded returns, late constants | -16.5% | -12.1% |
+
+The times of this table were taken while a game ran and are noisy; alone on the machine the first version took 0.947 ms against 1.095 (-13.5%). CoreMark-PRO as a whole: +0.2% with the first
+version, short jobs +3 to +5%, all results correct.
+
+The committed build, menu stand-in in Android mode, 5 runs each: 1.190 ms before, 1.144 with the switch off (-3.9%, from the tests that followed calls no longer make),
+0.983 with it on (-17.5%, and -14% against off); x86 instructions of the whole run -2.3% and -15.2%.
+
+In the game itself, one run of the first version: the same menu reopened in 407 to 435 ms (seven times) against 442 to 473 (four times) without regions. The window sizes
+may have differed, so that is no proof. The code sampled in those pauses is 2.9 times as large, most of it exits; the 64-byte lines really seen
+running grew by 8%. The optimized version has not run in a game, and the script interpreter was not measured again.
+
+Found on the way:
+
+- A block went on past an `ISB`. A region then ran its old copy of a function that another thread had rewritten (`jit_return_ring`, 2 of 10 runs). Every
+  block ends there now, with regions or without.
+- A followed BLR left `ir_block.return_pc` set, so the end of the block put a wrong pair on the return ring. It crashed only with several threads and
+  code above 2 GiB; `long_after_call` in `jit_return_ring` catches it.
+- A chain edge between plain blocks can run past a `jit_stop_pc` that names real code. That is older than regions, and Bifrost never sets such a pc.
+
+With the switch off the code is what it was, except for the two tests that a followed call and its return no longer need (`keep_stop_apart`) and the end at an `ISB`. Checked by
+comparing blocks, guest instructions and bytes of 433 small programs with the build before: with Carry off 347 are identical, with followed calls off 345. The rest differ by
+one block at an `ISB`, or have threads, signals or timers and vary between runs of one build too.
+
 ## Short loops with their body twice (2026-12-24)
 
 In the Zenless Zone Zero recording of the section "The four changes below in a game", the thread that feeds the graphics card spent 25% of its samples in
@@ -6135,7 +6171,7 @@ measurement of a game. Split a kernel's ratio into guest instructions over nativ
 loop is 4.5 times the instructions of the x86 build, which vectorized across planes) and host instructions per guest instruction
 (the JIT: 5 to 15 for these kernels, 52 and 96 before this change). The first part is not the JIT's to fix. Skinning is still
 14.5 host instructions per guest instruction after the change, and the scalar FP loops pay the block-boundary cost of
-[the vector cache](../JIT.md#planned-codegen-retaining-guest-state-across-regions).
+[the vector cache](../JIT.md#regions-experimental-off-by-default).
 
 Tried and dropped: writing a cached single-precision result with one `insertps xd, xmm, 0x0E` instead of `pxor`/`movss`/`movaps`.
 It was 5% faster on the audio mixer and 14% slower on cull (34.2 to 39.8 times native), with the rest unchanged.

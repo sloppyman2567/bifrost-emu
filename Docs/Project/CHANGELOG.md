@@ -48,6 +48,10 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - Programs that call many small functions run faster. Android's app compiler needs 14% to 21% less processor time.
 - The translated code is smaller, about a quarter in the busiest parts of Unity. That leaves more room in your processor's
   cache.
+- **JIT regions** is a new switch under **Settings → Compatibility**, off by default. It translates busy code in longer pieces,
+  which can shorten the pauses when a big game opens a menu. In our imitation of such a menu it saves about a seventh of the
+  time. It's experimental, and only an earlier version has run in a game, for a few minutes. Turn it off again if a game crashes
+  or gets slower.
 - On systems that hand out large memory pages only on request, programs run about 3% to 8% faster.
 
 ### App library

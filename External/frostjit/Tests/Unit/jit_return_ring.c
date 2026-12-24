@@ -101,8 +101,8 @@ static void put(uint32_t *at, uint32_t word) {
     __atomic_store_n(at, word, __ATOMIC_RELAXED);
     __builtin___clear_cache((char *)at, (char *)(at + 1));
 }
-static uint32_t *code_page(void) {
-    void *p = mmap(NULL, 8192, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+static uint32_t *code_page(void) { /* above 2 GiB, as a library: a return address does not fit an immediate */
+    void *p = mmap((void *)0x5500000000, 8192, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (p == MAP_FAILED) exit(2);
     return p;
 }
@@ -148,6 +148,21 @@ static void escapes(void) {
         if (!setjmp(escape)) dive(count % 300);
     check(depth_sum(300) == 45150, "calls after longjmp");
 }
+/* A function that calls through a pointer, restores x30 and goes on for longer than one translation. */
+static void long_after_call(void) {
+    uint32_t *page = code_page(), *code = page + 64, *at = code; /* not where rewritten_return ran */
+    *at++ = 0xa9bf7bfd; *at++ = 0xd63f0020; *at++ = 0xa8c17bfd;   /* stp x29,x30,[sp,#-16]!; blr x1; ldp x29,x30,[sp],#16 */
+    for (int i = 0; i < 600; ++i) *at++ = 0x91000400;             /* add x0,x0,#1 */
+    *at++ = 0xd65f03c0;                                           /* ret */
+    uint32_t *callee = at;
+    *at++ = 0x91000400; *at++ = 0xd65f03c0;                       /* add x0,x0,#1; ret */
+    __builtin___clear_cache((char *)code, (char *)at);
+    uint64_t (*call)(uint64_t, void *) = (void *)code;
+    int bad = 0;
+    for (uint64_t i = 0; i < 20000; ++i) bad |= call(i, callee) != i + 601;
+    check(!bad, "long function after a call");
+    munmap(page, 8192);
+}
 /* One thread changes a function's result while the others call it. */
 static uint32_t *shared_function;
 static uint64_t published;
@@ -191,6 +206,7 @@ int main(int argc, char **argv) {
     if (!single) escapes();
     coroutines();
     if (!single) rewritten_return();
+    if (!single) long_after_call();
     if (failures) return 1;
     puts("jit_return_ring: ALL PASS");
     return 0;

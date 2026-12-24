@@ -1292,7 +1292,7 @@ bool validate_ir_block(const IRBlock& block, FILE* out) {
                 break;
             }
             case IROp::BRCOND_FALLTHRU: {
-                if (inst.aux > static_cast<uint16_t>(FollowedEdge::Return)) {
+                if (inst.aux > static_cast<uint16_t>(FollowedEdge::Jump)) {
                     std::fprintf(out, "[ir-validate] invalid direct edge %u at pc=0x%lx\n", inst.aux, inst.arm_pc);
                     ok = false;
                 }
@@ -1309,6 +1309,19 @@ bool validate_ir_block(const IRBlock& block, FILE* out) {
                         "[ir-validate] block pc=0x%lx inst %zu: FALLTHRU "
                         "target=0x%lx misaligned (arm_pc=0x%lx)\n",
                         block.start_pc, i, (unsigned long)inst.imm,
+                        inst.arm_pc);
+                    ok = false;
+                }
+                break;
+            }
+            case IROp::BR_EXPECT: {
+                // aux=Call, Return or Jump, imm=target.
+                if (inst.aux < static_cast<uint16_t>(FollowedEdge::Call) || inst.aux > static_cast<uint16_t>(FollowedEdge::ReturnOut) ||
+                    inst.imm % 4 != 0) {
+                    std::fprintf(out,
+                        "[ir-validate] block pc=0x%lx inst %zu: BR_EXPECT "
+                        "edge=%u target=0x%lx invalid (arm_pc=0x%lx)\n",
+                        block.start_pc, i, inst.aux, (unsigned long)inst.imm,
                         inst.arm_pc);
                     ok = false;
                 }

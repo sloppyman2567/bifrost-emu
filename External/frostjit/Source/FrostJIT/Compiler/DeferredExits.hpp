@@ -84,9 +84,10 @@ struct DeferredExits {
     struct DeferredSideExit {
         size_t branch; uint64_t target; GuardState state;
         bool flags_in_host = false, flags_from_sub = false, flags_match_pstate = false, need_cmc = false;
-        uint64_t branch_pc = 0;  // the guest branch (CarryExit lookup)
-        bool dispatch_only = false;  // callback stop at a followed call or return
-        size_t depth_branch = SIZE_MAX;
+        int exit_index = -1;  // its position in carry_exits_
+        int dynamic_target = -1;  // vreg with the pc a followed indirect branch goes to instead: no chain slot
+        FollowedEdge dynamic_edge = FollowedEdge::None;
+        uint64_t return_pc = 0;    // of a followed BLR
     };
     struct SideExitSlot { uint64_t target; size_t slot; uint64_t layout; };  // layout: RegLayout the exit passes (register passing)
     std::vector<DeferredSideExit> deferred_side_exits_;

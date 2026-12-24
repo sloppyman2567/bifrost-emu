@@ -60,7 +60,7 @@ static bool check_carry_call(bool mt) {
     constexpr uint64_t base = 0x90000, call = base + 4088, resume = call + 8, callee = base + 8192, stop = base + 16384;
     auto e = std::make_unique<Emulator>();
     if (!e->mem().map_range(base, 12288)) return false;
-    // Each stop needs its own x3, even though the continuing path overwrites it.
+    // 0x1000 is where Bifrost's own callbacks stop: no code there. Each stop needs its own x3, even though the continuing path overwrites it.
     // add x3,x19,#1; bl callee; add x3,x19,#3; add x1,x0,#2; br x19
     const uint32_t caller[] = {0x91000663, 0x94000401, 0x91000e63, 0x91000801, 0xd61f0260};
     // add x3,x19,#2; adds x0,x0,#1; ret
@@ -73,27 +73,25 @@ static bool check_carry_call(bool mt) {
     if (mt) j->enter_multithreaded();
     int32_t budget = 0;
     j->carry_promote(&budget, call);
-    auto run = [&](uint64_t boundary, bool nested, uint64_t want, uint64_t x0, uint64_t x1, uint64_t x3) {
+    auto run = [&](uint64_t boundary, uint64_t want, uint64_t x0, uint64_t x1, uint64_t x3) {
         CPU cpu;
         cpu.pc = call; cpu.regs[0] = UINT64_MAX; cpu.regs[19] = stop;
-        cpu.jit_stop_pc = boundary; cpu.jit_call_depth = nested;
+        cpu.jit_stop_pc = boundary;
         const uint64_t next = j->run_block(cpu, *e);
         return next == want && cpu.regs[3] == x3 && cpu.regs[0] == x0 && cpu.regs[1] == x1 && cpu.regs[30] == resume &&
-               (want == callee || (cpu.nzcv() & 0xf0000000) == 0x60000000);
+               (cpu.nzcv() & 0xf0000000) == 0x60000000;
     };
     int count = 0;
-    if (!j->lookup_call_target(*e, call, count) || count != 8 || !run(stop, false, stop, 0, 2, stop + 3) ||
-        !run(callee, false, callee, UINT64_MAX, 0, stop + 1) || !run(resume, false, resume, 0, 0, stop + 2) ||
-        !run(0, true, resume, 0, 0, stop + 2)) return false;
+    if (!j->lookup_call_target(*e, call, count) || count != 8 || !run(stop, stop, 0, 2, stop + 3) || !run(0x1000, stop, 0, 2, stop + 3)) return false;
     j->invalidate_range(resume, 4, CodeInvalidation::CacheMaintenance);
-    if (j->lookup_only(call) || !run(stop, false, stop, 0, 2, stop + 3)) return false;
+    if (j->lookup_only(call) || !run(stop, stop, 0, 2, stop + 3)) return false;
     // A different return register must go through the real BR path.
     const uint32_t ret19 = 0xd65f0260;
     if (!e->mem().mprotect_guest(callee, 4096, 7)) return false;
     e->mem().write(callee + 8, &ret19, 4);
     if (!e->mem().mprotect_guest(callee, 4096, 5)) return false;
     j->invalidate_range(callee + 8, 4, CodeInvalidation::CacheMaintenance);
-    if (j->lookup_only(call) || !run(stop, false, stop, 0, 0, stop + 2)) return false;
+    if (j->lookup_only(call) || !run(stop, stop, 0, 0, stop + 2)) return false;
     // A plain RET must also honor a replacement LR.
     const uint32_t redirect[] = {0xaa1303fe, 0xd65f03c0}; // mov x30,x19; ret
     if (!e->mem().mprotect_guest(callee, 4096, 7)) return false;
@@ -104,6 +102,40 @@ static bool check_carry_call(bool mt) {
     cpu.pc = call; cpu.regs[19] = stop; cpu.jit_stop_pc = stop;
     if (j->run_block(cpu, *e) != stop || cpu.regs[30] != stop || cpu.regs[1]) return false;
     std::printf("jit_mt_publication: %s Carry call, stop and invalidation PASS\n", mt ? "MT" : "ST");
+    return true;
+}
+
+// A host may stop at real code, here at both ends of a call the path follows. The JIT learns such a pc when the thread enters
+// (keep_stop_apart): from then on the run may take several blocks, but none goes past the stop.
+static bool check_stop_in_code(bool mt) {
+    if (!FrostJIT::chain_skip_enabled() || !dbg().carry || !dbg().carry_after || dbg().no_chain || dbg().jit_verify) return true;
+    constexpr uint64_t base = 0x90000, call = base + 4088, resume = call + 8, callee = base + 8192, stop = base + 16384;
+    // As in check_carry_call: x3 tells which part ran last.
+    const uint32_t caller[] = {0x91000663, 0x94000401, 0x91000e63, 0x91000801, 0xd61f0260};
+    const uint32_t leaf[] = {0x91000a63, 0xb1000400, 0xd65f03c0};
+    for (const uint64_t boundary : {callee, resume}) {
+        auto e = std::make_unique<Emulator>();
+        if (!e->mem().map_range(base, 12288)) return false;
+        e->mem().write(call, caller, sizeof(caller));
+        e->mem().write(callee, leaf, sizeof(leaf));
+        if (!e->mem().mprotect_guest(base, 12288, 5)) return false;
+        e->enable_jit();
+        auto* j = e->jit();
+        if (mt) j->enter_multithreaded();
+        int32_t budget = 0;
+        j->carry_promote(&budget, call);
+        auto run = [&](uint64_t at, uint64_t x0, uint64_t x1, uint64_t x3) {
+            CPU cpu;
+            cpu.pc = call; cpu.regs[0] = UINT64_MAX; cpu.regs[19] = stop; cpu.jit_stop_pc = at;
+            for (int i = 0; i < 6 && cpu.pc != at; ++i) cpu.pc = j->run_block(cpu, *e);
+            return cpu.pc == at && cpu.regs[0] == x0 && cpu.regs[1] == x1 && cpu.regs[3] == x3 && cpu.regs[30] == resume;
+        };
+        const auto at_boundary = [&] { return boundary == callee ? run(callee, UINT64_MAX, 0, stop + 1) : run(resume, 0, 0, stop + 2); };
+        // The path exists and runs through the pc; then the pc becomes a stop. Not tested: a forward chain edge to a stop, which has never
+        // been checked for.
+        if (!run(stop, 0, 2, stop + 3) || !at_boundary() || !run(stop, 0, 2, stop + 3)) return false;
+    }
+    std::printf("jit_mt_publication: %s stops inside followed code PASS\n", mt ? "MT" : "ST");
     return true;
 }
 
@@ -763,7 +795,7 @@ int main(int argc, char** argv) {
     j->invalidate_all();
     unchanged("after invalidate_all");
     if (failures) { std::fprintf(stderr, "MT publication: %u failures\n", failures.load()); return 1; }
-    if (!check_carry_call(false) || !check_carry_call(true) ||
+    if (!check_carry_call(false) || !check_carry_call(true) || !check_stop_in_code(false) || !check_stop_in_code(true) ||
         !check_vector_diamond(false) || !check_vector_diamond(true) ||
         !check_signal_return(false) || !check_signal_return(true) || !check_ibl_revocation() || !check_return_ring() || !check_selfloops(0x30000) || !check_selfloops(0x7360000000ULL) ||
         !check_entry_order_loops(false) || !check_entry_order_loops(true) || !check_forward_chains() ||

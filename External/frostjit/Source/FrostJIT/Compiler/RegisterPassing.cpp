@@ -15,6 +15,7 @@
 #include "System/Core/CoreDebugFlags.hpp"
 #include "FrostJIT/Compiler/RegisterPassingPlan.hpp"
 #include <algorithm>
+#include <bitset>
 
 namespace arm64emu {
 
@@ -24,6 +25,7 @@ namespace arm64emu {
 bool FrostJIT::carry_preserves_lr(const IRInst& op) {
     if (op.op == IROp::BRCOND || op.op == IROp::BRCOND_ZERO || op.op == IROp::BRCOND_BIT)
         return op.aux == 1;
+    if (op.op == IROp::BR_EXPECT) return true;
     return has_trait(op.op, kInline) && op.dest != 30;
 }
 
@@ -39,14 +41,16 @@ void FrostJIT::plan_carry_writes(const std::vector<IRInst>& ops) {
     // a quarter of the pool per block, leaving room for ordinary operands.
     int long_budget = NUM_ALLOC_REGS / 4;
     int observer = -1, last_edge = -1;
+    std::bitset<4096> constant;
     for (int i = 0; i < static_cast<int>(ops.size()); ++i) {
         const IRInst& op = ops[i];
         const bool side = (op.op == IROp::BRCOND || op.op == IROp::BRCOND_ZERO ||
                            op.op == IROp::BRCOND_BIT) && op.aux == 1;
-        // A followed BL or RET has no host call. Its stop/depth test
-        // exits through the same captured layout as a conditional exit.
-        const bool edge = op.op == IROp::BRCOND_FALLTHRU &&
-                          op.fallthru_params().edge != FollowedEdge::None;
+        // A followed BL or RET has no host call and no exit. One whose target
+        // is only expected exits through the same captured layout as a conditional exit.
+        const bool expect = op.op == IROp::BR_EXPECT;
+        const bool edge = expect || (op.op == IROp::BRCOND_FALLTHRU &&
+                          op.fallthru_params().edge != FollowedEdge::None);
         // LDAR uses the scalar fault snapshot. Exclusive loads still end
         // the region. A fence orders guest memory but reads no guest GPR.
         const bool acquire = op.op == IROp::LDXR_FAST && !op.llsc_exclusive() && op.dest > 32;
@@ -58,11 +62,11 @@ void FrostJIT::plan_carry_writes(const std::vector<IRInst>& ops) {
             std::fill_n(previous, 31, 0);
             continue;
         }
-        if (side || edge || acquire || op.op == IROp::LOAD_MEM || op.op == IROp::STORE_MEM)
+        if (side || expect || acquire || op.op == IROp::LOAD_MEM || op.op == IROp::STORE_MEM)
             observer = i;
         if (edge) {
             last_edge = i;
-            continue;
+            if (!expect) continue;
         }
         // Forwarding may turn a load into a use of an architectural vreg.
         const auto read = [&](Operand kind, uint16_t reg) {
@@ -70,12 +74,17 @@ void FrostJIT::plan_carry_writes(const std::vector<IRInst>& ops) {
         };
         read(op.src1_operand(), op.src1);
         read(op.src2_operand(), op.src2);
+        if (op.op == IROp::IMM && op.dest > 32 && op.dest < 4096) constant[op.dest] = true;
         if (op.op != IROp::STORE_REG) continue;
         if (op.dest >= 31) continue;
         const int store = previous[op.dest] - 1;
         previous[op.dest] = op.src1 > 32 && op.src1 < 4096 ? i + 1 : 0;
         if (store < 0 || observer <= store) continue;
         const uint16_t source = ops[store].src1;
+        if (constant[source] && dbg().regions) {  // no register to keep: any distance will do
+            carry_writes_.push_back({store, observer, op.dest, source, true});
+            continue;
+        }
         int& last = vreg_last_use_op_[source];
         const bool extend_far = observer - last > max_extra_ops;
         if (extend_far) {
@@ -102,6 +111,7 @@ void FrostJIT::plan_carry_writes(const std::vector<IRInst>& ops) {
             note_vreg_use(source, static_cast<uint16_t>(observer));
         }
         carry_writes_.push_back({store, observer, op.dest, source});
+        carry_holds_sources_ = true;
     }
 }
 
@@ -111,6 +121,16 @@ void FrostJIT::plan_carry_writes(const std::vector<IRInst>& ops) {
 void FrostJIT::emit_carry_writes(size_t at) {
     for (const CarryWrite& w : carry_writes_) {
         if (static_cast<int>(at) <= w.store || static_cast<int>(at) > w.through) continue;
+        if (w.constant) {
+            const int64_t value = static_cast<int64_t>(w.value);
+            if (value == static_cast<int32_t>(value)) {
+                emit_store_arm_imm32(w.guest, static_cast<int32_t>(value));
+            } else for (int half = 0; half < 2; ++half) {  // mov dword [x], imm32
+                emit_byte(0xC7); emit_modrm_disp(0, CPU_REG, REGS_OFF + 8 * w.guest + 4 * half);
+                emit_u32(static_cast<uint32_t>(w.value >> (32 * half)));
+            }
+            continue;
+        }
         const int host = vreg_home_[w.source];
         if (host >= 0) {
             emit_store_arm(w.guest, host);

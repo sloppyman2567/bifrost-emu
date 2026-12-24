@@ -68,12 +68,16 @@ struct RegisterPassingState {
     std::vector<uint16_t> rp_pref_set_;
     int rp_dest_hint_ = -1;
     // An overwritten GPR write can be needed only at an intervening
-    // side exit or fault. Its source stays live through the last such site.
+    // side exit or fault. Its source stays live through the last such site;
+    // a constant has none and is written from `value`.
     struct CarryWrite {
         int store, through;
         uint16_t guest, source;
+        bool constant = false;
+        uint64_t value = 0;
     };
     std::vector<CarryWrite> carry_writes_;
+    bool carry_holds_sources_ = false;  // one of them is not a constant
     std::vector<uint64_t> rp_pred_scratch_;
     uint32_t rp_succ_want_ = 0;  // guest registers a translated successor of the block reads first
     // The entry layouts of the block's static successors that are translated with a register entry (rp_prepare_hints; 0 for none),

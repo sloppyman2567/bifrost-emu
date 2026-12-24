@@ -48,7 +48,7 @@ A new history section can make an older "not measured" or "next section" line wr
   Machcompat and version contracts are in the [core rail](../../AGENTS.md).
 - `make test-frost-run` (in `make check`, and Bifrost's `make verify`) runs every `Tests/Unit/jit_*.c` fixture on the core's own runner, so a new
   fixture runs there by default; its rules are in `Tests/FrostRun/AGENTS.md`.
-- `Carry/` is the planned register-resident second JIT ([design](../../Docs/JIT.md#planned-codegen-retaining-guest-state-across-regions)).
+- `Carry/` holds the profiles that decide what a hot block becomes ([Carry](../../Docs/JIT.md#lean-first-carry-when-hot), [regions](../../Docs/JIT.md#regions-experimental-off-by-default)).
   Today it holds `HotSide.cpp` (the exit profile and flip, and the Lean budget, below) and `LoopReport.cpp`. The loop report's `note_carry_block` and `dump_carry_candidates` read sampled hotness, each block's static
   chain targets and `carry_info_`, print the `[carry]` lines of the `BIFROST_PROF`/`BIFROST_PC_HIST` report and emit no code (`HotSide.cpp` does emit: the budget check and the trip stub). `carry_info_` is
   written under the compile lock or the exclusive table lock, so the reader takes `compile_mutex_` (try-lock, as `dump_memory_stats` does) and then the table lock.
@@ -84,12 +84,26 @@ A new history section can make an older "not measured" or "next section" line wr
   cycle still crosses a backward chain edge, where `jit_stop_pc` and the preemption poll sit. No follow into a registered native libc routine: its
   native entry exists only at a block start. `jit_carry_follow` covers it: `jump` and `jump-mt` (with `BIFROST_NO_CHAIN_SKIP=1` the flipped branch
   lies below the block's start).
-- A promoted chain-skip path follows at most one BL. `BlockFormer::translate_one` keeps the LR write, marks its
+- A promoted chain-skip path follows at most one BL, unless it is a region. `BlockFormer::translate_one` keeps the LR write, marks its
   `BRCOND_FALLTHRU` as `FollowedEdge::Call` and follows RET X30 only if `carry_preserves_lr` admitted every
   intervening IR op before optimization. Keep both branches as store barriers. Both targets start new
-  `inlined_ranges_` entries. A stop at either edge, or a nested call depth at the return, leaves through
-  a dispatch-only side exit. It must never be patched to the next block. `jit_mt_publication` covers
-  stop PCs, changed return targets and invalidation. `jit_reg_pass` checks the PC and LR at a callee fault.
+  `inlined_ranges_` entries. Nothing is tested at either edge: such code has no nested native callers (it needs chain-skip, where
+  `BL_CALL` is off), and no path goes through a `jit_stop_pc`. One below `CPU::kStopPcLimit` names no code; one above is learned at the native
+  entry (`keep_stop_apart`), which retires the blocks that hold it and keeps later paths off it. `jit_mt_publication`
+  (`check_carry_call`, `check_stop_in_code`) covers stop PCs, changed return targets and invalidation. `jit_reg_pass` checks the PC and LR at a callee fault.
+- Regions (`BIFROST_REGIONS=1`, off by default; `dbg().regions`) must change nothing while they are off: `regions_allowed()` guards what forms them and what a
+  profile learns for them, and the exits' constants (`plan_carry_writes`), `carry_bias_` and load forwarding beside an ATOMIC (`optimize_ir`) ask the switch
+  themselves. To check a change, compare `code-shape` in `-v` between builds with regions off (`BIFROST_NO_ASLR=1`). What they rest on:
+  - `carry_trip` turns a block that ran `region_after` entries into a region (`carry_regions_`) unless it ends at an indirect branch without a usual target.
+    `carry_targets_` and `carry_bias_` are hints that other threads race for; formation must stay correct with any value in them.
+  - `followed_calls_open_` and `carry_exits_` are read back in the order they were formed (`take_open_call`, `take_carry_exit`), because a region can hold a
+    branch twice: nothing may reorder or drop a followed edge or an exit between formation and emission.
+  - `ir_block.return_pc` and `ends_in_ret` describe the block's end: clear both where a BLR or RET is followed, or the epilogue pushes a wrong pair.
+  - A `BR_EXPECT` commits NZCV before its compare, and its exit reads the target from the captured layout.
+  - `block_holds` asks only about the function the path is in, so a function can be in a region twice, but never inside itself (`can_call`).
+  `test_jit_regions.sh` runs the fixtures with low thresholds (`BIFROST_CARRY_AFTER=32 BIFROST_REGION_AFTER=128`); run the `jit_` tests and `sequence_fuzz.py
+  --programs` the same way after a change here.
+- A block ends at an ISB (`BlockFormer::run`), with an edge that a rewrite revokes: past it the program may expect code that another thread wrote.
 - A short loop's second copy (`BlockFormer::copy_loop_body`, rules and numbers in `Carry/HotLoop.hpp`): MT only, conditional back edge, integer ops
   only, no other way back and no exit Carry formed. The first copy's branch becomes a flipped exit (`leave_where_not_taken`); the second stays the block's
   back edge. `loop_lengths_` holds what is known per pc: `emit_selfloop_exit` counts the ticks that stop the loop (`loop_ticks_`, on the cold exit, never
@@ -146,10 +160,11 @@ A new history section can make an older "not measured" or "next section" line wr
   must clear the old guest mapping without binding a clean copy. Its source is live through the last observer,
   including a use added solely for recovery. Side exits and deferred faults use the captured op index and allocator
   layout, before NZCV recovery or any clobber. A scalar access declined by `compile_guarded_mem` commits inline.
-  A followed BL/RET is a recovery point for the stop and depth checks. A terminal branch or host
-  call still ends the region. Only nonexclusive LDAR uses the scalar guard contract. Its inline
+  A followed BL/RET is no recovery point, since nothing leaves there; a `BR_EXPECT` is one. A terminal branch or host
+  call still ends the path. Only nonexclusive LDAR uses the scalar guard contract. Its inline
   fallback publishes pending writes first. A memory barrier reads no GPR and stays in place.
-  Keep immediate stores eager because rematerialized values may have no stack contents. The dirty value never
+  Keep immediate stores eager because rematerialized values may have no stack contents. In a region the exits write such a
+  constant from `CarryWrite::value` instead (`jit_late_registers`), and `x30_stored_as` must not count on it being in memory. The dirty value never
   crosses a published chain slot. `jit_reg_pass` checks the branch, overwrite and fault.
 - Exit fix-ups (`rp_fixup_exit`, plan in `Compiler/RegisterPassingPlan.hpp`): a slot to a static successor already translated with a register
   entry (the targets `rp_prepare_hints` looked up) first moves the entry registers it holds in other hosts and loads the ones it lacks, so its
