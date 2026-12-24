@@ -539,6 +539,10 @@ int main() {
     CHECK(key("once:f11-repeat#2") == 0 && key("once:f11-up#3") == 0);
     CHECK(contents(log) == "fullscreen-on\n");
     CHECK(key("once:f11-down#4") == 0 && contents(log) == "fullscreen-on\nfullscreen-off\n");
+    // F9 is the benchmark's: the app never sees it, holding it does nothing more, and each press is told once.
+    CHECK(!fs->take_benchmark_key());
+    CHECK(key("once:f9-down#5") == 0 && ev.type == 0 && key("once:f9-repeat#6") == 0 && key("once:f9-up#7") == 0);
+    CHECK(fs->take_benchmark_key() && !fs->take_benchmark_key());
     unsetenv("BIFROST_TEST_SDL_EVENT");
     fs.reset();
   }

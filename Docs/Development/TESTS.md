@@ -448,6 +448,7 @@ directories and exercise the current emulator (`BIFROST_EMU` can override it):
 ./Scripts/Android/test_asgard_stale_broker.py  # a broker an upgrade left running: restarted when idle, refused when busy; realm stop --force; the realm idle timeout (an idle realm ends, an attached app keeps it, its own services do not, a control request restarts the clock, 0 and a bad value, an emulator without the option); a broker that cannot start reports its exit and output (both start paths)
 ./Scripts/Android/test_asgard_process_host.py   # service children carry --asgard-service-parent and die with a killed supervisor (real emulator, plus a control)
 ./Scripts/Android/test_android_notify.py        # an app's notification reaches the desktop cleaned and limited, only while its Notifications setting is allow: the notifier with a stand-in busctl, the supervisor's two operations over their socket, and a real busctl call read back from a private bus
+./Scripts/Android/test_android_benchmark.py     # recorded benchmarks: which files count, how recordings are named, what a comparison may claim, what a launch says about itself, and `asgard benchmark`
 ./Scripts/Android/test_android_crash.py         # why an app crashed, read from logs shortened from real sessions, and a crash report without what names the person
 ./Scripts/Android/test_appimage_installer.py    # the installer AppImage lists the steps it really takes, over a stand-in payload: an update that keeps its Android files lists no Android step, and the licenses are installed, refreshed and removed with it
 QT_QPA_PLATFORM=offscreen ./Scripts/Android/test_android_document_import.py  # an app gets private copies of the files picked in the desktop's file window and cannot change the originals: the requests, their limits, the supervisor's operations over a socket, and the window offscreen
@@ -460,7 +461,7 @@ make test-android-x11-layers                   # layers on a real X server (Xway
 make test-android-vulkan-window                # VulkanWindow on the host's driver: format, size and colours of frames read back from an X11 window (skips without a driver; no pixels without an X server)
 make test-android-properties                   # which property source wins: the image, Bifrost's device identity and defaults, the host's time zone, then an app's saved overrides
 make test-android-window-size                  # the remembered window size file (SDL-free): load/store, damaged files, fitting to the room; test-android-sdl-backend restores and saves it through the backend
-./Scripts/Testing/test_window_stats.sh         # window stats modes, overlay and sensors (SDL probes open windows unless SDL_VIDEODRIVER=offscreen; exit 77 without host SDL2)
+./Scripts/Testing/test_window_stats.sh         # window stats modes, overlay, sensors and the benchmark recorder (SDL probes open windows unless SDL_VIDEODRIVER=offscreen; exit 77 without host SDL2)
 ./Scripts/Testing/test_rootfs_profile.sh   # named rootfs profiles: install, list, select, errors, uninstall (exit 77 without the fetched toolchains)
 ./Scripts/Testing/test_setup_rootfs.sh     # bifrost-emu --setup-rootfs installs, uninstalls, runs a packaged installer from the cache and reports a missing one
 ./Scripts/Testing/test_guest_env.sh         # the guest gets the caller's environment (curated one in a sandbox)

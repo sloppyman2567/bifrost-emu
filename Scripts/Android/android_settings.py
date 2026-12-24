@@ -308,10 +308,10 @@ WINDOW_ENVIRONMENT = ("BIFROST_ANDROID_WINDOW_STATE", "BIFROST_ANDROID_WINDOW_MO
 
 
 def auxiliary_environment(environment):
-    """Only the main app owns its window file and stats. Never modify the supervisor's copy."""
+    """Only the main app owns its window file, stats and benchmarks. Never modify the supervisor's copy."""
     return {key: value for key, value in environment.items()
             if key not in ("BIFROST_ANDROID_WINDOW_STATE", "BIFROST_WINDOW_STATS", "BIFROST_ANDROID_AMD_ETC2", "BIFROST_GPU_NAME")
-            and not key.startswith("BIFROST_WINDOW_STATS_")}
+            and not key.startswith(("BIFROST_WINDOW_STATS_", "BIFROST_BENCHMARK_"))}
 
 
 def auxiliary_arguments(emu_args):
@@ -326,10 +326,27 @@ def auxiliary_arguments(emu_args):
     return args
 
 
+# The settings that can change how fast a game runs, for a benchmark's file.
+SPEED_SETTINGS = ("jit_disk_cache", "jit_carry", "window_mode", "resolution", "frame_rate", "graphics_api", "amd_etc2", "bionic_time",
+                  "window_stats")
+
+
+def benchmark_environment(app, settings):
+    """Where the app's window saves a benchmark (F9), and what the file says about this launch."""
+    import android_benchmark
+    try: version = json.loads((app / "package.json").read_text()).get("version_name")
+    except (OSError, ValueError): version = None
+    launch = {"package": app.name, "version": version, "device": dict(device_facts(settings)),
+              "settings": {key: settings[key] for key in SPEED_SETTINGS if key in settings}}
+    return {"BIFROST_BENCHMARK_DIR": str(app / android_benchmark.FOLDER), "BIFROST_BENCHMARK_LAUNCH": json.dumps(launch)}
+
+
 def apply_to_launch(app, options, environment):
     """Options and extra environment from saved choices; the command line and environment win."""
-    flags, env = launch_changes(effective(app))
+    settings = effective(app)
+    flags, env = launch_changes(settings)
     env["BIFROST_ANDROID_WINDOW_STATE"] = str(app / WINDOW_STATE)
+    env.update(benchmark_environment(app, settings))
     if any(option.startswith(("--window-stats", "--no-window-stats")) for option in options):
         flags = []
     return list(options) + flags, {key: value for key, value in env.items() if key not in environment}

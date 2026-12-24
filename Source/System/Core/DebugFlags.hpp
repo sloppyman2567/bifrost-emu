@@ -85,6 +85,9 @@ struct DebugFlags {
     // driver's, for a game that picks its quality by name. Only the name: vendor, limits and features stay the driver's.
     std::string gpu_name;
     bool frame_trace = false;  // BIFROST_FRAME_TRACE — per-present frame counter
+    // Where F9's recordings of an Android window go (Graphics/Display/Benchmark.hpp): BIFROST_BENCHMARK_DIR, and what the launcher says
+    // about the run, BIFROST_BENCHMARK_LAUNCH. Without a folder the result is only shown.
+    std::string benchmark_dir, benchmark_launch;
     // BIFROST_PROF=tracy[:TARGET] — a Tracy timeline instead of the sampler (needs a `make USE_TRACY=1` build). Without a
     // target this process is profiled; with one, the process whose name or command line matches (External/frostjit/Source/System/Core/TracyProfile.hpp).
     bool tracy = false;
@@ -192,6 +195,8 @@ struct DebugFlags {
         if (const char* value = std::getenv("BIFROST_LAZY_TAG"); value && *value) f.lazy_tag = std::strcmp(value, "0") != 0;
         if (const char* value = std::getenv("BIFROST_ANDROID_AMD_ETC2"); value && *value) f.amd_etc2 = std::strcmp(value, "0") != 0;
         if (const char* value = std::getenv("BIFROST_GPU_NAME")) f.gpu_name = value;
+        if (const char* value = std::getenv("BIFROST_BENCHMARK_DIR")) f.benchmark_dir = value;
+        if (const char* value = std::getenv("BIFROST_BENCHMARK_LAUNCH")) f.benchmark_launch = value;
         f.frame_trace = all || C::env("BIFROST_FRAME_TRACE");
         // Any other BIFROST_PROF value turns on the core's sampler (CoreDebugFlags::cpu_profile).
         if (const char* prof = std::getenv("BIFROST_PROF")) {

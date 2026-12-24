@@ -1036,6 +1036,27 @@ def compatibility_report(args):
     return 0
 
 
+def benchmarks(args):
+    """`asgard benchmark`: an app's recordings, one of them, or two groups side by side."""
+    import android_benchmark
+    if args.package is None:
+        counted = [(app, len(android_benchmark.recordings(args.state_root / app["package"])))
+                   for app in installed_apps(args.state_root, sessions=False)]
+        lines = [f"{app['label']}  {app['package']}  {count} recorded" for app, count in counted if count]
+        print("\n".join(lines) or "No benchmark recorded yet. Press F9 in a game's window to start one, and again to end it.")
+        return 0
+    found = android_benchmark.recordings(args.state_root / args.package)
+    if not found: raise ValueError("No benchmark recorded for this app. Press F9 in its window to start one, and again to end it.")
+    if args.compare:
+        print(android_benchmark.comparison(*(android_benchmark.select(found, text) for text in args.compare)))
+        return 0
+    chosen = android_benchmark.select(found, args.which) if args.which else None
+    if args.json: print(json.dumps(chosen or found))
+    elif chosen: print("\n\n".join("\n".join(android_benchmark.details(r)) for r in chosen))
+    else: print("\n".join(android_benchmark.listing(found)))
+    return 0
+
+
 def shown_setting(settings, defaults, key):
     """A setting as `config` prints it: the saved value, else the app's built-in default marked as such, else `default`."""
     value = settings.get(key)
@@ -1189,6 +1210,11 @@ def main():
     compatibility.add_argument("package", nargs="?", help="package name, or an .apk file to read it from")
     compatibility.add_argument("--aapt2", type=Path, default=ROOT / "Tools/android-tools/aapt2")
     compatibility.add_argument("--json", action="store_true")
+    benchmark = commands.add_parser("benchmark", help="show and compare the benchmarks recorded with F9 in an app's window")
+    benchmark.add_argument("package", nargs="?", help="omit to list the apps that have any")
+    benchmark.add_argument("which", nargs="?", help="numbers from the list (3, 1-3 or 1,4) or a Bifrost version, for everything about them")
+    benchmark.add_argument("--compare", nargs=2, metavar=("BEFORE", "AFTER"), help="two groups side by side, each named like WHICH")
+    benchmark.add_argument("--json", action="store_true")
     configuration = commands.add_parser("config", help="show, set or reset an app's saved settings (applied at each start)")
     configuration.add_argument("package")
     configuration.add_argument("key", nargs="?", type=android_settings.setting_key,
@@ -1238,6 +1264,8 @@ def main():
         # Names typed by hand: part of a package name or title will do, except where a wrong guess destroys data.
         fuzzy = args.command not in ("uninstall", "clear-data")
         if args.command in ("run", "status", "stop", "logs", "resume", "config", "probe", "uninstall", "clear-data"):
+            args.package = resolve_package(args.state_root, args.package, fuzzy)
+        elif args.command == "benchmark" and args.package:
             args.package = resolve_package(args.state_root, args.package, fuzzy)
         elif args.command == "start":
             args.packages = [resolve_package(args.state_root, name, fuzzy) for name in args.packages]
@@ -1311,6 +1339,7 @@ def main():
             return 0
         if args.command == "config":
             return configure(args)
+        if args.command == "benchmark": return benchmarks(args)
         if args.command == "compat":
             return compatibility_report(args)
         if args.command in ("uninstall", "clear-data"):

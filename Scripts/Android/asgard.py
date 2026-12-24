@@ -517,6 +517,7 @@ COMMANDS = {
     "desktop": "put installed apps in the desktop's application menu, or take them out",
     "steam-target": "prepare a launch target to add manually as a non-Steam game",
     "refresh-icons": "read icons of apps installed by an older version",
+    "benchmark": "show and compare benchmarks; F9 in a game's window records one",
     "compat": "what is known to work, from the compatibility records",
     "google": "sign in to Google (microG) and manage accounts",
     "realm": "the shared service process apps join: start, stop, restart, status",

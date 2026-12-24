@@ -1,4 +1,5 @@
 #include "System/Graphics/Display/WindowStats.hpp"
+#include "System/Graphics/Display/Benchmark.hpp"
 #include "Bifrost/Version.hpp"
 #include "System/Graphics/Display/HostSensors.hpp"
 #include "System/Core/DebugFlags.hpp"
@@ -14,6 +15,7 @@
 #include <dirent.h>
 #include <limits>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <spawn.h>
 #include <set>
@@ -526,6 +528,10 @@ struct State {
   uint64_t nvidia_vulkan_ns = 0;
   OverlayImage overlay;
   uint64_t overlay_seq = 0, overlay_taken = 0;
+  std::unique_ptr<Benchmark> benchmark;
+  BenchmarkResult result;       // the last recording's
+  uint64_t result_until = 0;    // how long the panel shows it; 0: not now
+  bool showing_benchmark() const { return benchmark || result_until; }
   ~State() {
     if (socket >= 0)
       close(socket);
@@ -591,6 +597,7 @@ static void record_present(State &state, const char *backend, uint64_t now, void
     fprintf(stderr, "[render] bifrost-emu %s: rendering started (%s)\n",
             VERSION, backend);
   state.clock.present(now);
+  if (state.benchmark) state.benchmark->frame(now);
   const bool stats = enabled();
   state.last_egl_display = egl_display;
   if (stats && egl_display && state.backend == "Android EGL" &&
@@ -612,12 +619,14 @@ static void record_present(State &state, const char *backend, uint64_t now, void
 
 // What the whole session uses, read away from the render path. session_memory() walks page tables, and the mmap lock it
 // holds there is one the guest's own mmap calls wait for, so it runs every fifth second; the GPU's figures run every
-// second. A forked child starts its own sampler.
+// second. It rests while nobody uses the figures, as after a benchmark with the statistics off. A forked child starts its own sampler.
 static std::atomic<uint64_t> session_ram{0}, session_swap{0};
 static std::atomic<int64_t> session_vram{-1};
 static std::atomic<double> session_gpu_percent{-1};
 static std::atomic<const std::string *> session_gpu{nullptr};  // the rendering GPU's sysfs device; never freed
 static std::atomic<pid_t> session_sampler_pid{0};
+static std::atomic<int> recordings{0};  // benchmarks running: no reading of page tables meanwhile
+static std::atomic<uint64_t> session_used_ns{0};  // when update() last took these figures
 static void start_session_sampler() {
   const pid_t pid = getpid();
   if (session_sampler_pid.exchange(pid) == pid) return;
@@ -631,7 +640,15 @@ static void start_session_sampler() {
       std::set<long> members;
       detail::EngineLoad engines;
       for (unsigned second = 0;; ++second) {
-        if (second % 5 == 0) {
+        if (now_ns() - session_used_ns > 3000000000ULL) {
+          members.clear();
+          session_ram = 0; session_swap = 0;  // out of date by the time someone asks again
+          std::this_thread::sleep_for(std::chrono::seconds(1));
+          continue;
+        }
+        // Who belongs to the session is needed even by a recording that starts first.
+        if (members.empty() && recordings) members = session_members("/proc", pid);
+        if ((second % 5 == 0 || members.empty()) && !recordings) {
           members = session_members("/proc", pid);
           const auto memory = session_memory("/proc", members);
           session_ram = memory.ram; session_swap = memory.swap;
@@ -650,14 +667,32 @@ static void start_session_sampler() {
   pthread_sigmask(SIG_SETMASK, &previous, nullptr);
 }
 
+static void finish_benchmark(State &state, uint64_t now) {
+  state.result = state.benchmark->finish();
+  if (state.benchmark->recording()) --recordings;
+  state.benchmark.reset();
+  BenchmarkResult &r = state.result;
+  if (r.frame_ms.empty()) { state.result_until = 0; return; }
+  constexpr uint64_t kShownNs = 20000000000ULL;
+  state.result_until = now + kShownNs;
+  const bool saved = save_benchmark(r, sys_dbg().benchmark_dir, sys_dbg().benchmark_launch);
+  fprintf(stderr, "[benchmark] %.1f s, %zu frames: %.1f FPS, 1%% low %.1f, longest %.1f ms, %.2f ms CPU per frame in %s; %s\n", r.seconds,
+          r.frame_ms.size(), r.fps, r.low_1, r.longest_ms, r.busiest_ms, r.busiest_thread.c_str(),
+          saved ? r.file.c_str() : sys_dbg().benchmark_dir.empty() ? "not saved (BIFROST_BENCHMARK_DIR is not set)" : "could not be saved");
+}
 static std::string update(State &state, const WindowInfo &info, uint64_t now) {
-  if (!enabled() || !state.clock.frames ||
+  if (state.benchmark && info.hidden) state.benchmark->hidden();
+  if (state.benchmark && state.benchmark->elapsed(now) >= Benchmark::kLongestNs) finish_benchmark(state, now);
+  if (state.result_until && now >= state.result_until) state.result_until = 0;
+  // An overlay that is still up goes away with one more update.
+  if (!(enabled() || state.showing_benchmark() || state.overlay.w) || !state.clock.frames ||
       (state.update_ns && now - state.update_ns < 250000000ULL))
     return {};
   state.update_ns = now;
   Packet packet;
   static const auto cpu = detail::short_cpu_name(cpu_name());
   static const uint64_t total = proc_kb("/proc/meminfo", "MemTotal:");
+  session_used_ns = now_ns();
   start_session_sampler();
   static uint64_t rss = 0, rss_sample = 0;
   uint64_t ram = session_ram;
@@ -741,9 +776,23 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
   if (info.title != state.decorated)
     state.title = info.title;
   snprintf(packet.app, sizeof(packet.app), "%s", state.title.c_str());
-  if (state.native && sys_dbg().window_stats_overlay) {
-    state.overlay = render_overlay(overlay_rows(overlay_stats(packet, now - state.clock.last_ns <= 2000000000ULL)),
-                                   overlay_font_px(info.h));
+  const OverlayStats stats = overlay_stats(packet, now - state.clock.last_ns <= 2000000000ULL);
+  if (state.benchmark) {
+    state.benchmark->sample(stats);
+    if (!state.benchmark->recording()) { state.benchmark->begin(now_ns()); ++recordings; }
+  }
+  if (state.native && (sys_dbg().window_stats_overlay || state.showing_benchmark())) {
+    std::vector<OverlayRow> rows;
+    if (state.benchmark) rows = recording_rows(state.benchmark->elapsed(now) / 1000000000ULL);
+    else if (state.result_until) rows = benchmark_rows(state.result);
+    if (sys_dbg().window_stats_overlay) {
+      const auto figures = overlay_rows(stats);
+      rows.insert(rows.end(), figures.begin(), figures.end());
+    }
+    state.overlay = render_overlay(rows, overlay_font_px(info.h));
+    ++state.overlay_seq;
+  } else if (state.overlay.w) {
+    state.overlay = {};
     ++state.overlay_seq;
   }
   std::string title;
@@ -799,6 +848,17 @@ bool overlay_native(void *key, OverlayImage &image) {
   it->second.overlay_taken = it->second.overlay_seq;
   image = it->second.overlay;
   return true;
+}
+
+void toggle_benchmark(void *key) {
+  if (!key) return;
+  std::lock_guard<std::mutex> lock(mu);
+  auto it = windows.find(key);
+  if (it == windows.end() || !it->second.clock.frames) return;  // nothing drawn yet
+  State &state = it->second;
+  if (state.benchmark) finish_benchmark(state, now_ns());
+  else { state.benchmark = std::make_unique<Benchmark>(); state.result_until = 0; }
+  state.update_ns = 0;  // show it with the next update
 }
 
 #if defined(BIFROST_USE_SDL2)
@@ -880,6 +940,8 @@ void sdl_present(void *window, const char *backend) {
 }
 void forget(void *window) {
   std::lock_guard<std::mutex> lock(mu);
+  // Closing the game ends a recording like the key does.
+  if (auto it = windows.find(window); it != windows.end() && it->second.benchmark) finish_benchmark(it->second, now_ns());
   windows.erase(window);
   for (auto it = surfaces.begin(); it != surfaces.end();) {
     if (it->second == window)

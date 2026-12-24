@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Recorded benchmarks: what counts as one, which ones a name means, and what a comparison may claim. The recorder itself is covered by
+Tests/Unit/window_stats_benchmark.cpp."""
+import contextlib
+import io
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import android_benchmark as benchmark
+import android_settings
+
+PACKAGE = "org.example.game"
+
+
+def write(app, name, *, version="2.4.0", started="2026-12-24 07:00:00", fps=50.0, launch=None, **changes):
+    """A recording as the emulator writes it."""
+    folder = app / benchmark.FOLDER; folder.mkdir(parents=True, exist_ok=True)
+    data = {"format": 1, "bifrost": version, "started": started, "app": "Game", "backend": "Android Vulkan", "cpu": "CPU", "gpu": "Card",
+            "spoofed_gpu": "", "window": [1920, 1080], "seconds": 60.0, "frames": 3000, "fps": fps, "low_1": fps / 2, "low_01": fps / 3,
+            "longest_ms": 80.0, "over_25": 12, "over_50": 2, "over_100": 0, "pauses": 0, "busiest_thread": "Main", "busiest_ms": 900 / fps,
+            "process_ms": 40.0, "cpu_percent": 30.0, "gpu_percent": None, "ram": 1, "vram": None,
+            "launch": json.dumps(launch or {}), "frame_ms": [20.0, 20.0], **changes}
+    (folder / (name + ".json")).write_text(json.dumps(data))
+
+
+class BenchmarkTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(); self.addCleanup(self.temporary.cleanup)
+        self.app = Path(self.temporary.name) / PACKAGE
+
+    def test_recordings_are_listed_in_order_and_other_files_are_left_out(self):
+        self.assertEqual(benchmark.recordings(self.app), [])
+        write(self.app, "b", started="2026-12-24 08:00:00"); write(self.app, "a", started="2026-12-24 09:00:00")
+        write(self.app, "newer", format=2); write(self.app, "empty", frame_ms=[]); write(self.app, "odd", window=[1])
+        (self.app / benchmark.FOLDER / "half.json").write_text('{"format": 1')
+        write(self.app, "note", started="2026-12-24 10:00:00", launch=["not", "a", "launch"])
+        found = benchmark.recordings(self.app)
+        self.assertEqual([Path(r["file"]).stem for r in found], ["b", "a", "note"])
+        self.assertEqual(found[2]["launch"], {})
+        self.assertEqual(len(benchmark.listing(found)), 4)
+        self.assertIn("Average: 50.0 FPS", "\n".join(benchmark.details(found[0])))
+
+    def test_numbers_and_versions_name_recordings(self):
+        for index, version in enumerate(("2.3.0", "2.3.0", "2.4.0", "2.4.0")): write(self.app, str(index), version=version, started=f"2026-12-24 0{index}:00:00")
+        found = benchmark.recordings(self.app)
+        for text, expected in (("3", [2]), ("1-3", [0, 1, 2]), ("4,1", [3, 0]), ("2,2", [1]), ("2.4.0", [2, 3])):
+            self.assertEqual(benchmark.select(found, text), [found[i] for i in expected], text)
+        for text in ("0", "5", "2-9", "last", "", "1-", "9.9.9"):
+            with self.assertRaises(ValueError, msg=text): benchmark.select(found, text)
+        self.assertEqual(benchmark.versions(found), ["2.3.0", "2.4.0"])
+
+    def test_a_comparison_claims_only_what_the_runs_show(self):
+        def runs(version, *rates, **changes): return [dict(self.recording(version, fps, **changes)) for fps in rates]
+        old, new = runs("2.3.0", 50, 51, 49), runs("2.4.0", 55, 56, 54)
+        rows = {row[0]: row for row in benchmark.compare(old, new)}
+        self.assertEqual(rows["Average"][-1], "better"); self.assertAlmostEqual(rows["Average"][-2], 10)
+        self.assertEqual(rows["CPU a frame, busiest thread"][-1], "better")                  # less is better there
+        self.assertEqual(rows["Longest frame"][-1], "same")
+        self.assertEqual({row[0]: row[-1] for row in benchmark.compare(new, old)}["Average"], "worse")
+        self.assertEqual({row[0]: row[-1] for row in benchmark.compare(old, runs("2.4.0", 50.5, 58))}["Average"], "too close to tell")
+        single = benchmark.comparison(old[:1], new[:1])
+        self.assertIn("One run says little", single)
+        for word in ("better", "worse"): self.assertNotIn(word, single)
+        self.assertNotIn("Not the same", benchmark.comparison(old, new))
+        other = benchmark.comparison(old, runs("2.4.0", 55, 56, window=[1280, 720], busiest_ms=None))
+        self.assertIn("Not the same window size: 1920 x 1080 against 1280 x 720", other)
+        self.assertNotIn("busiest thread, ms", other)                                       # not measured on one side
+        self.assertIn("at their 60 FPS limit", benchmark.comparison(runs("2.3.0", 59.8, 60), runs("2.4.0", 59.9, 60)))
+        self.assertIn("Average: 50.0 to 55.0 FPS (+10.0%, better)", benchmark.brief_comparison(old, new))
+
+    def recording(self, version, fps, **changes):
+        write(self.app, "one", version=version, fps=fps, **changes)
+        return benchmark.load(self.app / benchmark.FOLDER / "one.json")
+
+    def test_a_launch_names_the_folder_and_describes_itself(self):
+        self.app.mkdir(); (self.app / "package.json").write_text('{"version_name": "1.2"}')
+        android_settings.save(self.app, {"phone": "s24-ultra", "resolution": "1080", "back_key": "f2", "property.ro.serialno": "SECRET1"})
+        _, env = android_settings.apply_to_launch(self.app, [], {})
+        self.assertEqual(env["BIFROST_BENCHMARK_DIR"], str(self.app / benchmark.FOLDER))
+        launch = json.loads(env["BIFROST_BENCHMARK_LAUNCH"])
+        self.assertEqual((launch["package"], launch["version"], launch["settings"]), (PACKAGE, "1.2", {"resolution": "1080"}))
+        self.assertIn("Galaxy S24 Ultra", launch["device"]["Spoofed as"]); self.assertNotIn("SECRET1", env["BIFROST_BENCHMARK_LAUNCH"])
+        self.assertFalse([key for key in android_settings.auxiliary_environment(env) if "BENCHMARK" in key])     # a sign-in window's frames aren't the game's
+
+    def test_the_command_lists_shows_and_compares(self):
+        import android_package
+        def run(*arguments):
+            out = io.StringIO()
+            with patch.object(sys, "argv", ["asgard", "--state-root", str(self.app.parent), "benchmark", *arguments]), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(out): code = android_package.main()
+            return code, out.getvalue()
+        self.app.mkdir()
+        (self.app / "package.json").write_text(json.dumps({"schema_version": 1, "package": PACKAGE, "label": "Game", "version_name": "1.2",
+                                                            "launcher": {"class": "a.B", "kind": "managed_activity"}}))
+        self.assertIn("Press F9", run()[1])
+        code, text = run(PACKAGE); self.assertEqual(code, 1); self.assertIn("No benchmark recorded", text)
+        write(self.app, "1", version="2.3.0"); write(self.app, "2", fps=55.0, started="2026-12-24 08:00:00")
+        self.assertIn("2 recorded", run()[1])
+        self.assertIn("2.3.0", run(PACKAGE)[1]); self.assertIn("Average: 55.0 FPS", run(PACKAGE, "2")[1])
+        self.assertIn("+10.0%", run(PACKAGE, "--compare", "2.3.0", "2")[1])
+        self.assertEqual(len(json.loads(run(PACKAGE, "--json")[1])), 2)
+        self.assertEqual(run(PACKAGE, "7")[0], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -286,6 +286,12 @@
   `reserve` and `reserve_unit` hold room for the widest figure and unit, and notes are cut to the table's width.
   The frame-time graph reads `Clock`'s ring of presentation gaps (`kFrameHistory`), sent in the `Packet`. The 5x7
   bitmap font in `StatsOverlay.cpp` is only for the separate stats window.
+- A benchmark (`Display/Benchmark.cpp`, F9 in an Android window through `take_benchmark_key`) is a `State` member in `WindowStats.cpp`, and the
+  statistics it samples run for it while they are off. Nothing that costs time may run in a recording and not in the next: it begins after its first
+  sample, and `recordings` stops the page-table walk. The session sampler rests when `update` has not asked for three seconds, so a recording
+  leaves nothing running behind it. F9 exists only in the SDL3 backend; the headless build has to compile without it. The file's `format` is 1. `Scripts/Android/android_benchmark.py` reads it, and must refuse a
+  format it doesn't know, so raise the number when a field changes its meaning. `BIFROST_BENCHMARK_LAUNCH` is stored as one string and holds
+  no property values but `device_facts`. `Tests/Unit/window_stats_benchmark.cpp` and `test_android_benchmark.py` cover both sides.
 - Run affected real-GPU GL/EGL/SDL/Vulkan/XWayland probes and the headless header
   check. Rendered smoke frames alone do not validate sustained gameplay.
 

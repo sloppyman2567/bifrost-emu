@@ -902,12 +902,16 @@ public:
                    !(flags & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED));
     auto props = sdl_.GetWindowProperties(window_);
     info.xwindow = sdl_.GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
+    info.hidden = flags & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED);
     return true;
 #else
     (void)info;
     return false;
 #endif
   }
+#if defined(BIFROST_USE_SDL3)
+  bool take_benchmark_key() override { return std::exchange(benchmark_key_, false); }
+#endif
   int set_fixed_size(int32_t w, int32_t h) override {
 #if defined(BIFROST_USE_SDL3)
     if (!window_) return -ENODEV;
@@ -1501,6 +1505,12 @@ private:
       if ((e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) && e.key.windowID == id &&
           e.key.scancode == SDL_SCANCODE_F11) {
         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) toggle_fullscreen();
+        continue;
+      }
+      // F9 records a benchmark (Graphics/Display/Benchmark.hpp); the window host owns this key too.
+      if ((e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) && e.key.windowID == id &&
+          e.key.scancode == SDL_SCANCODE_F9) {
+        if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) benchmark_key_ = !benchmark_key_;
         continue;
       }
       if ((e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) && e.key.windowID == id) {
@@ -2111,6 +2121,7 @@ private:
   static constexpr int32_t kMouseFinger = 0, kMouseSecondFinger = 1, kFirstTouchFinger = 2;
   uint32_t mouse_fingers_ = 0; // bit per mouse finger reported down
   bool visible_ = true;        // the last BIFROST_WINDOW_VISIBILITY state reported
+  bool benchmark_key_ = false;  // F9 since the last take_benchmark_key
   bool dark_ = false;          // the colour scheme last reported (BIFROST_WINDOW_THEME), or at open
   bool clipboard_stale_ = false;  // the desktop clipboard may have changed since poll_clipboard last read it
   static constexpr const char *kClipboardImage = "image/png";

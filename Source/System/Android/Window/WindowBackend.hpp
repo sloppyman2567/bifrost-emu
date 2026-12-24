@@ -121,6 +121,8 @@ public:
   // window is open. The managed launcher asks before the app starts and then follows BIFROST_WINDOW_THEME events.
   virtual int system_theme() { return 0; }
   virtual bool window_info(arm64emu::window_stats::WindowInfo &) { return false; }
+  // Whether F9 was pressed since the last call: it starts and ends a benchmark. The app never sees the key.
+  virtual bool take_benchmark_key() { return false; }
   // An open window's buffer size in host pixels. open() takes the window's
   // size in desktop coordinates; on a scaled display the two differ.
   virtual bool pixel_size(int32_t &, int32_t &) { return false; }

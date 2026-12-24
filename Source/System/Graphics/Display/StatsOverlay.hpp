@@ -55,6 +55,10 @@ struct OverlayRow {
   std::vector<size_t> wrap;
 };
 std::vector<OverlayRow> overlay_rows(const OverlayStats &stats);
+struct BenchmarkResult;
+// The panel's top while a benchmark records, and what it found (Benchmark.hpp). Each ends in a gap.
+std::vector<OverlayRow> recording_rows(uint64_t seconds);
+std::vector<OverlayRow> benchmark_rows(const BenchmarkResult &result);
 // Font size in pixels for a window this many pixels tall (16 to 40).
 int overlay_font_px(int window_height);
 // The rows as one image whose text is `font_px` pixels tall (the font's em).

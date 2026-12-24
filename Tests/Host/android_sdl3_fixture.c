@@ -359,7 +359,8 @@ bool SDL_PollEvent(SDL_Event *event) {
             }
             return true;
         }
-        const bool up = !strncmp(mode + 5, "f11-up", 6);
+        const bool f9 = !strncmp(mode + 5, "f9-", 3);
+        const bool up = !strncmp(mode + 5, "f11-up", 6) || !strncmp(mode + 5, "f9-up", 5);
         if (sscanf(mode + 5, "pixels:%dx%d", &event->window.data1, &event->window.data2) == 2) {
             event->type = SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED; event->window.windowID = 1;
             return true;
@@ -368,10 +369,10 @@ bool SDL_PollEvent(SDL_Event *event) {
             event->type = SDL_EVENT_WINDOW_CLOSE_REQUESTED; event->window.windowID = 1;
             return true;
         }
-        if (strncmp(mode + 5, "f11", 3)) return false;
+        if (strncmp(mode + 5, "f11", 3) && !f9) return false;
         event->type = up ? SDL_EVENT_KEY_UP : SDL_EVENT_KEY_DOWN; event->key.windowID = 1;
-        event->key.scancode = SDL_SCANCODE_F11; event->key.raw = 68;
-        event->key.repeat = !strncmp(mode + 5, "f11-repeat", 10);
+        event->key.scancode = f9 ? SDL_SCANCODE_F9 : SDL_SCANCODE_F11; event->key.raw = f9 ? 67 : 68;
+        event->key.repeat = !strncmp(mode + 5, "f11-repeat", 10) || !strncmp(mode + 5, "f9-repeat", 9);
         return true;
     }
     /* theme is the event SDL sends when the desktop's colour scheme changed (it names no window). */

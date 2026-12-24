@@ -61,13 +61,17 @@ struct WindowInfo {
   std::string title;
   int x = 0, y = 0, w = 0, h = 0;
   bool visible = false;
+  bool hidden = false;  // out of sight (minimized, covered): the game may stop drawing. A window without focus is neither
   uint64_t xwindow = 0;
 };
 void note_present(void *key, const char *backend, void *egl_display = nullptr, const VulkanGpu &vulkan = {});
 std::string update_native(void *key, const WindowInfo &info);
-// The stats panel for a native window when the overlay is enabled: true when `image` is newer than the
-// last one handed out (it changes at most four times a second). The window owner draws it in the window.
+// The stats panel for a native window when the overlay is enabled, and a benchmark's figures without it: true when `image`
+// is newer than the last one handed out (it changes at most four times a second). The window owner draws it in the window,
+// or takes the panel away when `image` is empty.
 bool overlay_native(void *key, OverlayImage &image);
+// Starts recording a native window's frame times, or ends the recording, shows what it says and saves it (Benchmark.hpp).
+void toggle_benchmark(void *key);
 void forget(void *window);
 void api(const std::string &name, const uint64_t *args, uint64_t result);
 void vk_present(uint64_t swapchain);

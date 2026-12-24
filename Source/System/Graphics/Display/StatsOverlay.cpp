@@ -1,4 +1,5 @@
 #include "System/Graphics/Display/StatsOverlay.hpp"
+#include "System/Graphics/Display/Benchmark.hpp"
 #include "Bifrost/Version.hpp"
 #include "Generated/OverlayFont.hpp"
 #include <algorithm>
@@ -513,6 +514,35 @@ std::vector<OverlayRow> overlay_rows(const OverlayStats &s) {
   if (!s.gpu_name.empty()) rows.push_back(note_row(overlay_text(detail::short_gpu_name(s.gpu_name)), kDim));
   if (!s.spoofed_gpu.empty()) rows.push_back(note_row("Spoofed as " + overlay_text(s.spoofed_gpu), kDim));
   rows.push_back(note_row(CODENAME + (" " + overlay_text(s.version)), kDim));
+  return rows;
+}
+
+std::vector<OverlayRow> recording_rows(uint64_t seconds) {
+  char time[32];
+  snprintf(time, sizeof(time), "%u:%02u", unsigned(seconds / 60), unsigned(seconds % 60));
+  OverlayRow gap;
+  gap.kind = OverlayRow::Gap;
+  return {table_row({{"REC", "", kHot, "", ""}, {time, "", kText, "00:00", ""}}), note_row("F9 stops and saves", kDim), gap};
+}
+std::vector<OverlayRow> benchmark_rows(const BenchmarkResult &r) {
+  const std::string dot = kDot;
+  // A frame rate and the frame time it stands for.
+  const auto rate = [](const char *label, double fps) {
+    return table_row({{label, "", kEngineLabel, "", ""}, {format("%.1f", fps), "FPS", kText, "000.0", "FPS"},
+                      {format("%.1f", fps > 0 ? 1000 / fps : 0), "ms", kText, "000.0", "ms"}});
+  };
+  std::vector<OverlayRow> rows{rate("Benchmark", r.fps), rate("1% low", r.low_1), rate("0.1% low", r.low_01)};
+  rows.push_back(table_row({{"Longest", "", kEngineLabel, "", ""}, {"", "", kText, "000.0", "FPS"},
+                            {format("%.1f", r.longest_ms), "ms", kText, "000.0", "ms"}}));
+  rows.push_back(note_row("Over 25 ms: " + std::to_string(r.over_25) + dot + "50 ms: " + std::to_string(r.over_50) + dot +
+                          "100 ms: " + std::to_string(r.over_100), kText));
+  if (r.busiest_ms >= 0)
+    rows.push_back(note_row(detail::overlay_text(r.busiest_thread) + ": " + format("%.1f", r.busiest_ms) + " ms CPU per frame", kText));
+  rows.push_back(note_row(format("%.0f s, ", r.seconds) + std::to_string(r.frame_ms.size()) + " frames" + dot +
+                          (r.file.empty() ? "not saved" : "saved"), kDim));
+  OverlayRow gap;
+  gap.kind = OverlayRow::Gap;
+  rows.push_back(gap);
   return rows;
 }
 

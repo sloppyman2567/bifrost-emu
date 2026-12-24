@@ -333,7 +333,7 @@ start of that app, from the CLI (`start`, `run`) and the library window alike.
 Changes take effect at the next start. A setting you never chose is not stored,
 so it keeps following the emulator's default.
 
-A game window follows desktop habits without a setting: **F11** toggles fullscreen (the key never reaches the app), and the
+A game window follows desktop habits without a setting: **F11** toggles fullscreen and **F9** records a [benchmark](#benchmarks-2026-12-24) (neither key reaches the app), and the
 window's size, and whether it was maximised, are remembered per app in `launcher-window.txt` beside the settings and used at the
 next start. Position and fullscreen are not remembered; delete the file to forget the rest.
 You can resize microG settings and sign-in windows, but they open at the default size each time and never show game stats.
@@ -448,6 +448,30 @@ variable you exported (for example `--window-stats`, `BIFROST_ANDROID_OFFLINE=0`
 then the saved setting, then the emulator default. Unknown or malformed values in
 the file are ignored. Media decoding is not a per-app setting: its routing belongs
 to the shared realm broker.
+
+### Benchmarks (2026-12-24)
+
+**F9** in an Android app's window starts a recording and ends it; the app never sees the key. Closing the window ends one too, and after
+30 minutes it ends by itself. The figures show in the window for 20 seconds, whatever `window_stats` says, and the recording goes to
+`benchmarks/DATE_TIME.json` in the app's state folder. Without a launcher, `BIFROST_BENCHMARK_DIR` names the folder.
+
+```bash
+asgard benchmark                               # apps that have recordings
+asgard benchmark APP                           # its recordings, numbered
+asgard benchmark APP 3                         # everything about one
+asgard benchmark APP --compare 1-3 4-6         # two groups side by side; a Bifrost version names all of its recordings
+asgard benchmark APP --json                    # the files' contents, every frame time included
+```
+
+- Frame times are the gaps between presents (`Source/System/Graphics/Display/Benchmark.cpp`). A freeze in a visible window counts. Time while the
+  window is minimised or covered does not, and `pauses` says how often that happened.
+- "1% low" and "0.1% low" are the frame rate of the slowest 1% and 0.1% of the frames, taken together.
+- "CPU a frame" is processor time, from the threads' own clocks: the busiest thread's and the whole emulator's. It still shows a difference
+  when both runs sit at the game's frame limit.
+- A comparison calls something better or worse only with two or more runs on each side that don't overlap. It names what else was
+  different: window, graphics card, game version, spoofed device or settings. The file keeps those settings, never a property's value beyond the
+  device facts that **Copy report** also shows.
+- The memory reading that walks page tables pauses during a recording. Reading the sensors four times a second does not, so it is part of every run.
 
 ## Compatibility status
 

@@ -26,6 +26,13 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   Bifrost didn't send. On most controllers the triggers now count as buttons too, as on a phone. Xbox controllers don't do that
   on Android either. We haven't tried this in Zenless Zone Zero yet.
 
+### Benchmarks
+
+- Press **F9** in an Android game to record how it runs, and **F9** again to stop. You see the average and worst frame rates, the
+  longest frame and how much processor time a frame takes. A small timer shows while it records.
+- Every recording is kept. Choose **Benchmarks…** in a game's menu to look at them, or to compare two versions of Bifrost.
+  `asgard benchmark` does the same in a terminal. Record the same route about three times, because no two runs are alike.
+
 ### Speed
 
 - Programs that call many small functions run faster. Android's app compiler needs 14% to 21% less processor time.

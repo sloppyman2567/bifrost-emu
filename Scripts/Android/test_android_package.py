@@ -492,16 +492,19 @@ class LauncherArgumentTests(unittest.TestCase):
             # Saved choices apply to every launch, below the command line and the environment.
             # The window's remembered size is kept beside the settings, whatever they are, unless the environment names one.
             window_state = str(root / "launcher-window.txt")
-            self.assertEqual(apply_to_launch(root, ["--timeout", "5"], {}),
+            def launch(*arguments):      # without what every launch says for a benchmark (test_android_benchmark)
+                flags, env = apply_to_launch(*arguments)
+                return flags, {key: value for key, value in env.items() if not key.startswith("BIFROST_BENCHMARK_")}
+            self.assertEqual(launch(root, ["--timeout", "5"], {}),
                              (["--timeout", "5", "--no-window-stats"],
                               {"BIFROST_ANDROID_BACK_KEY": "f2", "BIFROST_ANDROID_OFFLINE": "1",
                                "BIFROST_ANDROID_WINDOW_STATE": window_state}))
-            self.assertEqual(apply_to_launch(root, ["--window-stats-title"], {"BIFROST_ANDROID_OFFLINE": "0"}),
+            self.assertEqual(launch(root, ["--window-stats-title"], {"BIFROST_ANDROID_OFFLINE": "0"}),
                              (["--window-stats-title"], {"BIFROST_ANDROID_BACK_KEY": "f2",
                                                          "BIFROST_ANDROID_WINDOW_STATE": window_state}))
             self.assertNotIn("BIFROST_ANDROID_WINDOW_STATE",
                              apply_to_launch(root, [], {"BIFROST_ANDROID_WINDOW_STATE": "/elsewhere"})[1])
-            self.assertEqual(apply_to_launch(root / "other", [], {})[1],
+            self.assertEqual(launch(root / "other", [], {})[1],
                              {"BIFROST_ANDROID_WINDOW_STATE": str(root / "other/launcher-window.txt")})
 
     def test_only_main_app_uses_saved_geometry_and_stats(self):
@@ -2791,6 +2794,33 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertGreaterEqual(note.height(), note.heightForWidth(note.width()))                 # nothing is cut off
         self.window.sheet.rows[0].step(1); self.settle(lambda: opened)
         self.assertEqual(opened, [ROOT / "LICENSES"])
+
+    def test_the_benchmarks_of_an_app_are_shown_compared_and_deleted(self):
+        from test_android_benchmark import write
+        def rows(): return [row.name.text() for row in self.window.sheet.rows]
+        def press(index): self.window.sheet.rows[index].step(1); self.settle(lambda: self.window.sheet)
+        app = self.app(1); folder = self.root / "state" / app["package"]
+        self.window.apps = [app]; self.window.render(True)
+        entry = next(run for text, run, *_ in self.window.menu_entries(app) if text == "Benchmarks…")
+        entry(); self.settle()
+        self.assertIn("Nothing recorded yet. Press F9", self.window.sheet.note.text()); self.assertEqual(rows(), ["Close"])
+        write(folder, "1", version="2.3.0"); write(folder, "2", fps=55.0, started="2026-12-24 08:00:00")
+        entry(); self.settle()
+        self.assertEqual(rows()[0], "Compare 2.3.0 with 2.4.0"); self.assertIn("55.0 FPS", rows()[1])       # the newest first
+        press(0); self.assertIn("Average: 50.0 to 55.0 FPS", self.window.sheet.note.text())
+        press(0); press(1); self.assertIn("Average 55.0 FPS", self.window.sheet.note.text())
+        # The question is a sheet in the gamepad layout. It waits in an event loop of its own, so a timer answers it.
+        from qt_binding.QtCore import QTimer
+        asked = []
+        def answer():
+            sheet = self.window.sheet
+            if sheet is None or sheet.loop is None: QTimer.singleShot(10, answer); return
+            asked.append(rows()); sheet.rows[1].step(1)
+        with patch.object(self.window, "big", True):
+            QTimer.singleShot(0, answer); self.window.sheet.rows[1].step(1); self.settle(lambda: asked)
+        self.assertEqual(asked, [["Cancel", "Delete"]])
+        self.settle(lambda: self.window.sheet and "Close" in rows())
+        self.assertEqual(rows(), rows()[:1] + ["Close"]); self.assertFalse((folder / "benchmarks/2.json").exists())
 
     def test_a_crash_says_what_was_missing_and_copies_a_report(self):
         from test_android_crash import PICKER, ended

@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 
+import android_benchmark
 import android_crash
 import android_gamepad
 import android_paths
@@ -2948,6 +2949,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             menu.addAction("App settings…").triggered.connect(lambda: self.configure(app))
             session = menu.addAction("Last session"); session.triggered.connect(lambda: self.open_drawer(app["package"]))
             session.setEnabled(bool(app["session"].get("session_id") or app.get("error")))
+            menu.addAction("Benchmarks…").triggered.connect(lambda: self.show_benchmarks(app))
             for text, folder in saved_folders(app):
                 menu.addAction(text).triggered.connect(lambda _, folder=folder: self.open_path(folder))
             if self.steamos:
@@ -2970,12 +2972,39 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                     ("App settings…", lambda: self.configure(app), True, ""),
                     ("Last session", lambda: self.open_drawer(app["package"]),
                      bool(app["session"].get("session_id") or app.get("error")), ""),
+                    ("Benchmarks…", lambda: self.show_benchmarks(app), True, ""),
                     *([] if android_gamepad.in_game_mode() else
                       [(text, lambda folder=folder: self.open_path(folder), True, "") for text, folder in saved_folders(app)]),
                     *([("Steam shortcut…", lambda: self.prepare_steam(app), True, "")]
                       if self.steamos and launchable(app) else []),
                     ("Clear data…", lambda: self.remove_app(app, "clear-data"), not running, ""),
                     ("Uninstall…", lambda: self.remove_app(app, "uninstall"), not running, "danger")]
+
+        def show_benchmarks(self, app):
+            """The app's recorded benchmarks (android_benchmark), the newest first."""
+            found = android_benchmark.recordings(self.state / app["package"]); names = android_benchmark.versions(found)
+            how = "Press F9 in the game's window to start a recording, and F9 again to end it."
+            if self.steamos: how += " On a Steam Deck, give a back button the F9 key in Steam's controller settings."
+            entries = [(android_benchmark.title(r), lambda r=r: self.show_benchmark(app, r), True, "") for r in reversed(found)]
+            if len(names) > 1:
+                old, new = names[-2:]
+                entries.insert(0, (f"Compare {old} with {new}", lambda: self.compare_benchmarks(app, old, new), True, ""))
+            self.show_sheet(f"{app['label']}: benchmarks", entries + [("Close", None, True, "")],
+                            how if found else "Nothing recorded yet. " + how)
+
+        def show_benchmark(self, app, recording):
+            def remove():
+                if not confirm(self, "Delete this benchmark?", android_benchmark.title(recording), "Delete"): return
+                Path(recording["file"]).unlink(missing_ok=True); self.show_benchmarks(app)
+            self.show_sheet(android_benchmark.title(recording), [("Back", lambda: self.show_benchmarks(app), True, ""), ("Delete…", remove, True, "danger")],
+                            "\n".join(android_benchmark.brief(recording)))
+
+        def compare_benchmarks(self, app, old, new):
+            found = android_benchmark.recordings(self.state / app["package"])
+            sides = [[r for r in found if r["bifrost"] == version] for version in (old, new)]
+            if not all(sides): self.show_benchmarks(app); return
+            self.show_sheet(f"Bifrost {old} against {new}", [("Back", lambda: self.show_benchmarks(app), True, "")],
+                            "\n".join(android_benchmark.brief_comparison(*sides)))
 
         def card_menu(self, app, position, keyboard=False):
             # The gamepad layout, and a key (the keyboard's Menu key, the pad's Y), get a sheet inside this window; a popup

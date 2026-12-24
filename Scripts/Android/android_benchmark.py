@@ -1,0 +1,175 @@
+"""An app's recorded benchmarks: the frame times F9 saves from a game's window (Source/System/Graphics/Display/Benchmark.cpp).
+
+Two recordings of a game are never the same run, so a comparison takes several on each side and says how far they lie apart."""
+import json
+from pathlib import Path
+import re
+
+FOLDER = "benchmarks"
+# What a comparison shows: name, how to read it from a recording, unit, digits, and whether more is better.
+FIGURES = (("Average", lambda r: r["fps"], "FPS", 1, True),
+           ("1% low", lambda r: r["low_1"], "FPS", 1, True),
+           ("0.1% low", lambda r: r["low_01"], "FPS", 1, True),
+           ("Longest frame", lambda r: r["longest_ms"], "ms", 1, False),
+           ("Frames over 25 ms, a minute", lambda r: a_minute(r, "over_25"), "", 1, False),
+           ("Frames over 50 ms, a minute", lambda r: a_minute(r, "over_50"), "", 1, False),
+           ("CPU a frame, busiest thread", lambda r: r.get("busiest_ms"), "ms", 2, False),
+           ("CPU a frame, all threads", lambda r: r.get("process_ms"), "ms", 2, False))
+# What must be alike for a comparison to be about Bifrost.
+CONDITIONS = (("window size", lambda r: "{} x {}".format(*r["window"])), ("graphics", lambda r: r.get("backend")),
+              ("graphics card", lambda r: r.get("gpu")), ("processor", lambda r: r.get("cpu")),
+              ("game version", lambda r: r["launch"].get("version")), ("spoofed as", lambda r: r["launch"].get("device", {}).get("Spoofed as")),
+              ("device", lambda r: r["launch"].get("device", {}).get("Device the app saw")),
+              ("settings", lambda r: ", ".join(f"{k} {str(v).lower()}" for k, v in sorted(r["launch"].get("settings", {}).items())) or "none"),
+              ("busiest thread", lambda r: r.get("busiest_thread")))
+
+
+def a_minute(recording, key):
+    return recording[key] * 60 / recording["seconds"] if recording["seconds"] else None
+
+
+def load(path):
+    """One recording, or None for a file that isn't one."""
+    try:
+        data = json.loads(Path(path).read_text())
+        if data["format"] != 1 or not data["frame_ms"]: return None
+        for key in ("fps", "low_1", "low_01", "longest_ms", "seconds", "over_25", "over_50", "over_100"): float(data[key])
+        str(data["bifrost"]), str(data["started"]), data["window"][1]
+    except (OSError, ValueError, KeyError, IndexError, TypeError): return None
+    try: launch = json.loads(data.get("launch") or "{}")
+    except ValueError: launch = {}
+    return {**data, "launch": launch if isinstance(launch, dict) else {}, "file": str(path)}
+
+
+def recordings(app):
+    """An app's recordings, the oldest first: its number in the list is its place here."""
+    found = [data for path in sorted((Path(app) / FOLDER).glob("*.json")) if (data := load(path))]
+    return sorted(found, key=lambda data: (data["started"], data["file"]))
+
+
+def select(found, text):
+    """The recordings `text` names: numbers ("3", "1-3", "1,4") or a Bifrost version ("2.4.0") for all of that version's."""
+    if re.fullmatch(r"\d+\.\d+[\w.-]*", text):
+        chosen = [data for data in found if data["bifrost"] == text]
+        if not chosen: raise ValueError(f"No benchmark was recorded with Bifrost {text}")
+        return chosen
+    numbers = []
+    for part in text.split(","):
+        ends = re.fullmatch(r"(\d+)(?:-(\d+))?", part.strip())
+        if not ends: raise ValueError(f"Not a benchmark: {text!r}. Give numbers from the list (3, 1-3 or 1,4) or a Bifrost version")
+        numbers += range(int(ends[1]), int(ends[2] or ends[1]) + 1)
+    for number in numbers:
+        if not 1 <= number <= len(found): raise ValueError(f"There is no benchmark {number}; the list has {len(found)}")
+    return [found[number - 1] for number in dict.fromkeys(numbers)]
+
+
+def length(seconds):
+    return f"{int(seconds) // 60}:{int(seconds) % 60:02}"
+
+
+def listing(found):
+    """The table of `asgard benchmark APP`."""
+    lines = [f"{'':>3}  {'recorded':<16}  {'Bifrost':<9} {'length':>6} {'FPS':>6} {'1% low':>6} {'longest':>9} {'CPU a frame':>12}"]
+    for number, r in enumerate(found, 1):
+        cpu = f"{r['busiest_ms']:.2f} ms" if r.get("busiest_ms") is not None else "-"
+        lines.append(f"{number:>3}  {r['started'][:16]:<16}  {r['bifrost']:<9} {length(r['seconds']):>6} {r['fps']:>6.1f} {r['low_1']:>6.1f} "
+                     f"{r['longest_ms']:>6.1f} ms {cpu:>12}")
+    return lines
+
+
+def details(r):
+    """Everything about one recording."""
+    lines = [f"{r['app'] or 'App'}, {r['started']}, Bifrost {r['bifrost']}, {length(r['seconds'])} minutes, {len(r['frame_ms'])} frames"]
+    for name, value, unit, digits, _ in FIGURES:
+        figure = value(r)
+        if figure is not None: lines.append(f"  {name}: {figure:.{digits}f} {unit}".rstrip())
+    lines.append(f"  Frames over 25, 50 and 100 ms: {r['over_25']}, {r['over_50']}, {r['over_100']}")
+    for name, key, unit in (("Processor in use", "cpu_percent", "%"), ("Graphics card in use", "gpu_percent", "%")):
+        if r.get(key) is not None: lines.append(f"  {name}: {r[key]:.0f} {unit}")
+    lines += [f"  {name.capitalize()}: {found}" for name, value in CONDITIONS if (found := value(r))]
+    if r.get("pauses"): lines.append(f"  The window was out of sight {r['pauses']} time{'s' if r['pauses'] > 1 else ''}; that time isn't counted")
+    return lines + [f"  File: {r['file']}"]
+
+
+def verdict(before, after, more_is_better):
+    """What the two groups of figures allow to say."""
+    if min(len(before), len(after)) < 2: return ""
+    if {*before} == {*after} and len({*before}) == 1: return "same"
+    if max(before) < min(after): return "better" if more_is_better else "worse"
+    if max(after) < min(before): return "worse" if more_is_better else "better"
+    return "too close to tell"
+
+
+def compare(before, after):
+    """Rows of (name, unit, digits, before, after, change in percent or None, verdict); each side is a list of figures."""
+    rows = []
+    for name, value, unit, digits, more_is_better in FIGURES:
+        sides = [[figure for r in group if (figure := value(r)) is not None] for group in (before, after)]
+        if not all(sides): continue
+        old, new = (sum(side) / len(side) for side in sides)
+        rows.append((name, unit, digits, *sides, 100 * (new / old - 1) if old else None, verdict(*sides, more_is_better)))
+    return rows
+
+
+def differences(before, after):
+    """What besides Bifrost was not the same, one sentence each."""
+    notes = []
+    for name, value in CONDITIONS:
+        sides = [sorted({str(value(r) or "unknown") for r in group}) for group in (before, after)]
+        if sides[0] != sides[1] or len(sides[0]) > 1:
+            notes.append(f"Not the same {name}: {' or '.join(sides[0])} against {' or '.join(sides[1])}")
+    return notes
+
+
+def comparison(before, after):
+    """The text of `asgard benchmark APP --compare A B`."""
+    def side(figures, digits):
+        middle = f"{sum(figures) / len(figures):.{digits}f}"
+        return middle + (f" ({min(figures):.{digits}f} to {max(figures):.{digits}f})" if len(figures) > 1 else "")
+    def title(group):
+        return f"Bifrost {' and '.join(sorted({r['bifrost'] for r in group}))}, {len(group)} run{'s' if len(group) > 1 else ''}"
+    table = [("", title(before), title(after), "", "")]
+    for name, unit, digits, old, new, change, word in compare(before, after):
+        table.append((name + (f", {unit}" if unit else ""), side(old, digits), side(new, digits), "" if change is None else f"{change:+.1f}%", word))
+    widths = [max(len(row[i]) for row in table) for i in range(5)]
+    lines = ["  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in table]
+    return "\n".join(lines + [""] + remarks(before, after)).rstrip()
+
+
+def remarks(before, after):
+    """What to know before believing a comparison."""
+    notes = differences(before, after)
+    if all(58.5 <= r["fps"] <= 60.5 for r in before + after):
+        notes.append("Both ran at their 60 FPS limit, so the frame rate can't show what changed. The CPU times can.")
+    if min(len(before), len(after)) < 2:
+        notes.append("One run says little: no two runs of a game are alike. Record about three of the same route with each version.")
+    return notes
+
+
+# The same for the library, whose pages are narrow and set in a proportional font.
+def versions(found):
+    """The Bifrost versions recorded with, in the order they first appear."""
+    return list(dict.fromkeys(r["bifrost"] for r in found))
+
+
+def title(r):
+    return f"{r['started'][5:16]}   Bifrost {r['bifrost']}   {r['fps']:.1f} FPS"
+
+
+def brief(r):
+    """A recording in a few lines."""
+    lines = [f"Average {r['fps']:.1f} FPS, 1% low {r['low_1']:.1f} FPS",
+             f"Longest frame {r['longest_ms']:.1f} ms. Over 25 ms: {r['over_25']}, over 50 ms: {r['over_50']}, over 100 ms: {r['over_100']}"]
+    if r.get("busiest_ms") is not None: lines.append(f"CPU a frame: {r['busiest_ms']:.2f} ms in {r['busiest_thread']}, the busiest thread")
+    lines.append(f"{length(r['seconds'])} minutes, {len(r['frame_ms'])} frames, window {r['window'][0]} x {r['window'][1]}, {r['backend']}")
+    if spoofed := r["launch"].get("device", {}).get("Spoofed as"): lines.append("Spoofed as: " + spoofed)
+    return lines
+
+
+def brief_comparison(before, after):
+    lines = [f"Runs: {len(before)} against {len(after)}"]
+    for name, unit, digits, old, new, change, word in compare(before, after):
+        extra = ", ".join(filter(None, ("" if change is None else f"{change:+.1f}%", word)))
+        lines.append(f"{name}: {sum(old) / len(old):.{digits}f} to {sum(new) / len(new):.{digits}f} {unit}".rstrip() + (f" ({extra})" if extra else ""))
+    notes = remarks(before, after)
+    return lines + ([""] + notes if notes else [])

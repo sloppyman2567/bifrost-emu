@@ -47,4 +47,14 @@ in Asgard, save and restart the game. Try one change at a time.
 To undo one change, put that setting back. **Restore defaults** resets the whole profile when you save.
 You don't need to clear game data.
 
+## See how a game runs
+
+1. Press **F9** in the game. A small timer shows that it's recording.
+2. Play for a minute or two, then press **F9** again. The result stays on screen for 20 seconds.
+3. Later, open the game's menu in Asgard and choose **Benchmarks…** to see it again.
+
+To find out whether a change helped, record the same route about three times before and three times after it.
+If the game already runs at its limit, such as 60 FPS, look at the processor time per frame instead of the frame rate.
+On a Steam Deck, give a back button the F9 key in Steam's controller settings.
+
 [Full gamepad reference](../Development/Android/ANDROID_APK_REFERENCE.md#gamepad) · [All settings](../Development/Android/ANDROID_APK_REFERENCE.md#per-app-settings)
