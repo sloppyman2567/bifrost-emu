@@ -192,6 +192,7 @@
       "evidence": "The city runs at about 30 to 60 FPS. Battles haven't been tried.",
       "notes": [
         "Turn on the JIT disk cache. The city has few hitches once the cache has filled up.",
+        "For a sharper picture, set Graphics card name to Adreno (TM) 750 in Compatibility. The game may have rules against this, so use it at your own risk.",
         "Use Bifrost 2.3.0 or newer. The game can still crash now and then, mostly while loading.",
         "If the loading bar freezes when you maximize the window, restore its previous size."
       ]
