@@ -195,11 +195,10 @@ std::string build_property_area(const std::map<std::string, std::string>& props,
 std::map<std::string, std::string> load_android_properties(const std::string& root) {
     std::map<std::string, std::string> props;
     // init/property_service.cpp order: a later partition overrides an
-    // earlier one. Vendor props include ART's application heap policy. The debug
-    // ramdisk file (init/debug_ramdisk.h) carries test overrides.
+    // earlier one. Vendor props include ART's application heap policy.
     for (const char* path : {"/system/build.prop", "/system_ext/etc/build.prop",
                              "/vendor/default.prop", "/vendor/build.prop",
-                             "/product/etc/build.prop", "/debug_ramdisk/adb_debug.prop"}) {
+                             "/product/etc/build.prop"}) {
         std::map<std::string, std::string> file;
         parse_build_prop(read_root_file(root, path), file);
         for (auto& [key, value] : file) props.insert_or_assign(key, std::move(value));
@@ -213,9 +212,10 @@ std::map<std::string, std::string> load_android_properties(const std::string& ro
         {"brand", "Bifrost"}, {"manufacturer", "Bifrost"}, {"model", "Bifrost Emulator"},
         {"device", "bifrost"}, {"name", "bifrost"},
     };
+    static const char* const kPartitions[] = {"odm", "product", "system_ext", "system", "vendor"};
     for (const auto& [field, value] : kIdentity) {
         props.insert_or_assign(std::string("ro.product.") + field, value);
-        for (const char* source : {"odm", "product", "system_ext", "system", "vendor"})
+        for (const char* source : kPartitions)
             props.insert_or_assign(std::string("ro.product.") + source + "." + field, value);
     }
     // Values device/vendor partitions normally supply; the image wins.
@@ -254,6 +254,19 @@ std::map<std::string, std::string> load_android_properties(const std::string& ro
     // at install, so a host that changes zone is followed. A saved property.persist.sys.timezone wins.
     if (std::string zone = host_timezone(std::getenv("TZ")); !zone.empty())
         props.emplace("persist.sys.timezone", std::move(zone));
+    // Last, so it beats everything above: the debug ramdisk file (init/debug_ramdisk.h), where Asgard writes the
+    // app's saved property.* settings. An identity field set only by its plain name also sets the partitions'
+    // copies, so they still agree; a copy the file names itself keeps its own value.
+    std::map<std::string, std::string> overrides;
+    parse_build_prop(read_root_file(root, "/debug_ramdisk/adb_debug.prop"), overrides);
+    for (const auto& identity : kIdentity) {
+        const std::string field = identity.first;
+        const auto plain = overrides.find("ro.product." + field);
+        if (plain == overrides.end()) continue;
+        for (const char* source : kPartitions)
+            overrides.emplace(std::string("ro.product.") + source + "." + field, plain->second);
+    }
+    for (auto& [key, value] : overrides) props.insert_or_assign(key, std::move(value));
     return props;
 }
 

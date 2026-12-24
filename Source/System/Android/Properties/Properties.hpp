@@ -22,8 +22,9 @@ void parse_build_prop(const std::string& text, std::map<std::string, std::string
 std::string build_property_area(const std::map<std::string, std::string>& props,
                                 size_t* skipped = nullptr);
 
-// Properties for an Android root: its /system/build.prop, then defaults
-// for keys device partitions normally provide (ABI lists, native bridge).
+// Properties for an Android root: its partitions' build.prop files, Bifrost's
+// device identity, defaults for keys device partitions normally provide (ABI
+// lists, native bridge), then /debug_ramdisk/adb_debug.prop, which beats them all.
 std::map<std::string, std::string> load_android_properties(const std::string& root);
 
 }  // namespace arm64emu::yggdrasil

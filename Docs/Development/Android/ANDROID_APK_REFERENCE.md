@@ -427,6 +427,10 @@ python3 Scripts/Android/asgard.py config com.cygames.umamusume property.ro.kerne
 python3 Scripts/Android/asgard.py config com.cygames.umamusume property.ro.kernel.qemu --reset
 ```
 
+A saved value wins over the image and over Bifrost's own values, the device name included. Setting
+`property.ro.product.model` (or `brand`, `manufacturer`, `device`, `name`) also sets the copies Android keeps per
+partition, such as `ro.product.vendor.model`, unless you set one of those yourself.
+
 Values must be trimmed text without control characters, at most 91 UTF-8 bytes;
 an empty string is allowed. `config` lists saved overrides and `config --json`
 includes them. The launcher library preserves them when saving its other settings.

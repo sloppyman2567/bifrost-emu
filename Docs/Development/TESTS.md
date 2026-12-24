@@ -458,6 +458,7 @@ make test-android-pad-cursor                   # the gamepad touch cursor (SDL-f
 make test-android-sdl-backend                  # fake SDL: same-pixel desktop scale changes do not send an Android resize; fullscreen, saved size and teardown
 make test-android-x11-layers                   # layers on a real X server (Xwayland will do; skips without one): fit, scaling, blending, stacking, resizing, and when a window manager's resize request is answered; a small window that takes no focus
 make test-android-vulkan-window                # VulkanWindow on the host's driver: format, size and colours of frames read back from an X11 window (skips without a driver; no pixels without an X server)
+make test-android-properties                   # which property source wins: the image, Bifrost's device identity and defaults, the host's time zone, then an app's saved overrides
 make test-android-window-size                  # the remembered window size file (SDL-free): load/store, damaged files, fitting to the room; test-android-sdl-backend restores and saves it through the backend
 ./Scripts/Testing/test_window_stats.sh         # window stats modes, overlay and sensors (SDL probes open windows unless SDL_VIDEODRIVER=offscreen; exit 77 without host SDL2)
 ./Scripts/Testing/test_rootfs_profile.sh   # named rootfs profiles: install, list, select, errors, uninstall (exit 77 without the fetched toolchains)

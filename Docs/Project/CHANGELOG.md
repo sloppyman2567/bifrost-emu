@@ -69,6 +69,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ### Fixes
 
+- You can change the device name an app sees again. Bifrost ignored a saved `property.ro.product.model`, and the brand,
+  manufacturer, device and name settings beside it.
 - When an Android app crashes, the crash reporter in Android's WebView can now read the app's process information. It used
   to give up without a report, because Bifrost left the list of groups out.
 - A program or game that has finished no longer stays open because one of its threads is stuck. It closes after a second.

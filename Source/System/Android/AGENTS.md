@@ -27,7 +27,9 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
 - Device identity: `load_android_properties` sets `ro.product.{brand,manufacturer,model,device,name}` and every
   partition's copy to Bifrost's own (Bifrost, Bifrost Emulator, bifrost), over the image, because nothing here runs
   init's derivation of the plain keys. Keep it the same as `Scripts/Setup/setup-rootfs.sh`. Never report a real
-  vendor's device; `ro.build.fingerprint` stays the image's.
+  vendor's device; `ro.build.fingerprint` stays the image's. Only the user changes it: `debug_ramdisk/adb_debug.prop`
+  (saved `property.*` settings) is merged last, over the identity, the defaults and the host's time zone, and a plain
+  `ro.product.<field>` there also sets each partition's copy the file does not name. `make test-android-properties` covers it.
 - One display clock: the managed `DisplayClock` (`FrameworkNativeServices.displayPeriodNs()`), the NDK
   AChoreographer and present pacing all use boundaries at multiples of
   `AndroidSurfaceManager::vsync_period_ns()` of `CLOCK_MONOTONIC`; a different period on one side puts its grid at

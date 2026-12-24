@@ -744,8 +744,8 @@ generated-check: spirvgen-check opgen-check nativegen-check opgen-thunk-check wl
 
 # Local guest-correctness gate: generator drift, host APIs, JIT/interpreter
 # regressions, sandbox coverage, and a focused dynamic-glibc run.
-# Host tests of the Android window and conversion code: no guest, no real window.
-ANDROID_HOST_TESTS := test-android-window-backend test-android-yuv420 test-android-wheel-gestures test-android-pad-cursor test-android-window-size test-android-panel-resolution test-android-window-plugin-cli test-shader-index-conversion
+# Host tests of the Android property, window and conversion code: no guest, no real window.
+ANDROID_HOST_TESTS := test-android-properties test-android-window-backend test-android-yuv420 test-android-wheel-gestures test-android-pad-cursor test-android-window-size test-android-panel-resolution test-android-window-plugin-cli test-shader-index-conversion
 
 ci: setup-tests generated-check $(TARGET)
 	$(MAKE) test-capi
@@ -811,6 +811,12 @@ test-host-timezone:
 	@mkdir -p $(OBJDIR)
 	$(CXX) $(CXXFLAGS) Tests/Host/host_timezone.cpp Source/System/Android/Properties/HostTimeZone.cpp Source/System/Android/Properties/Properties.cpp -o $(OBJDIR)/host_timezone $(LDFLAGS)
 	./$(OBJDIR)/host_timezone
+
+.PHONY: test-android-properties
+test-android-properties:
+	@mkdir -p $(OBJDIR)
+	$(CXX) $(CXXFLAGS) Tests/Host/android_properties.cpp Source/System/Android/Properties/HostTimeZone.cpp Source/System/Android/Properties/Properties.cpp -o $(OBJDIR)/android_properties $(LDFLAGS)
+	./$(OBJDIR)/android_properties
 
 .PHONY: test-rootfs-discovery
 test-rootfs-discovery:
