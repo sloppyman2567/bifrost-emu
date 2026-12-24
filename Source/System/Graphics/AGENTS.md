@@ -212,13 +212,20 @@
   host-visible blocks per device, one `VkBuffer` each, transfer source and storage) and the ASTC regions are transcoded at
   `vkQueueSubmit`(2), after `vk_sync_push_all`. By default (`run_gpu`) a command buffer of the thunk's own is submitted to
   the same queue just before the guest's: it copies each region's ASTC rows from the guest's staging buffer (its last row
-  only up to its last block, so a wider `bufferRowLength` never reads past the buffer) into an input buffer, decodes one
-  layer at a time to RGBA8 (`Shaders/astc_decode.comp`) and encodes BC7 mode 6 into the scratch (`Shaders/bc7_mode6.comp`),
+  only up to its last block, so a wider `bufferRowLength` never reads past the buffer) into an input buffer, decodes to
+  RGBA8 (`Shaders/astc_decode.comp`), encodes BC7 mode 6 into the scratch (`Shaders/bc7_mode6.comp`),
   and ends with a compute-to-transfer barrier, whose second scope covers the guest's redirected copies submitted after it.
+  Layers are converted in groups of up to `kGpuGroupBytes` (32 MiB) of texels, each layer with its own place in the RGBA8 buffer
+  (`rgba_base`): all decodes, one barrier, all encodes. Never go back to a barrier per layer: it costs more than a small mip level.
   The guest's submit info is not touched. Per device and queue family (`vkGetDeviceQueue`(2) record each queue's family,
-  which must have compute) there are the two pipelines, a table buffer (`astc_unquantization_tables`) and a ring of three
-  slots (command buffer, fence, descriptor pool, input and RGBA buffers); a slot is reused only after its fence, waited for
-  at most 5 s. Bindings are exact ranges within `maxStorageBufferRange`. `run_pending` cuts a submit into batches of
+  which must have compute) there are the two pipelines and a table buffer (`astc_unquantization_tables`). Each queue has one
+  input and one RGBA8 buffer, shared by its batches because they run in order (each batch starts with a barrier against the one before),
+  and slots (command buffer, fence, descriptor pool). The guest's submitting thread must not wait for the GPU here: a slot
+  whose fence is signalled is reused, otherwise a new one is made, and only with `kGpuMaxSlots` (64) in flight is the oldest waited for (at most 5 s).
+  A buffer replaced by a larger one lives until the fence of the batch that replaced it. After a change to these barriers run `vulkan_astc` under
+  the Khronos validation layer with full synchronization validation; its shader access heuristic reports the dispatches of one group, which write
+  different parts of one buffer, as write-after-write.
+  Bindings are exact ranges within `maxStorageBufferRange`. `run_pending` cuts a submit into batches of
   `kGpuMaxUploads` (256), one slot each: a streaming engine sends more than that at once. Anything missing (no queue record,
   no compute, setup or allocation failure, a range over the limit) falls back to the CPU path for that batch, never to
   nothing, and `run_gpu`'s reason is logged once. The CPU path (`BIFROST_VK_ASTC_GPU=0`, and the fallback) transcodes from
@@ -235,7 +242,7 @@
   transcodes (re-uploads skip the encoder) and `BIFROST_ASTC_STATS=1` logs volume, time (copy included) and hits, and
   on the GPU path the uploads and volume. The hand arm for `vkGetPhysicalDevice*Properties2/Features2` takes only the two-argument
   shapes. Covered by `vulkan_astc` (guest, through the thunk; the default GPU path, and the CPU path as
-  `vulkan_astc_cpu`; padded rows, 1000 regions in one submit, no array layers), `vulkan_astc_map_race` (the CPU path against a
+  `vulkan_astc_cpu`; padded rows, 1000 regions in one submit, a submit of more than one group, no array layers), `vulkan_astc_map_race` (the CPU path against a
   guest thread that maps the staging memory) and `test-astc-bc7-transcode` (host, CPU codec only).
 - GL/GLES and Vulkan mapping APIs return guest bounces, never raw host mapping
   pointers. Preserve mapping lifetime, explicit flush/invalidate, pre-submit

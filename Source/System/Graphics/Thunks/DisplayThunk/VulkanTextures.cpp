@@ -13,12 +13,14 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <immintrin.h>
 #include <map>
 #include <memory>
 #include <span>
 #include <string>
 #include <thread>
+#include <utility>
 
 namespace arm64emu {
 namespace {
@@ -87,11 +89,13 @@ void note_once(const char* what) {
 
 constexpr size_t kBlockBytes = 32u << 20;   // scratch blocks are this big unless one upload needs more
 constexpr size_t kAlign = 256;
-// GPU transcoding: command buffers in flight per device and queue family, and uploads one of them takes.
-constexpr int kGpuSlots = 3;
+// GPU transcoding: command buffers in flight per queue, uploads one of them takes, and the bytes of decoded ASTC layers that
+// one group of dispatches may fill (a single larger layer is a group of its own).
+constexpr size_t kGpuMaxSlots = 64;
 constexpr uint32_t kGpuMaxUploads = 256;
-struct DecodePush { int32_t width, height, bw, bh, srgb, astc_base, astc_row_uints; };  // Shaders/astc_decode.comp
-struct EncodePush { int32_t width, height, blocks_x, blocks_y, rounds, out_base; };     // Shaders/bc7_mode6.comp
+constexpr size_t kGpuGroupBytes = 32u << 20;
+struct DecodePush { int32_t width, height, bw, bh, srgb, astc_base, astc_row_uints, rgba_base; };  // Shaders/astc_decode.comp
+struct EncodePush { int32_t width, height, blocks_x, blocks_y, rounds, out_base, rgba_base; };     // Shaders/bc7_mode6.comp
 struct EtcPush { int32_t width, height, format, unused, first_block, row_words, first_texel, unused2; };  // Shaders/etc_decode.comp
 
 // Staging memory is usually a host-visible type without HOST_CACHED (write-combined system memory, or VRAM through the
@@ -238,7 +242,8 @@ struct VulkanTextures::State {
     std::unordered_map<uint64_t, std::vector<Pending>> pending;   // by command buffer
     std::unordered_map<uint64_t, uint64_t> cmd_pool;              // command buffer -> pool
 
-    // GPU transcoding, per device and queue family: the pipelines and a ring of command buffers with their buffers.
+    // GPU transcoding, per device and queue family: the pipelines, and for each queue its command buffers in flight and the
+    // buffers they work in.
     struct QueueInfo { uint64_t device = 0; uint32_t family = 0; };
     std::unordered_map<uint64_t, QueueInfo> queues;  // from vkGetDeviceQueue(2)
     struct GpuBuffer { VkBuffer buffer = VK_NULL_HANDLE; VkDeviceMemory memory = VK_NULL_HANDLE; size_t size = 0; };
@@ -246,8 +251,13 @@ struct VulkanTextures::State {
         VkCommandBuffer cmd = VK_NULL_HANDLE;
         VkFence fence = VK_NULL_HANDLE;
         VkDescriptorPool sets = VK_NULL_HANDLE;
-        GpuBuffer input, rgba;  // the uploads' blocks; one decoded ASTC layer at a time
-        bool busy = false;      // submitted, and its fence not yet waited for
+        std::vector<GpuBuffer> retired;  // replaced by larger ones: this batch and earlier ones may still use them
+        bool busy = false;               // submitted, and its fence not yet waited for
+    };
+    // Batches of one queue run in order, so they share their buffers: the uploads' blocks, and a group of decoded ASTC layers.
+    struct GpuQueue {
+        std::deque<GpuSlot> slots;  // oldest batch first
+        GpuBuffer input, rgba;
     };
     struct Gpu {
         std::mutex mu;  // records and submits one batch at a time
@@ -258,8 +268,7 @@ struct VulkanTextures::State {
         VkPipelineLayout decode_layout = VK_NULL_HANDLE, encode_layout = VK_NULL_HANDLE, etc_layout = VK_NULL_HANDLE;
         VkPipeline decode = VK_NULL_HANDLE, encode = VK_NULL_HANDLE, etc = VK_NULL_HANDLE;
         GpuBuffer tables;  // astc_unquantization_tables()
-        GpuSlot slots[kGpuSlots];
-        int next = 0;
+        std::unordered_map<uint64_t, GpuQueue> work;  // by queue
     };
     std::map<std::pair<uint64_t, uint32_t>, std::unique_ptr<Gpu>> gpus;  // null entry: this device and family cannot
     std::atomic<uint64_t> gpu_uploads{0};
@@ -562,22 +571,62 @@ struct VulkanTextures::State {
         if (b.memory) host.free_memory(dev, b.memory, nullptr);
         b = {};
     }
-    // Waits for a slot's last batch (at most `ms`); false when it is still running.
+    // Waits for a slot's last batch (at most `ms`); false when it is still running. Its fence covers the queue's earlier batches too.
     bool settle(VkDevice dev, GpuSlot& slot, uint64_t ms) {
         if (!slot.busy) return true;
         if (host.wait_fences(dev, 1, &slot.fence, VK_TRUE, ms * 1000000ull) != VK_SUCCESS) return false;
         host.reset_fences(dev, 1, &slot.fence);
         slot.busy = false;
+        for (GpuBuffer& b : slot.retired) free_buffer(dev, b);
+        slot.retired.clear();
         return true;
+    }
+    void destroy_slot(VkDevice dev, GpuSlot& slot) {
+        settle(dev, slot, 2000);
+        for (GpuBuffer& b : slot.retired) free_buffer(dev, b);
+        if (slot.fence) host.destroy_fence(dev, slot.fence, nullptr);
+        if (slot.sets) host.destroy_descriptor_pool(dev, slot.sets, nullptr);
+    }
+    bool make_slot(Gpu& g, GpuSlot& slot) {
+        VkDevice dev = handle_cast<VkDevice>(g.device);
+        VkCommandBufferAllocateInfo ai{};
+        ai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        ai.commandPool = g.pool;
+        ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        ai.commandBufferCount = 1;
+        VkFenceCreateInfo fi{};
+        fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+        VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 + 2 * kGpuMaxUploads};
+        VkDescriptorPoolCreateInfo di{};
+        di.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+        di.maxSets = 1 + kGpuMaxUploads;
+        di.poolSizeCount = 1;
+        di.pPoolSizes = &size;
+        return host.allocate_commands(dev, &ai, &slot.cmd) == VK_SUCCESS && host.create_fence(dev, &fi, nullptr, &slot.fence) == VK_SUCCESS &&
+               host.create_descriptor_pool(dev, &di, nullptr, &slot.sets) == VK_SUCCESS;
+    }
+    // A slot for the next batch, at the end of `slots`. Waiting for the GPU here would stop the guest thread that submits: the
+    // oldest batch is waited for only when kGpuMaxSlots are in flight. Null when none can be had.
+    GpuSlot* next_slot(Gpu& g, std::deque<GpuSlot>& slots) {
+        VkDevice dev = handle_cast<VkDevice>(g.device);
+        if (!slots.empty() && !slots.back().busy) return &slots.back();  // the last batch was not submitted
+        if (!slots.empty() && settle(dev, slots.front(), slots.size() < kGpuMaxSlots ? 0 : 5000)) {
+            slots.push_back(std::move(slots.front()));
+            slots.pop_front();
+            return &slots.back();
+        }
+        if (slots.size() >= kGpuMaxSlots) return nullptr;
+        GpuSlot made;
+        if (!make_slot(g, made)) { destroy_slot(dev, made); return nullptr; }
+        slots.push_back(std::move(made));
+        return &slots.back();
     }
     void destroy_gpu(Gpu& g) {
         VkDevice dev = handle_cast<VkDevice>(g.device);
-        for (GpuSlot& slot : g.slots) {
-            settle(dev, slot, 2000);
-            if (slot.fence) host.destroy_fence(dev, slot.fence, nullptr);
-            if (slot.sets) host.destroy_descriptor_pool(dev, slot.sets, nullptr);
-            free_buffer(dev, slot.input);
-            free_buffer(dev, slot.rgba);
+        for (auto& [queue, work] : g.work) {
+            for (GpuSlot& slot : work.slots) destroy_slot(dev, slot);
+            free_buffer(dev, work.input);
+            free_buffer(dev, work.rgba);
         }
         free_buffer(dev, g.tables);
         if (g.decode) host.destroy_pipeline(dev, g.decode, nullptr);
@@ -660,24 +709,6 @@ struct VulkanTextures::State {
         auto* words = static_cast<uint32_t*>(mapped);
         texcodec::astc_unquantization_tables(words, words + texcodec::ASTC_RANGE_COUNT * 256);
         host.unmap(dev, g.tables.memory);
-        for (GpuSlot& slot : g.slots) {
-            VkCommandBufferAllocateInfo ai{};
-            ai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-            ai.commandPool = g.pool;
-            ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-            ai.commandBufferCount = 1;
-            VkFenceCreateInfo fi{};
-            fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-            VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 + 2 * kGpuMaxUploads};
-            VkDescriptorPoolCreateInfo di{};
-            di.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-            di.maxSets = 1 + kGpuMaxUploads;
-            di.poolSizeCount = 1;
-            di.pPoolSizes = &size;
-            if (host.allocate_commands(dev, &ai, &slot.cmd) != VK_SUCCESS || host.create_fence(dev, &fi, nullptr, &slot.fence) != VK_SUCCESS ||
-                host.create_descriptor_pool(dev, &di, nullptr, &slot.sets) != VK_SUCCESS)
-                return false;
-        }
         return true;
     }
     // The GPU state for `queue`'s device and family, made on first use; null when the GPU path cannot run there.
@@ -714,30 +745,43 @@ struct VulkanTextures::State {
         Gpu& g = *gp;
         std::lock_guard<std::mutex> lock(g.mu);
         VkDevice dev = handle_cast<VkDevice>(g.device);
-        GpuSlot& slot = g.slots[g.next];
-        if (!settle(dev, slot, 5000)) return "an earlier batch did not finish in 5 s";
-        g.next = (g.next + 1) % kGpuSlots;
+        GpuQueue& own = g.work[queue];
+        GpuSlot* free_slot = next_slot(g, own.slots);
+        if (!free_slot) return "no command buffer was free within 5 s";
+        GpuSlot& slot = *free_slot;
         // Each upload's rows of blocks go to the input buffer (16-byte aligned). ETC2 is decoded into the scratch; ASTC goes
-        // through RGBA8, one layer at a time.
+        // through RGBA8. A barrier costs more than a small mip level, so the layers are converted in groups, each with a place
+        // of its own in the RGBA8 buffer: all decodes, one barrier, all encodes.
+        struct Layer { size_t upload; uint32_t layer; size_t texel; };
+        std::vector<Layer> layers;
+        std::vector<size_t> groups;  // where each group ends in `layers`
         std::vector<size_t> at(work.size());
-        size_t input = 0, rgba = 16;  // a binding has at least some bytes
+        size_t input = 0, filled = 0, rgba = 16;  // a binding has at least some bytes
         for (size_t i = 0; i < work.size(); i++) {
             const Pending& p = work[i];
             at[i] = input;
             input += (p.source_bytes() + 15) & ~size_t(15);
-            if (p.etc < 0) rgba = std::max(rgba, static_cast<size_t>(p.width) * p.height * 4);
+            if (p.etc >= 0) continue;
+            const size_t bytes = (static_cast<size_t>(p.width) * p.height * 4 + kAlign - 1) & ~(kAlign - 1);
+            for (uint32_t l = 0; l < p.layers; l++) {
+                if (filled && filled + bytes > kGpuGroupBytes) { groups.push_back(layers.size()); filled = 0; }
+                layers.push_back({i, l, filled / 4});
+                filled += bytes;
+                rgba = std::max(rgba, filled);
+            }
         }
+        if (!layers.empty()) groups.push_back(layers.size());
         auto grow = [&](GpuBuffer& b, size_t size, VkBufferUsageFlags usage) {
             if (b.size >= size) return true;
-            free_buffer(dev, b);
+            if (b.buffer) slot.retired.push_back(std::exchange(b, {}));
             return make_buffer(dev, g.physical, std::max(size, size_t(4) << 20), usage, false, b);
         };
         // Every binding is its exact range, and none may pass the device's limit (128 MiB on some drivers).
         bool fits = input <= g.max_range && rgba <= g.max_range;
         for (const Pending& p : work) fits = fits && p.scratch->offset + p.scratch->size <= g.max_range;
         if (!fits) return "the batch is larger than a GPU storage binding may be";
-        if (!grow(slot.input, input, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT) ||
-            !grow(slot.rgba, rgba, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT))
+        if (!grow(own.input, input, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT) ||
+            !grow(own.rgba, rgba, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT))
             return "there is no GPU memory for it";
         host.reset_descriptor_pool(dev, slot.sets, 0);
         std::vector<VkDescriptorSetLayout> layouts(1 + work.size(), g.encode_sets);
@@ -763,12 +807,12 @@ struct VulkanTextures::State {
             w.pBufferInfo = &infos.back();
             writes.push_back(w);
         };
-        bind(sets[0], 0, slot.input.buffer, input);
+        bind(sets[0], 0, own.input.buffer, input);
         bind(sets[0], 1, g.tables.buffer, g.tables.size);
-        bind(sets[0], 2, slot.rgba.buffer, rgba);
+        bind(sets[0], 2, own.rgba.buffer, rgba);
         for (size_t i = 0; i < work.size(); i++) {
-            if (work[i].etc >= 0) bind(sets[1 + i], 0, slot.input.buffer, input);
-            else bind(sets[1 + i], 0, slot.rgba.buffer, rgba);
+            if (work[i].etc >= 0) bind(sets[1 + i], 0, own.input.buffer, input);
+            else bind(sets[1 + i], 0, own.rgba.buffer, rgba);
             bind(sets[1 + i], 1, handle_cast<VkBuffer>(work[i].scratch->buffer), work[i].scratch->offset + work[i].scratch->size);
         }
         host.update_sets(dev, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
@@ -786,47 +830,55 @@ struct VulkanTextures::State {
             mb.dstAccessMask = read;
             host.cmd_barrier(cmd, from, to, 0, 1, &mb, 0, nullptr, 0, nullptr);
         };
+        // The batch before on this queue used the same buffers.
+        barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT);
         for (size_t i = 0; i < work.size(); i++) {
             const Pending& p = work[i];
             VkBufferCopy copy{p.src_offset, at[i], p.source_bytes()};
-            host.cmd_copy_buffer(cmd, handle_cast<VkBuffer>(p.src_buffer), slot.input.buffer, 1, &copy);
+            host.cmd_copy_buffer(cmd, handle_cast<VkBuffer>(p.src_buffer), own.input.buffer, 1, &copy);
         }
         barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
-        bool first = true;
         for (size_t i = 0; i < work.size(); i++) {
             const Pending& p = work[i];
             source_bytes += (p.layers - 1) * p.src_layer_pitch + p.rows() * p.src_row_pitch;
             output_bytes += p.dst_layer_bytes * p.layers;
-            if (p.etc >= 0) {
-                host.cmd_bind_pipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.etc);
-                host.cmd_bind_sets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.etc_layout, 0, 1, &sets[1 + i], 0, nullptr);
-                for (uint32_t l = 0; l < p.layers; l++) {
-                    const EtcPush push{static_cast<int32_t>(p.width), static_cast<int32_t>(p.height), p.etc, 0,
-                                       static_cast<int32_t>((at[i] + l * p.src_layer_pitch) / 4), static_cast<int32_t>(p.src_row_pitch / 4),
-                                       static_cast<int32_t>((p.dst_offset + l * p.dst_layer_bytes) / 4), 0};
-                    host.cmd_push(cmd, g.etc_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
-                    host.cmd_dispatch(cmd, (p.width + 7) / 8, (p.height + 7) / 8, 1);
-                }
-                continue;
-            }
-            const int bx = static_cast<int>((p.width + 3) / 4), by = static_cast<int>((p.height + 3) / 4);
-            const uint32_t groups = static_cast<uint32_t>((bx * by + 63) / 64), gx = std::min<uint32_t>(groups, 1024), gy = (groups + gx - 1) / gx;
+            if (p.etc < 0) continue;
+            host.cmd_bind_pipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.etc);
+            host.cmd_bind_sets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.etc_layout, 0, 1, &sets[1 + i], 0, nullptr);
             for (uint32_t l = 0; l < p.layers; l++) {
-                // The RGBA buffer is reused: the previous layer's encode must be done reading it.
-                if (!first) barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
-                first = false;
-                const DecodePush dp{static_cast<int32_t>(p.width), static_cast<int32_t>(p.height), p.block_w, p.block_h, p.srgb ? 1 : 0,
-                                    static_cast<int32_t>((at[i] + l * p.src_layer_pitch) / 4), static_cast<int32_t>(p.src_row_pitch / 4)};
-                host.cmd_bind_pipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.decode);
-                host.cmd_bind_sets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.decode_layout, 0, 1, &sets[0], 0, nullptr);
-                host.cmd_push(cmd, g.decode_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(dp), &dp);
+                const EtcPush push{static_cast<int32_t>(p.width), static_cast<int32_t>(p.height), p.etc, 0,
+                                   static_cast<int32_t>((at[i] + l * p.src_layer_pitch) / 4), static_cast<int32_t>(p.src_row_pitch / 4),
+                                   static_cast<int32_t>((p.dst_offset + l * p.dst_layer_bytes) / 4), 0};
+                host.cmd_push(cmd, g.etc_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
                 host.cmd_dispatch(cmd, (p.width + 7) / 8, (p.height + 7) / 8, 1);
-                barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
-                const EncodePush ep{static_cast<int32_t>(p.width), static_cast<int32_t>(p.height), bx, by, 2,
-                                    static_cast<int32_t>((p.dst_offset + l * p.dst_layer_bytes) / 16)};
-                host.cmd_bind_pipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.encode);
-                host.cmd_bind_sets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.encode_layout, 0, 1, &sets[1 + i], 0, nullptr);
-                host.cmd_push(cmd, g.encode_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(ep), &ep);
+            }
+        }
+        for (size_t start = 0; const size_t end : groups) {
+            // The group before must be done reading its texels.
+            if (start) barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+            const std::span<const Layer> group(layers.data() + start, end - start);
+            start = end;
+            host.cmd_bind_pipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.decode);
+            host.cmd_bind_sets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.decode_layout, 0, 1, &sets[0], 0, nullptr);
+            for (const Layer& d : group) {
+                const Pending& p = work[d.upload];
+                const DecodePush push{static_cast<int32_t>(p.width), static_cast<int32_t>(p.height), p.block_w, p.block_h, p.srgb ? 1 : 0,
+                                      static_cast<int32_t>((at[d.upload] + d.layer * p.src_layer_pitch) / 4), static_cast<int32_t>(p.src_row_pitch / 4),
+                                      static_cast<int32_t>(d.texel)};
+                host.cmd_push(cmd, g.decode_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+                host.cmd_dispatch(cmd, (p.width + 7) / 8, (p.height + 7) / 8, 1);
+            }
+            barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+            host.cmd_bind_pipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.encode);
+            for (const Layer& d : group) {
+                const Pending& p = work[d.upload];
+                const int bx = static_cast<int>((p.width + 3) / 4), by = static_cast<int>((p.height + 3) / 4);
+                const uint32_t count = static_cast<uint32_t>((bx * by + 63) / 64), gx = std::min<uint32_t>(count, 1024), gy = (count + gx - 1) / gx;
+                const EncodePush push{static_cast<int32_t>(p.width), static_cast<int32_t>(p.height), bx, by, 2,
+                                      static_cast<int32_t>((p.dst_offset + d.layer * p.dst_layer_bytes) / 16), static_cast<int32_t>(d.texel)};
+                host.cmd_bind_sets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g.encode_layout, 0, 1, &sets[1 + d.upload], 0, nullptr);
+                host.cmd_push(cmd, g.encode_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
                 host.cmd_dispatch(cmd, gx, gy, 1);
             }
         }

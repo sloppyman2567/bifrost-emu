@@ -381,7 +381,9 @@ int main(void) {
     check_image("ASTC 10x5 UNORM 40x20", VK_FORMAT_ASTC_10x5_UNORM_BLOCK, 0, 10, 5, 40, 20, 1, 0);
     check_image("ASTC 6x6 UNORM 30x18, 2 mips, rows padded by 3 blocks", VK_FORMAT_ASTC_6x6_UNORM_BLOCK, 0, 6, 6, 30, 18, 2, 3);
     check_image("ASTC 4x4 sRGB 20x12, rows padded by 1 block", VK_FORMAT_ASTC_4x4_SRGB_BLOCK, 1, 4, 4, 20, 12, 1, 1);
-    /* More uploads in one submit than the thunk's GPU batches (256) and the batches it keeps in flight (3) take. */
+    /* More decoded texels in one submit (a 2560x2560 level alone takes 25 MiB) than the thunk converts together (32 MiB). */
+    check_image("ASTC 8x8 UNORM 2560x2560, 5 mips", VK_FORMAT_ASTC_8x8_UNORM_BLOCK, 0, 8, 8, 2560, 2560, 5, 0);
+    /* More uploads in one submit than one of the thunk's GPU batches (256) takes. */
     check_image("ASTC 4x4 UNORM 160x100 in 1000 regions", VK_FORMAT_ASTC_4x4_UNORM_BLOCK, 0, 4, 4, 160, 100, 1, -1);
 
     printf(g_fail ? "VULKAN ASTC TEST FAILED\n" : "VULKAN ASTC TEST PASSED\n");

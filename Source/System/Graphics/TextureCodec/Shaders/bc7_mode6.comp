@@ -7,8 +7,8 @@
 layout(local_size_x = 64) in;
 layout(std430, binding = 0) readonly buffer In { uint rgba[]; };
 layout(std430, binding = 1) writeonly buffer Out { uvec4 blocks[]; };
-// out_base counts 16-byte blocks of the output buffer; the dispatch is 2D (x * y workgroups of 64), blocks in raster order.
-layout(push_constant) uniform Params { int width, height, blocks_x, blocks_y, rounds, out_base; } pc;
+// out_base counts 16-byte blocks of the output buffer, rgba_base texels of the input; the dispatch is 2D (x * y workgroups of 64), blocks in raster order.
+layout(push_constant) uniform Params { int width, height, blocks_x, blocks_y, rounds, out_base, rgba_base; } pc;
 
 const int kW4[16] = int[16](0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64);
 
@@ -95,7 +95,7 @@ void main() {
     bool opaque = true;
     for (int i = 0; i < 16; i++) {
         int x = min(bx * 4 + (i & 3), pc.width - 1), y = min(by * 4 + (i >> 2), pc.height - 1);
-        uint t = rgba[y * pc.width + x];
+        uint t = rgba[pc.rgba_base + y * pc.width + x];
         px[i] = ivec4(int(t & 0xFFu), int((t >> 8) & 0xFFu), int((t >> 16) & 0xFFu), int(t >> 24));
         opaque = opaque && px[i].a == 255;
     }

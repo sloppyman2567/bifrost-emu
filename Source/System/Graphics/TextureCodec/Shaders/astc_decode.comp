@@ -8,8 +8,9 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(std430, binding = 0) readonly buffer Astc { uint astc[]; };
 layout(std430, binding = 1) readonly buffer Tables { uint color_tab[21 * 256]; uint weight_tab[21 * 32]; };
 layout(std430, binding = 2) writeonly buffer Out { uint rgba[]; };
-// astc_base and astc_row_uints count 32-bit words of the input buffer (row pitch: one row of ASTC blocks).
-layout(push_constant) uniform Params { int width, height, bw, bh, srgb, astc_base, astc_row_uints; } pc;
+// astc_base and astc_row_uints count 32-bit words of the input buffer (row pitch: one row of ASTC blocks), rgba_base texels of
+// the output.
+layout(push_constant) uniform Params { int width, height, bw, bh, srgb, astc_base, astc_row_uints, rgba_base; } pc;
 
 const int kRBits[21]   = int[21](1, 0, 2, 0, 1, 3, 1, 2, 4, 2, 3, 5, 3, 4, 6, 4, 5, 7, 5, 6, 8);
 const int kRTrits[21]  = int[21](0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
@@ -309,5 +310,5 @@ void main() {
     int bx = x / pc.bw, by = y / pc.bh;
     int o = pc.astc_base + by * pc.astc_row_uints + bx * 4;
     blk = uvec4(astc[o], astc[o + 1], astc[o + 2], astc[o + 3]);
-    rgba[y * pc.width + x] = decode_texel(pc.bw, pc.bh, x - bx * pc.bw, y - by * pc.bh, pc.srgb != 0);
+    rgba[pc.rgba_base + y * pc.width + x] = decode_texel(pc.bw, pc.bh, x - bx * pc.bw, y - by * pc.bh, pc.srgb != 0);
 }
