@@ -34,8 +34,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 - Umamusume freezes for less time while it starts. Bifrost has a fast way of converting times, and a mistake had
   switched it off in all apps that use it. One freeze went from about 1.05 to 0.75 seconds.
-- Zenless Zone Zero is now listed as playable. The city runs at about 30 to 60 FPS, and moving to another part of it takes
-  about 4 seconds instead of 8 or 9. We haven't tried battles yet.
+- Zenless Zone Zero is now listed as playable. It's stable and can run well, depending on your PC. Moving to another part of the
+  city takes about 4 seconds instead of 8 or 9. We haven't tried battles yet.
 - Games unpack their compressed files about twice as fast.
 - Large Unity games lose less time when the engine and the game's own code call each other. In Zenless Zone Zero that was up to a tenth
   of a slow frame. We haven't measured in the game yet how much this fix gains.

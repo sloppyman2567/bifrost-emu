@@ -57,6 +57,8 @@ Select a game, open **Settings**, save your changes and restart the game. **F11*
 - **Game looks stretched?** Set **Window** to **Keep the app's shape**. Try a lower **Resolution** if it's slow.
 - **3D picture blurry while the menus are sharp?** The game may not know your graphics card. Try **Compatibility → Graphics
   card name → Adreno (TM) 750**. Online games may have rules against this, so use it at your own risk.
+- **Game looks wrong or crashes with Vulkan?** Try **Compatibility → Graphics → OpenGL only**. A game made only for Vulkan,
+  such as Zenless Zone Zero, won't start that way.
 - **Uneven motion on a fast monitor?** Try **Frame rate → 60 Hz**.
 - **Touch-only game?** With **Controller** on **Auto**, press **Start + Select** in the game to toggle a touch
   cursor. Move with the left stick and tap with **A**.
