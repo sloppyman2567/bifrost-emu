@@ -15,8 +15,8 @@ a mouse, a keyboard, a touchscreen or a gamepad. Linux games run too; you start 
 
 - Parts of Android are missing or incomplete, mostly in media and system services. Google services come from microG, so a game that asks Google to
   vouch for the device can refuse to run.
-- Almost all play testing has been on one PC with an AMD card. We need reports from NVIDIA and Intel cards. On the Steam Deck, only Subway Surfers
-  has been tried in Game Mode.
+- Almost all play testing has been on one PC with an AMD card. We need reports from NVIDIA and Intel cards. Updating Bifrost works
+  in the Steam Deck's Game Mode, but Subway Surfers is the only game recorded there.
 - Google's ad library takes Asgard for an emulator, so a game can get Google's test ads instead of real ones. It goes by the name of the Android
   build, which **Appear as** doesn't change.
 
