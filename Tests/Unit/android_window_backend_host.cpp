@@ -1,4 +1,5 @@
 #include "System/Android/Surface/Surface.hpp"
+#include "System/Android/Window/VulkanWindow.hpp"
 #include "System/Android/Window/BufferTransform.hpp"
 #include "System/Android/Window/DisplayRefresh.hpp"
 #include "System/Android/Window/PixelBox.hpp"
@@ -263,6 +264,18 @@ int main() {
   CHECK(manager.native_window_perform(primary, 15, 10, 0) == -EINVAL);
   CHECK(manager.native_window_perform(primary, 3, 0, 0) == -EINVAL);  // SET_CROP is not mirrored
   CHECK(manager.native_window_perform(0x1234, 15, 10, 10) == -EINVAL);
+  // A Vulkan app's frames: one per boundary of the display clock, unpaced once its swapchain is MAILBOX. A backend without
+  // a layer for a swapchain, and a surface that is gone, refuse them, and the app's pixels are copied instead.
+  {
+    using M = frost::AndroidSurfaceManager;
+    (void)manager.vulkan_deadline(primary);
+    const int64_t first = manager.vulkan_deadline(primary);
+    CHECK(first > 0 && manager.vulkan_deadline(primary) == first + manager.vsync_period_ns());
+    CHECK(manager.native_window_perform(primary, M::kSwapInterval, 0, 0) == 0 && manager.vulkan_deadline(primary) == 0);
+    CHECK(manager.native_window_perform(primary, M::kSwapInterval, 1, 0) == 0 && manager.vulkan_deadline(0x1234) == 0);
+    CHECK(manager.present_vulkan(primary, {}, {}) == -ENOTSUP && manager.present_vulkan(0x1234, {}, {}) == -ENODEV);
+    manager.drain_vulkan(primary);
+  }
   // ValidateFrameRate: DEFAULT, FIXED_SOURCE and GTE (2) are an app's choices; others fail.
   CHECK(manager.set_frame_rate(primary, 60.0f, 2, 0) == 0);
   CHECK(manager.set_frame_rate(primary, 60.0f, 3, 0) == -EINVAL);

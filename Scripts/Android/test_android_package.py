@@ -4894,7 +4894,7 @@ class SurfaceIdentityTests(unittest.TestCase):
                             "-ffunction-sections", "-Wl,--gc-sections", "-Wl,-z,max-page-size=16384",
                             "-Wl,--dynamic-linker=/system/bin/linker64",
                             "-Wl,-rpath,/apex/com.android.runtime/lib64/bionic",
-                            "-Wl,--allow-shlib-undefined", *headers, "-I" + str(ROOT / "Guest/Android/Include"),
+                            "-Wl,--allow-shlib-undefined", *headers, "-I" + str(ROOT / "Guest/Android/Include"), "-I" + str(ROOT / "Include"),
                             str(ROOT / "Tests/Unit/android_bionic_start.S"),
                             *(str(ROOT / source) for source in sources),
                             str(bionic / "libc.so"), "-o", str(root / name)],
@@ -5802,6 +5802,13 @@ class PackageTests(unittest.TestCase):
             str(cls.adapters / "libandroid.so"), str(cls.adapters / "libEGL.so"), str(cls.adapters / "libGLESv2.so"),
             str(bionic / "libc.so"), "-o", str(cls.native_window),
         ], check=True, capture_output=True)
+        # ManagedVulkanSurface's native half, which finds Android's Vulkan loader at run time.
+        cls.vulkan_surface = cls.work / "libvulkansurface.so"
+        subprocess.run(compiler + [
+            "-Wl,-soname,libvulkansurface.so", "-I" + str(ROOT / "ThirdParty/VulkanHeaders/include"),
+            str(ROOT / "Tests/Host/android_vulkan_surface_fixture.c"), str(cls.adapters / "libandroid.so"),
+            str(bionic / "libc.so"), str(bionic / "libdl.so"), "-o", str(cls.vulkan_surface),
+        ], check=True, capture_output=True)
         cls.base = cls.apk("base", split="", native=False)
         cls.split = cls.apk("arm64", split="config.arm64_v8a", native=True)
         cls.bundle = cls.work / "fixture.apkm"
@@ -5987,6 +5994,8 @@ class PackageTests(unittest.TestCase):
                 # ManagedNativeActivity's native half travels in its own base APK, not in the shared split.
                 if managed == "ManagedNativeActivity":
                     archive.write(cls.native_window, "lib/arm64-v8a/libnativewindow.so")
+                if managed == "ManagedVulkanSurface":
+                    archive.write(cls.vulkan_surface, "lib/arm64-v8a/libvulkansurface.so")
         if native:
             with zipfile.ZipFile(apk, "a") as archive:
                 archive.write(cls.native, "lib/arm64-v8a/libfixture.so")
@@ -6796,6 +6805,34 @@ class PackageTests(unittest.TestCase):
         self.assertRegex(text, r"REMOTE_SURFACE_RESIZED rendered 480x360 frames=4")
         self.assertIn("APP_SURFACE_FRAME_FORMAT 0x1 480x360", text)
         self.assertIn("REMOTE_SURFACE_DONE", text)
+
+    def test_managed_vulkan_frames_are_drawn_on_the_window(self):
+        # Android's Vulkan loader fills a queue of CPU buffers. A SurfaceView's frames skip them: the driver module hands each
+        # image to the host, which copies it into a swapchain on the window (VulkanWindow.hpp). Other Surfaces get the pixels.
+        state = self.work / "vulkan-surface-state"
+        bundle = self.work / "vulkan-surface.apkm"
+        with zipfile.ZipFile(bundle, "w") as archive:
+            archive.write(self.apk("vulkan-surface", managed="ManagedVulkanSurface"), "base.apk")
+            archive.write(self.split, "split.apk")
+        self.install(bundle, state)
+        status = package.launch("org.bifrost.fixture", state, ARGS.emu.resolve(), timeout=90)
+        text = (state / "org.bifrost.fixture/managed/last-run.log").read_text()
+        self.assertEqual(status, 0, text[-30000:])
+        self.assertNotRegex(text, r"FATAL EXCEPTION|AssertionError|VULKAN_SURFACE_FAILED", text[-30000:])
+        if "VULKAN_SURFACE_READER frames=0 failed: graphics card" in text:
+            self.skipTest("no Vulkan driver")
+        self.assertRegex(text, r"VULKAN_SURFACE_READER frames=4 rendered 96x64 frames=4")
+        shown = re.search(r"VULKAN_SURFACE_VIEW rendered 320x240 frames=60 images=\d+ ms=(\d+)", text)
+        self.assertTrue(shown, text[-30000:])
+        self.assertGreater(int(shown[1]), 220)  # one frame per refresh, at 240 Hz at most
+        self.assertRegex(text, r"VULKAN_SURFACE_MAILBOX rendered 320x240 frames=60")
+        self.assertNotIn("frames are copied by the CPU", text)
+        self.assertRegex(text, r"VULKAN_SURFACE_RESIZED rendered 480x360 frames=4")
+        # No pixels at either size, until the Canvas frame.
+        order = [text.find(marker) for marker in ("APP_SURFACE_DRAWN 320x240", "APP_SURFACE_DRAWN 480x360",
+                                                  "APP_SURFACE_FRAME_FORMAT 0x1 480x360", "VULKAN_SURFACE_DONE")]
+        self.assertNotIn(-1, order, text[-30000:])
+        self.assertEqual(order, sorted(order), text[-30000:])
 
     def launch_relaunch_fixture(self, name):
         state = self.work / (name + "-state")

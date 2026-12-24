@@ -1187,7 +1187,9 @@ emulated CPU instead of the host: video stays available, and is slower.
   does; GPU producers often leave it zero) and op 25 converts YUV (matrix and range from the dataspace, producer row and pixel stride), for the
   visible region only. The crop an acquired Image reports is its whole buffer, which is what is presented. A format that is
   neither RGBA nor YUV 4:2:0, or HDR, is logged once as `APP_SURFACE_UNREADABLE` and that surface stops consuming rather
-  than taking the app down; each change of the frames' HAL format is logged as `APP_SURFACE_FRAME_FORMAT`. A visible region
+  than taking the app down; each change of the frames' HAL format is logged as `APP_SURFACE_FRAME_FORMAT`. A Vulkan
+  app's frame is normally on the layer already ([the HAL module](#guest-vulkan-hal-module-2026-11-06)) and only its buffer is
+  returned. A visible region
   wider or taller than 4096 pixels (a full-screen video on a 5K screen) is not presented: its frames are skipped and
   `APP_SURFACE_TOO_LARGE` is logged once, and the video returns when the region is smaller. A position or visibility change
   the host answers with `-EAGAIN` (both of the layer's buffers are held by the compositor) is retried, not thrown. Packing an
@@ -1207,7 +1209,7 @@ emulated CPU instead of the host: video stays available, and is slower.
   turned by the app's buffer transform (2026-11-29; Goat Simulator Free renders
   below its view's resolution that way). The window's `perform` entry is wrapped
   once, so every libgui and NDK setter of buffer size and transform reaches the
-  host; crop and scaling mode do not. The user confirmed clean game-window resizing on 2026-10-14;
+  host; crop and scaling mode do not. `dequeueBuffer` and `setSwapInterval` are wrapped with it, for Vulkan. The user confirmed clean game-window resizing on 2026-10-14;
   automated backend checks cover dimension seeding, validation and geometry
   updates. Full recreation and callback sequences remain unverified.
   **EGL on a queue without a host surface.** `bifrost_surface_prepare` binds a host surface in the process that owns the
@@ -4255,7 +4257,38 @@ partition `build.prop` files. The visible default linker namespace already
 searches `/vendor/lib64/hw`.
 
 `Guest/Android/Adapters/vulkan_native_buffer.c` implements the private
-`VK_ANDROID_native_buffer` extension the loader's Android swapchain needs. The
+`VK_ANDROID_native_buffer` extension the loader's Android swapchain needs. It has two ways to deliver a frame.
+
+**Drawn on the window (2026-12-23).** Android's loader keeps the app's swapchain: surface queries, extents, transforms and the
+buffer queue are its own, and it calls the module only to make an image of a buffer, to acquire it and to release it. A frame
+for a surface that this process shows in its window never passes through the buffer:
+
+1. The surface's `ANativeWindow::dequeueBuffer` is wrapped like `perform` (`window_perform.c`). Every buffer it hands out is
+   stamped with the host surface and the process, in the buffer's metadata page (`bf_gralloc_header.window_surface`). The
+   loader dequeues each buffer just before it creates the image
+   ([swapchain.cpp](https://android.googlesource.com/platform/frameworks/native/+/refs/tags/android-15.0.0_r1/vulkan/libvulkan/swapchain.cpp)),
+   so the module reads the stamp in `vkCreateImage`. No stamp, or another process's, means the copies below.
+2. `vkQueueSignalReleaseImageANDROID` first waits for the frame's boundary of the display clock (window op 39, the rule of
+   `eglSwapBuffers`; the loader's `setSwapInterval`, 0 for MAILBOX, is mirrored through op 29). Then op 40 hands the host the
+   image, its format and size, and the semaphores.
+3. The host (`VulkanWindow`) copies the image on the app's own queue into a swapchain on the layer's `wl_surface` or X11
+   window and presents it, MAILBOX or IMMEDIATE since the frame is already on time. The same size and format is a
+   `vkCmdCopyImage`, anything else a blit between formats of the same encoding. Three frames can be in flight.
+4. The module marks the buffer as drawn (`bf_gralloc_header.drawn`), and the loader queues it. `FrameworkSurfaces` sees the
+   mark, returns the buffer and places the layer as one EGL draws on. `APP_SURFACE_DRAWN` is logged once.
+
+Every host instance gets `VK_KHR_surface` with the Wayland and Xlib extensions the host has, and `VK_KHR_swapchain` takes the
+place of `VK_ANDROID_native_buffer` in the device. When the host refuses a frame (a format or alpha the window has no
+counterpart for, a queue without graphics) it says why once, and the image is copied from then on. A layer takes buffers from
+one source at a time: pixels for it end its swapchain. The swapchain also goes before the layer and before
+`vkDestroyDevice`, and `vkDestroyImage` waits until no copy reads the image (op 41).
+
+The buffer holds no pixels, so Android code that reads a SurfaceView's last buffer (`PixelCopy`) gets an empty picture.
+gamescope's Vulkan layer shows a window-sized swapchain in place of the whole window, which would hide dialogs, so Android
+runs with `DISABLE_GAMESCOPE_WSI=1`. `BIFROST_VK_COPY_FRAMES=1` forces the copies, for comparison. With a test app at
+1845×1038 on an RX 7600 a present takes 0.2 ms of the app's thread, against 3.4 ms with the copies. Not run in a game yet.
+
+**Copied.** An `ImageReader`'s surface and one of another process need the pixels in the buffer. The
 software allocator is a sealed memfd, which the host driver cannot import as
 image memory, so the bridge copies: `vkCreateImage` strips
 `VkNativeBufferANDROID`, creates a normal host image with its own memory and
@@ -4268,8 +4301,9 @@ semaphores, waits for it, writes the rows back into the gralloc mapping and
 returns `-1` because the copy is already complete. After an image's first release
 the acquire upload is skipped (`host_current`, 2026-11-08): the host image already
 holds what the release wrote into the gralloc buffer and the compositor only reads
-it, so an empty submission signals the loader's semaphore and fence. This path runs
-only inside an Android app and was not run in a game when it was written. The bridge advertises the
+it, so an empty submission signals the loader's semaphore and fence.
+
+The bridge advertises the
 extension from `vkEnumerateDeviceExtensionProperties` and filters it (and any
 other host-unknown extension) out of `vkCreateDevice`.
 
@@ -4279,9 +4313,7 @@ memory so each release costs a full-frame GPU read-back, a wait for the GPU and 
 copy (acquire costs one only before the image's first release), the image is left in
 `VK_IMAGE_LAYOUT_GENERAL`, and the copy assumes the app renders on the queue
 the loader passes to release (the bridge records the device's first queue
-family and replaces it with the caller's queue). A zero-copy path needs a
-dma-buf-backed gralloc allocation, which the software allocator does not
-provide.
+family and replaces it with the caller's queue).
 
 ASTC textures reach the host through the same thunk: a host GPU without ASTC but with BC7
 is offered to the app as having ASTC LDR, each ASTC image is kept as a BC7 image on the

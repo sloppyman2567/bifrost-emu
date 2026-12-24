@@ -33,6 +33,7 @@ namespace arm64emu {
 // A host VkDevice the guest created.
 struct VulkanDevice {
     uint64_t handle = 0;
+    uint64_t instance = 0, physical = 0;        // what it was created from; the instance is 0 when the thunk did not see it
     uint32_t version = 0x0100;                  // of the instance it was created from, (major << 8) | minor
     std::unordered_set<std::string> extensions; // enabled
     std::atomic<void*> functions[thunk::kVkCommandCount] = {};  // vk_host_function's answers, by VkCmd
@@ -174,6 +175,7 @@ struct DisplayThunkImpl {
     // vkMapMemory with garbage regs (ppData write through a garbage
     // pointer). Written once before initialized=true; never rewritten.
     void* vk_unmap_host_ = nullptr;
+    std::atomic<bool> vk_android_frames_{false};  // AndroidFrame.cpp has put a swapchain on an Android window
     // Instances, physical devices and devices (VulkanHostFunctions.cpp), under vk_objects_mu.
     std::mutex vk_objects_mu;
     std::atomic<uint32_t> vk_instance_api_version_{0x0100};        // what the latest vkCreateInstance asked for

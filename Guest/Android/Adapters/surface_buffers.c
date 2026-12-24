@@ -11,8 +11,11 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <pthread.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include <unistd.h>
+#include "Bifrost/AndroidGralloc.h"
 
 // The HAL formats read here. A CPU producer that names no format gets the queue's default, IMPLEMENTATION_DEFINED, which
 // this allocator makes linear RGBA (Include/Bifrost/AndroidGralloc.h).
@@ -32,6 +35,7 @@ static struct {
     void (*describe)(const AHardwareBuffer *, AHardwareBuffer_Desc *);
     int (*lock_planes)(AHardwareBuffer *, uint64_t, int32_t, const ARect *, AHardwareBuffer_Planes *);
     int (*unlock)(AHardwareBuffer *, int32_t *);
+    const int *(*native_handle)(const AHardwareBuffer *);  // a native_handle_t
     int ready;
 } api;
 static pthread_once_t api_once = PTHREAD_ONCE_INIT;
@@ -50,7 +54,8 @@ static void load_api(void) {
     api.lock_planes = (int (*)(AHardwareBuffer *, uint64_t, int32_t, const ARect *, AHardwareBuffer_Planes *))
             symbol(window, android, "AHardwareBuffer_lockPlanes");
     api.unlock = (int (*)(AHardwareBuffer *, int32_t *)) symbol(window, android, "AHardwareBuffer_unlock");
-    api.ready = api.from_java && api.describe && api.lock_planes && api.unlock;
+    api.native_handle = (const int *(*)(const AHardwareBuffer *)) symbol(window, android, "AHardwareBuffer_getNativeHandle");
+    api.ready = api.from_java && api.describe && api.lock_planes && api.unlock && api.native_handle;
 }
 
 // Bytes from a plane's first sample through its last: `rows` rows of `columns` samples of `sample` bytes each.
@@ -102,6 +107,17 @@ JNIEXPORT jint JNICALL Java_FrameworkSurfaces_lockBuffer(JNIEnv *env, jclass typ
     }
     (*env)->SetLongArrayRegion(env, out, 0, RESULT_LENGTH, values);
     return 0;
+}
+
+// Whether the buffer's frame is already on the window: the Vulkan driver module drew it there, and the buffer holds no pixels
+// (Include/Bifrost/AndroidGralloc.h).
+JNIEXPORT jboolean JNICALL Java_FrameworkSurfaces_drawnOnWindow(JNIEnv *env, jclass type, jobject hardware_buffer) {
+    (void)type;
+    pthread_once(&api_once, load_api);
+    AHardwareBuffer *buffer = api.ready && hardware_buffer ? api.from_java(env, hardware_buffer) : NULL;
+    int fd = bf_gralloc_handle_fd(buffer ? api.native_handle(buffer) : NULL);
+    uint32_t drawn = 0;
+    return fd >= 0 && pread(fd, &drawn, sizeof drawn, offsetof(struct bf_gralloc_header, drawn)) == sizeof drawn && drawn;
 }
 
 JNIEXPORT void JNICALL Java_FrameworkSurfaces_unlockBuffer(JNIEnv *env, jclass type, jobject hardware_buffer) {

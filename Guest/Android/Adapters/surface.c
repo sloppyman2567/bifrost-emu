@@ -3,6 +3,9 @@
 #include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <unistd.h>
+#include "Bifrost/AndroidGralloc.h"
+#include "native_window.h"
 
 struct surface_identity { jweak object; uint64_t id; struct surface_identity *next; };
 static struct surface_identity *surfaces;
@@ -35,6 +38,21 @@ __attribute__((visibility("hidden"))) int bifrost_hook_perform(void *native);  /
 __attribute__((visibility("hidden"))) void bifrost_window_perform_notify(void *window, int operation, int a, int b) {
     long host = window_call(17, (long)window, 0);
     if (host > 0) window_call3(29, host, operation, (long)((uint64_t)(uint32_t)a << 32 | (uint32_t)b));
+}
+
+// A window with a host surface handed out a buffer. A write into the buffer's metadata page, not a mapping: the producer
+// keeps its buffers for as long as it likes. Buffers of another allocator are left alone.
+__attribute__((visibility("hidden"))) void bifrost_window_dequeue_notify(void *window, struct native_window_buffer *buffer) {
+    int fd = bf_gralloc_handle_fd(buffer->handle);
+    if (fd < 0) return;
+    // `drawn` is cleared too: the next producer may be one that puts pixels in the buffer.
+    struct { uint64_t surface; int32_t pid; uint32_t drawn; } stamp = {0, getpid(), 0};
+    _Static_assert(offsetof(struct bf_gralloc_header, drawn) - offsetof(struct bf_gralloc_header, window_surface) == 12, "stamp");
+    long host = window_call(17, (long)window, 0);
+    if (host > 0) stamp.surface = (uint64_t)host;
+    int saved = errno;
+    (void)!pwrite(fd, &stamp, sizeof stamp, offsetof(struct bf_gralloc_header, window_surface));
+    errno = saved;
 }
 
 void *bifrost_surface_prepare(JNIEnv *env, jobject object) {

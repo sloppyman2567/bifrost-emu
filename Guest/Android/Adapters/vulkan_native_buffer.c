@@ -5,7 +5,13 @@
 // hands the driver a native_handle_t per swapchain image through
 // VkNativeBufferANDROID. This file makes those buffers usable by the host
 // driver, which cannot import them (the software allocator is a sealed memfd,
-// not a dma-buf):
+// not a dma-buf). A buffer of a window this process has on the host's screen
+// carries that window's stamp (AndroidGralloc.h), and its frames never go
+// through the buffer: the release hands the image to the host, which copies it
+// on the graphics card into a swapchain on the window (VulkanWindow.hpp), and
+// marks the buffer as drawn for its consumer. The loader's swapchain, sizes and
+// buffer queue work as before. Everything else, and a window the host cannot do
+// that for, takes the copies:
 //
 //   vkCreateImage          strips VkNativeBufferANDROID, creates a normal host
 //                          image, binds host memory and remembers the gralloc
@@ -42,6 +48,7 @@
 #include <vulkan/vulkan_core.h>
 #include <vulkan/vulkan_android.h>
 #include "Bifrost/AndroidGralloc.h"
+#include "Bifrost/AndroidVulkanFrame.h"
 #include "vulkan_dispatchable.h"
 #include "vulkan_native_buffer.h"
 
@@ -87,6 +94,7 @@ struct device_state {
     VkDeviceMemory staging_memory;
     void *staging_map;
     VkDeviceSize staging_size;
+    bool swapchain;  // the host device has VK_KHR_swapchain on
     struct device_state *next;
 };
 
@@ -97,11 +105,24 @@ struct image_binding {
     void *map;
     size_t map_size;
     int32_t info[BF_GRALLOC_INTS];
-    // The host image holds exactly the gralloc pixels: set when a release has written them, so the next acquire
-    // needs no upload. Guarded by copy_mutex.
+    VkFormat format;
+    // The next acquire needs no upload: a release has written the image's pixels to the buffer, or drawn them on the
+    // window. Guarded by copy_mutex.
     bool host_current;
+    // The host surface whose window shows this image; 0 when its pixels are copied to the buffer.
+    _Atomic uint64_t surface;
     struct image_binding *next;
 };
+
+// The launcher's window operations (HostCalls/Android.cpp).
+enum { WINDOW_FRAME_DUE = 39, WINDOW_DRAW_FRAME = 40, WINDOW_DRAIN_FRAMES = 41 };
+static long window_call(long operation, uint64_t argument) {
+    register long x0 __asm__("x0") = operation;
+    register uint64_t x1 __asm__("x1") = argument;
+    register long x8 __asm__("x8") = 0x100e;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x1), "r"(x8) : "memory", "cc");
+    return x0;
+}
 
 static struct device_state *devices;
 static struct image_binding *images;
@@ -383,6 +404,19 @@ static VkResult signal_only(struct device_state *d, VkSemaphore signal, VkFence 
     return submit_locked(d, &submit_info, loader_fence);
 }
 
+static bool device_has_swapchain(VkPhysicalDevice host_physical) {
+    PFN_vkEnumerateDeviceExtensionProperties enumerate = HOST(vkEnumerateDeviceExtensionProperties);
+    uint32_t count = 0;
+    if (!enumerate || enumerate(host_physical, NULL, &count, NULL) != VK_SUCCESS || !count) return false;
+    VkExtensionProperties *list = calloc(count, sizeof(*list));
+    bool found = false;
+    if (list && enumerate(host_physical, NULL, &count, list) >= 0)
+        for (uint32_t i = 0; i < count && !found; ++i)
+            found = !strcmp(list[i].extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    free(list);
+    return found;
+}
+
 // ── Entry points ─────────────────────────────────────────────────────────
 
 EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
@@ -400,14 +434,21 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
         if (base->sType == VK_STRUCTURE_TYPE_DEVICE_GROUP_DEVICE_CREATE_INFO)
             return VK_ERROR_FEATURE_NOT_PRESENT;
     // The host does not know the private extension; passing it through fails
-    // the whole device creation.
+    // the whole device creation. The loader asks for it when the app wants a
+    // swapchain, and the host's own takes its place.
     const char **names = (const char **)__builtin_alloca(
         sizeof(char *) * (create_info->enabledExtensionCount + 1));
     uint32_t kept = 0;
+    bool swapchain = false;
     VkDeviceCreateInfo filtered = *create_info;
     for (uint32_t i = 0; i < create_info->enabledExtensionCount; ++i) {
         const char *name = create_info->ppEnabledExtensionNames[i];
-        if (!name || strcmp(name, "VK_ANDROID_native_buffer")) names[kept++] = name;
+        if (name && !strcmp(name, "VK_ANDROID_native_buffer")) {
+            if (swapchain || !bf_vk_host_surfaces() || !device_has_swapchain(host_physical)) continue;
+            swapchain = true;
+            name = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+        }
+        names[kept++] = name;
     }
     filtered.enabledExtensionCount = kept;
     filtered.ppEnabledExtensionNames = kept ? names : NULL;
@@ -432,6 +473,7 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
     }
     state->device = host_device;
     state->physical = host_physical;
+    state->swapchain = swapchain;
     PFN_vkGetPhysicalDeviceMemoryProperties memory =
         HOST(vkGetPhysicalDeviceMemoryProperties);
     if (memory) memory(host_physical, &state->memory);
@@ -622,7 +664,10 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateImage(
     binding->memory = memory;
     binding->map = map;
     binding->map_size = map_size;
+    const struct bf_gralloc_header *header = map;
+    if (state->swapchain && header->window_pid == getpid()) binding->surface = header->window_surface;
     memcpy(binding->info, info, sizeof(binding->info));
+    binding->format = create_info->format;
     pthread_mutex_lock(&registry);
     binding->next = images;
     images = binding;
@@ -642,6 +687,8 @@ EXPORT VKAPI_ATTR void VKAPI_CALL vkDestroyImage(
     struct image_binding *binding = *link;
     if (binding) *link = binding->next;
     pthread_mutex_unlock(&registry);
+    // The loader was told that the presentation engine is done with the image (no release fence).
+    if (binding && binding->surface) window_call(WINDOW_DRAIN_FRAMES, binding->surface);
     // Vulkan requires the image to be gone before its memory is freed.
     if (destroy) destroy(host, image, allocator);
     if (binding) {
@@ -678,7 +725,8 @@ static VkResult acquire_image(VkDevice device, VkImage image,
     struct device_state *state = binding->device;
     // The compositor only reads the buffer, and release left the image in the layout the upload would: nothing to do
     // but signal. This saves a full-frame copy in each direction (and the wait for it) on every frame after the first.
-    if (binding->host_current) return signal_only(state, semaphore, fence);
+    // An image its window shows starts with undefined contents, as on any swapchain.
+    if (binding->host_current || binding->surface) return signal_only(state, semaphore, fence);
     VkResult result = prepare_staging(state, bytes);
     if (result != VK_SUCCESS) return result;
     memcpy(state->staging_map, (const char *)binding->map + BF_GRALLOC_OFFSET,
@@ -688,12 +736,38 @@ static VkResult acquire_image(VkDevice device, VkImage image,
                       stride);
 }
 
+// Has the host draw the image on its window. False: nothing was submitted, and from now on the image is copied.
+static bool draw_on_window(struct image_binding *binding, VkQueue queue, uint32_t wait_count,
+                           const VkSemaphore *wait_semaphores) {
+    const struct bf_vulkan_frame frame = {
+        .surface = binding->surface, .queue = (uint64_t)(uintptr_t)HOST_HANDLE(VkQueue, queue),
+        .image = (uint64_t)(uintptr_t)binding->image, .waits = (uint64_t)(uintptr_t)wait_semaphores,
+        .wait_count = wait_count, .format = (uint32_t)binding->format,
+        .width = (uint32_t)binding->info[BF_WIDTH], .height = (uint32_t)binding->info[BF_HEIGHT]};
+    bf_vk_lock_queue(queue);
+    const long result = window_call(WINDOW_DRAW_FRAME, (uint64_t)(uintptr_t)&frame);
+    bf_vk_unlock_queue(queue);
+    if (result) binding->surface = 0;
+    return !result;
+}
+
 static VkResult release_image(VkQueue queue, uint32_t wait_count,
                               const VkSemaphore *wait_semaphores,
                               VkImage image, int *native_fence_fd) {
     struct image_binding *binding = find_image(image);
     if (!binding) return VK_ERROR_INITIALIZATION_FAILED;
     struct device_state *state = binding->device;
+    struct bf_gralloc_header *header = binding->map;
+    header->drawn = 0;
+    if (binding->surface && queue) {
+        state->queue = queue;
+        if (draw_on_window(binding, queue, wait_count, wait_semaphores)) {
+            header->drawn = 1;
+            binding->host_current = true;
+            if (native_fence_fd) *native_fence_fd = -1;
+            return VK_SUCCESS;
+        }
+    }
     const int32_t *info = binding->info;
     const uint32_t width = (uint32_t)info[BF_WIDTH];
     const uint32_t height = (uint32_t)info[BF_HEIGHT];
@@ -728,6 +802,9 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkAcquireImageANDROID(
 EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkQueueSignalReleaseImageANDROID(
         VkQueue queue, uint32_t wait_count, const VkSemaphore *wait_semaphores,
         VkImage image, int *native_fence_fd) {
+    // Waits for the frame's place on the display clock before it takes a lock.
+    struct image_binding *binding = find_image(image);
+    if (binding && binding->surface) window_call(WINDOW_FRAME_DUE, binding->surface);
     pthread_mutex_lock(&copy_mutex);
     VkResult result = release_image(queue, wait_count, wait_semaphores, image, native_fence_fd);
     pthread_mutex_unlock(&copy_mutex);

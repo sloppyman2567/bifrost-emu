@@ -56,6 +56,7 @@ struct DebugFlags {
     // process returns from main, and a managed app's emulator is ended by a signal.
     std::string audio_dump_raw;
     bool vk_no_placed = false; // BIFROST_VK_NO_PLACED — keep vkMapMemory bounces (A/B control for placed maps)
+    bool vk_copy_frames = false; // BIFROST_VK_COPY_FRAMES — copy an Android Vulkan app's frames through its buffers (A/B control for VulkanWindow)
     bool vk_no_astc = false;   // BIFROST_VK_NO_ASTC — do not offer ASTC to Vulkan guests (A/B control for the BC7 transcoder)
     unsigned astc_threads = 0; // BIFROST_ASTC_THREADS — transcoder threads per upload (1..64; 0 = half the host's cores, at most 8)
     unsigned astc_cache_mb = 256; // BIFROST_ASTC_CACHE_MB — finished BC7 transcodes kept for re-uploads (0 = off, at most 4096)
@@ -145,6 +146,7 @@ struct DebugFlags {
             else if (dump[0] == '/') f.audio_dump_raw = dump;
         }
         f.vk_no_placed = C::env("BIFROST_VK_NO_PLACED");
+        f.vk_copy_frames = C::env("BIFROST_VK_COPY_FRAMES");
         f.vk_no_astc = C::env("BIFROST_VK_NO_ASTC");
         f.astc_stats = C::env("BIFROST_ASTC_STATS");
         if (const char* mb = std::getenv("BIFROST_ASTC_CACHE_MB")) {

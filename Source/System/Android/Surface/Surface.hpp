@@ -50,7 +50,11 @@ class Memory;
 class CPU;
 }
 
+struct VkDevice_T;
 namespace frost {
+class VulkanWindow;  // VulkanWindow.hpp, with its two records
+struct VulkanFrameDevice;
+struct VulkanFrame;
 
 // Android keycode of a host key name ("escape", "f1", "a", "pageup", …: the
 // keys host window backends report), 0 for "none", -1 when unknown.
@@ -194,6 +198,16 @@ public:
     // never blocks a frame that is behind, and a game that paces itself with a
     // sleep would otherwise lose up to a period on every late frame.
     static int64_t present_slot(int64_t now, int64_t period, int swap_interval, int64_t& last);
+    // The same for a frame of a Vulkan app on a surface: its window's own swap interval (native_window_perform).
+    int64_t vulkan_deadline(uint64_t handle);
+    // Shows a Vulkan app's finished image on the surface's layer through a host swapchain, without the CPU touching a
+    // pixel. 0 when the frame's semaphores were taken; a negative errno when nothing was done and its pixels have to come
+    // through present_rgba instead, which ends the swapchain. Any thread that holds the app's queue.
+    int present_vulkan(uint64_t handle, const VulkanFrameDevice& device, const VulkanFrame& frame);
+    // Returns when no such copy reads an image of the app any more.
+    void drain_vulkan(uint64_t handle);
+    // Before the host's vkDestroyDevice.
+    void release_vulkan_device(VkDevice_T* device);
     int set_surface_opaque(uint64_t handle, bool opaque);
     // Managed framework popup windows, software-drawn by the guest (ops 9, 10, 34).
     int show_popup(uint32_t id, int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t* argb);
@@ -219,7 +233,9 @@ public:
     // A perform call that succeeded on the framework Surface behind a host surface (window_perform.c, op 29), with
     // Surface::perform's meaning: SET_BUFFERS_USER_DIMENSIONS (15) and SET_BUFFERS_DIMENSIONS (8) take a width and a
     // height (both zero unsets), SET_BUFFERS_TRANSFORM (6) a transform, API_DISCONNECT (14) clears the requested size
-    // and the transform. -EINVAL for any other operation or value.
+    // and the transform. kSwapInterval takes what ANativeWindow::setSwapInterval was given. -EINVAL for any other
+    // operation or value.
+    static constexpr int32_t kSwapInterval = 0x1000;  // not one of Android's operations (window_perform.c)
     int32_t native_window_perform(uint64_t handle, int32_t operation, int32_t a, int32_t b);
     // An advisory content-rate hint; this backend keeps its current display mode.
     int32_t set_frame_rate(uint64_t handle, float rate, int8_t compatibility, int8_t strategy);
@@ -542,9 +558,13 @@ public:
         uint32_t transform = 0;
         bool opaque = false;
         bool offscreen = false;  // create_offscreen_surface: presents without a host window of this process
+        int swap_interval = 1;     // of a Vulkan app's swapchain: 0 for MAILBOX, else 1 (Android's libvulkan)
+        int64_t present_slot = 0;  // vsync boundary of its last Vulkan present
+        std::shared_ptr<VulkanWindow> vulkan;  // closed before the backend; a present in progress holds it too
         std::unique_ptr<AndroidWindowBackend> backend;
     };
     int apply_frame_locked(Surface& surface);
+    void close_vulkan_locked(Surface& surface);
     mutable std::mutex surface_mu_;
     std::map<uint64_t, Surface> surfaces_;
     std::map<uint64_t, uint64_t> egl_surfaces_;

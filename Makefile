@@ -843,7 +843,7 @@ test-android-yuv420: $(LIB)
 
 .PHONY: test-android-window-backend
 test-android-window-backend: $(LIB)
-	$(CXX) $(CXXFLAGS) Tests/Unit/android_window_backend_host.cpp $(LIB) -o $(OBJDIR)/android_window_backend_host $(LDFLAGS)
+	$(CXX) $(CXXFLAGS) -IThirdParty/VulkanHeaders/include Tests/Unit/android_window_backend_host.cpp $(LIB) -o $(OBJDIR)/android_window_backend_host $(LDFLAGS)
 	./$(OBJDIR)/android_window_backend_host
 
 .PHONY: test-android-pad-cursor
@@ -900,6 +900,13 @@ test-android-x11-layers:
 	@mkdir -p $(OBJDIR)
 	$(CXX) $(CXXFLAGS) Tests/Host/android_x11_layers.cpp Source/System/Android/Window/X11Layers.cpp -o $(OBJDIR)/android_x11_layers -pthread -ldl $(shell $(PKGCONFIG) --libs x11 xext)
 	./$(OBJDIR)/android_x11_layers
+
+# Needs a Vulkan driver, and an X server for the pixels; skips without them.
+.PHONY: test-android-vulkan-window
+test-android-vulkan-window:
+	@mkdir -p $(OBJDIR)
+	$(CXX) $(CXXFLAGS) -IThirdParty/VulkanHeaders/include Tests/Host/android_vulkan_window.cpp Source/System/Android/Window/VulkanWindow.cpp -o $(OBJDIR)/android_vulkan_window -pthread -ldl $(shell $(PKGCONFIG) --libs x11)
+	./$(OBJDIR)/android_vulkan_window
 
 ANDROID_WINDOW_PLUGIN := $(OBJDIR)/plugins/android-window-sdl.so
 .PHONY: android-window-plugin test-android-window-plugin test-android-window-plugin-cli
@@ -961,3 +968,4 @@ test-nb: lib $(TARGET) $(NB_TESTLIB)
 # Hardware telemetry uses the vendored Vulkan ABI without a host SDK dependency.
 $(OBJDIR)/Source/System/Graphics/Display/WindowStats.o: CXXFLAGS += -IThirdParty/VulkanHeaders/include
 $(OBJDIR)/Source/System/Graphics/Thunks/DisplayThunk/%.o: CXXFLAGS += -IThirdParty/VulkanHeaders/include
+$(OBJDIR)/Source/System/Android/Surface/Surface.o $(OBJDIR)/Source/System/Android/Window/VulkanWindow.o: CXXFLAGS += -IThirdParty/VulkanHeaders/include

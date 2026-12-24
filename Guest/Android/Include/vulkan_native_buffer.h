@@ -20,6 +20,10 @@ __attribute__((visibility("hidden"))) void *bifrost_host_vk(const char *name);
     (PFN_##name)function; \
 })
 
+// Whether the host can put a swapchain on this process's windows: its loader has the surface extensions, which every
+// instance then gets.
+__attribute__((visibility("hidden"))) int bf_vk_host_surfaces(void);
+
 // The native-buffer entry points are driver-private: they are not in vk.xml,
 // so the thunk table cannot provide them. NULL for any other name.
 __attribute__((visibility("hidden")))

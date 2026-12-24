@@ -32,9 +32,10 @@ Android 15 framework, ART and Bionic. Apps that ship only 32-bit native librarie
   Reaching a title screen doesn't count as playable.
 - **Sign-in:** Asgard uses microG. A Google sign-in can work even if Play Games or a device
   integrity check fails. See [Google account](ANDROID_APK.md#google-account).
-- **Graphics and media:** Android windows need SDL3. Vulkan presentation still copies frames.
-  See the table above for texture conversion limits. Codec support is partial. HDR, host mDNS
-  and the full Android Settings app aren't supported.
+- **Graphics and media:** Android windows need SDL3. Vulkan games draw on their window; a
+  picture that goes to another part of the app instead is still copied by the CPU. See the table above
+  for texture conversion limits. Codec support is partial. HDR, host mDNS and the full Android Settings
+  app aren't supported.
 
 For implementation details, see the [runtime contracts](../Development/Android/ANDROID_RUNTIME_REFERENCE.md),
 [APK tooling](../Development/Android/ANDROID_APK_REFERENCE.md) and [roadmap](../Project/roadmap.md).

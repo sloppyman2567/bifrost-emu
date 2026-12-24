@@ -997,6 +997,14 @@ VulkanTextures::~VulkanTextures() {
     s_->shutdown = true;
 }
 
+bool VulkanTextures::queue_family(uint64_t queue, uint32_t& family) const {
+    std::lock_guard<std::mutex> g(s_->mu);
+    const auto it = s_->queues.find(queue);
+    if (it == s_->queues.end()) return false;
+    family = it->second.family;
+    return true;
+}
+
 void VulkanTextures::begin_command_buffer(uint64_t cmd) { s_->drop_cmds({cmd}, false); }
 
 void VulkanTextures::patch_features2(uint64_t physical, uint8_t* node) {

@@ -451,6 +451,13 @@ public:
     wl_surface_commit(surface_); wl_display_flush(display_);
   }
 
+  // For a swapchain, whose driver attaches the buffers from now on.
+  AndroidVulkanTarget vulkan_target() {
+    std::lock_guard lock(g_layer_geometry_mu);
+    held_w_ = held_h_ = 0;
+    return {AndroidVulkanTarget::System::Wayland, display_, reinterpret_cast<uint64_t>(surface_), &g_layer_geometry_mu};
+  }
+
   // Only what the target buffer lacks is copied: the change, and what changed while the other buffer was shown.
   int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb, const PixelBox *changed,
            int32_t rgba_stride = 0) override {
@@ -692,6 +699,7 @@ public:
     return 0;
   }
   AndroidWindowBinding binding() override { return {reinterpret_cast<uint64_t>(window_), display_}; }
+  AndroidVulkanTarget vulkan_target() override { return window_ ? pixels_->vulkan_target() : AndroidVulkanTarget{}; }
   int poll(AndroidWindowEvent& event) override { event = {}; return 0; }
   void set_visible(bool shown) override { if (pixels_ && !shown) pixels_->hide(); }
   int present_pixels(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t* pixels) override {
@@ -741,6 +749,10 @@ public:
   }
   void set_opaque(bool opaque) override { opaque_ = opaque; }
   AndroidWindowBinding binding() override { return {layer_ ? layers_->window(layer_, opaque_) : 0, display_}; }
+  AndroidVulkanTarget vulkan_target() override {
+    const uint64_t window = binding().window;
+    return window && display_ ? AndroidVulkanTarget{AndroidVulkanTarget::System::Xlib, display_, window} : AndroidVulkanTarget{};
+  }
   int poll(AndroidWindowEvent& event) override { event = {}; return 0; }
   void set_visible(bool shown) override { if (layer_) layers_->visible(layer_, shown); }
   int present_pixels(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t* pixels) override {

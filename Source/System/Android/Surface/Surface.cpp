@@ -21,6 +21,7 @@
 #include "System/Android/Surface/Surface.hpp"
 #include "System/Android/Window/DisplayRefresh.hpp"
 #include "System/Android/Window/OffscreenWindow.hpp"
+#include "System/Android/Window/VulkanWindow.hpp"
 
 #include "System/Memory/Memory.hpp"
 #include "System/Core/CPU.hpp"
@@ -166,8 +167,10 @@ void AndroidSurfaceManager::close_host_window() {
     {
         std::lock_guard<std::mutex> lock(surface_mu_);
         arm64emu::window_stats::forget(window_backend_.get());
-        for (auto& [handle, surface] : surfaces_)
+        for (auto& [handle, surface] : surfaces_) {
+            close_vulkan_locked(surface);
             if (surface.backend) surface.backend->close();
+        }
         window_backend_->close();
         window_open_ = false;
     }
@@ -244,6 +247,7 @@ int AndroidSurfaceManager::present_pixels(uint64_t handle, int32_t x, int32_t y,
     auto found = surfaces_.find(handle);
     if (!window_open_ || found == surfaces_.end()) return -ENODEV;
     if (!found->second.backend) return -ENOTSUP;
+    close_vulkan_locked(found->second);  // the layer takes buffers from one source at a time
     int result = found->second.backend->present_pixels(x, y, w, h, pixels);
     if (!result) arm64emu::window_stats::note_present(window_backend_.get(), "Android Surface");
     return result;
@@ -308,6 +312,7 @@ void AndroidSurfaceManager::release(uint64_t handle) {
     auto it = surfaces_.find(handle);
     if (it == surfaces_.end() || !it->second.refs) return;
     if (--it->second.refs == 0) {
+        close_vulkan_locked(it->second);
         if (it->second.backend) it->second.backend->set_visible(false);
         if (handle == surface_handle_) surface_handle_ = 0;
         for (auto alias = native_windows_.begin(); alias != native_windows_.end(); ) {
@@ -332,9 +337,7 @@ bool AndroidSurfaceManager::present_egl_surface(uint64_t egl_surface, uint64_t e
 }
 int64_t AndroidSurfaceManager::present_deadline(uint64_t egl_surface, int swap_interval) {
     if (swap_interval <= 0) return 0;
-    timespec ts{};
-    ::clock_gettime(CLOCK_MONOTONIC, &ts);
-    const int64_t now = static_cast<int64_t>(ts.tv_sec) * 1000000000LL + ts.tv_nsec;
+    const int64_t now = monotonic_ns();
     std::lock_guard<std::mutex> lock(surface_mu_);
     auto egl = egl_surfaces_.find(egl_surface);
     if (egl == egl_surfaces_.end()) return 0;
@@ -342,6 +345,55 @@ int64_t AndroidSurfaceManager::present_deadline(uint64_t egl_surface, int swap_i
     if (!window_open_ && (found == surfaces_.end() || !found->second.offscreen)) return 0;
     const int64_t slot = present_slot(now, vsync_period_ns(), swap_interval, egl_present_slots_[egl_surface]);
     return slot > now ? slot : 0;
+}
+int64_t AndroidSurfaceManager::vulkan_deadline(uint64_t handle) {
+    const int64_t now = monotonic_ns();
+    std::lock_guard<std::mutex> lock(surface_mu_);
+    auto found = surfaces_.find(handle);
+    if (!window_open_ || found == surfaces_.end() || found->second.swap_interval <= 0) return 0;
+    Surface& surface = found->second;
+    const int64_t slot = present_slot(now, vsync_period_ns(), surface.swap_interval, surface.present_slot);
+    return slot > now ? slot : 0;
+}
+int AndroidSurfaceManager::present_vulkan(uint64_t handle, const VulkanFrameDevice& device, const VulkanFrame& frame) {
+    std::shared_ptr<VulkanWindow> window;
+    AndroidVulkanTarget target;
+    VulkanFrame shown = frame;
+    {
+        std::lock_guard<std::mutex> lock(surface_mu_);
+        auto found = surfaces_.find(handle);
+        if (!window_open_ || found == surfaces_.end() || !found->second.backend || found->second.offscreen) return -ENODEV;
+        for (const auto& [egl, surface] : egl_surfaces_)
+            if (surface == handle) return -EBUSY;
+        Surface& surface = found->second;
+        target = surface.backend->vulkan_target();
+        if (target.system == AndroidVulkanTarget::System::None) return -ENOTSUP;
+        shown.opaque = surface.opaque;
+        if (!surface.vulkan) surface.vulkan = std::make_shared<VulkanWindow>();
+        window = surface.vulkan;
+    }
+    // Not under the lock: a present can wait for the graphics card. release() closes the window under us if it has to.
+    const int result = window->present(device, target, shown);
+    if (!result) arm64emu::window_stats::note_present(window_backend_.get(), "Android Vulkan");
+    return result;
+}
+void AndroidSurfaceManager::drain_vulkan(uint64_t handle) {
+    std::shared_ptr<VulkanWindow> window;
+    {
+        std::lock_guard<std::mutex> lock(surface_mu_);
+        auto found = surfaces_.find(handle);
+        if (found != surfaces_.end()) window = found->second.vulkan;
+    }
+    if (window) window->drain();
+}
+void AndroidSurfaceManager::release_vulkan_device(VkDevice_T* device) {
+    std::lock_guard<std::mutex> lock(surface_mu_);
+    for (auto& [handle, surface] : surfaces_)
+        if (surface.vulkan && surface.vulkan->device() == device) close_vulkan_locked(surface);
+}
+void AndroidSurfaceManager::close_vulkan_locked(Surface& surface) {
+    if (surface.vulkan) surface.vulkan->close();
+    surface.vulkan.reset();
 }
 int64_t AndroidSurfaceManager::present_slot(int64_t now, int64_t period, int swap_interval, int64_t& last) {
     const int64_t from = now - kPresentSlackNs;
@@ -489,6 +541,9 @@ int32_t AndroidSurfaceManager::native_window_perform(uint64_t handle, int32_t op
     case 6:   // NATIVE_WINDOW_SET_BUFFERS_TRANSFORM: rotation and flips; INVERSE_DISPLAY is moot with no display turn
         surface.transform = static_cast<uint32_t>(a) & 7;
         break;
+    case kSwapInterval:
+        surface.swap_interval = std::max(a, 0);
+        return 0;
     case 14:  // NATIVE_WINDOW_API_DISCONNECT (Surface::disconnect keeps the user size)
         surface.request_w = surface.request_h = 0;
         surface.transform = 0;
@@ -522,6 +577,7 @@ uint64_t AndroidSurfaceManager::host_native_window(uint64_t handle) {
     if (!handle) return window_backend_->binding().window;
     auto it = surfaces_.find(handle);
     if (it == surfaces_.end()) return 0;
+    close_vulkan_locked(it->second);  // EGL is about to draw on the layer
     return it->second.backend ? it->second.backend->binding().window : window_backend_->binding().window;
 }
 void* AndroidSurfaceManager::native_display() const {
@@ -554,6 +610,9 @@ AndroidSurfaceManager::AndroidSurfaceManager(std::unique_ptr<AndroidWindowBacken
 }
 
 AndroidSurfaceManager::~AndroidSurfaceManager() {
+    // The process's own manager goes at exit, after the Vulkan driver's exit handlers.
+    for (auto& [handle, surface] : surfaces_)
+        if (surface.vulkan) surface.vulkan->abandon();
     close_host_window();
 }
 

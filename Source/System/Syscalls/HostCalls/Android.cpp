@@ -12,6 +12,8 @@
 #include "System/Android/Surface/Surface.hpp"
 #include "System/Android/Surface/Yuv420.hpp"
 #include "System/Android/Window/PixelBox.hpp"
+#include "Bifrost/AndroidVulkanFrame.h"
+#include "System/Graphics/Thunks/DisplayThunk.hpp"
 #include "System/Graphics/Thunks/GraphicThunk/SurfaceReadback.hpp"
 #include <algorithm>
 #include <cerrno>
@@ -44,6 +46,13 @@ static int64_t popup_visibility(const uint32_t *rows, int w, int h, int stride, 
         }
     }
     return (total << 32) | first;
+}
+
+// Until a frame's display-clock boundary (CLOCK_MONOTONIC ns); 0 is now.
+static void sleep_until(int64_t due) {
+    if (!due) return;
+    const timespec at{static_cast<time_t>(due / 1000000000LL), static_cast<long>(due % 1000000000LL)};
+    while (::clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &at, nullptr) == EINTR) {}
 }
 
 int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
@@ -397,13 +406,27 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                         const int64_t from = row < rows ? columns : 0;
                         if (from < r[2]) std::memset(out + row * r[1] + from * 4, 0, static_cast<size_t>(r[2] - from) * 4);
                     }
-                    const int64_t due = manager.present_deadline(static_cast<uint64_t>(r[6]), static_cast<int>(r[7]));
-                    if (due) {
-                        const timespec at{static_cast<time_t>(due / 1000000000LL), static_cast<long>(due % 1000000000LL)};
-                        while (::clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &at, nullptr) == EINTR) {}
-                    }
+                    sleep_until(manager.present_deadline(static_cast<uint64_t>(r[6]), static_cast<int>(r[7])));
                     ret_host(0);
                 } catch (const EmuError&) { ret_host(-EFAULT); }
+            }
+            else if (cpu.regs[0] == 39) {
+                // A Vulkan app presents on surface x1 (vulkan_native_buffer.c): returns when the frame is due, as
+                // eglSwapBuffers does.
+                sleep_until(manager.vulkan_deadline(cpu.regs[1]));
+                ret_host(0);
+            }
+            else if (cpu.regs[0] == 40) { // Its frame, the bf_vulkan_frame at x1, drawn on the window by the graphics card.
+                try {
+                    bf_vulkan_frame frame;
+                    emu.mem().read(cpu.regs[1], &frame, sizeof(frame));
+                    DisplayThunk* display = emu.graphics().display_thunk();
+                    ret_host(display ? display->present_android_frame(frame) : -ENOTSUP);
+                } catch (const EmuError&) { ret_host(-EFAULT); }
+            }
+            else if (cpu.regs[0] == 41) { // Waits until no frame drawn on surface x1 still reads an image of the app.
+                manager.drain_vulkan(cpu.regs[1]);
+                ret_host(0);
             }
             else if (cpu.regs[0] == 19) { // Managed window order: surface x1 directly below surface x2.
                 ret_host(manager.surface_place_below(manager.surface_handle(cpu.regs[1]),

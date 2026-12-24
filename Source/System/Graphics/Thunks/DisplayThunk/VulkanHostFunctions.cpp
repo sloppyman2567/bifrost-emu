@@ -59,12 +59,14 @@ void DisplayThunkImpl::vk_instance_released(uint64_t instance) {
 void DisplayThunkImpl::vk_device_created(uint64_t handle, uint64_t physical_device, const VkDeviceCreateInfo& info) {
     auto device = std::make_unique<VulkanDevice>();
     device->handle = handle;
+    device->physical = physical_device;
     for (uint32_t i = 0; i < info.enabledExtensionCount; ++i)
         if (info.ppEnabledExtensionNames[i]) device->extensions.insert(info.ppEnabledExtensionNames[i]);
     std::lock_guard<std::mutex> g(vk_objects_mu);
     device->version = vk_instance_api_version_;
     auto owner = vk_physical_owner_.find(physical_device);
     if (owner != vk_physical_owner_.end()) {
+        device->instance = owner->second;
         auto version = vk_instance_versions_.find(owner->second);
         if (version != vk_instance_versions_.end()) device->version = version->second;
     }

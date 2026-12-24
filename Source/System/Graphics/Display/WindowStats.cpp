@@ -440,7 +440,8 @@ static std::string host_vulkan_name() {
   return name;
 }
 
-// The guest's own graphics API, for an Android window's backend label. An EGL swap is OpenGL ES. A frame handed
+// The guest's own graphics API, for an Android window's backend label. An EGL swap is OpenGL ES, and a Vulkan app's frame
+// drawn on the window (Android Vulkan) needs no more. A frame handed
 // over as pixels (Android Surface) is labelled Vulkan while the app holds a Vulkan device, whatever GL contexts it
 // also makes current (its Java views can draw with GL beside a Vulkan game). With no device, as after a Vulkan probe
 // that fell back, it is OpenGL ES once a context was current. Only a hint for the title and overlay.
@@ -448,6 +449,7 @@ static std::atomic<int> g_vk_devices{0};
 static std::atomic<bool> g_gl_used{false};
 static std::string api_label(const std::string &backend) {
   if (backend.rfind("Android", 0) != 0 || backend.find(" (") != std::string::npos) return backend;
+  if (backend == "Android Vulkan") return backend;
   if (backend != "Android EGL" && g_vk_devices.load(std::memory_order_relaxed) > 0) return backend + " (Vulkan)";
   return g_gl_used.load(std::memory_order_relaxed) ? backend + " (OpenGL ES)" : backend;
 }

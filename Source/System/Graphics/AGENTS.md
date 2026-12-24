@@ -56,10 +56,11 @@
   before relying on it. `vulkan_native_buffer.c` supplies the loader's
   `VK_ANDROID_native_buffer` handshake (`vkAcquireImageANDROID`,
   `vkQueueSignalReleaseImageANDROID`, plus create/destroy device/image and
-  device-extension enumeration wrappers): the gralloc allocation is a sealed
-  memfd the host driver cannot import, so it copies through a host-visible
-  staging buffer (cached memory first: the CPU reads it back every frame)
-  inside the loader's acquire/release fences and semaphores.
+  device-extension enumeration wrappers). A frame for a surface of this process's window is handed to the host at release
+  (window op 40, `DisplayThunk/AndroidFrame.cpp`) and drawn by `Android/Window/VulkanWindow.cpp`; the buffer's stamp says
+  which surface (`Android/AGENTS.md`). Everything else is copied: the gralloc allocation is a sealed memfd the host driver
+  cannot import, so the pixels go through a host-visible staging buffer (cached memory first: the CPU reads it back every
+  frame) inside the loader's acquire/release fences and semaphores.
   Every dispatchable handle the guest holds is an object of this module, so a command that carries one anywhere but in
   a plain argument (array, struct, object number of a debug name or private data) needs a function in `vulkan_handles.c`;
   the generated shims unwrap plain arguments and send an alias to the core command's function. Physical devices and queues

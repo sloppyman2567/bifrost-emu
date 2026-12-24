@@ -17,12 +17,26 @@ struct bf_gralloc_header {
     uint32_t sequences[6];
     uint32_t lengths[6]; // DATASPACE, BLEND_MODE, SMPTE2086, CTA861_3, SMPTE2094_{40,10}
     unsigned char metadata[6][512];
+    // For a Vulkan app's frames. A window with a host surface stamps every buffer it hands out with that surface and the
+    // process both belong to (window_perform.c); the driver module then draws the frame on the window itself and sets
+    // `drawn`: the pixels are not in the buffer, and its consumer has nothing to show.
+    uint64_t window_surface;
+    int32_t window_pid;
+    uint32_t drawn;
 };
 #ifdef __cplusplus
 static_assert(sizeof(struct bf_gralloc_header) <= BF_GRALLOC_OFFSET, "gralloc metadata page");
+static_assert(offsetof(struct bf_gralloc_header, window_surface) % 8 == 0, "gralloc window stamp");
 #else
 _Static_assert(sizeof(struct bf_gralloc_header) <= BF_GRALLOC_OFFSET, "gralloc metadata page");
 #endif
+
+// The descriptor behind a native_handle_t (its size, the counts of fds and ints, then those), or -1 when another allocator
+// made it. The handle keeps it.
+static inline int bf_gralloc_handle_fd(const int *handle) {
+    return handle && handle[0] == 3 * (int)sizeof(int) && handle[1] == 1 && handle[2] >= BF_GRALLOC_INTS &&
+           handle[4 + BF_MAGIC] == BF_GRALLOC_MAGIC ? handle[3] : -1;
+}
 
 static inline uint64_t bf_gralloc_u64(const int32_t *info, int field) {
     return (uint32_t)info[field] | ((uint64_t)(uint32_t)info[field + 1] << 32);

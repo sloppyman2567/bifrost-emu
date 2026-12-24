@@ -63,9 +63,9 @@ final class FrameworkSurfaces {
         // The part of the view that shows, in view pixels (getGlobalVisibleRect: clipped by every ancestor and the
         // window); empty when scrolled out. Frames convert and present only this part.
         int clipLeft, clipTop, clipRight, clipBottom;
-        boolean cpu;  // frames arrive through the ImageReader (a video), not a native window
+        boolean cpu;  // frames arrive through the ImageReader as pixels (a video), not drawn on the layer by EGL or Vulkan
         boolean gpu;  // producer's buffers are not CPU-lockable: nothing can be shown
-        int frameFormat;  // the HAL format of the last frame shown, to log a change once
+        int frameFormat;  // the HAL format of the last frame shown, or DRAWN, to log a change once
         boolean oversizeLogged;  // the region has been too large to present since the last frame that was shown
         boolean unplaced;  // the host answered -EAGAIN: the layer is not at x, y with its visible part yet
         int placeRetries;  // retries posted since the layer was last placed
@@ -81,6 +81,7 @@ final class FrameworkSurfaces {
         Object key() { return view != null ? view : holder; }
     }
 
+    private static final int DRAWN = -1;  // no pixels: the frame was drawn on the layer
     private static final Field CALLBACKS = field("mCallbacks");
     private static final Field REQUESTED_FORMAT = field("mRequestedFormat");
     private static final Field REQUESTED_WIDTH = field("mRequestedWidth");  // SurfaceHolder.setFixedSize, -1 when unset
@@ -100,6 +101,8 @@ final class FrameworkSurfaces {
     // one plane, YUV 4:2:0 is Y, U and V. 0, or a negative errno: -ENOTSUP (-95) for any other format. Unlock it after use.
     static native int lockBuffer(HardwareBuffer buffer, long[] planes);
     static native void unlockBuffer(HardwareBuffer buffer);
+    // Whether the frame is already on the layer: the driver of a Vulkan app drew it there, and the buffer holds no pixels.
+    private static native boolean drawnOnWindow(HardwareBuffer buffer);
     static final int PLANE_VALUES = 16;
     // Ops 26 and 25: the visible region of a width x height layer from the locked planes, converted by the host.
     private static native int presentPlanes(long window, int x, int y, int width, int height, int layerWidth, int layerHeight,
@@ -559,7 +562,6 @@ final class FrameworkSurfaces {
         entry.held = null;
         if (image == null) return;
         try {
-            entry.cpu = true;
             // A producer that asks the queue for its size (EGL in another process, lockCanvas) keeps drawing at the size
             // the view had when the queue was made, which an ImageReader cannot change. Android resizes the queue; here the
             // next update destroys the surface and creates it at the new size, as apps already have to handle.
@@ -568,6 +570,19 @@ final class FrameworkSurfaces {
                 entry.view.postInvalidate();  // updates follow the window's traversals, and an idle one makes none
                 return;
             }
+            boolean drawn;
+            try (HardwareBuffer buffer = image.getHardwareBuffer()) { drawn = drawnOnWindow(buffer); }
+            if (drawn) {
+                // The layer is placed as one that EGL draws on: its whole buffer, scaled to the view.
+                if (entry.cpu) { entry.cpu = false; placeLayer(entry, "surface geometry: "); }
+                if (entry.frameFormat != DRAWN) {
+                    entry.frameFormat = DRAWN;
+                    System.out.println("APP_SURFACE_DRAWN " + image.getWidth() + "x" + image.getHeight());
+                }
+                note(System.nanoTime() - start, 0, (long) entry.width * entry.height);
+                return;
+            }
+            entry.cpu = true;
             int w = entry.clipRight - entry.clipLeft, h = entry.clipBottom - entry.clipTop;
             if (w <= 0 || h <= 0) return;  // scrolled out: the layer shows nothing
             if (!presentable(w, h)) {

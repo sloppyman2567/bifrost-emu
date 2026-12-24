@@ -41,6 +41,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+struct bf_vulkan_frame;  // Bifrost/AndroidVulkanFrame.h
 namespace arm64emu {
 namespace thunk { struct Spec; }
 class Memory;
@@ -78,6 +79,9 @@ public:
     // (so ANativeWindow_fromSurface returns a valid shim without a prior
     // guest ANativeWindow call). Returns whether a native EGL binding is available.
     bool ensure_android_window();
+    // Draws a Vulkan app's finished image on its window (AndroidFrame.cpp; AndroidSurfaceManager::present_vulkan's result).
+    // Throws EmuError when the record's semaphores are not readable.
+    int present_android_frame(const bf_vulkan_frame& frame);
     static constexpr uint64_t SYSCALL_NUMBER = 0x1000;
     static constexpr uint64_t TRAMPOLINE_SIZE = 16;
     static constexpr uint64_t MAX_SYMBOLS = 2048;  // 32 KiB page

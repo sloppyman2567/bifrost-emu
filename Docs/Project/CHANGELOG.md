@@ -14,6 +14,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 - Games and programs that use Vulkan can now use ray tracing if your graphics card has it. We tested it with programs of our
   own, not with a game yet.
+- Android games that use Vulkan draw straight into their window. Until now the processor copied every picture twice, and the
+  game had to wait for it. With vertical sync on, these games now also keep to your screen's refresh rate. We tested this with a
+  small app of our own on Wayland and X11, not with a game or on an NVIDIA card yet.
 - Bifrost spends 3 to 7 times less time on each Vulkan command. We haven't measured yet how much of that a game notices.
 - Fixed several crashes in Vulkan. Long lists, big shaders and big shader caches are no longer cut off or refused.
 - Games now get an honest answer when they ask whether a Vulkan function exists. If a game that used to start no longer does,

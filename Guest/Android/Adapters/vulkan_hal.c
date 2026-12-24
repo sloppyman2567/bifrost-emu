@@ -127,6 +127,24 @@ static int host_has_extension(const char *name) {
     return 0;
 }
 
+// What the host needs to put a swapchain on the app's windows (vulkan_native_buffer.c). Android's loader keeps its own
+// surface extensions to itself, so an app's list never names these.
+static const char *const surface_extensions[] = {"VK_KHR_wayland_surface", "VK_KHR_xlib_surface"};
+enum { SURFACE_EXTENSIONS = sizeof surface_extensions / sizeof *surface_extensions };
+
+int bf_vk_host_surfaces(void) {
+    return host_has_extension("VK_KHR_surface") &&
+           (host_has_extension(surface_extensions[0]) || host_has_extension(surface_extensions[1]));
+}
+
+// Adds `name` to a list of `count` names unless it is there or the host lacks it.
+static uint32_t add_extension(const char **names, uint32_t count, const char *name) {
+    for (uint32_t i = 0; i < count; ++i)
+        if (!strcmp(names[i], name)) return count;
+    if (host_has_extension(name)) names[count++] = name;
+    return count;
+}
+
 // ── Instance creation ────────────────────────────────────────────────────
 EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateInstance(
         const VkInstanceCreateInfo *create_info,
@@ -139,7 +157,7 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateInstance(
     const VkInstanceCreateInfo *info = create_info;
     if (create_info) {
         const char **names = (const char **)__builtin_alloca(
-            sizeof(char *) * (create_info->enabledExtensionCount + 1));
+            sizeof(char *) * (create_info->enabledExtensionCount + 1 + SURFACE_EXTENSIONS));
         filtered = *create_info;
         uint32_t kept = 0;
         for (uint32_t i = 0; i < create_info->enabledExtensionCount; ++i) {
@@ -147,6 +165,10 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateInstance(
             if (!name) continue;
             if (host_has_extension(name)) names[kept++] = name;
             else write_line("host lacks instance extension", name);  // the app may expect what is dropped here
+        }
+        if (bf_vk_host_surfaces()) {
+            kept = add_extension(names, kept, "VK_KHR_surface");
+            for (uint32_t i = 0; i < SURFACE_EXTENSIONS; ++i) kept = add_extension(names, kept, surface_extensions[i]);
         }
         filtered.enabledExtensionCount = kept;
         filtered.ppEnabledExtensionNames = kept ? names : NULL;

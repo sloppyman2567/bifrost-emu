@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 namespace frost {
@@ -13,6 +14,16 @@ namespace frost {
 void set_pad_cursor_mode(int mode);
 int pad_cursor_mode_for_name(const std::string &name);
 struct AndroidWindowBinding { uint64_t window = 0; void *display = nullptr; };
+// What a Vulkan swapchain on a layer is made from (VulkanWindow.hpp).
+struct AndroidVulkanTarget {
+  enum class System { None, Wayland, Xlib, Headless /* tests */ };
+  System system = System::None;
+  void *display = nullptr;  // wl_display* or Display*
+  uint64_t window = 0;      // wl_surface* or Window
+  // Held while the driver commits the layer's surface, so that no other commit falls between its requests.
+  std::mutex *commits = nullptr;
+  bool operator==(const AndroidVulkanTarget &) const = default;
+};
 // One layer's place and buffer, the part of SurfaceControl state the host shows: the frame in window pixels, the
 // buffer EGL draws into (scaled to the frame) and the buffer's transform (NATIVE_WINDOW_TRANSFORM_* bits 0-2).
 struct AndroidLayerGeometry {
@@ -47,6 +58,9 @@ public:
   // This surface's frame and buffer: EGL renders buffer_w x buffer_h, turned by the transform and shown scaled to the
   // frame, as SurfaceFlinger shows a SurfaceView's buffer.
   virtual int surface_geometry(const AndroidLayerGeometry &) { return -ENOTSUP; }
+  // The layer for a Vulkan swapchain, which from now on commits its buffers: earlier pixels are no longer held for a
+  // resize. present_pixels works again once the swapchain and its VkSurfaceKHR are gone.
+  virtual AndroidVulkanTarget vulkan_target() { return {}; }
   // Whether the host ignores this surface's alpha (SurfaceControl.OPAQUE). Set before its first binding().
   virtual void set_opaque(bool) {}
   // Restack this surface directly below another surface of the same window

@@ -35,7 +35,7 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   `display_refresh_hz` up to 240 Hz, or `BIFROST_ANDROID_REFRESH`; `kDefaultVsyncPeriodNs`, 60 Hz rounded, otherwise)
   and Java reads it with window op 30 right after `openWindow`, before any app code. Every `openWindow` call must
   be followed by `setDisplayPeriod(displayPeriod())`, and reported refresh rates come from the period, never a
-  literal. `eglSwapBuffers` on an Android window's EGL surface waits
+  literal. `eglSwapBuffers` on an Android window's EGL surface (and a Vulkan present, `vulkan_deadline`) waits
   for `present_deadline` (`present_slot`: one frame per boundary, every *n* for `eglSwapInterval(n)`, unpaced
   for 0), as SurfaceFlinger shows a buffer at the next vsync: on-time frames stay on the grid, at up to a frame
   more latency than presenting at once. A frame that missed its boundary by more than `kPresentSlackNs` goes at
@@ -279,7 +279,8 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   size (8), transform (6) or disconnect (14) goes to `native_window_perform` (op 29). Add a mirrored state as a case
   there and a field in the layer record (`AndroidSurfaceManager::Surface`, applied by `apply_frame_locked` as one
   `AndroidLayerGeometry`), never as a new NDK interception. The wrapper forwards every other operation by tail
-  branch, registers and stack untouched; mirrored operations take at most two integers. Crop and scaling mode are not
+  branch, registers and stack untouched; mirrored operations take at most two integers. `dequeueBuffer` and
+  `setSwapInterval` are wrapped with it, for Vulkan. Crop and scaling mode are not
   mirrored (no NDK setter for crop; without one the mode changes nothing shown). The host draws requested, else user,
   else holder size, stretched to the frame (`wp_viewport` destination) and turned (`wl_surface.set_buffer_transform`,
   `BufferTransform.hpp`); it never resizes a window for a buffer, and the launcher's own sizing stays
@@ -300,6 +301,15 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   The one exception to never replacing it: an RGBA frame at the size of a queue the view has outgrown (`queueSized`)
   destroys and recreates the surface, with the holder's callbacks. A frame answered with `-EAGAIN` is held and retried, never
   dropped: a producer that draws only on changes sends no other.
+- A Vulkan app's frames are drawn on the layer by `Window/VulkanWindow` (a host swapchain, the image copied on the graphics card),
+  never read back for it. `window_perform.c` stamps each dequeued buffer with its host surface and process
+  (`bf_gralloc_header`), the driver module hands the frame over (op 40, `present_vulkan`) and marks the buffer `drawn`, and
+  `FrameworkSurfaces` only returns it. Rules: a refused frame has submitted nothing and is copied instead; a layer takes
+  buffers from one source at a time, so pixels, EGL, the layer's end and `vkDestroyDevice` close the swapchain first
+  (explicit sync makes another commit a fatal Wayland error); a present holds the target's `commits` lock; a slot's fence is
+  submitted after the present, because nothing else says when the present is over. The frame waits for `vulkan_deadline`
+  before any lock is taken. Run it with the Khronos validation layer after a change. `make test-android-vulkan-window` (pixels
+  read back on X11) and `test_managed_vulkan_frames_are_drawn_on_the_window` cover it; `BIFROST_VK_COPY_FRAMES=1` compares.
 - On X11 every layer is drawn by `Window/X11Layers` (Composite, Damage and Render), never by mapping a child window over the game: X
   neither scales nor blends one. Give a new kind of layer an `X11Layers::add()` and `place()` in app pixels, so it follows the fit as
   input does. Its lock comes after `g_layer_geometry_mu`; close it before SDL destroys the window. An EGL attribute a display does

@@ -73,6 +73,8 @@ public:
     void patch_features2(uint64_t physical, uint8_t* node);
     // vkBeginCommandBuffer resets the buffer: its pending uploads are over.
     void begin_command_buffer(uint64_t cmd);
+    // The family of a queue the guest fetched; false for any other handle.
+    bool queue_family(uint64_t queue, uint32_t& family) const;
 
 private:
     struct State;

@@ -794,6 +794,9 @@ int main(int argc, char** argv) {
     // Zone Zero's writes past its upload buffer). RADV decodes ETC2 on the card when Mesa's option asks; for other
     // drivers VulkanTextures does. Set before anything starts a thread; a value the user set stays.
     if (sys_dbg().offers_etc2(android_runtime)) setenv("vk_require_etc2", "true", 0);
+    // Under gamescope (the Steam Deck's Game Mode) its Vulkan layer shows a window-sized swapchain in place of the whole
+    // window. An Android app's dialogs, web views and the window stats are drawn above its swapchain in that window.
+    if (android_runtime) setenv("DISABLE_GAMESCOPE_WSI", "1", 0);
     Emulator emu(android_binder_broker.empty() ? Memory::WINDOW_SIZE_MAX : Memory::BINDER_REALM_WINDOW_SIZE);
     emu.set_android_runtime(android_runtime);
     emu.set_guest_linker(guest_ld);

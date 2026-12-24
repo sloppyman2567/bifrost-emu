@@ -205,6 +205,9 @@ void DisplayThunk::vk_call_(CPU& cpu, const SymbolEntry& entry, bool trace) {
         if (args[1]) d.vk_placed_prepare(args[0], args[1], placed);
         break;
     case VkCmd::vkDestroyDevice:
+        // The swapchain an Android window has on it goes first (VulkanWindow.hpp).
+        if (d.vk_android_frames_.load(std::memory_order_acquire))
+            frost::AndroidSurfaceManager::instance().release_vulkan_device(host<VkDevice_T>(args[0]));
         // A device takes its memory with it: unmap placed ranges (keeping them reserved) before the driver can.
         d.vk_placed_release_device(args[0]);
         d.vk_device_released(args[0]);
