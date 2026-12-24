@@ -36,6 +36,7 @@
 #include <atomic>
 #include <climits>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -433,11 +434,11 @@ public:
     // RLIMIT_NOFILE for guest descriptors: numbers at or above `limit` are never allocated.
     void set_fd_limit(int limit) { fd_limit_.store(limit, std::memory_order_relaxed); }
     int fd_limit() const { return fd_limit_.load(std::memory_order_relaxed); }
-    // The process has taken a POSIX record lock. Closing any descriptor of a file drops the process's locks on it; the host
-    // does that for a host descriptor, but dup()ed guest descriptors share one that stays open.
     // Close the emulator's own descriptor of a file the guest had mapped. That would drop the process's record locks on the
     // file, which munmap doesn't do, so while there may be some it is kept until the guest closes the file.
     void close_mapped_file(int host_fd);
+    // The process has taken a POSIX record lock. Closing any descriptor of a file drops the process's locks on it; the host
+    // does that for a host descriptor, but dup()ed guest descriptors share one that stays open.
     void record_locks_used() { record_locks_used_.store(true, std::memory_order_relaxed); }
     // Look up the Node for `fd`. Returns nullptr if fd is not open.
     std::shared_ptr<Node> get(int fd) const;
@@ -478,7 +479,9 @@ private:
     std::atomic<int> fd_limit_{INT_MAX};
     std::atomic<bool> record_locks_used_{false};
     void drop_record_locks(Node* closed);
-    std::vector<int> held_mapped_files_;  // see close_mapped_file
+    // See close_mapped_file. By device and inode, which are asked for once: a program can unmap a locked file any number of
+    // times, and every close of any file looks here.
+    std::map<std::pair<dev_t, ino_t>, std::vector<int>> held_mapped_files_;
     std::vector<std::weak_ptr<Node>> mapping_devices_;
     std::atomic<bool> has_mapping_devices_{false};
     std::vector<std::shared_ptr<Node>> mapping_devices_snapshot();

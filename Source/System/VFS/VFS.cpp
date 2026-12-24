@@ -141,9 +141,10 @@ void FdTable::close_mapped_file(int host_fd) {
         struct flock any{};
         any.l_type = F_WRLCK;
         any.l_whence = SEEK_SET;
-        if (::fcntl(host_fd, F_OFD_GETLK, &any) == 0 && any.l_type != F_UNLCK) {
+        struct stat file{};
+        if (::fcntl(host_fd, F_OFD_GETLK, &any) == 0 && any.l_type != F_UNLCK && ::fstat(host_fd, &file) == 0) {
             std::lock_guard<std::mutex> g(mu_);
-            held_mapped_files_.push_back(host_fd);
+            held_mapped_files_[{file.st_dev, file.st_ino}].push_back(host_fd);
             return;
         }
     }
@@ -155,14 +156,17 @@ void FdTable::drop_record_locks(Node* closed) {
     all.l_type = F_UNLCK;
     all.l_whence = SEEK_SET;
     (void)::fcntl(closed->host_fd(), F_SETLK, &all);
-    struct stat file{}, held{};
+    struct stat file{};
     if (::fstat(closed->host_fd(), &file) < 0) return;
-    std::lock_guard<std::mutex> g(mu_);
-    std::erase_if(held_mapped_files_, [&](int fd) {
-        if (::fstat(fd, &held) == 0 && (held.st_dev != file.st_dev || held.st_ino != file.st_ino)) return false;
-        ::close(fd);
-        return true;
-    });
+    std::vector<int> held;
+    {
+        std::lock_guard<std::mutex> g(mu_);
+        if (const auto it = held_mapped_files_.find({file.st_dev, file.st_ino}); it != held_mapped_files_.end()) {
+            held = std::move(it->second);
+            held_mapped_files_.erase(it);
+        }
+    }
+    for (int fd : held) ::close(fd);
 }
 int FdTable::dup(int fd, int min_fd) {
     // Lock once for both lookup and allocate to avoid a TOCTOU race

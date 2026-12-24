@@ -149,7 +149,8 @@
 - Record locks (`F_SETLK`) and open file description locks (`F_OFD_*`) are the host's. The host drops a process's record locks
   when it closes any descriptor of the file, so `FdTable` does the same for a dup()ed guest descriptor that shares a host one
   (`drop_record_locks`), and keeps the descriptor `Memory` holds for a mapped file until the guest closes the file
-  (`close_mapped_file`): `munmap` must not cost SQLite its locks. `test_file_locks` covers both.
+  (`close_mapped_file`): `munmap` must not cost SQLite its locks. A game can collect many of them, so they are found by device and
+  inode, without a host call for each: every guest `close` looks there. `test_file_locks` covers both.
   `test_fcntl_owner` covers it (the `emu` argument selects the pre-6.15 procfs lease behaviour).
 - Anonymous MAP_SHARED memory is a memfd that `mmap` makes and maps like a guest file, so forked children share it; above 4 GiB it
   stays private. `/proc/self/maps` shows the memfd's name, not Linux's `/dev/zero (deleted)`. `test_shared_anonymous` covers it.

@@ -43,6 +43,19 @@ int main(void) {
     CHECK(lock(fd, F_SETLK, F_WRLCK, 0) == 0 && owner(fd, 0) == getpid(), "F_GETLK names the holder");
     void *map = mmap(0, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     CHECK(map != MAP_FAILED && munmap(map, 8192) == 0 && owner(fd, 0) == getpid(), "unmapping the file keeps the lock");
+    char name2[] = "/tmp/bifrost-locks-XXXXXX";
+    int second = mkstemp(name2);
+    unlink(name2);
+    CHECK(second >= 0 && ftruncate(second, 4096) == 0 && lock(second, F_SETLK, F_WRLCK, 0) == 0, "a second file");
+    for (int i = 0; i < 3; i++) {
+        map = mmap(0, 4096, PROT_READ, MAP_SHARED, second, 0);
+        CHECK(map != MAP_FAILED && munmap(map, 4096) == 0, "mapping it");
+    }
+    close(open("/dev/null", O_RDONLY));
+    CHECK(owner(fd, 0) == getpid() && owner(second, 0) == getpid(), "closing another file keeps both locks");
+    close(dup(second));
+    CHECK(owner(fd, 0) == getpid() && owner(second, 0) == 0, "closing the second drops only its own");
+    close(second);
     close(dup(fd));
     CHECK(owner(fd, 0) == 0, "closing any descriptor of the file drops it");
     CHECK(lock(fd, F_SETLK, F_WRLCK, 0) == 0, "locking again");
