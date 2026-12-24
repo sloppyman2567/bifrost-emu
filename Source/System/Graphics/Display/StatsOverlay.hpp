@@ -22,7 +22,7 @@ struct OverlayStats {
   int width = 0, height = 0;
   uint64_t frames = 0;
   SensorReading sensors;
-  // What the emulator's own processes use; gpu_percent and vram of -1 are unknown, as on NVIDIA's own driver.
+  // What the emulator's own processes use; -1 when the driver does not say.
   uint64_t emulator_ram = 0;
   double emulator_gpu_percent = -1;
   int64_t emulator_vram = -1;

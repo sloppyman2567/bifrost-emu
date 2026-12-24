@@ -58,7 +58,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - **Copy from another app**, also in the Compatibility settings, takes over the phone and the graphics card name you set for another
   app.
 - The stats in the game window show how much of the graphics card and its memory the game uses, after its CPU and RAM. The window
-  title shows the game's graphics memory in Vulkan games too. NVIDIA's own driver doesn't report these numbers.
+  title shows the game's graphics memory in Vulkan games too. On NVIDIA cards, Vulkan games now also show the card's load, temperature
+  and memory. We haven't tried that on an NVIDIA card yet.
 - The stats in the game window name the Bifrost version on a line of its own.
 - The card of a running app counts the seconds you've played. App settings start with the ones you're most likely to need:
   window, frame rate, resolution, rotation and controller.

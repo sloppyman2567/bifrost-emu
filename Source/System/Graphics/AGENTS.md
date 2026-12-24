@@ -258,8 +258,9 @@
   not by re-entering the guest midway through a host callback.
 - Window stats (`Display/WindowStats.cpp`, `HostSensors`, `StatsOverlay`) are opt-in and the default costs nothing:
   no sampling or GL queries unless `dbg().window_stats_*` is on. Generic sensors read `/proc`, hwmon, thermal and
-  DRM sysfs; the GPU is inferred from the process's DRM clients. The optional NVML path reads only temperature and
-  whole-GPU VRAM, only when an Android EGL window's current NVIDIA rendering device yields an exact PCI identity.
+  DRM sysfs; the GPU is inferred from the process's DRM clients. The optional NVML path reads temperature, load and VRAM of
+  the GPU and of the session's own processes, only when an Android EGL or `Android Vulkan` window's current NVIDIA rendering
+  device yields an exact PCI identity.
   A name, first adapter, generic Surface pixel upload or inferred DRM client must not select an NVML device.
   Keep driver calls in the optional worker and missing readings unavailable; the fixtures use fake EGL and NVML DSOs. Session RAM
   (`session_memory`) walks page tables, so it runs on its own signal-blocking thread every 5 seconds and the render

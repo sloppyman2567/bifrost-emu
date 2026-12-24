@@ -374,7 +374,8 @@ int AndroidSurfaceManager::present_vulkan(uint64_t handle, const VulkanFrameDevi
     }
     // Not under the lock: a present can wait for the graphics card. release() closes the window under us if it has to.
     const int result = window->present(device, target, shown);
-    if (!result) arm64emu::window_stats::note_present(window_backend_.get(), "Android Vulkan");
+    if (!result) arm64emu::window_stats::note_present(window_backend_.get(), "Android Vulkan", nullptr,
+        {reinterpret_cast<void*>(device.instance_proc), device.instance, device.physical});
     return result;
 }
 void AndroidSurfaceManager::drain_vulkan(uint64_t handle) {

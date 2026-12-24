@@ -158,6 +158,11 @@ void NvmlSensors::initialise() {
   device_by_pci_ = reinterpret_cast<decltype(device_by_pci_)>(dlsym(handle_, "nvmlDeviceGetHandleByPciBusId_v2"));
   temperature_ = reinterpret_cast<decltype(temperature_)>(dlsym(handle_, "nvmlDeviceGetTemperature"));
   memory_ = reinterpret_cast<decltype(memory_)>(dlsym(handle_, "nvmlDeviceGetMemoryInfo"));
+  utilization_ = reinterpret_cast<decltype(utilization_)>(dlsym(handle_, "nvmlDeviceGetUtilizationRates"));
+  // Both versions fill the same record; the unversioned call of older drivers has another.
+  for (const char *name : {"nvmlDeviceGetGraphicsRunningProcesses_v3", "nvmlDeviceGetGraphicsRunningProcesses_v2"})
+    if (!processes_) processes_ = reinterpret_cast<decltype(processes_)>(dlsym(handle_, name));
+  process_loads_ = reinterpret_cast<decltype(process_loads_)>(dlsym(handle_, "nvmlDeviceGetProcessUtilization"));
   initialised_ = init && shutdown_ && device_by_pci_ && (temperature_ || memory_) && init() == 0;
 }
 NvmlSensors::~NvmlSensors() {
@@ -165,7 +170,56 @@ NvmlSensors::~NvmlSensors() {
   if (initialised_) shutdown_();
   if (handle_) dlclose(handle_);
 }
-NvidiaReading NvmlSensors::sample(uint64_t now_ns, const std::string &pci) {
+// The GPU memory and load of `members`. NVML lists every process with a graphics context, by its pid on the host.
+void NvmlSensors::sample_members(Cached &device, const std::set<long> &members) {
+  constexpr int kNotFound = 6, kTooSmall = 7;  // NVML_ERROR_NOT_FOUND, NVML_ERROR_INSUFFICIENT_SIZE
+  constexpr unsigned kMost = 65536;
+  if (!processes_ || members.empty()) return;
+  std::vector<Process> processes;
+  unsigned count = 0;
+  int result = processes_(device.device, &count, nullptr);
+  for (int attempt = 0; attempt < 3 && result == kTooSmall && count < kMost; ++attempt) {
+    processes.assign(count + 8, {});  // more can start between the two calls
+    count = static_cast<unsigned>(processes.size());
+    result = processes_(device.device, &count, processes.data());
+  }
+  if (result) return;
+  bool found = false;
+  uint64_t bytes = 0;
+  for (size_t i = 0; i < std::min<size_t>(count, processes.size()); ++i) {
+    if (!members.count(processes[i].pid)) continue;
+    if (processes[i].used > (1ULL << 50)) return;  // NVML_VALUE_NOT_AVAILABLE
+    found = true;
+    bytes += processes[i].used;
+  }
+  if (!found) return;
+  device.reading.own_vram = static_cast<int64_t>(bytes);
+  if (!process_loads_) return;
+  std::vector<ProcessLoad> loads;
+  count = 0;
+  result = process_loads_(device.device, nullptr, &count, device.load_seen);
+  if (result == kTooSmall && count && count < kMost) {
+    loads.resize(count);
+    result = process_loads_(device.device, loads.data(), &count, device.load_seen);
+  }
+  if (result && result != kNotFound) return;
+  if (result) count = 0;  // no process was busy since the last sample
+  std::map<long, ProcessLoad> newest;
+  auto seen = device.load_seen;
+  for (size_t i = 0; i < std::min<size_t>(count, loads.size()); ++i) {
+    const auto &load = loads[i];
+    // Drivers also return old and impossible records (nvtop skips the same ones).
+    if (load.at <= device.load_seen || load.gpu > 100 || !members.count(load.pid)) continue;
+    seen = std::max(seen, load.at);
+    auto &latest = newest[load.pid];
+    if (load.at > latest.at) latest = load;
+  }
+  device.load_seen = seen;
+  double percent = 0;
+  for (const auto &[pid, load] : newest) percent += load.gpu;
+  device.reading.own_percent = std::min(100.0, percent);
+}
+NvidiaReading NvmlSensors::sample(uint64_t now_ns, const std::string &pci, const std::set<long> &members) {
   // An unavailable/ambiguous renderer must not even load the library.
   if (pci.empty()) return {};
   const auto id = detail::canonical_pci_bus_id(pci);
@@ -193,6 +247,9 @@ NvidiaReading NvmlSensors::sample(uint64_t now_ns, const std::string &pci) {
     device.reading.vram_total = memory.total;
     device.reading.vram_known = true;
   }
+  Utilization load{};
+  if (utilization_ && utilization_(device.device, &load) == 0 && load.gpu <= 100) device.reading.gpu_percent = load.gpu;
+  sample_members(device, members);
   // Handle loss or removal: retry this GPU by the same PCI ID at the next sample, never use another one.
   if (!got_temp && !got_memory) device.device = nullptr;
   return device.reading;
@@ -219,6 +276,8 @@ NvmlSampler::NvmlSampler(const char *library) : state_(std::make_shared<State>()
   try {
     std::thread([state = state_, name = std::string(library)] {
       NvmlSensors driver(name.c_str());
+      std::set<long> members;
+      uint64_t members_at = 0;
       for (;;) {
         State::Request work;
         {
@@ -229,7 +288,11 @@ NvmlSampler::NvmlSampler(const char *library) : state_(std::make_shared<State>()
           state->pending = false;
         }
         // Loading/initialising NVML and all driver calls stay outside the snapshot lock.
-        const auto reading = driver.sample(work.at, work.pci);
+        if (members.empty() || work.at - members_at >= 5000000000ULL) {
+          members = session_members("/proc", getpid());
+          members_at = work.at;
+        }
+        const auto reading = driver.sample(work.at, work.pci, members);
         {
           std::lock_guard lock(state->mutex);
           if (state->latest.serial == work.serial) {

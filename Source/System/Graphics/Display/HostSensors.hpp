@@ -27,8 +27,12 @@ struct SensorReading {
 // Optional driver counters. A PCI ID must come from the renderer, never from an NVML ordinal.
 struct NvidiaReading {
   double temperature = SensorReading::unavailable;
+  double gpu_percent = SensorReading::unavailable;  // the whole GPU, as its memory below
   uint64_t vram_used = 0, vram_total = 0;
   bool vram_known = false;
+  // The share of the processes asked about; -1 when the driver lists none of them or does not say.
+  int64_t own_vram = -1;
+  double own_percent = SensorReading::unavailable;
 };
 class NvmlSensors {
 public:
@@ -36,13 +40,23 @@ public:
   ~NvmlSensors();
   NvmlSensors(const NvmlSensors &) = delete;
   NvmlSensors &operator=(const NvmlSensors &) = delete;
-  NvidiaReading sample(uint64_t now_ns, const std::string &pci);
+  NvidiaReading sample(uint64_t now_ns, const std::string &pci, const std::set<long> &members = {});
 private:
   void initialise();
   // Types defined by NVIDIA's public NVML C ABI. Deliberately link no CUDA/NVIDIA library or headers.
   struct Device;
   struct Memory { unsigned long long total, free, used; };
-  struct Cached { Device *device = nullptr; uint64_t at = 0; bool sampled = false; NvidiaReading reading; };
+  struct Utilization { unsigned gpu, memory; };
+  struct Process { unsigned pid; unsigned long long used; unsigned gpu_instance, compute_instance; };  // nvmlProcessInfo_v2_t
+  struct ProcessLoad { unsigned pid; unsigned long long at; unsigned gpu, memory, encoder, decoder; };
+  struct Cached {
+    Device *device = nullptr;
+    uint64_t at = 0;
+    bool sampled = false;
+    unsigned long long load_seen = 0;  // the driver's time of the newest per-process load read
+    NvidiaReading reading;
+  };
+  void sample_members(Cached &device, const std::set<long> &members);
   std::string library_;
   bool tried_ = false, initialised_ = false;
   int owner_pid_ = -1;
@@ -51,9 +65,13 @@ private:
   int (*device_by_pci_)(const char *, Device **) = nullptr;
   int (*temperature_)(Device *, int, unsigned *) = nullptr;
   int (*memory_)(Device *, Memory *) = nullptr;
+  int (*utilization_)(Device *, Utilization *) = nullptr;
+  int (*processes_)(Device *, unsigned *, Process *) = nullptr;
+  int (*process_loads_)(Device *, ProcessLoad *, unsigned *, unsigned long long) = nullptr;
   std::map<std::string, Cached> devices_;
 };
-// Owns one host-only driver worker. A frame only tries to hand over the latest PCI ID or read a snapshot.
+// Owns one host-only driver worker, which also looks up this process's session (session_members). A frame only tries to hand
+// over the latest PCI ID or read a snapshot.
 class NvmlSampler {
 public:
   explicit NvmlSampler(const char *library = "libnvidia-ml.so.1");

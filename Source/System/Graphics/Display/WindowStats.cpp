@@ -96,6 +96,7 @@ struct Packet {
   int64_t emulator_vram{-1};
   uint64_t panel_vram_used{}, panel_vram_total{};
   bool panel_vram_known{}, ram_known{}, nvidia_vram{};
+  bool whole_vram{};  // used_vram is the whole GPU's, not the emulator's
   char app[160]{}, panel_gpu[160]{}, spoofed_gpu[160]{};
   float frame_ms[kFrameHistory]{};  // the graph's frame times, oldest first
   unsigned frame_count{};
@@ -336,6 +337,38 @@ detail::NvidiaTarget detail::nvidia_egl_target(void *egl, void *gl, void *displa
           name ? name : ""};
 }
 
+detail::NvidiaTarget detail::nvidia_vulkan_target(const VulkanGpu &gpu) {
+  const auto proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(gpu.instance_proc);
+  const auto instance = static_cast<VkInstance>(gpu.instance);
+  const auto physical = static_cast<VkPhysicalDevice>(gpu.physical);
+  if (!proc || !instance || !physical) return {};
+  const auto extensions = reinterpret_cast<PFN_vkEnumerateDeviceExtensionProperties>(
+      proc(instance, "vkEnumerateDeviceExtensionProperties"));
+  auto properties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(proc(instance, "vkGetPhysicalDeviceProperties2"));
+  if (!properties)
+    properties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(proc(instance, "vkGetPhysicalDeviceProperties2KHR"));
+  if (!extensions || !properties) return {};
+  uint32_t count = 0;
+  if (extensions(physical, nullptr, &count, nullptr) != VK_SUCCESS || !count || count > 4096) return {};
+  std::vector<VkExtensionProperties> names(count);
+  if (extensions(physical, nullptr, &count, names.data()) != VK_SUCCESS) return {};
+  bool has_pci = false, has_driver = false;
+  for (const auto &name : names) {
+    has_pci |= !strcmp(name.extensionName, VK_EXT_PCI_BUS_INFO_EXTENSION_NAME);
+    has_driver |= !strcmp(name.extensionName, VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME);
+  }
+  if (!has_pci || !has_driver) return {};
+  VkPhysicalDevicePCIBusInfoPropertiesEXT pci{};
+  pci.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PCI_BUS_INFO_PROPERTIES_EXT;
+  VkPhysicalDeviceDriverProperties driver{};
+  driver.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES; driver.pNext = &pci;
+  VkPhysicalDeviceProperties2 all{};
+  all.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2; all.pNext = &driver;
+  properties(physical, &all);
+  if (driver.driverID != VK_DRIVER_ID_NVIDIA_PROPRIETARY) return {};  // Mesa's NVK has no NVML
+  return {true, pci_bus_id(pci.pciDomain, pci.pciBus, pci.pciDevice, pci.pciFunction), all.properties.deviceName};
+}
+
 // Match an EGL renderer's DRM render node to Vulkan's physical device. Never
 // report the first GPU's memory on a multi-GPU machine. Device-local heaps on
 // integrated GPUs are shared system RAM, so they are not reported as VRAM.
@@ -483,7 +516,8 @@ struct State {
   unsigned vram_attempts = 0;  // capacity lookups (they create a Vulkan instance), bounded
   uint64_t device_ns = 0, nvidia_egl_ns = 0;
   void *last_egl_display = nullptr, *probed_egl_display = nullptr;
-  detail::NvidiaTarget nvidia_egl;
+  detail::NvidiaTarget nvidia_egl, nvidia_vulkan;
+  uint64_t nvidia_vulkan_ns = 0;
   OverlayImage overlay;
   uint64_t overlay_seq = 0, overlay_taken = 0;
   ~State() {
@@ -544,7 +578,8 @@ static void start_helper(State &state) {
     }).detach();
   }
 }
-static void record_present(State &state, const char *backend, uint64_t now, void *egl_display = nullptr) {
+static void record_present(State &state, const char *backend, uint64_t now, void *egl_display = nullptr,
+                           const VulkanGpu &vulkan = {}) {
   state.backend = backend;
   if (!state.clock.frames && sys_dbg().render_log)
     fprintf(stderr, "[render] bifrost-emu %s: rendering started (%s)\n",
@@ -557,6 +592,10 @@ static void record_present(State &state, const char *backend, uint64_t now, void
     state.nvidia_egl = detail::nvidia_egl_target(host_egl(), host_gl(), egl_display, drm_device);
     state.probed_egl_display = egl_display;
     state.nvidia_egl_ns = now;
+  }
+  if (stats && vulkan.physical && (!state.nvidia_vulkan_ns || now - state.nvidia_vulkan_ns >= 1000000000ULL)) {
+    state.nvidia_vulkan = detail::nvidia_vulkan_target(vulkan);
+    state.nvidia_vulkan_ns = now;
   }
   // The renderer name only needs a current context, so ask until one is; the capacity lookup is bounded.
   const bool want_vram = !state.vram && state.vram_attempts < 4;
@@ -646,8 +685,10 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
   packet.panel_vram_total = sensors.vram_known ? sensors.vram_total : packet.vram;
   // Android Surface pixel uploads also carry CPU Canvas/video and must not inherit an EGL identity.
   const detail::NvidiaTarget no_gpu;
-  const auto &nvidia = state.native && state.backend == "Android EGL" && state.last_egl_display &&
-                       state.last_egl_display == state.probed_egl_display ? state.nvidia_egl : no_gpu;
+  const auto &nvidia = !state.native ? no_gpu
+                       : state.backend == "Android Vulkan" ? state.nvidia_vulkan
+                       : state.backend == "Android EGL" && state.last_egl_display &&
+                         state.last_egl_display == state.probed_egl_display ? state.nvidia_egl : no_gpu;
   if (nvidia.nvidia) {
     const auto reading = [&] {
       if (nvidia.pci.empty()) return NvidiaReading{};
@@ -656,13 +697,19 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
     }();
     // Don't pair the NVIDIA temperature/VRAM with generic measurements guessed from another render device.
     const auto drm_pci = detail::canonical_pci_bus_id(state.device.substr(state.device.find_last_of('/') + 1));
-    if (nvidia.pci.empty() || nvidia.pci != drm_pci || !host_sensors.sample_is_for(state.device))
+    if (reading.gpu_percent >= 0) packet.gpu_percent = reading.gpu_percent;
+    else if (nvidia.pci.empty() || nvidia.pci != drm_pci || !host_sensors.sample_is_for(state.device))
       packet.gpu_percent = SensorReading::unavailable;
     packet.gpu_temp = reading.temperature;
     packet.vram = packet.panel_vram_total = reading.vram_total;
     packet.used_vram = packet.panel_vram_used = reading.vram_used;
     packet.vram_known = packet.panel_vram_known = reading.vram_known;
-    packet.nvidia_vram = true;
+    packet.nvidia_vram = packet.whole_vram = true;
+    packet.emulator_vram = reading.own_vram; packet.emulator_gpu_percent = reading.own_percent;
+    if (packet.vram_known && packet.emulator_vram >= 0) {
+      packet.used_vram = uint64_t(packet.emulator_vram);
+      packet.whole_vram = false;
+    }
   }
   // The historical fallback is a name hint only, never a source of NVML device identity.
   static const std::string host_gpu = host_vulkan_name();
@@ -701,8 +748,8 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
              packet.fps, packet.w, packet.h, (unsigned long long)packet.frames,
              packet.ram / 1e6, packet.total_ram / 1e6);
     title = state.decorated = state.title + suffix + " | " + cpu + " | " +
-        gpu_text + (packet.nvidia_vram ? " | VRAM (whole GPU) " : " | VRAM ") +
-        (packet.nvidia_vram && !packet.vram_known ? "unavailable" :
+        gpu_text + (packet.whole_vram ? " | VRAM (whole GPU) " : " | VRAM ") +
+        (packet.whole_vram && !packet.vram_known ? "unavailable" :
          detail::vram_text(packet.used_vram, packet.vram, packet.vram_known));
   }
   packet.separate = sys_dbg().window_stats_window;
@@ -720,12 +767,12 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
   return title;
 }
 
-void note_present(void *key, const char *backend, void *egl_display) {
+void note_present(void *key, const char *backend, void *egl_display, const VulkanGpu &vulkan) {
   if (!key) return;
   std::lock_guard<std::mutex> lock(mu);
   auto &state = windows[key];
   state.native = true;
-  record_present(state, backend, now_ns(), egl_display);
+  record_present(state, backend, now_ns(), egl_display, vulkan);
 }
 
 std::string update_native(void *key, const WindowInfo &info) {
@@ -1185,8 +1232,8 @@ int ui_main(int fd) {
       }
       snprintf(line, sizeof(line), "EMULATOR RAM %.0f / %.0f MB SYSTEM TOTAL", p.ram / 1e6, p.total_ram / 1e6);
       text(renderers[i], line, y);
-      snprintf(line, sizeof(line), p.nvidia_vram ? "VRAM (WHOLE GPU) %s" : "VRAM %s - EXPERIMENTAL",
-               p.nvidia_vram && !p.vram_known ? "unavailable" :
+      snprintf(line, sizeof(line), p.whole_vram ? "VRAM (WHOLE GPU) %s" : "VRAM %s - EXPERIMENTAL",
+               p.whole_vram && !p.vram_known ? "unavailable" :
                detail::vram_text(p.used_vram, p.vram, p.vram_known).c_str());
       text(renderers[i], line, y + 24);
       const auto reading = [](double value, const char *unit) {

@@ -136,7 +136,7 @@ their ASCII forms, and other characters as `?`. A title or GPU name too long for
 with nothing the font can show (all CJK, say) is left out. The panel keeps one width whatever the readings are. Values that
 cannot be read show `--`. A window plugin without popup layers logs once and keeps the title statistics.
 
-Generic readings come from Linux interfaces, sampled once a second. NVIDIA temperature and VRAM can also use NVML:
+Generic readings come from Linux interfaces, sampled once a second. On NVIDIA cards, NVML adds the GPU figures below:
 
 - CPU usage: `/proc/stat`; the process share: `/proc/self/stat`, divided by the online CPU count.
 - CPU temperature: the hwmon package sensor by driver (`k10temp`, `zenpower`, `coretemp`, `cpu_thermal`,
@@ -153,7 +153,7 @@ Generic readings come from Linux interfaces, sampled once a second. NVIDIA tempe
 - The emulator's GPU load and VRAM: the DRM clients of every process that its RAM figure counts, from
   `/proc/PID/fdinfo`, on the rendering GPU and each client once, read once a second away from the render path. The title and
   the separate window show this VRAM over the card's total. A card without `mem_info_vram_total` and without a GL context to
-  ask (Vulkan) has no total. NVIDIA's own driver does not report these figures.
+  ask (Vulkan) has no total. On NVIDIA's own driver they come from NVML, as below.
 - System RAM: `MemTotal` minus `MemAvailable`.
 
 Driver support, honestly: on AMD (amdgpu, an RX 7600) everything was checked against `sensors`, sysfs and
@@ -162,14 +162,19 @@ time while the GPU reported 23 to 24). Other drivers are covered by fixture tree
 Intel (i915, xe) and others should give usage through fdinfo, nouveau, radeon and xe a hwmon temperature; an
 integrated GPU usually has no temperature of its own. Software renderers have no GPU device.
 
-On NVIDIA's proprietary Linux driver, an Android EGL/OpenGL ES window can read GPU temperature and
-used/total VRAM from the host's `libnvidia-ml.so.1` (NVML) when window stats are on. VRAM is labelled
-`VRAM (GPU)` in the overlay and `VRAM (whole GPU)` in the title: it includes memory used by other
-applications and by the driver. NVML does not supply utilization, power, clocks or per-process memory here.
+On NVIDIA's proprietary Linux driver, an Android window that draws with OpenGL ES, or with Vulkan straight into the window,
+can read the GPU's load, temperature and used/total VRAM from the host's `libnvidia-ml.so.1` (NVML) when window stats are on.
+That VRAM is labelled `VRAM (GPU)` in the overlay: it includes memory used by other applications and by the driver.
 
-NVML uses the PCI address of the DRM device backing the current NVIDIA EGL display. It never guesses
+The emulator's own VRAM is what `nvmlDeviceGetGraphicsRunningProcesses` lists for the processes that its RAM figure counts, and
+its load the sum of their newest samples from `nvmlDeviceGetProcessUtilization` (no new sample means idle). The title shows
+this VRAM over the card's total. When NVML does not list those processes, as in a container with its own process ids, the
+overlay leaves them out and the title shows the GPU's figure as `VRAM (whole GPU)`. NVML does not supply power or clocks here.
+
+NVML uses the PCI address of the DRM device backing the current NVIDIA EGL display, or the one the Vulkan device reports
+(`VK_EXT_pci_bus_info`, with NVIDIA's own driver only, not Mesa's NVK). It never guesses
 GPU 0 or uses a device merely because the process opened it. If the address, library or reading is
-unavailable, the NVML reading stays blank. Vulkan and software-presented Android windows use the
+unavailable, the NVML reading stays blank. Android windows that get their frames as pixels use the
 existing stats path; there is no NVML attribution from a generic pixel upload. The emulator does not
 ship NVML or require the CUDA toolkit.
 

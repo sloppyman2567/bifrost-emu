@@ -7,6 +7,10 @@
 #include <vector>
 
 namespace arm64emu::window_stats {
+// A host vkGetInstanceProcAddr, VkInstance and VkPhysicalDevice, alive during the call they are passed to.
+struct VulkanGpu {
+  void *instance_proc = nullptr, *instance = nullptr, *physical = nullptr;
+};
 namespace detail {
 // Host DRM accounting helpers, shared with the focused regression.
 struct DrmClient {
@@ -31,6 +35,8 @@ struct NvidiaTarget {
 };
 using DrmDevicePath = std::string (*)(dev_t);
 NvidiaTarget nvidia_egl_target(void *egl, void *gl, void *display, DrmDevicePath sysfs_device);
+// The same for the physical device a Vulkan window draws with.
+NvidiaTarget nvidia_vulkan_target(const VulkanGpu &gpu);
 std::string nvidia_drm_pci(const std::string &sysfs_device);
 }
 // Monotonic presentation clock, independent of guest time and instruction rate.
@@ -55,7 +61,7 @@ struct WindowInfo {
   bool visible = false;
   uint64_t xwindow = 0;
 };
-void note_present(void *key, const char *backend, void *egl_display = nullptr);
+void note_present(void *key, const char *backend, void *egl_display = nullptr, const VulkanGpu &vulkan = {});
 std::string update_native(void *key, const WindowInfo &info);
 // The stats panel for a native window when the overlay is enabled: true when `image` is newer than the
 // last one handed out (it changes at most four times a second). The window owner draws it in the window.
