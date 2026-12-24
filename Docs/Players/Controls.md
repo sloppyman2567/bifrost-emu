@@ -13,6 +13,9 @@ These names use the Xbox layout. On a PlayStation pad, the bottom button is **Cr
 - To change a setting in the gamepad layout, open **Settings**, move up or down to the row and use
   **Left/Right** to change a choice or **A** to flip a switch. **Start** saves. **B** cancels.
   In this screen **Y** restores defaults instead of opening the menu.
+- A mouse works there too. Click a row to change it, or click the arrows beside its value.
+- To change what a game is told about its phone, scroll down to **Add a device property…**. On a Steam Deck, hold
+  **STEAM** and press **X** to type.
 
 ## Play a touch-only game
 

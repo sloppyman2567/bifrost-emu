@@ -1,5 +1,6 @@
 """Desktop app library using the same CLI and process supervisor as terminal launches."""
 import faulthandler
+import functools
 import html
 import hashlib
 import json
@@ -20,7 +21,7 @@ import android_crash
 import android_gamepad
 import android_paths
 from android_package import PACKAGE, ROOT
-from android_settings import (BACK_KEYS, ENTER_KEYS, GPU_NAMES, GRAPHICS_APIS, JIT_CARRIES, JIT_DISK_CACHE_SIZES, JIT_DISK_CACHES, NETWORKS, RESOLUTIONS, ROTATIONS, FRAME_RATES, STATS_MODES, WINDOW_MODES,
+from android_settings import (BACK_KEYS, DEVICE_PROPERTIES, ENTER_KEYS, GPU_NAMES, GRAPHICS_APIS, JIT_CARRIES, JIT_DISK_CACHE_SIZES, JIT_DISK_CACHES, NETWORKS, RESOLUTIONS, ROTATIONS, FRAME_RATES, STATS_MODES, WINDOW_MODES,
                               CONTROLLERS, NOTIFICATIONS,
                               load as load_settings, save as save_settings)
 from android_processes import media_destinations, shared_folder
@@ -538,16 +539,18 @@ _PAD_ROW = []
 def pad_row_class():
     """The large row of the gamepad pages and sheets (made once; Qt is imported only when it is first needed)."""
     if _PAD_ROW: return _PAD_ROW[0]
-    from qt_binding.QtCore import Qt
+    from qt_binding.QtCore import Qt, QTimer
     from qt_binding.QtWidgets import QFrame, QHBoxLayout, QLabel
 
     class PadRow(QFrame):
-        """One row: its name and value. Left and Right change the value, A (Return or Space) toggles or steps on, Up and
-        Down move to the neighbouring row."""
-        def __init__(self, title, value, step, enabled=None, tone="", changed=None):
+        """One row: its name and value. Left and Right change the value, A (Return or Space) toggles or steps on, or runs
+        `open` where the row has one, and Up and Down move to the neighbouring row. A click does what A does; on the value of
+        a row with `arrows` it steps back or on, by the side it lands on."""
+        def __init__(self, title, value, step, enabled=None, tone="", changed=None, open=None, arrows=False):
             super().__init__()
             self.setObjectName("padrow"); self.setFocusPolicy(Qt.FocusPolicy.StrongFocus); self.setProperty("tone", tone)
-            self.value, self.step, self.enabled, self.changed = value, step, enabled, changed
+            self.setCursor(Qt.CursorShape.PointingHandCursor); self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+            self.value, self.step, self.enabled, self.changed, self.open, self.arrows = value, step, enabled, changed, open, arrows
             row = QHBoxLayout(self); row.setContentsMargins(22, 14, 22, 14)
             self.name = QLabel(title); self.shown = QLabel(); self.shown.setObjectName("padvalue")
             self.shown.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -560,18 +563,56 @@ def pad_row_class():
             self.shown.setText(text); self.shown.setProperty("on", text == "On")
             self.shown.style().unpolish(self.shown); self.shown.style().polish(self.shown)
 
+        def act(self, direction=0):
+            """Step back (-1) or on (1), or do what A does (0)."""
+            if not self.isEnabled(): return
+            if direction == 0 and self.open: self.open()
+            elif self.step: self.step(direction or 1)
+            if self.changed: self.changed()
+
+        def press(self, direction=0):
+            """act() once the event that asked for it is delivered: a question opened from inside a mouse release leaves this row
+            holding the mouse. The timer goes with the row, should the row go first."""
+            timer = QTimer(self); timer.setSingleShot(True)
+            timer.timeout.connect(lambda: self.act(direction)); timer.timeout.connect(timer.deleteLater); timer.start(0)
+
         def keyPressEvent(self, event):
             key = event.key()
-            if key == Qt.Key.Key_Left and self.step: self.step(-1)
-            elif key == Qt.Key.Key_Right and self.step: self.step(1)
-            elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space) and self.step: self.step(1)
-            elif key == Qt.Key.Key_Down: self.focusNextChild(); return
-            elif key == Qt.Key.Key_Up: self.focusPreviousChild(); return
-            else: super().keyPressEvent(event); return
-            if self.changed: self.changed()
+            if key == Qt.Key.Key_Left and self.step: self.act(-1)
+            elif key == Qt.Key.Key_Right and self.step: self.act(1)
+            elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space) and self.step: self.act()
+            elif key == Qt.Key.Key_Down: self.focusNextChild()
+            elif key == Qt.Key.Key_Up: self.focusPreviousChild()
+            else: super().keyPressEvent(event)
+
+        def mousePressEvent(self, event):
+            if event.button() == Qt.MouseButton.LeftButton: self.setFocus(); event.accept()
+            else: super().mousePressEvent(event)
+
+        def mouseReleaseEvent(self, event):
+            at = event.position().toPoint()
+            if event.button() != Qt.MouseButton.LeftButton or not self.rect().contains(at):
+                super().mouseReleaseEvent(event); return
+            event.accept()
+            over_value = self.arrows and self.shown.geometry().contains(at)
+            self.press(0 if not over_value else -1 if at.x() < self.shown.geometry().center().x() else 1)
 
     _PAD_ROW.append(PadRow)
     return PadRow
+
+
+def clickable_label_class():
+    """A label that runs `on_click` when it is clicked. A function, as Qt is only imported when a window opens."""
+    from qt_binding.QtCore import Qt
+    from qt_binding.QtWidgets import QLabel
+
+    class ClickableLabel(QLabel):
+        on_click = None
+        def mouseReleaseEvent(self, event):
+            if self.on_click and event.button() == Qt.MouseButton.LeftButton: self.on_click()
+            else: super().mouseReleaseEvent(event)
+
+    return ClickableLabel
 
 
 def page_class():
@@ -823,7 +864,7 @@ def settings_dialog(window, app, settings):
             remove = QPushButton("Remove selected"); remove.clicked.connect(self.remove_properties)
             actions.addWidget(add); actions.addWidget(remove)
             # The apps that have a device of their own, each with what it says it is.
-            self.copy_from = QPushButton("Copy from another app"); others = QMenu(self.copy_from)
+            self.copy_from = QPushButton("Copy from another app"); others = QMenu(self.copy_from); self.devices = []
             for other in getattr(window, "apps", ()):
                 if other["package"] == app["package"]: continue
                 profile = android_settings.load(window.state / other["package"])
@@ -831,7 +872,8 @@ def settings_dialog(window, app, settings):
                 card = profile.get("gpu_name")
                 if not device and not card: continue
                 about = ", ".join(filter(None, (device.get("ro.product.model"), card))) or f"{len(device)} properties"
-                others.addAction(f"{other['label']} ({about})".replace("&", "&&")).triggered.connect(
+                self.devices.append((f"{other['label']} ({about})", device, card))
+                others.addAction(self.devices[-1][0].replace("&", "&&")).triggered.connect(
                     lambda _=False, device=device, card=card: self.copy_device(device, card))
             self.copy_from.setMenu(others); self.copy_from.setEnabled(not others.isEmpty())
             self.copy_from.setToolTip("Use the device properties and the graphics card name of another app in place of this one's. "
@@ -880,8 +922,8 @@ def settings_dialog(window, app, settings):
             else: android_gamepad.focus_ring(self)
 
         def pad_page(self, intro, tabs, buttons, managed):
-            """The gamepad layout of this dialog: one large row per setting over the same widgets, changed with the d-pad.
-            Nothing here needs a keyboard or a mouse; the desktop widgets stay, hidden, as the model that saves."""
+            """The gamepad layout of this dialog: one large row per setting over the same widgets, changed with the d-pad or a
+            mouse. Only a name or value of the user's own is typed; the desktop widgets stay, hidden, as the model that saves."""
             for widget in (intro, tabs, buttons): widget.hide()
             # A panel inside the library window, which stays in view behind it, not a screen of its own.
             self.setObjectName("padsettings"); self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -899,10 +941,10 @@ def settings_dialog(window, app, settings):
             self.pad_rows = []
             changed = self.refresh_rows
 
-            def choice(title, box):
+            def choice(title, box, open=None):
                 step = lambda d: box.setCurrentIndex((box.currentIndex() + d) % box.count())
                 shown = lambda: box.currentText() or box.lineEdit().placeholderText()
-                return PadRow(title, lambda: "‹   " + shown() + "   ›", step, box.isEnabled, changed=changed)
+                return PadRow(title, lambda: "‹   " + shown() + "   ›", step, box.isEnabled, changed=changed, open=open, arrows=True)
 
             def toggle(title, box):
                 return PadRow(title, lambda: "On" if box.isChecked() else "Off", lambda d: box.toggle(), changed=changed)
@@ -921,10 +963,11 @@ def settings_dialog(window, app, settings):
             rows += [toggle("Show in the desktop's application menu", self.menu),
                      *([choice("Graphics", self.graphics_api)] if managed else []),
                      toggle("Decode ETC2 textures on the GPU", self.amd_etc2),
-                     choice("Graphics card name", self.gpu_name),
+                     choice("Graphics card name", self.gpu_name, self.choose_card),
                      choice("JIT disk cache", self.disk_cache), choice("JIT disk cache size", self.disk_cache_mb),
                      choice("JIT Carry", self.carry)]
             if managed: rows += [choice("Time conversion", self.bionic_time), choice("Android emulator flag", self.emulator)]
+            self.device_rows, before = None, len(rows)
             clear, uninstall = self.removals
             rows += [action("Clear data…", clear.click, clear.isEnabled),
                      action("Uninstall…", uninstall.click, uninstall.isEnabled, "danger"),
@@ -932,21 +975,115 @@ def settings_dialog(window, app, settings):
             body = QWidget(); column = QVBoxLayout(body); column.setContentsMargins(0, 0, 14, 0); column.setSpacing(8)
             for row in rows: column.addWidget(row); self.pad_rows.append(row)
             column.addStretch()
+            if managed:                      # the device properties, between the emulator flag and the actions
+                self.device_rows = QWidget(); device = QVBoxLayout(self.device_rows); device.setContentsMargins(0, 0, 0, 0)
+                device.setSpacing(8); column.insertWidget(before, self.device_rows)
+                self.fixed_rows = rows[:before], rows[before:]; self.show_properties()
             scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.Shape.NoFrame)
             scroll.setWidget(body); layout.insertWidget(1, scroll, 1)
             reader = getattr(window, "pad_reader", None)
             label = reader.label if reader else (lambda button, default: default)
             bar = QFrame(); bar.setObjectName("hints"); line = QHBoxLayout(bar); line.setContentsMargins(4, 10, 4, 0); line.setSpacing(8)
-            for name, words in ((label(android_gamepad.SOUTH, "A"), "Change"), ("Left / Right", "Adjust"),
-                                (label(android_gamepad.NORTH, "Y"), "Restore defaults"), (label(android_gamepad.EAST, "B"), "Cancel"),
-                                ("Start", "Save")):
-                key, text = QLabel(name), QLabel(words); key.setObjectName("padkey"); text.setForegroundRole(QPalette.ColorRole.PlaceholderText)
+            # A click on a hint does what its button does, as in the library's own bar.
+            Hint = clickable_label_class()
+            for name, words, run in ((label(android_gamepad.SOUTH, "A"), "Change", self.press_row), ("Left / Right", "Adjust", None),
+                                     (label(android_gamepad.NORTH, "Y"), "Restore defaults", self.pad_menu),
+                                     (label(android_gamepad.EAST, "B"), "Cancel", self.reject), ("Start", "Save", self.accept)):
+                key, text = Hint(name), Hint(words); key.setObjectName("padkey"); text.setForegroundRole(QPalette.ColorRole.PlaceholderText)
+                key.on_click = text.on_click = run
+                for part in (key, text) if run else (): part.setCursor(Qt.CursorShape.PointingHandCursor)
                 line.addWidget(key); line.addWidget(text); line.addSpacing(16)
             line.addStretch(); layout.addWidget(bar)
             self.refresh_rows(); QTimer.singleShot(0, rows[0].setFocus)
 
         def refresh_rows(self):
             for row in self.pad_rows: row.refresh()
+
+        def press_row(self):
+            """The hint for A: the row that has the focus."""
+            row = next((row for row in self.pad_rows if row.hasFocus()), None)
+            if row: row.press()
+
+        def property_rows(self):
+            """The device properties in the table, as (name, value)."""
+            return [(self.properties.item(row, 0).text(), self.properties.item(row, 1).text()) for row in range(self.properties.rowCount())]
+
+        def show_properties(self, focus=None):
+            """The gamepad page's rows for the device properties: one each, then the ways to add some. The focus goes to the row
+            of the property `focus`, or to the one that adds, when it is given."""
+            layout, first, last = self.device_rows.layout(), *self.fixed_rows
+            while layout.count(): old = layout.takeAt(0).widget(); old.hide(); old.deleteLater()
+            labels, known = dict(DEVICE_PROPERTIES), {}
+            for name, value in self.property_rows():
+                title = f"{labels[name]} ({name})" if name in labels else name
+                shown = value if len(value) <= 40 else value[:39] + "…"
+                known[name] = PadRow(title, lambda shown=shown: shown or "(empty)", lambda d, name=name: self.open_property(name) if d > 0 else None)
+            add = PadRow("Add a device property…", None, lambda d: self.add_a_property() if d > 0 else None)
+            copy = [PadRow("Copy the device of another app…", None, lambda d: self.choose_device() if d > 0 else None)] if self.devices else []
+            rows = [*known.values(), add, *copy]
+            for row in rows: layout.addWidget(row)
+            self.pad_rows = [*first, *rows, *last]
+            for one, other in zip(self.pad_rows, self.pad_rows[1:]): QWidget.setTabOrder(one, other)      # Up and Down follow it
+            if focus is not None: known.get(focus, add).setFocus()
+
+        def ask(self, title, name, text, example, done, problem="", first=None):
+            """Type a value (and with `first`, a name before it) in a sheet. `done` gets the texts; a ValueError it raises is shown and
+            the sheet asks again."""
+            fields = ([first] if first else []) + [(name, text, example)]
+            def check(*texts):
+                try: done(*(text.strip() for text in texts))
+                except ValueError as error:
+                    again = [(label, typed, hint) for (label, _, hint), typed in zip(fields, texts)]
+                    self.ask(title, *again[-1], done, str(error), again[0] if first else None)
+            keyboard = "On a Steam Deck, hold STEAM and press X for the keyboard." if android_gamepad.in_game_mode() or window.steamos else ""
+            window.show_sheet(title, [("OK", check, True, ""), ("Back", None, True, "")], " ".join(filter(None, (problem, keyboard))), fields=fields)
+
+        def set_property(self, name, value):
+            key = android_settings.PROPERTY_PREFIX + name
+            if not android_settings.property_name(key): raise ValueError("That isn't a property name. It looks like ro.product.model.")
+            if name == "ro.kernel.qemu": raise ValueError("Use the Android emulator flag above for ro.kernel.qemu.")
+            value = android_settings.parse(key, value)
+            row = next((row for row, (other, _) in enumerate(self.property_rows()) if other == name), None)
+            if row is None: self.add_property(name, value)
+            else: self.properties.item(row, 1).setText(value)
+            self.show_properties(name)
+
+        def add_a_property(self):
+            present = {name for name, _ in self.property_rows()}
+            window.show_sheet("Add a device property", [
+                *((f"{label} ({name})", lambda name=name, label=label: self.edit_property(name, label), True, "")
+                  for name, label in DEVICE_PROPERTIES if name not in present),
+                ("Another property…", lambda: self.ask("Add a device property", "Value", "", "", self.set_property,
+                                                       first=("Name", "", "ro.product.model")), True, ""),
+                ("Back", None, True, "")], "What the app is told about its phone. Online games may have rules against this.")
+
+        def edit_property(self, name, title):
+            value = dict(self.property_rows()).get(name, "")
+            self.ask(title, "Value", value, "", lambda text: self.set_property(name, text))
+
+        def open_property(self, name):
+            title = dict(DEVICE_PROPERTIES).get(name, name)
+            def remove():
+                self.properties.removeRow([other for other, _ in self.property_rows()].index(name)); self.show_properties("")
+            window.show_sheet(title, [("Change the value…", lambda: self.edit_property(name, title), True, ""),
+                                      ("Remove", remove, True, "danger"), ("Back", None, True, "")])
+
+        def choose_device(self):
+            def use(device, card): self.copy_device(device, card); self.show_properties(""); self.refresh_rows()
+            window.show_sheet("Copy the device of another app", [
+                *((text, lambda device=device, card=card: use(device, card), True, "") for text, device, card in self.devices),
+                ("Back", None, True, "")], "Its device properties and graphics card name replace this app's.")
+
+        def choose_card(self):
+            def use(name):
+                if name: android_settings.parse("gpu_name", name)
+                if self.gpu_name.findText(name) < 0: self.gpu_name.addItem(name)
+                self.gpu_name.setCurrentIndex(self.gpu_name.findText(name)); self.refresh_rows()
+            names = [self.gpu_name.itemText(i) for i in range(self.gpu_name.count())]
+            window.show_sheet("Graphics card name", [
+                *((name or "Your own card", lambda name=name: use(name), True, "") for name in names),
+                ("Another name…", lambda: self.ask("Graphics card name", "Name", self.gpu_name.currentText(), "Adreno (TM) 750", use), True, ""),
+                ("Back", None, True, "")], "Some games only know phone chips. Online games may have rules against this.")
 
         def showEvent(self, event):
             super().showEvent(event)
@@ -982,7 +1119,9 @@ def settings_dialog(window, app, settings):
 
         def pad_menu(self):
             """Y: restore the defaults (staged until Save, like the button)."""
-            self.reset_profile(); self.refresh_rows()
+            self.reset_profile()
+            if self.device_rows is not None: self.show_properties()
+            self.refresh_rows()
 
         def add_property(self, name="", value=""):
             row = self.properties.rowCount(); self.properties.insertRow(row)
@@ -1192,7 +1331,10 @@ def build(state, application, settings=None, pads=None, *, emu=None):
         QFrame#sheet {{ background: rgba(0, 0, 0, 150); }}
         QFrame#sheetpanel {{ background: palette(window); border: 2px solid palette(mid); border-radius: 18px; }}
         QFrame#sheetpanel QLabel {{ background: transparent; }}
+        QLineEdit#padfield {{ background: palette(base); border: 3px solid palette(mid); border-radius: 14px; padding: 10px 18px; }}
+        QLineEdit#padfield:focus {{ border-color: palette(highlight); }}
         QFrame#padrow {{ background: palette(base); border: 3px solid transparent; border-radius: 14px; }}
+        QFrame#padrow:hover:!focus {{ background: {tint(colors["text"], .10)}; }}
         QFrame#padrow:focus {{ background: {tint(accent, .18)}; border-color: palette(highlight); }}
         QFrame#padrow QLabel {{ background: transparent; }}
         QFrame#padrow:disabled QLabel {{ color: {colors["muted"].name()}; }}
@@ -1329,11 +1471,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             label.setPixmap(QPixmap()); label.setText(name)
         return label
 
-    class ClickableLabel(QLabel):
-        on_click = None
-        def mouseReleaseEvent(self, event):
-            if self.on_click and event.button() == Qt.MouseButton.LeftButton: self.on_click()
-            else: super().mouseReleaseEvent(event)
+    ClickableLabel = clickable_label_class()
 
     def adaptive_image(layers, side, inset=0):
         """Android's composition of an adaptive icon (shared with the menu entries). Null if a layer will not load, so the
@@ -1394,30 +1532,23 @@ def build(state, application, settings=None, pads=None, *, emu=None):
     PadRow, Page = pad_row_class(), page_class()
 
     class SheetRow(PadRow):
-        """Menu actions accept mouse clicks as well as the existing keyboard/pad input."""
-        def mousePressEvent(self, event):
-            if event.button() == Qt.MouseButton.LeftButton:
-                self.setFocus()
-                event.accept()
-            else:
-                super().mousePressEvent(event)
-
-        def mouseReleaseEvent(self, event):
-            if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
-                event.accept()
-                self.step(1)
-            else:
-                super().mouseReleaseEvent(event)
-
         def focusInEvent(self, event):
             super().focusInEvent(event)
             self.page.ensureWidgetVisible(self, 0, 12)      # the pad and the arrow keys walk past the edge of a short window
 
+    class SheetField(QLineEdit):
+        """A line of text in a sheet. Up and Down leave it, as they leave a row."""
+        def keyPressEvent(self, event):
+            if event.key() == Qt.Key.Key_Down: self.focusNextChild()
+            elif event.key() == Qt.Key.Key_Up: self.focusPreviousChild()
+            else: super().keyPressEvent(event)
+
     class Sheet(QFrame):
         """A menu or a question drawn inside the library window: a dimmed backdrop over it and a panel of rows. The gamepad
         layout uses these in place of popup menus and message boxes, which are windows of their own and take keys and focus
-        differently from the cards the pad is known to steer."""
-        def __init__(self, window, title, entries, message=""):
+        differently from the cards the pad is known to steer. `fields` are lines to type in, (name, text, example): the entry
+        that is chosen gets their texts, and Return in the last one chooses the first entry."""
+        def __init__(self, window, title, entries, message="", fields=()):
             body = window.centralWidget()
             super().__init__(body)
             self.window_, self.previous, self.loop, self.closed = window, application.focusWidget(), None, False
@@ -1433,6 +1564,11 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             if self.note: self.note.setWordWrap(True); inner.addWidget(self.note); inner.addSpacing(4)
             self.page, self.rows = Page(content), []
             self.page.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)     # a short menu stays short
+            self.fields = []
+            for name, text, example in fields:
+                field = SheetField(text); field.setPlaceholderText(example); field.setAccessibleName(name); field.setObjectName("padfield")
+                field.returnPressed.connect(self.next_field)
+                inner.addWidget(muted(QLabel(name))); inner.addWidget(field); self.fields.append(field)
             for text, run, enabled, tone in entries:
                 row = SheetRow(text, None, (lambda d, run=run: self.choose(run) if d > 0 else None), (lambda enabled=enabled: enabled), tone)
                 row.setAccessibleName(text); row.page = self.page
@@ -1443,10 +1579,25 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             # font the layout's style sets.
             if self.note: self.note.setMinimumHeight(self.note.heightForWidth(self.page.viewport().width()))
             window.pages.setEnabled(False)       # the cards underneath cannot take the focus or a click
-            first = next((row for row in self.rows if row.isEnabled()), None)
-            if first: first.setFocus()
+            self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+            self.first = next((widget for widget in (*self.fields, *self.rows) if widget.isEnabled()), None)
+            if self.first: self.first.setFocus()
+
+        def focusInEvent(self, event):
+            """A click beside the rows: the row or field that had the focus keeps it."""
+            super().focusInEvent(event)
+            last = self.page.widget().focusWidget() or self.first
+            if last: last.setFocus()
+
+        def next_field(self):
+            """Return in a field: on to the next one, and from the last one the first entry."""
+            later = self.fields[self.fields.index(self.sender()) + 1:]
+            if later: later[0].setFocus()
+            else: self.rows[0].press()
 
         def choose(self, run):
+            if run and self.fields:
+                run = functools.partial(run, *(field.text() for field in self.fields))     # read before the sheet goes
             self.close_sheet()
             if run: run() if self.loop is not None else QTimer.singleShot(0, run)
 
@@ -1455,7 +1606,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.closed = True
             window = self.window_
             if window.sheet is self: window.sheet = None
-            window.pages.setEnabled(True)
+            window.pages.setEnabled(window.sheet_widget is None)      # the settings page may be underneath
             self.hide(); self.deleteLater()
             if self.previous is not None:
                 try: self.previous.setFocus()
@@ -1493,7 +1644,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.window.select(self.app["package"]); super().mousePressEvent(event)
 
         def mouseDoubleClickEvent(self, event):
-            self.window.activate_card(self.app)
+            # The app the first click selected. In the gamepad layout that click moved the tiles, and another may be here now.
+            self.window.activate_card(self.window.big and self.window.app(self.window.selected) or self.app)
 
         def focusInEvent(self, event):
             self.window.select(self.app["package"]); super().focusInEvent(event)
@@ -2227,6 +2379,9 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                            self.install_button, self.developer_box):
                 widget.setVisible(not on)
             if self.steam_button is not None: self.steam_button.setVisible(not on)
+            # A click on the background leaves the search box in the desktop layout. Here it would only leave the tile, the row or
+            # the button that the keys and the pad act on.
+            self.backdrop.setFocusPolicy(Qt.FocusPolicy.NoFocus if on else Qt.FocusPolicy.ClickFocus)
             self.hints.setVisible(on); self.clock.setVisible(on); self.heading.setText("Asgard" if on else "App library")
             self.clock.setText(time_of_day(time.localtime()))
             for card in self.cards.values():             # a grid's cards or a row's tiles: the other layout builds its own
@@ -2321,11 +2476,11 @@ def build(state, application, settings=None, pads=None, *, emu=None):
         def sheet_active(self):
             return self.sheet is not None or self.sheet_widget is not None
 
-        def show_sheet(self, title, entries, message="", wait=False):
+        def show_sheet(self, title, entries, message="", wait=False, fields=()):
             """A menu or question inside this window: entries are (text, run, enabled, tone). With `wait` it returns when the
             sheet closes, running the chosen entry first, like a message box."""
             if self.sheet is not None: self.sheet.close_sheet()
-            sheet = self.sheet = Sheet(self, title, entries, message)
+            sheet = self.sheet = Sheet(self, title, entries, message, fields)
             self.update_hints()
             if wait:
                 # Registered first (self.sheet), so the pad and the hints already know a sheet is open while this waits.
@@ -2334,8 +2489,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
 
         def layout_overlays(self):
             body = self.centralWidget()
-            if self.sheet is not None: self.sheet.setGeometry(body.rect())
             if self.sheet_widget is not None: self.sheet_widget.reposition()
+            if self.sheet is not None: self.sheet.setGeometry(body.rect()); self.sheet.raise_()      # over that page
 
         def launcher_menu(self):
             """Open the same Library menu from either layout and every input method."""

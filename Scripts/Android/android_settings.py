@@ -91,6 +91,10 @@ GPU_NAMES = ("Adreno (TM) 750",)
 GPU_NAME_BYTES = 255   # VkPhysicalDeviceProperties.deviceName without its terminator
 BOOLEANS = {"on": True, "true": True, "yes": True, "1": True, "off": False, "false": False, "no": False, "0": False}
 PROPERTY_PREFIX = "property."
+# What the library's gamepad page offers by name when a device property is added; any other name can be typed.
+DEVICE_PROPERTIES = (("ro.product.model", "Model"), ("ro.product.brand", "Brand"), ("ro.product.manufacturer", "Manufacturer"),
+                     ("ro.product.device", "Device"), ("ro.product.name", "Product name"),
+                     ("ro.soc.manufacturer", "Chip maker"), ("ro.soc.model", "Chip"))
 
 
 def property_name(key):

@@ -281,7 +281,9 @@ def connect(window, application, backend):
         popup = application.activePopupWidget()
         # A dialog, or a page or sheet drawn inside the library window, may give Start and Y their own meaning (the gamepad
         # settings page: save, restore defaults).
-        modal = application.activeModalWidget() or getattr(window, "sheet_widget", None)
+        # A menu or question over that page is what the press is for.
+        page = getattr(window, "sheet_widget", None) if getattr(window, "sheet", None) is None else None
+        modal = application.activeModalWidget() or page
         hook = {"options": "pad_options", "menu": "pad_menu"}.get(action)
         if modal is not None and popup is None and hook and hasattr(modal, hook):
             trace(action, "-> taken by the dialog (" + type(modal).__name__ + ")")

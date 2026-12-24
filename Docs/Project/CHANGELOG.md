@@ -47,6 +47,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 ### App library and installer
 
 - You can use the installer with a controller.
+- The gamepad layout works with a mouse. Clicking a setting, **Save** or **Cancel** did nothing before, and a double-click could start
+  the game next to the one you clicked.
+- You can add device properties and type a graphics card name in the gamepad layout's settings. That needed the desktop layout.
 - The blue outline around the selected setting moves with the page when you scroll.
 - While a game keeps your PC awake, your desktop shows the game's name and icon instead of `bifrost-emu`. We checked this on KDE.
 - An update tells you when the Android part hasn't changed, and skips copying it.

@@ -2482,6 +2482,111 @@ class LauncherLibraryTests(unittest.TestCase):
         keys = [key.text() for key in bar.findChildren(QLabel) if key.objectName() == "padkey"]
         self.assertEqual(keys, ["A", "Left / Right", "Y", "B", "Start"])
 
+    def click(self, window, widget, x=None):
+        """A left click where `window` shows `widget` (at `x` in it, else its middle), given to whatever is on top there."""
+        from qt_binding.QtCore import QPoint, Qt
+        from qt_binding.QtTest import QTest
+        at = widget.mapTo(window, QPoint(widget.width() // 2 if x is None else x, widget.height() // 2)); target = window.childAt(at)
+        QTest.mouseClick(target, Qt.MouseButton.LeftButton, pos=target.mapFrom(window, at)); self.settle()
+
+    def test_the_gamepad_settings_page_takes_a_mouse(self):
+        from qt_binding.QtWidgets import QDialog, QFrame, QLabel, QScrollArea
+        window = self.pad_window(layout="big")
+        dialog = self.settings_dialog(window)
+        rows = {row.name.text(): row for row in dialog.pad_rows}
+        scroll = next(area for area in dialog.findChildren(QScrollArea) if area.isVisible())
+        def click(name, x=None): scroll.ensureWidgetVisible(rows[name]); self.settle(); self.click(window, rows[name], x)
+        click("Show FPS, load and temperatures")
+        self.assertTrue(dialog.stats.isChecked())
+        value = rows["Back key"].shown
+        self.click(window, value, value.width() - 4)                                     # the right arrow
+        self.assertEqual((dialog.back.currentIndex(), self.row()), (1, "Back key"))
+        value = rows["Back key"].shown
+        self.click(window, value, 4); self.click(window, value, 4)                       # the left one, which wraps round
+        self.assertEqual(dialog.back.currentIndex(), dialog.back.count() - 1)
+        calls = []
+        with patch.object(window, "remove_app", lambda app, command: calls.append(command)): click("Clear data…")
+        self.assertEqual(calls, ["clear-data"])
+        def hint(dialog, words):
+            bar = dialog.findChild(QFrame, "hints")
+            self.click(window, next(label for label in bar.findChildren(QLabel) if label.text() == words))
+        click("Network"); before = dialog.network.currentIndex(); hint(dialog, "Change")
+        self.assertNotEqual(dialog.network.currentIndex(), before)
+        hint(dialog, "Restore defaults")
+        self.assertFalse(dialog.stats.isChecked())
+        self.click(window, dialog.backdrop, 4)                                           # beside the page
+        self.assertEqual((dialog.isVisible(), self.row()), (True, "Network"))            # the row keeps the focus
+        click("Save")
+        self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        other = self.settings_dialog(window); hint(other, "Cancel")
+        self.assertFalse(other.isVisible())
+
+    def test_a_double_click_starts_the_tile_that_was_clicked(self):
+        """The first click selects a tile, which grows and moves its neighbours: the second can land on another one."""
+        from qt_binding.QtCore import QEvent, QPointF, Qt
+        from qt_binding.QtGui import QMouseEvent
+        from qt_binding.QtTest import QTest
+        window = self.pad_window(layout="big"); started = []
+        first, second = window.order[:2]
+        with patch.object(window, "activate_card", lambda app: started.append(app["package"])):
+            QTest.mouseClick(window.cards[second], Qt.MouseButton.LeftButton); self.settle()
+            self.qt.sendEvent(window.cards[first], QMouseEvent(QEvent.Type.MouseButtonDblClick, QPointF(5, 5), QPointF(5, 5),
+                              Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+        self.assertEqual(started, [second])
+        window.cards[second].setFocus(); self.settle()
+        self.click(window, window.hero_title); self.click(window, window.hints, window.hints.width() - 4)
+        self.assertIs(self.qt.focusWidget(), window.cards[second])                       # a click on nothing leaves the keys their tile
+
+    def test_the_gamepad_settings_page_edits_device_properties(self):
+        import android_gamepad as pads
+        from qt_binding.QtCore import Qt
+        from qt_binding.QtTest import QTest
+        window = self.pad_window(layout="big")
+        dialog = self.settings_dialog(window, **{"property.ro.soc.model": "SM8650"})
+        def rows(): return {row.name.text(): row for row in dialog.pad_rows}
+        def done(sheet):
+            """Until the entry chosen in `sheet` has run: it does after the sheet has gone."""
+            self.settle(lambda: window.sheet is not sheet); self.settle(); self.settle()
+        def choose(text):
+            sheet = window.sheet; row = next(row for row in sheet.rows if row.name.text() == text)
+            for _ in range(20):
+                if row.hasFocus(): break
+                self.press(window, pads.DPAD_DOWN)
+            self.press(window, pads.SOUTH); done(sheet)
+        def enter(field): sheet = window.sheet; QTest.keyClick(field, Qt.Key.Key_Return); done(sheet)
+        self.assertEqual(rows()["Chip (ro.soc.model)"].shown.text(), "SM8650")
+        rows()["Add a device property…"].setFocus(); self.press(window, pads.SOUTH)
+        self.assertNotIn("Chip (ro.soc.model)", [row.name.text() for row in window.sheet.rows])     # it has one already
+        choose("Model (ro.product.model)")
+        field = window.sheet.fields[0]
+        self.assertTrue(field.hasFocus())
+        QTest.keyClicks(field, " SM-S948B "); self.press(window, pads.START)             # Start does not save the page underneath
+        self.assertTrue(dialog.isVisible() and window.sheet is not None)
+        enter(field)
+        self.assertEqual((window.sheet, self.row()), (None, "Model (ro.product.model)"))
+        self.assertFalse(window.pages.isEnabled())                                       # the page is still over the library
+        self.press(window, pads.DPAD_UP)
+        self.assertEqual(self.row(), "Chip (ro.soc.model)")                              # Up and Down follow what is shown
+        self.assertEqual(dialog.result_settings()["property.ro.product.model"], "SM-S948B")
+        # Any other name is typed; one that cannot be is refused with a reason, and what was typed stays.
+        self.click(window, rows()["Add a device property…"]); choose("Another property…")
+        name, value = window.sheet.fields
+        QTest.keyClicks(name, "not a name"); QTest.keyClick(name, Qt.Key.Key_Return); self.assertTrue(value.hasFocus())
+        QTest.keyClicks(value, "7"); enter(value)
+        self.assertIn("isn't a property name", window.sheet.note.text())
+        self.assertEqual([field.text() for field in window.sheet.fields], ["not a name", "7"])
+        window.sheet.fields[0].setText("ro.fixture.level"); choose("OK")
+        self.assertEqual(rows()["ro.fixture.level"].shown.text(), "7")
+        self.press(window, pads.SOUTH); choose("Remove")
+        self.assertNotIn("ro.fixture.level", rows())
+        self.press(window, pads.NORTH)                                                   # Y clears them with the rest
+        self.assertEqual([name for name in rows() if "ro." in name], [])
+        # The graphics card name can be typed here too.
+        rows()["Graphics card name"].setFocus(); self.press(window, pads.SOUTH); choose("Another name…")
+        QTest.keyClicks(window.sheet.fields[0], "Mali-G720"); enter(window.sheet.fields[0])
+        self.assertEqual(dialog.result_settings()["gpu_name"], "Mali-G720")
+        self.assertIn("Mali-G720", rows()["Graphics card name"].shown.text())
+
     def test_a_running_app_cannot_be_cleared_or_uninstalled_from_the_gamepad_page(self):
         window = self.pad_window(layout="big")
         window.apps[0]["session"] = {"state": "running"}

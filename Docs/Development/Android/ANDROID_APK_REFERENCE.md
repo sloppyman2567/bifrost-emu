@@ -363,8 +363,8 @@ are preserved as a Custom choice. Native-only apps show the device controls
 disabled because that launch path does not consume them.
 
 Add or remove properties in **Compatibility** or use the CLI. **Copy from another app** there lists the apps that have
-properties or a graphics card name of their own and puts the chosen app's in place of this one's; the emulator flag stays. Like
-the property list, the console layout does not have it.
+properties or a graphics card name of their own and puts the chosen app's in place of this one's; the emulator flag stays. The
+gamepad layout has both, as rows of its settings page (see Gamepad below).
 Duplicate names, invalid property names and invalid values keep the dialog open
 with an error. **Restore defaults** stages removal of all saved choices;
 Save applies it and Cancel discards it. Changes never clear app data. The
@@ -514,8 +514,15 @@ Below it are large rows, one per setting, over the same widgets the desktop
 dialog uses (so saving and validation are the same): Up and Down move between rows, **Left and Right change the value** (a choice
 steps through its options and wraps; A steps on too), A switches an On/Off row, **Y** restores the defaults, **Start** saves and
 **B** cancels, and the rows at the bottom (Clear data, Uninstall, Restore defaults, Save, Cancel) act on A. A row whose setting
-does not apply (Stats layout while the stats are off, Clear data and Uninstall while the app runs) is dimmed and skipped. The page
-leaves out what needs a keyboard, the device-property table; the Android emulator flag stays.
+does not apply (Stats layout while the stats are off, Clear data and Uninstall while the app runs) is dimmed and skipped.
+
+For a managed app the page also has a row per device property. A on one changes or removes it; **Add a device property…** offers the
+usual names (model, brand, manufacturer, device, product name, chip) and **Another property…** for any other, and **Copy the device
+of another app…** does what the desktop dialog's button does. A on **Graphics card name** lists the names and takes one of your own.
+These open sheets; a sheet with a line to type in names Steam's on-screen keyboard (STEAM + X) on SteamOS and in Game Mode.
+
+A mouse works on every row: a click does what A does, and on a choice's value it steps back or on, by the half it lands on. A click on a
+hint below the rows does what its button does. A click beside the rows changes nothing and leaves the row its focus.
 
 In the gamepad layout (and from the keyboard's Menu key) nothing opens as a window of its own: the card menu (Y), the Start menu,
 the confirmation before Clear data or Uninstall, and the settings page are drawn inside the library window, over a dimmed
@@ -547,7 +554,8 @@ the window's height, the hints, menus, settings page and clock included, so it a
 the pads print on those buttons, not the words. Up from the row moves the pad to the focused app's Play button, Down to
 Settings and Down again back to the row, and A presses the one it is on (the A hint names it, and the button under the pad
 draws a ring in the desktop accent colour). A click on a hint does what its
-button does, which is how a mouse reaches the Start menu; nothing else here needs a keyboard or mouse (search, Install,
+button does, which is how a mouse reaches the Start menu; a double click on a tile plays the app that its first click selected, though
+the tiles have moved by then. Nothing on this screen needs a keyboard or mouse (search, Install,
 Google account, Updates and Developer are left out; Start has Install, Google account and updates).
 
 The layout is the `layout` setting (Qt settings, `Asgard/Library`): `desktop` for the grid of cards, `big` for the gamepad
