@@ -157,13 +157,17 @@ void FrostJIT::emit_block_prologue(BlockBuild& b) {
         emit_pop(WIN_REG);
     }
     // A guest memcpy/memmove/memset or inflate (recorded by the loader, NativeLibc.hpp): large memory calls and every
-    // inflate() leave for the host's routine.
+    // inflate() leave for the host's routine, and Bionic's mutex functions do a free mutex here.
     // Not under differential replay (the replay would re-run the guest routine for one block and diverge), store
     // tracing, or a recording compile (the recorder leaves such a block out).
     if (!dbg().no_native_libc && !dbg().jit_verify && !dbg().jit_slow_stores && !dbg().need_store_pc() &&
         fault_sites_ && !recording_) {
         const NativeLibcKind libc_kind = b.emu.native_libc_kind(b.start_pc);
-        if (libc_kind != NativeLibcKind::None) emit_native_libc_entry(b.start_pc, static_cast<uint32_t>(libc_kind));
+        if (libc_kind == NativeLibcKind::MutexLock || libc_kind == NativeLibcKind::MutexUnlock) {
+            if (window_base_ && guest_memory_) emit_native_mutex_entry(b.start_pc, libc_kind == NativeLibcKind::MutexUnlock);
+        } else if (libc_kind != NativeLibcKind::None) {
+            emit_native_libc_entry(b.start_pc, static_cast<uint32_t>(libc_kind));
+        }
     }
     // Vector cache prologue loads MUST be emitted before block_body_start_off_
     // is recorded: self-loop re-entry jumps directly to the body start, so

@@ -2,6 +2,32 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Free Bionic mutexes without Bionic (2026-12-24)
+
+The section below found 420 x86 steps for a lock and unlock pair of a free mutex in a game. In a loop over one mutex, called through the PLT,
+`emit_native_mutex_entry` brings a pair from 418 to 146 x86 instructions: the average of the three types, with the loop and the PLT stubs, from
+`perf stat` on runs of two lengths. Times on one thread, Ryzen 7 5800X3D, best of 11 rounds of 400,000 pairs, same build with
+`BIFROST_NO_NATIVE_MUTEX=1` for "before":
+
+| Mutex type | Before | After |
+|---|---:|---:|
+| Plain | 22.5 ns | 7.7 ns |
+| Recursive | 37.8 ns | 8.6 ns |
+| Error-checking | 37.9 ns | 8.6 ns |
+
+A pair in a game costs more than in this loop, where all the code and the mutex stay in the first-level caches. Not measured in a game yet.
+
+Only a mutex that nobody holds or waits for is taken this way. A second lock by the owner was left to the guest because the game hardly ever does it, and
+`pthread_mutex_trylock` because it was not among the hot functions.
+
+The host knows the two functions by a hash of their code without link-time addresses. There are two versions so far: LineageOS 22.2 and Bifrost's own build
+with the fast time conversion share one, the `android-15.0.0_r1` prebuilt is the other. Both were read against `libc/bionic/pthread_mutex.cpp`.
+
+Checked with `Scripts/Android/test_android_native_mutex.sh`: all types, private and shared, six threads on one mutex, condition variables, timed locks, a
+mutex at an odd multiple of 4 and across two pages, read-only, unmapped and `PROT_NONE` memory, and a hook written over the function; with the entry on, off, with checked accesses, without
+the return ring, and in the interpreter. Ten broken versions of the entry and its recognition all fail it. Not covered: memory protection that changes between
+the instructions of one call.
+
 ## The four changes below in a game, and what is left (2026-12-24)
 
 Zenless Zone Zero 3.4.0, Ryzen 7 5800X3D, kernel 7.4, 23 minutes in one session with an empty disk cache: a map, the city, puzzles, a hard battle and a light one, without a
@@ -26,7 +52,7 @@ the stop check and 3 of the NZCV save. The save is there because the loop starts
 Bionic's `pthread_mutex_lock`, `pthread_mutex_unlock` and `MutexLockWithTimeout` had 4% to 8% of the main thread's samples in the city, 7% to 10% in the puzzles and the hard battle
 and 0.7% in the light one. In the hard battle that was 747,000 lock and unlock pairs a second on that thread, 420 x86 steps each for about 111 guest instructions, and 422,000 pairs in the
 city. They were free: of about 54,000 samples in these functions one was on a path that waits. They go the long way (`MutexLockWithTimeout`) because their type is not the plain
-one, though the owner hardly ever takes a lock again.
+one, though the owner hardly ever takes a lock again. The section above is the answer to that.
 
 **A trap in reading such a recording:** the recycler reuses code memory, so one address belongs to several blocks over time. `perf` names it after the wrong one. Take the last line of
 the perf map that covers the address, from a copy of the map made when the recording ended.

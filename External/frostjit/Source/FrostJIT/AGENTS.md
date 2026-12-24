@@ -220,6 +220,11 @@ A new history section can make an older "not measured" or "next section" line wr
   `CALL_INTERP` exit, so it must stay where no register, flag or vector state is live, and `jit_native_libc` must leave `cpu.pc`
   at the routine's own entry when it declines. Keep it out of verify and slow-store compiles; a block
   compiled with it must not be reusable from the disk cache (`record_block` refuses such a pc).
+- Bionic's mutex functions (`emit_native_mutex_entry`, `CodeGen/Native/NativeMutex.cpp`) start at the same place under the same rules, but leave through
+  the return ring and the indirect-branch probe like a RET. It may only do what the guest's code would do for a free mutex: every way out before the swap
+  leaves the mutex alone, a failed swap in an unlock puts the owner back, and a mutex across two pages or not aligned to 4 is the guest's. Its fault
+  sites lead to the guest's code, which makes the access again and faults at its own pc, so a new access there needs a site too. The layout it assumes is
+  checked by the host, not here (`NativeLibcRoutines`, `kMutexBuilds` in Bifrost's `NativeLibc.cpp`).
 - A Lean access may skip its gate compare only when `scan_covered_guards` proves an earlier access of the block used the same
   base value and offset at a width no smaller, with only straight-line scalar ops between and no `BRCOND_SKIP` in the block;
   `guard_checked_` records that the earlier access really emitted its compare. A covered access is still a registered fault site

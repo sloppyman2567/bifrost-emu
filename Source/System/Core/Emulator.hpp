@@ -411,7 +411,7 @@ public:
     }
     void            thunk_syscall(CPU& cpu, uint32_t sym_id) override;
     bool            vdso_clock(CPU& cpu, uint64_t num) override;
-    NativeLibcKind  native_libc_kind(uint64_t pc) override { return native_libc_.find(pc); }
+    NativeLibcKind  native_libc_kind(uint64_t pc) override { return native_libc_.find(pc, mem_); }
     bool            run_native_libc(CPU& cpu, NativeLibcKind kind) override;
     uint64_t        libc_object_relative_offset(uint64_t pc) override;
     void            enable_jit();

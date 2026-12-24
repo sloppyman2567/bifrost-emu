@@ -102,6 +102,8 @@ extern "C" uint64_t jit_fp_record_step(const uint64_t* gprs, VReg* xmms, CPU* cp
 extern "C" void jit_guard_step(ExecutionContext* emu, CPU* cpu, uint64_t block_pc);
 // Returns cpu->pc. block_pc is read only under BIFROST_FAULT_TRACE.
 extern "C" uint64_t jit_fault_step(ExecutionContext* emu, CPU* cpu, uint64_t block_pc);
+// For recovery code that lets guest code repeat the access: drops the fault that native_fault_handler noted for jit_fault_step.
+extern "C" void jit_forget_fault();
 // BIFROST_BLOCK_TRACE prologue hook: logs one block entry (InterpreterBridge.cpp).
 extern "C" void jit_trace_block_entry(CPU* cpu, uint64_t block_pc, uint64_t fwd);
 extern "C" void jit_vdso_clock_svc(ExecutionContext* emu, CPU* cpu, uint64_t svc_pc);
@@ -1029,6 +1031,7 @@ private:
     bool lazy_tag_strip(uint64_t width) const;  // for one gated access or pair of `width` bytes in this block
     std::atomic<uint64_t> lazy_tag_accesses{0};  // accesses compiled that way (-v), on the core
     std::atomic<uint64_t> unguarded_accesses{0};  // accesses compiled without the gate compare (-v), on the core
+    std::atomic<uint64_t> native_mutex_entries{0};  // blocks that begin with emit_native_mutex_entry (-v), on the core
     void emit_untag_data_address(int reg, bool window_valid = false);
     bool untag_with_bzhi() const;  // compile_guarded_mem clears the tag with BZHI (CodeGen/Integer/Memory.cpp)
     void emit_mov_reg(int dst, int src);
@@ -1472,6 +1475,8 @@ private:
     // The top of a block that starts a guest memcpy/memmove/memset (after a size check) or inflate: jit_native_libc, then a dynamic
     // exit when it handled the call. Emitted at the chain entry, where nothing is cached (CallHelpers.cpp).
     void emit_native_libc_entry(uint64_t start_pc, uint32_t kind);
+    // The same place in a block that starts Bionic's pthread_mutex_lock or _unlock: the call on a free mutex (CodeGen/Native/NativeMutex.cpp).
+    void emit_native_mutex_entry(uint64_t start_pc, bool unlock);
     void emit_call_native_svc(uint64_t arm_pc);
     // compile_ir_inst — the main IR-op→x86 switch.
     // The dispatch is in Compiler/FrostJIT.cpp; FP/SIMD cases are delegated

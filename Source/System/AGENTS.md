@@ -70,6 +70,11 @@ devices, `Android/` Android host integration, and `Graphics/`/`Audio/` host APIs
   for a libc the guest's own linker maps (Bionic), from `Memory`'s exec-map hook, which verifies the live bytes against the
   file before recording. A new source of entries must record the implementation's address, not an ifunc resolver's, and must
   verify what it records.
+- Bionic's `pthread_mutex_lock` and `pthread_mutex_unlock` are in the same registry; FrostJIT emits their simple case itself. `kMutexBuilds` in
+  `NativeLibc.cpp` lists the builds of Bionic whose code was read, by a hash that ignores link-time addresses, and any other runs its own code.
+  A new system image or a new `android-bionic-time` build can bring another: `Scripts/Android/test_android_native_mutex.sh` fails then, and `--verbose`
+  prints `native mutexes: off` with the hashes to add once both functions have been compared with `libc/bionic/pthread_mutex.cpp`.
+  An entry counts only while the first 32 bytes are unchanged in guest memory. `BIFROST_NO_NATIVE_MUTEX=1` leaves the two out.
 - `Core/Inflate/` is the host-native `inflate()` for Android's `libz.so` (unpacking only; `deflate` stays the guest's). It works in
   place on the guest's own `inflate_state`, so the vendored source (`ThirdParty/zlib`) must keep Android's layout: `on_exec_mapping`
   accepts a `libz.so` only if its version, its state size (9080 bytes, read from `inflateInit2_`), its fixed tables and its messages

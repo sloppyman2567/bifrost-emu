@@ -193,6 +193,14 @@ host does the whole call on the guest's stream or declines it. `BIFROST_NO_NATIV
 disables both. The host finds the routines (`Source/System/Core/NativeLibc.hpp` here, Bifrost's
 `NativeLibc.cpp` and `Inflate/NativeInflate.cpp`).
 
+### Free Bionic mutexes
+
+A block that starts Bionic's `pthread_mutex_lock` or `pthread_mutex_unlock` begins with a few instructions that take or release a mutex
+nobody else holds or waits for, and return like the routine's RET. Anything else (a taken or contended mutex, a second lock by its owner,
+priority inheritance, an address that faults) leaves the mutex as it was and runs the guest's code. The host registers the two functions
+only in builds of Bionic whose code it knows, and only while that code is in memory unchanged, so a program's hook still runs.
+Bifrost's `BIFROST_NO_NATIVE_MUTEX=1` leaves them to the guest, and so does `BIFROST_NO_NATIVE_LIBC=1`. See [NativeMutex.cpp](../Source/FrostJIT/CodeGen/Native/NativeMutex.cpp).
+
 ## Floating point and SIMD
 
 The vector allocator and SIMD dispatcher share `InstructionEffects`.

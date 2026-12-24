@@ -282,6 +282,8 @@ void FrostJIT::keep_access_gate(uint64_t pc) {
     invalidate_range(pc, 4, CodeInvalidation::Map);
 }
 
+extern "C" void jit_forget_fault() { pending_signo.store(0, std::memory_order_relaxed); }
+
 extern "C" uint64_t jit_fault_step(ExecutionContext* emu, CPU* cpu, uint64_t block_pc) {
     const int signo = pending_signo.exchange(0, std::memory_order_relaxed);
     const uint64_t access_pc = cpu->pc, at = pending_address.load(std::memory_order_relaxed);

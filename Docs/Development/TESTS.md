@@ -317,6 +317,14 @@ under `BIFROST_JIT_VERIFY` (the last two must show none), and the glibc dynamic 
 runtime, about 7 s) builds `Tests/Unit/android_bionic_memory.c` against the actual Bionic `libc.so` and runs it through
 `linker64` with the native path on (410 checks, 414 native calls), off and under the interpreter.
 
+### Free Bionic mutexes (2026-12-24)
+
+`Scripts/Android/test_android_native_mutex.sh` (by hand; needs clang, lld and the pinned runtime; a few seconds) runs
+`Tests/Unit/android_bionic_mutex.c` against the fetched Bionic and, when they are here, the system image's and the one with the fast time
+conversion. It checks the mutex's contents and the results of each call, six threads on one mutex, condition variables, misplaced and
+inaccessible mutexes and a hook over `pthread_mutex_lock`, with the native entry on, off, with checked accesses, without the return ring and in the interpreter. A Bionic
+whose code isn't known fails it. `BENCH=1` prints the time of a lock and unlock pair with the entry off and on.
+
 ### Host-native inflate (2026-12-23)
 
 `Scripts/Android/test_android_native_inflate.sh` (by hand; needs the musl cross compiler and the system image's `libz.so`, or

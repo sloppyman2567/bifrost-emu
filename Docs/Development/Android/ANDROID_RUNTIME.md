@@ -180,7 +180,9 @@ callback-thread test against them (`SDL_AUDIODRIVER=dummy`, no sound device), an
 Android's loader does (skipped without a Vulkan 1.3 driver).
 `bash Scripts/Android/test_android_native_libc.sh` checks that Bionic's `memcpy`, `memmove` and `memset` run the
 host-native path ([JIT guide](../../../External/frostjit/Docs/JIT.md#host-native-memcpy-memmove-memset-and-inflate)); it takes seconds.
-`bash Scripts/Android/test_android_native_inflate.sh` does the same for `inflate` in the system image's `libz.so`; it takes about
+`bash Scripts/Android/test_android_native_mutex.sh` runs Bionic's mutexes with FrostJIT's own code for a free one, without it and in the
+interpreter, for every Bionic this checkout has; a few seconds.
+`bash Scripts/Android/test_android_native_inflate.sh` checks the native path of `inflate` in the system image's `libz.so`; it takes about
 half a minute.
 
 The fetcher pins the official AOSP `prebuilts/runtime` APEX at revision

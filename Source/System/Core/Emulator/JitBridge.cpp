@@ -252,6 +252,10 @@ void Emulator::print_jit_stats() {
         fprintf(stderr, "[%s] native libc: %llu memcpy/memmove/memset calls, %llu bytes\n", CODENAME,
                 static_cast<unsigned long long>(native_libc_.calls()),
                 static_cast<unsigned long long>(native_libc_.bytes()));
+    if (native_libc_.unknown_mutex_lock())
+        fprintf(stderr, "[%s] native mutexes: off, unknown Bionic code {0x%llx, 0x%llx}\n", CODENAME,
+                static_cast<unsigned long long>(native_libc_.unknown_mutex_lock()),
+                static_cast<unsigned long long>(native_libc_.unknown_mutex_unlock()));
     if (native_inflate_.calls() > 0)
         fprintf(stderr, "[%s] native inflate: %llu calls, %llu bytes\n", CODENAME,
                 static_cast<unsigned long long>(native_inflate_.calls()),

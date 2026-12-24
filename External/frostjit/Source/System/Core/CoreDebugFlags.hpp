@@ -50,7 +50,7 @@ struct CoreDebugFlags {
     bool no_side_exit = false;  // BIFROST_NO_SIDE_EXIT: a loop whose only inner branches are CBZ/CBNZ exits stays split into blocks
     bool no_poll_page = false;  // BIFROST_NO_POLL_PAGE: single-thread loops compare the preemption epoch instead of reading the poll page
     bool no_selfloop = false;  // BIFROST_NO_SELFLOOP: keep self-loop blocks as ordinary blocks (no pinned loop body)
-    bool no_native_libc = false;  // BIFROST_NO_NATIVE_LIBC: run the guest's own memcpy/memmove/memset/inflate (no host-native path)
+    bool no_native_libc = false;  // BIFROST_NO_NATIVE_LIBC: run the guest's own memcpy/memmove/memset/inflate and mutex functions (no host-native path)
     bool no_vec_cache = false;  // BIFROST_NO_VEC_CACHE: no cached vector registers across instructions (A/B control)
     bool no_fp_cache = false;  // BIFROST_NO_FP_CACHE: no cached scalar FP registers across instructions (A/B control)
     bool step_trace = false;  // BIFROST_STEP_TRACE: trace the interpreter steps the JIT bridge takes
