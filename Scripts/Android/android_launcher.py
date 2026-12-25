@@ -21,6 +21,7 @@ import android_benchmark
 import android_crash
 import android_gamepad
 import android_paths
+import android_updates
 from android_package import PACKAGE, ROOT
 from android_settings import (BACK_KEYS, DEVICE_PROPERTIES, ENTER_KEYS, GPU_NAMES, GRAPHICS_APIS, JIT_CARRIES, JIT_DISK_CACHE_SIZES, JIT_DISK_CACHES, JIT_REGIONS, NETWORKS, PHONES, RESOLUTIONS, ROTATIONS, FRAME_RATES, STATS_MODES, WINDOW_MODES,
                               CONTROLLERS, NOTIFICATIONS,
@@ -499,13 +500,24 @@ def license_folder(root=ROOT):
     return next((folder for folder in folders if folder.is_dir()), None)
 
 
-def about_text(version, binding, qt, bundled):
-    """What the About page says. `bundled`: this install also carries what the installer AppImage brings."""
+def release_status(installed, newest, recent):
+    """How the installed version compares with the newest release the last check found; empty before the first check. An old
+    check still knows of a newer release, but not that there is none: `recent` says whether it can."""
+    if newest and android_updates.newer(newest, installed): return f"{newest} is available."
+    if not newest or not recent: return ""
+    return "This is the newest release." if newest == installed else f"This is newer than the latest release, {newest}."
+
+
+def about_text(version, status, color, binding, qt, bundled):
+    """What the About page says, as rich text: the version large and in `color`, then how it compares with the newest release.
+    `bundled`: this install also carries what the installer AppImage brings."""
     terms = "LGPL 3" if binding == "PySide6" else "GPL 3"
-    return (f"{version}\n\nBifrost runs Android apps and ARM Linux programs on your PC. Its own code is in the public domain, so "
+    title = f"<span style='font-size: xx-large; font-weight: 600; color: {color}'>{html.escape(version)}</span>"
+    body = ("Bifrost runs Android apps and ARM64 Linux programs on your PC. Its own code is in the public domain, so "
             "anyone may use it for anything.\n\nIt relies on other projects, which keep their own licenses: Android and "
             f"LineageOS, microG and SDL. This window is drawn by Qt {qt} through {binding} ({terms})."
             + (" Python, OpenJDK, e2fsprogs and binutils were installed with it." if bundled else ""))
+    return "<qt>" + title + (f"<br>{html.escape(status)}" if status else "") + "<br><br>" + html.escape(body).replace("\n", "<br>") + "</qt>"
 
 
 def quit_reason(log_path):
@@ -515,6 +527,7 @@ def quit_reason(log_path):
     return f"{ending[0]}. {ending[1]}" if ending else None
 
 
+UPDATE_INTERVAL, UPDATE_RETRY = 24 * 3600, 3600    # seconds between looks for a new release, and after one that failed
 ENDINGS = {}  # (session, state, log size) -> explain_ending's result: a log is scanned once per ended run.
 
 
@@ -1391,6 +1404,9 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             min-height: 32px; padding: 0 12px; }}
         QPushButton#primary, QPushButton#ghost, QPushButton#sort, QLineEdit#search {{ max-height: 34px; }}
         QPushButton#ghost:hover, QPushButton#sort:hover {{ background: palette(button); }}
+        QPushButton#ghost[news="true"] {{ background: {tint(accent, .18)}; border-color: palette(highlight);
+            color: {colors["accent_text"].name()}; font-weight: 600; }}
+        QPushButton#ghost[news="true"]:hover {{ background: palette(highlight); color: palette(highlighted-text); }}
         QPushButton#sort {{ padding-right: 30px; }}
         QPushButton#sort::menu-indicator {{ subcontrol-position: right center; right: 11px; }}
         QToolButton#tool {{ border: none; border-radius: 8px; padding: 6px; }}
@@ -2105,6 +2121,9 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.jobs, self.pending, self.cards = set(), {}, {}
             self.refreshing, self.outdated, self.apps, self.columns = False, False, [], 0
             self.checking_updates = False
+            # The daily look for a new release (watch_updates): the thread's Future, the version installed, and the newer one if any.
+            self.watching_updates, self.update_look, self.update_retry = False, None, 0.0
+            self.installed, self.update = "", None
             self.icons_scanned = None
             self.warned = ""   # the last warning Asgard printed before its output, shown once
             self.selected, self.drawer_package, self.drawer_stamp, self.drawer_scanned = None, None, None, 0
@@ -2186,7 +2205,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.notice_action = QPushButton(); self.notice_action.setObjectName("ghost"); self.notice_action.hide()
             self.notice_action.clicked.connect(lambda: self.notice_action_run and self.notice_action_run())
             close = QToolButton(); close.setAutoRaise(True)
-            close.setObjectName("tool"); close.setIcon(glyph("close", "muted")); close.clicked.connect(self.notice.hide)
+            close.setObjectName("tool"); close.setIcon(glyph("close", "muted")); close.clicked.connect(self.dismiss_notice)
             row.addWidget(self.notice_icon); row.addWidget(self.notice_text, 1); row.addWidget(self.notice_details)
             row.addWidget(self.notice_action); row.addWidget(close)
             self.notice.hide(); outer.addWidget(self.notice)
@@ -2545,7 +2564,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
         def go_back(self):
             """B or Esc: close the drawer or the notice; with neither open, leave full screen. It never quits the library."""
             if self.drawer.isVisible(): self.close_drawer()
-            elif self.notice.isVisible(): self.notice.hide()
+            elif self.notice.isVisible(): self.dismiss_notice()
             elif self.isFullScreen(): self.set_fullscreen(False)
             self.update_hints()
 
@@ -2574,8 +2593,9 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             setup = bool(self.setup_status and self.setup_status["can_set_up"] and not self.setting_up)
             self.show_sheet("Library", [
                 *([("Set up Asgard…", self.setup_asgard, True, "")] if setup else []),
+                *([self.update_entry()] if self.update else []),       # first, where the gamepad layout's menu opens
                 ("Install APK…", self.install, True, ""), ("Google account…", self.google_account, True, ""),
-                ("Check for updates…", self.check_updates, True, ""),
+                *([] if self.update else [self.update_entry()]),
                 *([] if android_gamepad.in_game_mode() else      # Game Mode shows no file manager
                   [("Open saved files", lambda: self.open_path(shared_folder()), shared_folder().is_dir(), "")]),
                 *([("Steam shortcut…", self.prepare_steam, True, "")] if self.steamos else []),
@@ -2601,10 +2621,59 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                     return detail
             return None
 
+        def update_entry(self):
+            return (f"Update to {self.update}…" if self.update else "Check for updates…", self.check_updates, True, "")
+
+        def updates_automatic(self):
+            return str(self.settings.value("updates/automatic", "true")).lower() != "false"
+
+        def set_updates_automatic(self, on):
+            self.settings.setValue("updates/automatic", "true" if on else "false")
+            self.watch_updates()
+
+        def updates_checked(self, within):
+            """Did the last look for a release that worked happen in the last `within` seconds?"""
+            try: checked = float(self.settings.value("updates/checked", 0))
+            except (TypeError, ValueError): return False
+            return 0 <= time.time() - checked < within
+
+        def watch_updates(self):
+            """Once a day, unless it's switched off, ask GitHub on a thread whether a newer release is out, and say so. The answer
+            is kept, so a library opened again the same day says it without asking."""
+            if not self.watching_updates: return
+            if self.update_look is None:
+                due = self.updates_automatic() and not self.updates_checked(UPDATE_INTERVAL) and time.monotonic() >= self.update_retry
+                if self.installed and not due: return
+                self.update_look = android_updates.in_background(
+                    lambda: (self.emulator_version().split()[-1], android_updates.check(ROOT).version if due else None))
+            if not self.update_look.done(): return
+            look, self.update_look = self.update_look, None
+            try: self.installed, newest = look.result()
+            except Exception as error:      # no connection, or GitHub said no: try again later, without a word
+                log.info("no update check: %s", error); self.update_retry = time.monotonic() + UPDATE_RETRY
+                self.installed = self.installed or self.emulator_version().split()[-1]; newest = None
+            if newest:
+                self.settings.setValue("updates/checked", time.time()); self.settings.setValue("updates/newest", newest)
+            self.show_update()
+
+        def show_update(self):
+            """Put a newer release on the Updates button and in the menus, and in the notice until that is closed."""
+            newest = str(self.settings.value("updates/newest", ""))
+            self.update = newest if self.updates_automatic() and android_updates.newer(newest, self.installed) else None
+            self.updates_button.setText(f"Update to {self.update}" if self.update else "Updates…")
+            self.updates_button.setProperty("news", bool(self.update)); restyle(self.updates_button); self.fit_header()
+            if self.update and self.update != self.settings.value("updates/seen", "") and not self.notice.isVisible() and not self.setting_up:
+                self.show_notice(f"Bifrost {self.update} is out. You have {self.installed}."
+                                 + (" You can update from the library menu." if self.big else ""), action=("Update…", self.check_updates))
+
+        def dismiss_notice(self):
+            """Closed by hand. The notice about a release then stays away until the next release."""
+            if self.update and self.notice_action_run == self.check_updates: self.settings.setValue("updates/seen", self.update)
+            self.notice.hide()
+
         def check_updates(self):
             if self.checking_updates:
                 return
-            import android_updates
             self.checking_updates = True
             try:
                 updated = android_updates.dialog(self, ROOT, self.update_blocker)
@@ -2901,7 +2970,9 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             def width(button):
                 button.ensurePolished()             # a button that was never shown has no stylesheet padding yet
                 return button.sizeHint().width() + self.header.spacing()
-            spare = [button for button in (self.steam_button, self.updates_button, self.google_button) if button is not None]
+            order = (self.steam_button, self.google_button, self.updates_button) if self.update else \
+                (self.steam_button, self.updates_button, self.google_button)      # a new release stays in sight the longest
+            spare = [button for button in order if button is not None]
             self.google_button.setText("Google account")
             used = self.titles.minimumSize().width() + self.search.minimumWidth() + self.header.spacing() + \
                 sum(width(button) for button in (self.sort_button, self.install_button, *spare))
@@ -2954,6 +3025,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             wait = poll_wait(self.isMinimized() or not self.isVisible(), self.isActiveWindow(), busy)
             if wait is not None and not self.refreshing and time.monotonic() - self.polled >= wait: self.refresh()
             if self.big: self.clock.setText(time_of_day(time.localtime()))
+            self.watch_updates()
 
         def sort_setting(self):
             """The setting that keeps this layout's order, and the order it starts with. Each layout remembers its own: the gamepad
@@ -3309,10 +3381,16 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             import qt_binding
             from qt_binding.QtCore import qVersion
             folder = license_folder()
+            version = self.emulator_version()
+            newest = str(self.settings.value("updates/newest", ""))
+            automatic = self.updates_automatic()
+            def switch(): self.set_updates_automatic(not automatic); self.show_update(); self.about()
             self.show_sheet("About Bifrost", [
                 *([("Open licenses", lambda: self.open_path(folder), True, "")] if folder and not android_gamepad.in_game_mode() else []),
+                ("Tell me about new versions: " + ("on" if automatic else "off"), switch, True, ""),
                 ("Close", None, True, "")],
-                about_text(self.emulator_version(), qt_binding.NAME, qVersion(), folder is not None and folder.name == "licenses"))
+                about_text(version.replace("bifrost-emu", "Bifrost"), release_status(version.split()[-1], newest, self.updates_checked(2 * UPDATE_INTERVAL)),
+                           theme()["text"].name(), qt_binding.NAME, qVersion(), folder is not None and folder.name == "licenses"))
 
         def copy_crash_report(self):
             app = self.drawer_app()
@@ -3493,6 +3571,7 @@ def show(state, fullscreen=False, *, emu=None):
     window.fullscreen_wanted = fullscreen or window.big or android_gamepad.in_game_mode()
     window.present()
     window.check_setup()
+    window.watching_updates = True; window.watch_updates()
     # Each accepted socket is held until it disconnects. Its wrapper and its `receive` slot refer only to each other, and
     # PyQt6 drops the slot when a garbage collection frees that pair: the request's line then never reached `receive`, and
     # a second `asgard launcher` timed out instead of bringing this window forward. PySide6 keeps the slot.

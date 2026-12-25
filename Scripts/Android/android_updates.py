@@ -267,6 +267,24 @@ def check(root, fetch=open_url, cancel=None):
         raise UpdateError(detail) from error
 
 
+def newer(version, installed):
+    """Is release `version` newer than the one installed? Not when either isn't a version."""
+    release, own = version_key(version), version_key(installed)
+    return release is not None and own is not None and release > own
+
+
+def in_background(function):
+    """Run `function` on a thread that doesn't keep the program open; its result is in the Future this returns."""
+    future = Future()
+    def job():
+        try:
+            future.set_result(function())
+        except Exception as error:
+            future.set_exception(error)
+    threading.Thread(target=job, name="asgard-update-watch", daemon=True).start()
+    return future
+
+
 def stop_if_cancelled(cancel):
     if cancel.is_set():
         raise Cancelled("Download canceled. Nothing was installed.")

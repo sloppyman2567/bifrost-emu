@@ -64,6 +64,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ### App library
 
+- Asgard tells you when a new version of Bifrost is out. It looks once a day, and it doesn't download anything until you choose to.
+  You can switch this off in **Library menu → About Bifrost…**, which also shows your version at the top now.
 - **Copy report** now says what the game was spoofed as, and which phone, chip and graphics card it saw. Without spoofing it
   names Bifrost's own device. A run from before this update doesn't have these lines.
 

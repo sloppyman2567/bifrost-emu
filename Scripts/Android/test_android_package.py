@@ -19,6 +19,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import types
 from contextlib import ExitStack
 import time
 from types import SimpleNamespace
@@ -2785,18 +2786,57 @@ class LauncherLibraryTests(unittest.TestCase):
             self.assertEqual(folder(root), root.parent / "licenses")
             (root.parent / "licenses").rmdir()
             self.assertEqual(folder(root), root / "LICENSES")            # installed without the AppImage
-        text = self.launcher.about_text("bifrost-emu 9.8.7", "PySide6", "6.12.0", True)
-        for fact in ("bifrost-emu 9.8.7", "Qt 6.12.0 through PySide6 (LGPL 3)", "OpenJDK"): self.assertIn(fact, text)
-        self.assertNotIn("OpenJDK", self.launcher.about_text("", "PyQt6", "6", False))
+        text = self.launcher.about_text("Bifrost 9.8.7", "9.9.0 is available.", "#ffffff", "PySide6", "6.12.0", True)
+        for fact in ("Bifrost 9.8.7", "9.9.0 is available.", "Qt 6.12.0 through PySide6 (LGPL 3)", "OpenJDK"): self.assertIn(fact, text)
+        self.assertNotIn("OpenJDK", self.launcher.about_text("", "", "#ffffff", "PyQt6", "6", False))
         opened = []; self.window.open_path = opened.append
         self.window.launcher_menu(); self.settle()
         next(row for row in self.window.sheet.rows if row.name.text() == "About Bifrost…").step(1); self.settle(lambda: self.window.sheet)
-        self.assertEqual([row.name.text() for row in self.window.sheet.rows], ["Open licenses", "Close"])
+        self.assertEqual([row.name.text() for row in self.window.sheet.rows],
+                         ["Open licenses", "Tell me about new versions: on", "Close"])
         self.window.choose_layout(True); self.settle()
         self.window.about(); self.settle(); note = self.window.sheet.note
         self.assertGreaterEqual(note.height(), note.heightForWidth(note.width()))                 # nothing is cut off
         self.window.sheet.rows[0].step(1); self.settle(lambda: opened)
         self.assertEqual(opened, [ROOT / "LICENSES"])
+
+    def test_a_newer_release_is_announced_once_a_day(self):
+        import android_updates
+        window, asked, answer = self.window, [], ["9.9.0"]
+        def check(root):
+            asked.append(root)
+            if answer[0] is None: raise android_updates.UpdateError("offline")
+            return types.SimpleNamespace(version=answer[0])
+        def look(window):
+            window.watch_updates(); self.settle(lambda: window.update_look is None or window.update_look.done()); window.watch_updates()
+        def menu(window):
+            window.launcher_menu(); self.settle(); names = [row.name.text() for row in window.sheet.rows]
+            window.sheet.close_sheet(); self.settle(); return names
+        with patch.object(android_updates, "check", check), \
+                patch.object(self.launcher.subprocess, "run", return_value=types.SimpleNamespace(stdout="bifrost-emu 9.8.7\n")):
+            look(window); self.assertEqual(asked, [])                       # only the library that asgard opens looks
+            window.watching_updates = True; answer[0] = None; look(window); look(window)
+            self.assertEqual((len(asked), window.notice.isVisible()), (1, False))   # offline: not a word, and not again at once
+            window.update_retry = 0; answer[0] = "9.9.0"; look(window)
+            self.assertEqual(window.notice_text.text(), "Bifrost 9.9.0 is out. You have 9.8.7.")
+            self.assertEqual((window.updates_button.text(), menu(window)[0]), ("Update to 9.9.0", "Update to 9.9.0…"))
+            look(window); self.assertEqual(len(asked), 2)                   # once a day
+            window.go_back(); self.assertFalse(window.notice.isVisible())
+            again = self.open_window(); again.watching_updates = True; look(again)
+            self.assertEqual((len(asked), again.notice.isVisible(), again.updates_button.text()), (2, False, "Update to 9.9.0"))
+            self.settings.setValue("updates/checked", 0); answer[0] = "9.10.0"; look(again)
+            self.assertTrue(again.notice.isVisible())                       # the next release is news again
+            again.about(); self.settle(); again.sheet.rows[1].step(1)       # switched off
+            self.settle(lambda: again.sheet and again.sheet.rows[1].name.text().endswith("off"))
+            self.settings.setValue("updates/checked", 0); look(again)
+            self.assertEqual((len(asked), again.update, again.updates_button.text()), (3, None, "Updates…"))
+
+    def test_the_about_page_compares_with_the_newest_release(self):
+        status = self.launcher.release_status
+        self.assertEqual([status("2.4.0", "", True), status("2.4.0", "2.4.0", True)], ["", "This is the newest release."])
+        self.assertEqual(status("2.4.0", "2.10.0", False), "2.10.0 is available.")
+        self.assertEqual(status("2.4.0", "2.3.0", True), "This is newer than the latest release, 2.3.0.")
+        self.assertEqual(status("2.4.0", "2.4.0", False), "")          # checks are off, or GitHub was out of reach for days
 
     def test_the_benchmarks_of_an_app_are_shown_compared_and_deleted(self):
         from test_android_benchmark import write
