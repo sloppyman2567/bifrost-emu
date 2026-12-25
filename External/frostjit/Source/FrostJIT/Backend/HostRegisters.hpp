@@ -16,17 +16,19 @@
 //   The ExecutionContext* is read from CPU::jit_emu (emit_load_emu), not kept in a register.
 //
 // ── Guest state in CPU ──────────────────────────────────────────────────
-//   regs[0..30], sp, pc and the NZCV image (nzcv_host) at REGS_OFF, SP_OFF,
+//   x0-x30, sp, pc and the NZCV image (nzcv_host) at reg_off(n), SP_OFF,
 //   PC_OFF and NZCV_OFF; FrostJIT.cpp checks them against CPU with static_assert.
 #pragma once
 #include <cstdint>
+#include "System/Core/GuestRegs.hpp"
 namespace arm64emu {
 struct HostRegisters {
     // Byte offsets into CPU; FrostJIT.cpp checks them with static_assert.
-    static constexpr int NZCV_OFF   = 28;
-    static constexpr int PC_OFF     = 32;
-    static constexpr int SP_OFF     = 40;
-    static constexpr int REGS_OFF   = 48;
+    static constexpr int NZCV_OFF   = 12;
+    static constexpr int PC_OFF     = 16;
+    static constexpr int SP_OFF     = 24;
+    static constexpr int REGS_OFF   = 32;
+    static constexpr int reg_off(int n) { return REGS_OFF + 8 * GuestRegs::slot(n); }  // Xn, n <= 30; not REGS_OFF + 8 * n
     static constexpr int V_OFF      = 320;  // v[0] — 32 × 16-byte VReg {lo, hi}
     // Byte offsets of Vn's halves: lo (bits 63:0) and hi (bits 127:64). A whole
     // register is one 16-byte access at vlo_off(n).
@@ -42,8 +44,8 @@ struct HostRegisters {
     static constexpr int R8=8, R9=9, R10=10, R11=11;
     static constexpr int R12=12, R13=13, R14=14, R15=15;
     static constexpr int CPU_REG = RBX;
-    // CPU_REG points this far into the CPU, so an 8-bit displacement reaches its first 256 bytes: the fields every block
-    // exit reads, SP, PC, NZCV and x0-x25. emit_modrm_disp subtracts it; every emitter takes plain struct offsets.
+    // CPU_REG points this far into the CPU, so an 8-bit displacement reaches its first 256 bytes: the fields block
+    // exits read, SP, PC, NZCV, x0-x25, x29 and x30. emit_modrm_disp subtracts it; every emitter takes plain struct offsets.
     static constexpr int kCpuBias = 128;
     static constexpr int EMU_REG = R14;
     static constexpr int WIN_REG = R10;

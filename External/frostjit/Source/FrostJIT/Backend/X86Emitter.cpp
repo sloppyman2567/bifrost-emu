@@ -442,18 +442,18 @@ void FrostJIT::emit_load_emu(int dst) { emit_load(dst, CPU_REG, offsetof(CPU, ji
 void FrostJIT::emit_store_emu(int src) { emit_store(CPU_REG, offsetof(CPU, jit_emu), src); }
 // ── ARM64 reg access (through CPU_REG, by struct offset) ──────────────────
 void FrostJIT::emit_load_arm(int xr, int ar) {
-    if (ar >= 0 && ar <= 30) emit_load(xr, CPU_REG, REGS_OFF + 8*ar);
+    if (ar >= 0 && ar <= 30) emit_load(xr, CPU_REG, reg_off(ar));
     else if (ar == 31)       emit_load(xr, CPU_REG, SP_OFF);
     else                     emit_mov_imm32(xr, 0); // XZR
 }
 void FrostJIT::emit_store_arm(int ar, int xr) {
-    if (ar >= 0 && ar <= 30) emit_store(CPU_REG, REGS_OFF + 8*ar, xr);
+    if (ar >= 0 && ar <= 30) emit_store(CPU_REG, reg_off(ar), xr);
     else if (ar == 31)       emit_store(CPU_REG, SP_OFF, xr);
     // XZR — discard
 }
 void FrostJIT::emit_store_arm_imm32(int ar, int32_t imm) {
     int32_t off;
-    if (ar >= 0 && ar <= 30) off = REGS_OFF + 8 * ar;
+    if (ar >= 0 && ar <= 30) off = reg_off(ar);
     else if (ar == 31)       off = SP_OFF;
     else                     return;  // XZR — discard
     emit_byte(rex(true, false, false, CPU_REG >= 8));

@@ -455,12 +455,10 @@ uint64_t build_ucontext(Memory& mem, uint64_t uc_addr, CPU& cpu,
     memcpy(buf + 40,  &saved_mask, 8);
     // sigcontext is 16-byte aligned after the 128-byte signal mask.
     memcpy(buf + 176, &fault_addr, 8);
-    // NOT sizeof(cpu.regs) (256 bytes). The AArch64 ucontext_t has
-    // uc_mcontext.regs[31] (X0..X30) at offset 184, followed by sp at
-    // offset 432. Copy only architectural GPRs, never the emulator's
-    // extra regs[31] slot, which would overlap the saved stack pointer.
-    constexpr size_t REGS_BYTES = 31 * sizeof(uint64_t);  // 248
-    memcpy(buf + 184, cpu.regs, REGS_BYTES);
+    // The AArch64 ucontext_t has uc_mcontext.regs[31] (X0..X30) at offset 184, followed by sp at offset 432.
+    uint64_t x[31];
+    cpu.regs.copy_to(x);
+    memcpy(buf + 184, x, sizeof(x));
     memcpy(buf + 184, &saved_x0,   8);
     memcpy(buf + 432, &cpu.sp,     8);
     memcpy(buf + 440, &saved_pc,   8);
@@ -512,7 +510,9 @@ bool restore_ucontext(Memory& mem, CPU& cpu, uint64_t uc_addr) {
     const uint32_t stack_flags = read32(24);
     if (stack_flags & ~(CPU::AltStack::SS_ONSTACK_EMU |
                         CPU::AltStack::SS_DISABLE_EMU)) return false;
-    memcpy(cpu.regs, buf + 184, 31 * sizeof(uint64_t));
+    uint64_t x[31];
+    memcpy(x, buf + 184, sizeof(x));
+    cpu.regs.copy_from(x);
     cpu.regs[31] = 0;
     cpu.sp = read64(432);
     cpu.pc = read64(440);
@@ -806,7 +806,7 @@ bool deliver_signal(Emulator& emu, CPU& cpu, SignalTable& sigtab, int signo,
     // The pending sigsuspend (if any) has now been satisfied: its saved
     // mask is captured in this frame.
     cpu.sigsuspend_active = false;
-    memcpy(frame.regs, cpu.regs, sizeof(frame.regs));
+    cpu.regs.copy_to(frame.regs);
     frame.regs[0]     = saved_x0;
     frame.sp          = cpu.sp;
     frame.pc          = saved_pc;

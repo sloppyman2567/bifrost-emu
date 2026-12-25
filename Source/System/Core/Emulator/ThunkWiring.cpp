@@ -70,7 +70,7 @@ void Emulator::wire_thunk_glfw_cb_runner_() {
                size_t n_fargs) -> uint64_t {
             if (fn == 0) return 0;
             struct SavedState {
-                uint64_t regs[32];
+                GuestRegs regs;
                 uint64_t sp, pc;
                 uint32_t pstate;
                 VReg v[32];
@@ -79,7 +79,7 @@ void Emulator::wire_thunk_glfw_cb_runner_() {
                 uint64_t sigmask;
                 bool running;
             } saved;
-            std::memcpy(saved.regs, cpu.regs, sizeof(saved.regs));
+            saved.regs = cpu.regs;
             saved.sp = cpu.sp;
             saved.pc = cpu.pc;
             saved.pstate = cpu.nzcv_host;
@@ -91,7 +91,7 @@ void Emulator::wire_thunk_glfw_cb_runner_() {
             saved.sigmask = cpu.sigmask;
             saved.running = cpu.running;
             auto restore = [&]() {
-                std::memcpy(cpu.regs, saved.regs, sizeof(saved.regs));
+                cpu.regs = saved.regs;
                 cpu.sp = saved.sp;
                 cpu.pc = saved.pc;
                 cpu.nzcv_host = saved.pstate;
@@ -329,10 +329,10 @@ void Emulator::ensure_thunk_linker_() {
         });
     dyn_linker_->set_ifunc_resolver([this](CPU& cpu, uint64_t a) -> uint64_t {
         if (a == 0) return 0;
-        struct SavedState { uint64_t regs[32]; uint64_t sp, pc; uint32_t pstate; VReg v[32]; uint32_t fpcr, fpsr; uint64_t tpidr_el0, tpidrro_el0; uint64_t sigmask; bool running; } s{};
-        std::memcpy(s.regs, cpu.regs, sizeof(s.regs)); s.sp=cpu.sp; s.pc=cpu.pc; s.pstate = cpu.nzcv_host;
+        struct SavedState { GuestRegs regs; uint64_t sp, pc; uint32_t pstate; VReg v[32]; uint32_t fpcr, fpsr; uint64_t tpidr_el0, tpidrro_el0; uint64_t sigmask; bool running; } s{};
+        s.regs = cpu.regs; s.sp=cpu.sp; s.pc=cpu.pc; s.pstate = cpu.nzcv_host;
         std::memcpy(s.v, cpu.v, sizeof(s.v));        s.fpcr=cpu.fpcr; s.fpsr=cpu.fpsr; s.tpidr_el0=cpu.tpidr_el0; s.tpidrro_el0=cpu.tpidrro_el0; s.sigmask=cpu.sigmask; s.running=cpu.running;
-        auto restore=[&](){ std::memcpy(cpu.regs, s.regs, sizeof(s.regs)); cpu.sp=s.sp; cpu.pc=s.pc; cpu.nzcv_host = s.pstate; std::memcpy(cpu.v, s.v, sizeof(s.v)); cpu.fpcr=s.fpcr; cpu.fpsr=s.fpsr; cpu.tpidr_el0=s.tpidr_el0; cpu.tpidrro_el0=s.tpidrro_el0; cpu.sigmask=s.sigmask; cpu.running=s.running; };
+        auto restore=[&](){ cpu.regs = s.regs; cpu.sp=s.sp; cpu.pc=s.pc; cpu.nzcv_host = s.pstate; std::memcpy(cpu.v, s.v, sizeof(s.v)); cpu.fpcr=s.fpcr; cpu.fpsr=s.fpsr; cpu.tpidr_el0=s.tpidr_el0; cpu.tpidrro_el0=s.tpidrro_el0; cpu.sigmask=s.sigmask; cpu.running=s.running; };
         static thread_local uint64_t scratch=0; static thread_local const Emulator* scratch_owner=nullptr;
         if (scratch==0 || scratch_owner!=this) { scratch=mem_.mmap_alloc_callback_stack(64*1024); scratch_owner=this; if(scratch==0){ restore(); return 0; } }
         uint64_t top=scratch+64*1024; constexpr uint64_t SR=0x1000;
@@ -346,10 +346,10 @@ void Emulator::ensure_thunk_linker_() {
     });
     dyn_linker_->set_init_runner([this](CPU& cpu, uint64_t fn) {
         if(!fn) return;
-        struct SavedState { uint64_t regs[32]; uint64_t sp, pc; uint32_t pstate; VReg v[32]; uint32_t fpcr, fpsr; uint64_t tpidr_el0, tpidrro_el0; uint64_t sigmask; bool running; } s{};
-        std::memcpy(s.regs, cpu.regs, sizeof(s.regs)); s.sp=cpu.sp; s.pc=cpu.pc; s.pstate = cpu.nzcv_host;
+        struct SavedState { GuestRegs regs; uint64_t sp, pc; uint32_t pstate; VReg v[32]; uint32_t fpcr, fpsr; uint64_t tpidr_el0, tpidrro_el0; uint64_t sigmask; bool running; } s{};
+        s.regs = cpu.regs; s.sp=cpu.sp; s.pc=cpu.pc; s.pstate = cpu.nzcv_host;
         std::memcpy(s.v, cpu.v, sizeof(s.v));        s.fpcr=cpu.fpcr; s.fpsr=cpu.fpsr; s.tpidr_el0=cpu.tpidr_el0; s.tpidrro_el0=cpu.tpidrro_el0; s.sigmask=cpu.sigmask; s.running=cpu.running;
-        auto restore=[&](){ std::memcpy(cpu.regs, s.regs, sizeof(s.regs)); cpu.sp=s.sp; cpu.pc=s.pc; cpu.nzcv_host = s.pstate; std::memcpy(cpu.v, s.v, sizeof(s.v)); cpu.fpcr=s.fpcr; cpu.fpsr=s.fpsr; cpu.tpidr_el0=s.tpidr_el0; cpu.tpidrro_el0=s.tpidrro_el0; cpu.sigmask=s.sigmask; cpu.running=s.running; };
+        auto restore=[&](){ cpu.regs = s.regs; cpu.sp=s.sp; cpu.pc=s.pc; cpu.nzcv_host = s.pstate; std::memcpy(cpu.v, s.v, sizeof(s.v)); cpu.fpcr=s.fpcr; cpu.fpsr=s.fpsr; cpu.tpidr_el0=s.tpidr_el0; cpu.tpidrro_el0=s.tpidrro_el0; cpu.sigmask=s.sigmask; cpu.running=s.running; };
         if(dyn_linker_ && dyn_linker_->static_tls_size()>0 && cpu.tpidr_el0==0){ cpu.tpidr_el0=dyn_linker_->thread_pointer(); cpu.tpidrro_el0=cpu.tpidr_el0; }
         static thread_local uint64_t scratch=0; static thread_local const Emulator* scratch_owner=nullptr;
         if (scratch==0 || scratch_owner!=this) { scratch=mem_.mmap_alloc_callback_stack(64*1024); scratch_owner=this; if(scratch==0){ restore(); return; } }
@@ -360,10 +360,10 @@ void Emulator::ensure_thunk_linker_() {
         restore();
     });
     dyn_linker_->set_guest_call_args([this](CPU& cpu, uint64_t fn, uint64_t a0, uint64_t a1, uint64_t a2) -> uint64_t {
-        struct SavedState { uint64_t regs[32]; uint64_t sp, pc; uint32_t pstate; VReg v[32]; uint32_t fpcr, fpsr; uint64_t tpidr_el0, tpidrro_el0; uint64_t sigmask; bool running; } s{};
-        std::memcpy(s.regs, cpu.regs, sizeof(s.regs)); s.sp=cpu.sp; s.pc=cpu.pc; s.pstate = cpu.nzcv_host;
+        struct SavedState { GuestRegs regs; uint64_t sp, pc; uint32_t pstate; VReg v[32]; uint32_t fpcr, fpsr; uint64_t tpidr_el0, tpidrro_el0; uint64_t sigmask; bool running; } s{};
+        s.regs = cpu.regs; s.sp=cpu.sp; s.pc=cpu.pc; s.pstate = cpu.nzcv_host;
         std::memcpy(s.v, cpu.v, sizeof(s.v));        s.fpcr=cpu.fpcr; s.fpsr=cpu.fpsr; s.tpidr_el0=cpu.tpidr_el0; s.tpidrro_el0=cpu.tpidrro_el0; s.sigmask=cpu.sigmask; s.running=cpu.running;
-        auto restore=[&](){ std::memcpy(cpu.regs, s.regs, sizeof(s.regs)); cpu.sp=s.sp; cpu.pc=s.pc; cpu.nzcv_host = s.pstate; std::memcpy(cpu.v, s.v, sizeof(s.v)); cpu.fpcr=s.fpcr; cpu.fpsr=s.fpsr; cpu.tpidr_el0=s.tpidr_el0; cpu.tpidrro_el0=s.tpidrro_el0; cpu.sigmask=s.sigmask; cpu.running=s.running; };
+        auto restore=[&](){ cpu.regs = s.regs; cpu.sp=s.sp; cpu.pc=s.pc; cpu.nzcv_host = s.pstate; std::memcpy(cpu.v, s.v, sizeof(s.v)); cpu.fpcr=s.fpcr; cpu.fpsr=s.fpsr; cpu.tpidr_el0=s.tpidr_el0; cpu.tpidrro_el0=s.tpidrro_el0; cpu.sigmask=s.sigmask; cpu.running=s.running; };
         if(dyn_linker_ && dyn_linker_->static_tls_size()>0 && cpu.tpidr_el0==0){ cpu.tpidr_el0=dyn_linker_->thread_pointer(); cpu.tpidrro_el0=cpu.tpidr_el0; }
         static thread_local uint64_t ss=0; static thread_local const Emulator* ss_owner=nullptr;
         if(!ss || ss_owner!=this){ ss=mem_.mmap_alloc_callback_stack(64*1024); ss_owner=this; if(!ss){ restore(); return 0; } }
@@ -408,7 +408,7 @@ uint64_t Emulator::call_guest_function_impl(CPU& cpu, uint64_t fn,
     const uint64_t saved_svc = cpu.jit_svc_pc;
     const bool saved_dispatch = cpu.jit_dispatch_requested;
     struct SavedState {
-        uint64_t regs[32];
+        GuestRegs regs;
         uint64_t sp, pc;
         uint32_t pstate;
         VReg v[32];
@@ -417,7 +417,7 @@ uint64_t Emulator::call_guest_function_impl(CPU& cpu, uint64_t fn,
         uint64_t sigmask;
         bool running;
     } saved;
-    std::memcpy(saved.regs, cpu.regs, sizeof(saved.regs));
+    saved.regs = cpu.regs;
     saved.sp = cpu.sp;
     saved.pc = cpu.pc;
     saved.pstate = cpu.nzcv_host;
@@ -429,7 +429,7 @@ uint64_t Emulator::call_guest_function_impl(CPU& cpu, uint64_t fn,
     saved.sigmask = cpu.sigmask;
     saved.running = cpu.running;
     auto restore = [&]() {
-        std::memcpy(cpu.regs, saved.regs, sizeof(saved.regs));
+        cpu.regs = saved.regs;
         cpu.sp = saved.sp;
         cpu.pc = saved.pc;
         cpu.nzcv_host = saved.pstate;

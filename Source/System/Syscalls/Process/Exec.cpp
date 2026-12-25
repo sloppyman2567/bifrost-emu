@@ -513,7 +513,7 @@ int64_t syscall_execve(Emulator& emu, CPU& cpu) {
     cpu.set_nzcv(0);
     cpu.running = true;
     cpu.exit_code = 0;
-    memset(cpu.regs, 0, sizeof(cpu.regs));
+    cpu.regs = {};
     emu.debugger().exec(cpu);
     memset(cpu.v, 0, sizeof(cpu.v));
     cpu.tid = emu.vfs().process_ids().pid;  // exec keeps the PID; the leader TID equals it

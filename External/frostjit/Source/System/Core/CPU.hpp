@@ -13,6 +13,7 @@
 //   - Clear-child-tid pointer (for clone(CLONE_CHILD_CLEARTID) + futex)
 #pragma once
 #include "Bifrost/Types.hpp"
+#include "System/Core/GuestRegs.hpp"
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -69,18 +70,7 @@ void* jit_no_targets();  // FrostJIT::no_targets_ (Runtime/CodeCache/CodeCache.c
 class CPU {
 public:
     // The first 256 bytes are the ones generated code reaches with an 8-bit displacement (FrostJIT::kCpuBias): what
-    // every block exit reads, then SP and x0-x25. Keep the order; FrostJIT.cpp checks the offsets.
-    // Host-managed return boundary for guest SDL thread functions. Nested
-    // native call dispatch must unwind when a nonlocal jump reaches it.
-    // 0 for none. Below kStopPcLimit, where Linux maps nothing (vm.mmap_min_addr), no code has it. One above may name real code:
-    // the JIT keeps its followed paths off such a pc once a native entry has shown it (FrostJIT::keep_stop_apart).
-    uint64_t jit_stop_pc = 0;
-    static constexpr uint64_t kStopPcLimit = 0x10000;
-    // Bound host frames independently of the guest's stack. At the limit,
-    // native callers unwind without resuming their guest continuations;
-    // the outer dispatcher continues at the already committed CPU.pc.
-    static constexpr uint64_t JIT_MAX_CALL_DEPTH = 16;
-    uint64_t jit_call_depth = 0;
+    // block exits read, then SP, x0-x25, x29 and x30. Keep the order; FrostJIT.cpp checks the offsets.
     // Host-only: the DispatchCaches::IblTable (indirect-branch targets) generated code
     // looks in, bound at every native entry (FrostJIT::bind_ibl). Never null: a CPU starts with the table that never matches.
     void* jit_ibl_table = jit_no_targets();
@@ -105,7 +95,18 @@ public:
     // on the fact that writing 0 to regs[31] is harmless (but it would
     // corrupt the XZR semantics if we then read it back expecting 0).
     // We treat writes to regs[31] as no-ops at the call sites.
-    uint64_t regs[32] = {0};
+    GuestRegs regs;
+    // Host-managed return boundary for guest SDL thread functions. Nested
+    // native call dispatch must unwind when a nonlocal jump reaches it.
+    // 0 for none. Below kStopPcLimit, where Linux maps nothing (vm.mmap_min_addr), no code has it. One above may name real code:
+    // the JIT keeps its followed paths off such a pc once a native entry has shown it (FrostJIT::keep_stop_apart).
+    uint64_t jit_stop_pc = 0;
+    static constexpr uint64_t kStopPcLimit = 0x10000;
+    // Bound host frames independently of the guest's stack. At the limit,
+    // native callers unwind without resuming their guest continuations;
+    // the outer dispatcher continues at the already committed CPU.pc.
+    static constexpr uint64_t JIT_MAX_CALL_DEPTH = 16;
+    uint64_t jit_call_depth = 0;
     bool     running = true;
     int      exit_code = 0;
     // SIMD/FP register file. Each Vn is 128 bits (16 bytes). We store as
@@ -492,7 +493,7 @@ public:
     // fields; the caller is responsible for resetting the pending queue
     // and exclusive monitor as needed (see Threads.cpp spawn_thread).
     void copy_arch_state_from(const CPU& src) {
-        std::memcpy(regs, src.regs, sizeof(regs));
+        regs = src.regs;
         sp = src.sp;
         pc = src.pc;
         nzcv_host = src.nzcv_host;

@@ -695,7 +695,7 @@ void Emulator::load_initial_elf(const std::string& path, std::vector<std::string
                 // irrelevant — ifunc resolution runs at load time before
                 // any signals can be pending.
                 struct SavedState {
-                    uint64_t regs[32];
+                    GuestRegs regs;
                     uint64_t sp, pc;
                     uint32_t pstate;
                     VReg v[32];
@@ -704,8 +704,7 @@ void Emulator::load_initial_elf(const std::string& path, std::vector<std::string
                     uint64_t sigmask;
                     bool running;
                 } saved;
-                static_assert(sizeof(saved.regs) == sizeof(cpu.regs), "");
-                std::memcpy(saved.regs, cpu.regs, sizeof(saved.regs));
+                saved.regs = cpu.regs;
                 saved.sp = cpu.sp;
                 saved.pc = cpu.pc;
                 saved.pstate = cpu.nzcv_host;
@@ -717,7 +716,7 @@ void Emulator::load_initial_elf(const std::string& path, std::vector<std::string
                 saved.sigmask = cpu.sigmask;
                 saved.running = cpu.running;
                 auto restore = [&]() {
-                    std::memcpy(cpu.regs, saved.regs, sizeof(saved.regs));
+                    cpu.regs = saved.regs;
                     cpu.sp = saved.sp;
                     cpu.pc = saved.pc;
                     cpu.nzcv_host = saved.pstate;
@@ -804,7 +803,7 @@ void Emulator::load_initial_elf(const std::string& path, std::vector<std::string
                 // Save architectural state (same pattern as ifunc resolver).
                 // `cpu` is the caller's parked CPU (cpu at startup).
                 struct SavedState {
-                    uint64_t regs[32];
+                    GuestRegs regs;
                     uint64_t sp, pc;
                     uint32_t pstate;
                     VReg v[32];
@@ -813,7 +812,7 @@ void Emulator::load_initial_elf(const std::string& path, std::vector<std::string
                     uint64_t sigmask;
                     bool running;
                 } saved;
-                std::memcpy(saved.regs, cpu.regs, sizeof(saved.regs));
+                saved.regs = cpu.regs;
                 saved.sp = cpu.sp;
                 saved.pc = cpu.pc;
                 saved.pstate = cpu.nzcv_host;
@@ -825,7 +824,7 @@ void Emulator::load_initial_elf(const std::string& path, std::vector<std::string
                 saved.sigmask = cpu.sigmask;
                 saved.running = cpu.running;
                 auto restore = [&]() {
-                    std::memcpy(cpu.regs, saved.regs, sizeof(saved.regs));
+                    cpu.regs = saved.regs;
                     cpu.sp = saved.sp;
                     cpu.pc = saved.pc;
                     cpu.nzcv_host = saved.pstate;
@@ -913,7 +912,7 @@ void Emulator::load_initial_elf(const std::string& path, std::vector<std::string
                                                       uint64_t arg2) -> uint64_t {
                 if (fn_addr == 0) return 0;
                 struct SavedState {
-                    uint64_t regs[32];
+                    GuestRegs regs;
                     uint64_t sp, pc;
                     uint32_t pstate;
                     VReg v[32];
@@ -922,7 +921,7 @@ void Emulator::load_initial_elf(const std::string& path, std::vector<std::string
                     uint64_t sigmask;
                     bool running;
                 } saved;
-                std::memcpy(saved.regs, cpu.regs, sizeof(saved.regs));
+                saved.regs = cpu.regs;
                 saved.sp = cpu.sp;
                 saved.pc = cpu.pc;
                 saved.pstate = cpu.nzcv_host;
@@ -934,7 +933,7 @@ void Emulator::load_initial_elf(const std::string& path, std::vector<std::string
                 saved.sigmask = cpu.sigmask;
                 saved.running = cpu.running;
                 auto restore = [&]() {
-                    std::memcpy(cpu.regs, saved.regs, sizeof(saved.regs));
+                    cpu.regs = saved.regs;
                     cpu.sp = saved.sp;
                     cpu.pc = saved.pc;
                     cpu.nzcv_host = saved.pstate;

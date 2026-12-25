@@ -197,7 +197,7 @@ void FrostJIT::emit_nzcv_recompute(bool from_memory) {
     };
     if (r.a < 0) emit_mov_imm64(RAX, static_cast<uint64_t>(r.a_imm));
     else if (const int h = home(r.a); h >= 0) emit_mov_reg(RAX, h);
-    else emit_load(RAX, CPU_REG, REGS_OFF + 8 * r.a);
+    else emit_load(RAX, CPU_REG, reg_off(r.a));
     if (r.a >= 0 && r.a_imm) {
         // lea rax,[rax + disp32]; the following 32-bit operation ignores
         // the high half when the original setter wrote Wn.
@@ -223,7 +223,7 @@ void FrostJIT::emit_nzcv_recompute(bool from_memory) {
     } else {
         if (r.w64) emit_byte(0x48);
         emit_byte(kRegOp[r.kind]);
-        emit_modrm_disp(RAX, CPU_REG, REGS_OFF + 8 * r.b);
+        emit_modrm_disp(RAX, CPU_REG, reg_off(r.b));
     }
     emit_materialize_flags(r.kind == 0, false);
 }

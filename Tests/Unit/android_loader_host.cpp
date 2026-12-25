@@ -62,7 +62,7 @@ static TaggedRun run_tagged(bool jit, uint64_t tag) {
     }
     assert(cpu.pc == stop);
     TaggedRun r{};
-    std::memcpy(r.regs, cpu.regs, sizeof(r.regs));
+    std::memcpy(r.regs, &cpu.regs[0], sizeof(r.regs));
     r.q1[0] = cpu.v[1].lo; r.q1[1] = cpu.v[1].hi;
     e->mem().read(data, r.data, sizeof(r.data));
     r.steps = cpu.decode_cache_hits + cpu.decode_cache_misses;  // interpreter steps only

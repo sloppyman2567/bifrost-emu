@@ -823,7 +823,7 @@ void FrostJIT::emit_call_native_svc(uint64_t arm_pc) {
         evict_vreg(31);
     }
     // flush_all_vregs left cpu.regs[] current, so x8 is read from memory.
-    emit_load(RCX, CPU_REG, REGS_OFF + 8 * 8);
+    emit_load(RCX, CPU_REG, reg_off(8));
     emit_alu_imm(RCX, 7, THUNK_SVC_NUMBER);  // CMP
     const size_t thunk = emit_jcc_rel32_placeholder(0x4);  // JE
     emit_mov_imm_to_rax(arm_pc);

@@ -70,7 +70,7 @@ void FrostJIT::emit_return_push(uint64_t pc, bool in_state) {
             emit_u32(static_cast<uint32_t>(pc >> 32));
         }
     } else {
-        emit_byte(0xFF); emit_modrm_disp(6, CPU_REG, REGS_OFF + 30 * 8);                   // push qword [x30]
+        emit_byte(0xFF); emit_modrm_disp(6, CPU_REG, reg_off(30));                         // push qword [x30]
     }
 }
 // Where the host `ret` of a matched RET arrives, right behind the host call: RAX = pc, which the RET's block has stored.

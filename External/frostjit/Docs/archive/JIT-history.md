@@ -2,6 +2,24 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## x29 and x30 within a one-byte offset (2026-12-25)
+
+What fills the 64-byte lines of code that really run, in the menu stand-in in Android mode (95% of samples in 175 KB): the lines hold 69% code that runs, 23%
+that doesn't. Of the bytes that run, 34% load and store guest registers, 27% are the guest's own work, 18% guest memory, 4% long constants (most of them in the
+single-threaded table lookup, which games don't use). 11.0% were instructions with a 4-byte offset into `CPU`, nearly all for x29 and x30, which
+function entries and returns save and restore.
+
+They now lie right after x25, and `jit_stop_pc` and `jit_call_depth` behind the registers. The 4-byte form is down to 1.6% of the bytes that run, all code
+together is 2.1% smaller, and instruction cache misses fell 4% in the menu and in dex2oat64. Cycles, paired: the menu -0.5% (standard error 0.3) and -1.2% (0.4) in two
+runs; the Box2D stand-in +0.7% (0.4) and +0.2% (0.3); dex2oat64 +0.3% (0.3) on service-art and +0.1% (0.3) on core-icu4j. One build against
+itself read +0.5% (0.6). So a small gain at best. The interpreter costs the same.
+
+Making the same code bigger on purpose (4-byte offsets where one byte is enough) cost 1.2 to 1.4% cycles for the first step and 2.2 to 2.3% for the second, whose hot
+lines were about 5% more: shrinking hot code by a few percent can't bring much more than that.
+
+Checked: `make verify`, 33 signal, debugger, thread, fork and exec tests, the 73 JIT tests with regions forced early (`jit_cache` fails there with and without this
+change and passes at the defaults), the C API, 1,920 random programs against QEMU without a difference, half of them with regions. No game was run.
+
 ## Whole loops as one region, tried again (2026-12-25)
 
 In a Melon Sandbox recording with a burning pile, and in the Box2D stand-in, about 45% of the main thread is in loops made of several blocks. A region was allowed

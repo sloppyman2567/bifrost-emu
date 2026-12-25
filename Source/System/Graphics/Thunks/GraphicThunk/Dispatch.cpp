@@ -254,7 +254,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 reinterpret_cast<Two>(entry.host_fn)(cpu.regs[0], cpu.regs[1]);
             else
                 reinterpret_cast<One>(entry.host_fn)(cpu.regs[0]);
-            trk->track_state_change(entry.sym, cpu.regs, nullptr, 0);
+            trk->track_state_change(entry.sym, &cpu.regs[0], nullptr, 0);
             if (dbgf.frame_trace) frame_last_call() = entry.name;
             cpu.regs[0] = 0;
             return 0;

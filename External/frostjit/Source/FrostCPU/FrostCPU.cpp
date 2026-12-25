@@ -289,7 +289,7 @@ void CPU::reset() {
     Impl& s = *impl_;
     std::shared_lock lock(s.space->execution);
     arm64emu::CPU& c = s.core;
-    std::memset(c.regs, 0, sizeof(c.regs));
+    c.regs = {};
     c.sp = 0;
     c.pc = 0;
     c.nzcv_host = arm64emu::kHostC;
@@ -401,7 +401,7 @@ uint32_t CPU::get_nzcv() const { return impl_->core.nzcv(); }
 
 void CPU::get_state(CpuState& state) const {
     const arm64emu::CPU& c = impl_->core;
-    std::memcpy(state.x, c.regs, sizeof(state.x));
+    c.regs.copy_to(state.x);
     state.sp = c.sp;
     state.pc = c.pc;
     state.nzcv = c.nzcv();
@@ -417,7 +417,7 @@ void CPU::get_state(CpuState& state) const {
 
 void CPU::set_state(const CpuState& state) {
     arm64emu::CPU& c = impl_->core;
-    std::memcpy(c.regs, state.x, sizeof(state.x));
+    c.regs.copy_from(state.x);
     c.regs[31] = 0;
     c.excl_clear();  // A restored register snapshot carries no exclusive reservation.
     c.sp = state.sp;

@@ -153,7 +153,7 @@ extern "C" void jit_guard_step(arm64emu::ExecutionContext* emu, arm64emu::CPU* c
 // cpu.nzcv_host at entry too (cold entries load them, chain edges flush
 // them first); `host` is that raw image.
 extern "C" void jit_trace_block_entry(arm64emu::CPU* cpu, uint64_t block_pc, uint64_t fwd) {
-    const auto* r = cpu->regs;
+    const auto& r = cpu->regs;
     auto u = [](uint64_t v) { return static_cast<unsigned long long>(v); };
     fprintf(stderr, "[block] tid=%d pc=0x%llx fwd=%d nzcv=%x host=0x%04x x0=0x%llx x1=0x%llx "
             "x2=0x%llx x3=0x%llx x4=0x%llx x5=0x%llx x6=0x%llx x7=0x%llx sp=0x%llx lr=0x%llx\n",

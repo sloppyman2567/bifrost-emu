@@ -90,12 +90,13 @@ static_assert(offsetof(CPU, fpcr)   == FrostJIT::FPCR_OFF,   "CPU fpcr offset mi
 static_assert(offsetof(CPU, fpsr)   == FrostJIT::FPSR_OFF,   "CPU fpsr offset mismatch");
 static_assert(offsetof(CPU, tpidr_el0)   == FrostJIT::TPIDR_OFF, "CPU tpidr_el0 offset mismatch");
 static_assert(offsetof(CPU, tpidrro_el0) == FrostJIT::TPIDRRO_OFF, "CPU tpidrro_el0 offset mismatch");
-// The JIT hardcodes element counts and sizes: regs[31] of 8 bytes and
+// The JIT hardcodes element counts and sizes: 8 bytes a register in GuestRegs' order and
 // v[32] of 16 (vlo_off/vhi_off); a layout change must fail here, not in
 // generated code.
-static_assert(sizeof(CPU::regs) >= 31 * 8, "CPU::regs must hold 31 × 8-byte regs");
+static_assert(sizeof(CPU::regs) == 32 * 8, "CPU::regs must hold 32 × 8-byte regs");
+static_assert(FrostJIT::reg_off(30) < 256 && FrostJIT::reg_off(29) < 256 && FrostJIT::reg_off(25) < 256,
+              "the busy registers must be within an 8-bit displacement of CPU_REG");
 static_assert(sizeof(CPU::v) == 32 * 16, "CPU::v must be 32 × 16 bytes");
-static_assert(sizeof(((CPU*)0)->regs[0]) == 8, "CPU reg element must be 8 bytes");
 // ── Forward decls of slow-path helpers defined in X86Emitter.cpp ──────
 // These are extern "C" so JIT-compiled code can call them by address
 // without name-mangling concerns. The CPU* arg is used for SIGSEGV
@@ -660,7 +661,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                     const int a = ensure_vreg(inst.src1);
                     if (const uint8_t prefix = rex(!is_32bit, a >= 8, false, false); prefix != 0x40) emit_byte(prefix);
                     emit_byte(0x3B);  // cmp r, r/m
-                    emit_modrm_disp(a, CPU_REG, REGS_OFF + 8 * arch);
+                    emit_modrm_disp(a, CPU_REG, reg_off(arch));
                     flags_in_host_ = true;
                     flags_match_pstate_ = false;
                     flags_from_sub_ = true;
@@ -1139,7 +1140,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             // own continuation and also unwinds, so control reaches the
             // dispatcher.
             emit_call_stop_guard();
-            emit_load(RCX, CPU_REG, REGS_OFF + 30 * 8);  // rcx = x30
+            emit_load(RCX, CPU_REG, reg_off(30));        // rcx = x30
             emit_load(RAX, CPU_REG, PC_OFF);             // rax = cpu.pc
             emit_cmp_reg(RAX, RCX);                      // cpu.pc == x30?
             size_t jne_incomplete = emit_jcc_rel32_placeholder(5); // JNE → INCOMPLETE

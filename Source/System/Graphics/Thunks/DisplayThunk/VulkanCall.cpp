@@ -171,7 +171,7 @@ void DisplayThunk::vk_call_(CPU& cpu, const SymbolEntry& entry, bool trace) {
     // ── the arguments ──
     const size_t n_args = info.nargs;
     uint64_t args[kMaxArgs];
-    std::memcpy(args, cpu.regs, 8 * sizeof(uint64_t));
+    std::memcpy(args, &cpu.regs[0], 8 * sizeof(uint64_t));
     for (size_t i = 8; i < kMaxArgs; i++) args[i] = 0;
     if (n_args > 8) {
         const uint8_t* stack = d.mem->guest_to_host_ptr(cpu.sp, Memory::GUEST_PROT_READ, (n_args - 8) * 8);

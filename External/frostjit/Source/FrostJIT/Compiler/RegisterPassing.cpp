@@ -126,7 +126,7 @@ void FrostJIT::emit_carry_writes(size_t at) {
             if (value == static_cast<int32_t>(value)) {
                 emit_store_arm_imm32(w.guest, static_cast<int32_t>(value));
             } else for (int half = 0; half < 2; ++half) {  // mov dword [x], imm32
-                emit_byte(0xC7); emit_modrm_disp(0, CPU_REG, REGS_OFF + 8 * w.guest + 4 * half);
+                emit_byte(0xC7); emit_modrm_disp(0, CPU_REG, reg_off(w.guest) + 4 * half);
                 emit_u32(static_cast<uint32_t>(w.value >> (32 * half)));
             }
             continue;

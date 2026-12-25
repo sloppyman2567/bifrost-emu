@@ -640,8 +640,10 @@ A new history section can make an older "not measured" or "next section" line wr
 - `emit_mt_chain_slot` reads the CPU through its `cpu_reg`: after an exit pops the callee-saved registers
   (ordinary frames) RBX is the caller's, so those pass RDI. Reading RBX there compares
   whatever the C++ caller left in it, which only crashes when the compiler happens to leave it null.
-- `CPU_REG` (RBX) is the CPU's address plus `kCpuBias` (128), so an 8-bit displacement reaches the first 256 bytes of `CPU`: the fields every
-  block exit reads, `pc`, `sp`, NZCV and x0-x25. Emit every CPU access through `emit_modrm_disp` (or the load and store helpers over it) with a
+- `CPU_REG` (RBX) is the CPU's address plus `kCpuBias` (128), so an 8-bit displacement reaches the first 256 bytes of `CPU`: the fields
+  block exits read, `pc`, `sp`, NZCV, x0-x25, x29 and x30. `CPU::regs` is a `GuestRegs` (`System/Core/GuestRegs.hpp`): indexed by register number,
+  but x29 and x30 lie in front of x26-x28, so generated code takes a register's place from `reg_off(n)`, never `REGS_OFF + 8 * n`, and C++
+  copies the file with `copy_to`/`copy_from`; `&regs[0]` is an array up to x25 only. Emit every CPU access through `emit_modrm_disp` (or the load and store helpers over it) with a
   plain struct offset; it subtracts the bias for `CPU_REG` and for no other base. A call argument needs `emit_cpu_address(reg)`, never
   `emit_mov_reg(reg, CPU_REG)`, and a host test that enters code by hand sets RBX the same way (`jit_emitter_slow_paths`). A field added in
   front of `regs` pushes a guest register out of that window. The offsets are checked in `Compiler/FrostJIT.cpp`.

@@ -330,7 +330,8 @@ any other address uses the table. The addresses sit in a small ring in the frame
 only loses the oldest ones. See [ReturnRing.cpp](../Source/FrostJIT/CodeGen/Integer/ReturnRing.cpp).
 
 Generated code finds guest state through RBX, which points 128 bytes into the `CPU` struct. The fields
-that blocks use most sit in the first 256 bytes, where x86 needs a 1-byte offset instead of 4.
+that blocks use most sit in the first 256 bytes, where x86 needs a 1-byte offset instead of 4. x29 and x30
+are among them, so they come before x26-x28 in memory ([GuestRegs.hpp](../Source/System/Core/GuestRegs.hpp)).
 
 ### Several compilers at once
 

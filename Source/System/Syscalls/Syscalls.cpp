@@ -334,7 +334,7 @@ void Emulator::syscall(CPU& cpu) try {
     // BIFROST_SYSCALL_TRACE: a line as each call enters, and the result of the calls syscall_fs handles.
     const bool trace_syscalls = sys_dbg().syscall_trace;
     if (trace_syscalls) trace_syscall_entry(mem(), cpu, num, sys_dbg().syscall_trace_all);
-    if (const int error = path_arguments_error(mem(), num, cpu.regs)) { cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-error)); return; }
+    if (const int error = path_arguments_error(mem(), num, &cpu.regs[0])) { cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-error)); return; }
     // Try each subsystem handler in order. The first one that handles
     // the call returns 0 (with the result already in cpu.regs[0]).
     if (trace_syscalls) {
