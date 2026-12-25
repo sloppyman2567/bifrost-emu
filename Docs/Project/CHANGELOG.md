@@ -10,9 +10,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ## [2.4.0] — faster code and much smoother big games (2026-12-25)
 
-Games feel much smoother than on 2.3.0, and the maintainer calls this the first version that's practical for everyday play. Bifrost needs
-23% less processor time in a physics test and 15% to 22% less in Android's own app compiler. You can now also record how a game runs,
-feel your controller vibrate, use its triggers in more games, and download the libraries a Linux program is missing with one command.
+Games feel much smoother than on 2.3.0. Bifrost needs 23% less processor time in a physics test and 15% to 22% less in Android's own
+app compiler. You can now also record how a game runs, feel your controller vibrate, use its triggers in more games, and download the
+libraries a Linux program is missing with one command.
 
 ### Smoother games
 
@@ -37,8 +37,8 @@ These are results of test programs, compared with 2.3.0. How much a game gains d
 - The translated code is about a quarter smaller in the busiest parts of Unity, which leaves more room in your processor's cache.
 - On systems that hand out large memory pages only on request, programs run 3% to 8% faster.
 - **JIT regions** is a new option under **Settings → Compatibility**. It translates busy code in longer pieces, which took a seventh off
-  the time in our imitation of a big game's menu. The maintainer plays Melon Sandbox, Solar Smash and Hungry Shark World with it on.
-  It's experimental and off by default, so turn it off again if a game crashes or gets slower.
+  the time in our imitation of a big game's menu. It's experimental and off by default, so turn it off again if a game crashes or gets
+  slower.
 - The **JIT disk cache** is on by default for Subway Surfers. It saves translated code for the next start and uses up to 1 GB of disk
   space. You can turn it off under **Settings → Compatibility**.
 

@@ -10,7 +10,7 @@
       <h2 id="version-2-4-0-title">Bifrost 2.4.0</h2>
       <time datetime="2026-12-25">Dec 25, 2026</time>
     </summary>
-    <p>Games feel much smoother than on 2.3.0, and the maintainer calls this the first version that’s practical for everyday play. Bifrost needs 23% less processor time in a physics test and 15% to 22% less in Android’s own app compiler. You can now also record how a game runs, feel your controller vibrate, use its triggers in more games, and download the libraries a Linux program is missing with one command.</p>
+    <p>Games feel much smoother than on 2.3.0. Bifrost needs 23% less processor time in a physics test and 15% to 22% less in Android’s own app compiler. You can now also record how a game runs, feel your controller vibrate, use its triggers in more games, and download the libraries a Linux program is missing with one command.</p>
     <h3>Smoother games</h3>
     <ul>
       <li><strong>Zenless Zone Zero is far smoother in its city.</strong> In a session of 23 minutes with city, puzzles and battles, no frame in the city took longer than about 60 ms. Before, waiting for new textures alone could stop the game for half a second.</li>
@@ -29,7 +29,7 @@
       <li><strong>Short loops</strong> that run for a long time take about a fifth less time in apps with several threads.</li>
       <li>The translated code is about a quarter smaller in the busiest parts of Unity, which leaves more room in your processor’s cache.</li>
       <li>On systems that hand out large memory pages only on request, programs run 3% to 8% faster.</li>
-      <li><strong>JIT regions</strong> is a new option under <strong>Settings → Compatibility</strong>. It translates busy code in longer pieces, which took a seventh off the time in our imitation of a big game’s menu. The maintainer plays Melon Sandbox, Solar Smash and Hungry Shark World with it on. It’s experimental and off by default, so turn it off again if a game crashes or gets slower.</li>
+      <li><strong>JIT regions</strong> is a new option under <strong>Settings → Compatibility</strong>. It translates busy code in longer pieces, which took a seventh off the time in our imitation of a big game’s menu. It’s experimental and off by default, so turn it off again if a game crashes or gets slower.</li>
       <li>The <strong>JIT disk cache</strong> is on by default for Subway Surfers. It saves translated code for the next start and uses up to 1 GB of disk space. You can turn it off under <strong>Settings → Compatibility</strong>.</li>
     </ul>
     <h3>Controllers</h3>
