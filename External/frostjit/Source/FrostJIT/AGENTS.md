@@ -247,6 +247,10 @@ A new history section can make an older "not measured" or "next section" line wr
   leaves the mutex alone, a failed swap in an unlock puts the owner back, and a mutex across two pages or not aligned to 4 is the guest's. Its fault
   sites lead to the guest's code, which makes the access again and faults at its own pc, so a new access there needs a site too. The layout it assumes is
   checked by the host, not here (`NativeLibcRoutines`, `kMutexBuilds` in Bifrost's `NativeLibc.cpp`).
+- Bionic's `sincosf` (`emit_native_sincosf_entry`, `CodeGen/Native/NativeSinCos.cpp`) starts and leaves like the mutex entries (`emit_native_return`,
+  `emit_forget_native_fault`). Its results must have the bits of the guest's code, so never reorder, fuse or split an operation there, and use neither the
+  host's libm nor this entry for `sinf` and `cosf`: Bionic's compiler left their last step unfused. Its check compares every angle
+  (`ALL=1 Scripts/Android/test_android_native_sincosf.sh` in Bifrost).
 - A Lean access may skip its gate compare only when `scan_covered_guards` proves an earlier access of the block used the same
   base value and offset at a width no smaller, with only straight-line scalar ops between and no `BRCOND_SKIP` in the block;
   `guard_checked_` records that the earlier access really emitted its compare. A covered access is still a registered fault site

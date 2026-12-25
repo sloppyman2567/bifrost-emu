@@ -351,6 +351,13 @@ conversion. It checks the mutex's contents and the results of each call, six thr
 inaccessible mutexes and a hook over `pthread_mutex_lock`, with the native entry on, off, with checked accesses, without the return ring and in the interpreter. A Bionic
 whose code isn't known fails it. `BENCH=1` prints the time of a lock and unlock pair with the entry off and on.
 
+### Bionic's sincosf (2026-12-25)
+
+`Scripts/Android/test_android_native_sincosf.sh` (by hand; needs clang, lld and the pinned runtime; a few seconds) runs
+`Tests/Unit/android_bionic_sincosf.c` against the fetched Bionic and the system image's. The results must have the same bits with the native entry on, off
+and in the interpreter, for angles of every size, every rounding mode, both results in one place and addresses that fault. A Bionic whose code
+isn't known fails it. `ALL=1` tries every angle the native entry takes; `BENCH=1` prints the time of a call with the entry off and on.
+
 ### Host-native inflate (2026-12-23)
 
 `Scripts/Android/test_android_native_inflate.sh` (by hand; needs the musl cross compiler and the system image's `libz.so`, or

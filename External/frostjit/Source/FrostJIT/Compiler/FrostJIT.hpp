@@ -1066,6 +1066,7 @@ private:
     std::atomic<uint64_t> lazy_tag_accesses{0};  // accesses compiled that way (-v), on the core
     std::atomic<uint64_t> unguarded_accesses{0};  // accesses compiled without the gate compare (-v), on the core
     std::atomic<uint64_t> native_mutex_entries{0};  // blocks that begin with emit_native_mutex_entry (-v), on the core
+    std::atomic<uint64_t> native_sincosf_entries{0};  // and with emit_native_sincosf_entry
     void emit_untag_data_address(int reg, bool window_valid = false);
     bool untag_with_bzhi() const;  // compile_guarded_mem clears the tag with BZHI (CodeGen/Integer/Memory.cpp)
     void emit_mov_reg(int dst, int src);
@@ -1511,6 +1512,13 @@ private:
     void emit_native_libc_entry(uint64_t start_pc, uint32_t kind);
     // The same place in a block that starts Bionic's pthread_mutex_lock or _unlock: the call on a free mutex (CodeGen/Native/NativeMutex.cpp).
     void emit_native_mutex_entry(uint64_t start_pc, bool unlock);
+    // And in one that starts Bionic's sincosf: the call for an ordinary angle (CodeGen/Native/NativeSinCos.cpp).
+    void emit_native_sincosf_entry(uint64_t start_pc);
+    // The ends of those two entries. Returning as the routine's RET would, and what a fault inside the entry leads to: it drops the fault that
+    // the handler left for a recovery stub to raise, and goes on into the guest's code, which raises its own. Its offset; point a fault site at it.
+    void emit_native_return();
+    size_t emit_forget_native_fault();
+    void redirect_fault_site(size_t site, size_t code_offset);
     void emit_call_native_svc(uint64_t arm_pc);
     // compile_ir_inst — the main IR-op→x86 switch.
     // The dispatch is in Compiler/FrostJIT.cpp; FP/SIMD cases are delegated

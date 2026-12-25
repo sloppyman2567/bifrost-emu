@@ -22,7 +22,7 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   constant passed to `transact`) when the image pin changes, and check layouts against the image's `static_assert`s.
   Java stand-ins match the image's AIDL methods by name and read arguments by position. When the pin changes, compare
   the old and new image's dex: every registered interface's signatures (fix handlers whose arguments or return type
-  moved, drop ones for removed methods), run `test_android_native_mutex.sh` (it knows Bionic's lock code by its hash), and compare the
+  moved, drop ones for removed methods), run `test_android_native_mutex.sh` and `test_android_native_sincosf.sh` (they know Bionic's code by its hash), and compare the
   framework methods that newly reach a method no stand-in answers
   (LineageOS calls `getEnabledConnectivityManagerFeatures` before network requests; the interface is unchanged).
 - Device identity: `load_android_properties` sets `ro.product.{brand,manufacturer,model,device,name}` and every

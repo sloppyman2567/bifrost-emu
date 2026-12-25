@@ -101,13 +101,7 @@ void FrostJIT::emit_native_mutex_entry(uint64_t start_pc, bool unlock) {
     }
     const size_t done = code_buf_used_;
     emit_store_arm_imm32(0, 0);
-    emit_load_arm(RAX, 30);
-    emit_store(CPU_REG, PC_OFF, RAX);
-    if (chain_skip_enabled() && !dbg().no_chain) {
-        if (uses_return_ring()) emit_ring_return();
-        emit_indirect_branch_probe();
-    }
-    emit_frame_return(false);
+    emit_native_return();
 
     const auto here = [&](size_t jcc) { patch_jcc_rel32(jcc, static_cast<int32_t>(code_buf_used_ - (jcc + 6))); };
     const auto jump_back = [&](size_t to) {
@@ -134,20 +128,11 @@ void FrostJIT::emit_native_mutex_entry(uint64_t start_pc, bool unlock) {
         access([&] { emit_store_mem(R9, kOwner, R8, 4, true); });
         restored = emit_jmp_rel32_placeholder();
     }
-    // The handler left the fault for a recovery stub to raise. The guest's code raises its own.
-    const size_t faulted = code_buf_used_;
-    const bool calls_out_before = block_calls_out_;  // the helper doesn't read cpu.pc
-    emit_push(WIN_REG);
-    emit_call_aligned(reinterpret_cast<void*>(&jit_forget_fault), 1, false);
-    emit_pop(WIN_REG);
-    block_calls_out_ = calls_out_before;
+    const size_t faulted = emit_forget_native_fault();
     for (size_t jcc : decline) here(jcc);
     if (restored) patch_jmp_rel32(restored, static_cast<int32_t>(code_buf_used_ - (restored + 5)));
     if (code_buf_overflow_) return;
-    for (const Site& site : sites) {
-        const uint64_t entry = fault_sites_[site.index].load(std::memory_order_relaxed);
-        fault_sites_[site.index].store((entry & ~uint64_t(UINT32_MAX)) | (site.restore ? restore_at : faulted), std::memory_order_relaxed);
-    }
+    for (const Site& site : sites) redirect_fault_site(site.index, site.restore ? restore_at : faulted);
     core_->native_mutex_entries.fetch_add(1, std::memory_order_relaxed);
 }
 }  // namespace arm64emu

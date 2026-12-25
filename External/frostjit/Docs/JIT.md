@@ -232,6 +232,14 @@ priority inheritance, an address that faults) leaves the mutex as it was and run
 only in builds of Bionic whose code it knows, and only while that code is in memory unchanged, so a program's hook still runs.
 Bifrost's `BIFROST_NO_NATIVE_MUTEX=1` leaves them to the guest, and so does `BIFROST_NO_NATIVE_LIBC=1`. See [NativeMutex.cpp](../Source/FrostJIT/CodeGen/Native/NativeMutex.cpp).
 
+### Bionic's sincosf
+
+A block that starts Bionic's `sincosf` begins with the call itself for an angle between 2^-12 and 120, positive or negative, and returns like the
+routine's RET. It does the operations of Bionic's code in the same order, each fused or not as there, so the results have the same bits. Other
+angles, a rounding mode other than to nearest and an address that faults run the guest's code, and so does a processor without FMA3. The host
+registers it only in builds of Bionic whose code it knows. `BIFROST_NO_NATIVE_LIBC=1` leaves it to the guest. See
+[NativeSinCos.cpp](../Source/FrostJIT/CodeGen/Native/NativeSinCos.cpp).
+
 ## Floating point and SIMD
 
 The vector allocator and SIMD dispatcher share `InstructionEffects`.

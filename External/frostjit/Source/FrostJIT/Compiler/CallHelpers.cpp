@@ -737,6 +737,28 @@ void FrostJIT::emit_native_libc_entry(uint64_t start_pc, uint32_t kind) {
     if (small) patch_jcc_rel32(small, static_cast<int32_t>(code_buf_used_ - (small + 6)));
     block_calls_out_ = calls_out_before;
 }
+void FrostJIT::emit_native_return() {
+    emit_load_arm(RAX, 30);
+    emit_store(CPU_REG, PC_OFF, RAX);
+    if (chain_skip_enabled() && !dbg().no_chain) {
+        if (uses_return_ring()) emit_ring_return();
+        emit_indirect_branch_probe();
+    }
+    emit_frame_return(false);
+}
+size_t FrostJIT::emit_forget_native_fault() {
+    const size_t start = code_buf_used_;
+    const bool calls_out_before = block_calls_out_;  // the helper doesn't read cpu.pc
+    emit_push(WIN_REG);
+    emit_call_aligned(reinterpret_cast<void*>(&jit_forget_fault), 1, false);
+    emit_pop(WIN_REG);
+    block_calls_out_ = calls_out_before;
+    return start;
+}
+void FrostJIT::redirect_fault_site(size_t site, size_t code_offset) {
+    const uint64_t entry = fault_sites_[site].load(std::memory_order_relaxed);
+    fault_sites_[site].store((entry & ~uint64_t(UINT32_MAX)) | code_offset, std::memory_order_relaxed);
+}
 // ── emit_call_vdso_clock — native vDSO clock fast path ─────────────────
 // Like emit_call_interp, but calls jit_vdso_clock_svc(emu, cpu, svc_pc)
 // instead of stepping the interpreter. Used for SVC instructions that live

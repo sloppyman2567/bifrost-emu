@@ -75,6 +75,9 @@ devices, `Android/` Android host integration, and `Graphics/`/`Audio/` host APIs
   A new system image or a new `android-bionic-time` build can bring another: `Scripts/Android/test_android_native_mutex.sh` fails then, and `--verbose`
   prints `native mutexes: off` with the hashes to add once both functions have been compared with `libc/bionic/pthread_mutex.cpp`.
   An entry counts only while the first 32 bytes are unchanged in guest memory. `BIFROST_NO_NATIVE_MUTEX=1` leaves the two out.
+- Bionic's `sincosf` (`libm.so`) is there under the same rules: `kSinCosBuilds`, and the library must hold the constants `kBionicSinCos`. A build is
+  added only after comparing which of its operations are fused with `NativeSinCos.cpp`, and with `Scripts/Android/test_android_native_sincosf.sh`
+  (`ALL=1` tries every angle). `--verbose` prints the hash of an unknown one.
 - `Core/Inflate/` is the host-native `inflate()` for Android's `libz.so` (unpacking only; `deflate` stays the guest's). It works in
   place on the guest's own `inflate_state`, so the vendored source (`ThirdParty/zlib`) must keep Android's layout: `on_exec_mapping`
   accepts a `libz.so` only if its version, its state size (9080 bytes, read from `inflateInit2_`), its fixed tables and its messages

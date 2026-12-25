@@ -4,7 +4,9 @@
 #include "System/Core/DebugFlags.hpp"
 #include "System/Core/MappedElf.hpp"
 #include "System/Memory/Memory.hpp"
+#include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <mutex>
 
 namespace arm64emu {
@@ -78,6 +80,7 @@ bool NativeLibcRoutines::run(Memory& mem, CPU& cpu, NativeLibcKind kind) {
     case NativeLibcKind::Inflate:
     case NativeLibcKind::MutexLock:
     case NativeLibcKind::MutexUnlock:
+    case NativeLibcKind::SinCosF:
         return false;
     }
     cpu.regs[0] = dst;       // all three return their destination
@@ -155,6 +158,30 @@ void register_mutexes(NativeLibcRoutines& table, const std::vector<uint8_t>& elf
     table.unknown_mutexes(print[0], print[1]);
 }
 
+// The builds of Bionic's sincosf we have read, whose operations are in NativeSinCos.cpp's order. Which of them are fused is the compiler's
+// choice, and it decides the last bit. Another build runs its own code: read it, then add what `-v` prints for it.
+constexpr uint64_t kSinCosBuilds[] = {
+    0xef59f88b07480426,  // LineageOS 22.2
+    0x9d7ad021cd6c6811,  // Android 15 r1, the runtime the Bionic tests fetch
+};
+
+void register_sincosf(NativeLibcRoutines& table, const std::vector<uint8_t>& elf, const MappedElf& image) {
+    for (const ElfFunction& f : image.functions()) {
+        NativeLibcRoutines::Code code;
+        if (f.name != "sincosf" || f.ifunc || f.size < code.size() || f.size > 4096 || !image.live(f)) continue;
+        const auto offset = image.file_offset(f.value, f.size);
+        if (!offset || !image.find(&kBionicSinCos, sizeof(kBionicSinCos), alignof(double))) return;
+        const uint64_t print = code_fingerprint(elf, *offset, f.size);
+        if (std::find(std::begin(kSinCosBuilds), std::end(kSinCosBuilds), print) == std::end(kSinCosBuilds)) {
+            table.unknown_sincosf(print);
+            return;
+        }
+        std::memcpy(code.data(), elf.data() + *offset, code.size());
+        table.add(image.address(f.value), NativeLibcKind::SinCosF, code);
+        return;
+    }
+}
+
 }  // namespace
 
 void register_symtab_routines(NativeLibcRoutines& table, const std::vector<uint8_t>& elf, uint64_t load_base) {
@@ -182,6 +209,11 @@ void NativeLibcRoutines::on_exec_mapping(Memory& mem, uint64_t addr, uint64_t si
     if (size == 0 || dbg().no_native_libc) return;
     const std::string path = mapped_file_path(fd);
     const std::string name = path.substr(path.find_last_of('/') + 1);
+    if (name == "libm.so") {  // Bionic's; glibc's is libm.so.6, and its code is another
+        const std::vector<uint8_t> elf = read_library(path);
+        if (const MappedElf image(mem, elf, addr, size, offset); image) register_sincosf(*this, elf, image);
+        return;
+    }
     // A libc: Bionic's and glibc's libc.so[.6], musl's libc and its loader (musl's libc is the loader).
     if (name != "libc.so" && name.rfind("libc.so.", 0) != 0 && name.rfind("libc.musl-", 0) != 0 &&
         name.rfind("ld-musl-", 0) != 0)

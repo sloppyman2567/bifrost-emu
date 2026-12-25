@@ -48,6 +48,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - Short loops that run for a long time are faster in apps with several threads, by about a fifth in our small tests. In
   Zenless Zone Zero, the thread that feeds the graphics card spends about a quarter of its time in loops like that. We haven't
   measured the gain in the game yet.
+- Android games work out sines and cosines about twice as fast, with exactly the same results. 2D physics does this all the time. In
+  Melon Sandbox it was about an eighth of the work when a nuke sets bodies on fire. We haven't measured the gain in the game yet.
 - Programs that call many small functions run faster. Android's app compiler needs 14% to 21% less processor time.
 - The translated code is smaller, about a quarter in the busiest parts of Unity. That leaves more room in your processor's
   cache.

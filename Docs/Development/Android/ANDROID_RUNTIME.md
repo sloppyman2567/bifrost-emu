@@ -182,6 +182,7 @@ Android's loader does (skipped without a Vulkan 1.3 driver).
 host-native path ([JIT guide](../../../External/frostjit/Docs/JIT.md#host-native-memcpy-memmove-memset-and-inflate)); it takes seconds.
 `bash Scripts/Android/test_android_native_mutex.sh` runs Bionic's mutexes with FrostJIT's own code for a free one, without it and in the
 interpreter, for every Bionic this checkout has; a few seconds.
+`bash Scripts/Android/test_android_native_sincosf.sh` compares Bionic's `sincosf` with FrostJIT's own code for it, bit for bit; a few seconds.
 `bash Scripts/Android/test_android_native_inflate.sh` checks the native path of `inflate` in the system image's `libz.so`; it takes about
 half a minute.
 

@@ -27,14 +27,26 @@ class Memory;
 
 // The memory routines take a size in x2. Inflate is libz's inflate(x0 = stream, w1 = flush): the host adds it to the table and
 // runs it itself (ExecutionContext::run_native_libc), and `NativeLibcRoutines::run` declines it. MutexLock and MutexUnlock are
-// Bionic's pthread_mutex_lock and _unlock, whose simple case FrostJIT emits (CodeGen/Native/NativeMutex.cpp); `run` never sees them.
-enum class NativeLibcKind : uint8_t { None = 0, Memcpy = 1, Memmove = 2, Memset = 3, Inflate = 4, MutexLock = 5, MutexUnlock = 6 };
+// Bionic's pthread_mutex_lock and _unlock, whose simple case FrostJIT emits (CodeGen/Native/NativeMutex.cpp), and SinCosF its sincosf
+// for ordinary angles (NativeSinCos.cpp); `run` never sees those three.
+enum class NativeLibcKind : uint8_t { None = 0, Memcpy = 1, Memmove = 2, Memset = 3, Inflate = 4, MutexLock = 5, MutexUnlock = 6, SinCosF = 7 };
 constexpr bool native_libc_takes_size(NativeLibcKind kind) { return kind >= NativeLibcKind::Memcpy && kind <= NativeLibcKind::Memset; }
 
 // Below this the guest's own routine is as fast as leaving generated code for the host's: the exit and the call cost
 // about 33 ns, and the guest routine ties them at 512 bytes (memmove loses a little) and loses from 1 KiB up
 // (measured 2026-11-17 on a Ryzen 7 5800X3D, docs/archive/JIT-history.md). A size, not a ratio.
 constexpr uint64_t kNativeLibcMinBytes = 1024;
+
+// The constants of Bionic's sincosf (__sincosf_table, Arm Optimized Routines' sincosf_data.c): for quadrants 0 and 1, and for 2 and 3, the
+// signs of the four quadrants, 2/pi, pi/2, five coefficients of the cosine and three of the sine. A library's sincosf is SinCosF only
+// when it holds these.
+struct BionicSinCosTable { double value[2][14]; };
+inline constexpr BionicSinCosTable kBionicSinCos = {{
+    {1, -1, -1, 1, 0x1.45F306DC9C883p-1, 0x1.921FB54442D18p0, 1, -0x1.ffffffd0c621cp-2, 0x1.55553e1068f19p-5, -0x1.6c087e89a359dp-10,
+     0x1.99343027bf8c3p-16, -0x1.555545995a603p-3, 0x1.1107605230bc4p-7, -0x1.994eb3774cf24p-13},
+    {1, -1, -1, 1, 0x1.45F306DC9C883p-1, 0x1.921FB54442D18p0, -1, 0x1.ffffffd0c621cp-2, -0x1.55553e1068f19p-5, 0x1.6c087e89a359dp-10,
+     -0x1.99343027bf8c3p-16, -0x1.555545995a603p-3, 0x1.1107605230bc4p-7, -0x1.994eb3774cf24p-13},
+}};
 
 class NativeLibcRoutines {
 public:
@@ -49,7 +61,7 @@ public:
     // An execve replaces the image: every address recorded for the old one is meaningless.
     void clear();
     // Memory's exec-map hook: the guest mapped `size` bytes of file descriptor `fd` (from `offset`) executable. When
-    // the file is a libc (libc.so, libc.so.*, musl's libc and loader), reads its symbols (register_mapped_routines).
+    // the file is a libc (libc.so, libc.so.*, musl's libc and loader) or Bionic's libm.so, reads its symbols (register_mapped_routines).
     void on_exec_mapping(Memory& mem, uint64_t addr, uint64_t size, int fd, uint64_t offset);
     bool empty() const { return count_.load(std::memory_order_relaxed) == 0; }
     // The routine the guest just entered (arguments in x0-x2, return address in x30). True when it ran and the CPU
@@ -59,6 +71,9 @@ public:
     void unknown_mutexes(uint64_t lock, uint64_t unlock) { unknown_lock_ = lock; unknown_unlock_ = unlock; }
     uint64_t unknown_mutex_lock() const { return unknown_lock_; }
     uint64_t unknown_mutex_unlock() const { return unknown_unlock_; }
+    // The same for a Bionic's sincosf.
+    void unknown_sincosf(uint64_t code) { unknown_sincosf_ = code; }
+    uint64_t unknown_sincosf() const { return unknown_sincosf_; }
     uint64_t calls() const { return calls_.load(std::memory_order_relaxed); }
     uint64_t bytes() const { return bytes_.load(std::memory_order_relaxed); }
 
@@ -71,7 +86,7 @@ private:
     std::unordered_map<uint64_t, Routine> by_pc_;
     std::atomic<size_t> count_{0};
     std::atomic<uint64_t> calls_{0}, bytes_{0};
-    std::atomic<uint64_t> unknown_lock_{0}, unknown_unlock_{0};
+    std::atomic<uint64_t> unknown_lock_{0}, unknown_unlock_{0}, unknown_sincosf_{0};
 };
 
 // Record the memcpy/memmove/memset functions in an ELF image's .symtab (an unstripped static executable has no
