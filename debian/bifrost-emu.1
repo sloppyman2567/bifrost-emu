@@ -47,6 +47,9 @@ Interpret for N instructions, then switch to the JIT.
 .B \-\-jit\-disk\-cache[=verify]
 Experimental: reuse JIT translations across launches. The cache is under \fI$XDG_CACHE_HOME/bifrost/jit\fR (or \fI~/.cache/bifrost/jit\fR), limited per application by \fBBIFROST_JIT_DISK_CACHE_MB\fR (default 1024).
 .TP
+.BI \-\-jit\-disk\-cache\-limit " SIZE"
+Save how much that cache may take for all applications together, then exit: a size such as "20 GiB" or "20000 MB", at most 64 GiB, or "default" (8 GiB).
+.TP
 .B \-\-no\-jit\-disk\-cache
 Do not use that cache.
 .TP

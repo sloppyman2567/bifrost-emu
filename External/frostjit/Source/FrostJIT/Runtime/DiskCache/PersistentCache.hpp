@@ -10,7 +10,8 @@
 // while they run. Once the segments are large enough, the next process to
 // start merges them in the background, keeping the most recently used
 // records within the application's budget (BIFROST_JIT_DISK_CACHE_MB,
-// default 1024). All applications together stay within 4 GiB.
+// default 1024). All applications together stay within BIFROST_JIT_DISK_CACHE_TOTAL_KB
+// (default 8 GiB, at most 64 GiB), which also bounds each one's budget.
 #pragma once
 #include <atomic>
 #include <condition_variable>
@@ -93,6 +94,7 @@ private:
     std::string app_dir_, dir_;
     int dir_fd_ = -1;  // dir_ under a shared flock while the process lives, fork children included: it is in use
     uint64_t budget_ = 1024ull << 20;
+    uint64_t total_ = 0;  // all applications together; init
     // The application's bytes on disk besides this process's segment (mu_):
     // measured at open and again after each merge this process runs.
     uint64_t usage_base_ = 0;

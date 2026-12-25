@@ -152,7 +152,7 @@ terminal replies used for line buffering.
 | `BIFROST_NO_POLL_PAGE` | Single-threaded loops compare a counter on every pass, instead of reading the page that a stop request locks. |
 | `BIFROST_NO_BL_CALL / BIFROST_NO_BLR_CALL` | Turn off the native call within a block for `BL` or `BLR`. |
 | `BIFROST_ENABLE_LEAF_INLINE / BIFROST_HOT_INTERP / BIFROST_REGALLOC_CHECK` | Enable leaf inlining (translations shaped by it are not recorded in the persistent cache); enable the hot-interpreter path (measured 8 to 10% slower in a game, so off); run the register-allocator checker. |
-| `BIFROST_JIT_DISK_CACHE_COMPACT_DELAY=s / BIFROST_JIT_DISK_CACHE_KB=n / BIFROST_JIT_DISK_CACHE_TOTAL_KB=n / BIFROST_JIT_DISK_CACHE_DRAIN=1` | Seconds to wait before compacting the persistent cache (default 15); a cache budget in KiB, for tests (the normal knob is `BIFROST_JIT_DISK_CACHE_MB`); the limit for all applications together in KiB, for tests (normally 4 GiB); record everything that is queued before exiting, instead of leaving it to the next run. |
+| `BIFROST_JIT_DISK_CACHE_COMPACT_DELAY=s / BIFROST_JIT_DISK_CACHE_KB=n / BIFROST_JIT_DISK_CACHE_TOTAL_KB=n / BIFROST_JIT_DISK_CACHE_DRAIN=1` | Seconds to wait before compacting the persistent cache (default 15); a cache budget in KiB, for tests (the normal knob is `BIFROST_JIT_DISK_CACHE_MB`); the limit for all applications together in KiB (default 8 GiB, at most 64 GiB; normally saved in the config file as `[jit] disk_cache_total`, with `--jit-disk-cache-limit SIZE` or Asgard's **Library menu → Disk cache limit…**, so that every process has the same one); record everything that is queued before exiting, instead of leaving it to the next run. |
 
 ### Graphics, audio and Android
 

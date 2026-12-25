@@ -78,6 +78,19 @@ expect "a config that shadows it is named" 'bifrost.toml is read instead' "$(cd 
 expect "the environment is named" 'BIFROST_ROOTFS_PROFILE=x overrides' "$(env -u BIFROST_CONFIG -u XDG_CONFIG_HOME BIFROST_ROOTFS_PROFILE=x HOME="$WORK/home" XDG_DATA_HOME="$WORK/xdg" "$WORK/inst/bifrost-emu" --rootfs-default games 2>&1)"
 run --rootfs-default default > /dev/null
 
+# --jit-disk-cache-limit edits the same file, in its own section.
+limit() { run --print-config | sed -n 's/^disk_cache_total = //p'; }
+expect "the disk cache limit is 8 GiB at first" '^"8 GiB"$' "$(limit)"
+expect "saying the new limit" "limit set to 20 GiB \(saved in " "$(run --jit-disk-cache-limit 20GiB)"
+expect "the new limit is read" '^"20 GiB"$' "$(limit)"
+expect "the other settings stay" 'threshold = 7' "$(cat "$conf")"
+for size in '0 GiB' '65 GiB' '68,720 MB' '-3 GiB' '2.5 GiB' '20' 'lots' 'GiB' ''; do
+    status=0; run --jit-disk-cache-limit "$size" > /dev/null || status=$?
+    [[ $status == 2 && $(limit) == '"20 GiB"' ]] || { echo "FAIL a limit of '$size' got status $status and $(limit)"; fail=1; }
+done
+run --jit-disk-cache-limit '68,719 mb' > /dev/null; expect "68,719 MB is the most" '^"68719 MB"$' "$(limit)"
+run --jit-disk-cache-limit default > /dev/null; expect "default goes back to 8 GiB" '^"8 GiB"$' "$(limit)"
+
 help=$(run --help); all=$(run --help-all)
 expect "--help points to the full list" '--help-all' "$help"
 refuse "--help leaves out internal options" '--asgard-broker' "$help"

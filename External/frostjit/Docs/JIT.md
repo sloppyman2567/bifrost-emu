@@ -377,7 +377,9 @@ A later process checks the file identity, guest instructions and dependencies be
 thread needs the block. A loaded block is slower than an ordinary one, so it counts its entries and is compiled again with
 Carry after 5,120 of them. A positive `BIFROST_CARRY_AFTER` overrides that; `=0` leaves loaded blocks Lean.
 
-Each application has a budget (`BIFROST_JIT_DISK_CACHE_MB`, 1 GB by default), and all of them together stay within 4 GB.
+Each application has a budget (`BIFROST_JIT_DISK_CACHE_MB`, 1 GB by default), and all of them together stay within
+`BIFROST_JIT_DISK_CACHE_TOTAL_KB` (8 GiB by default, 64 GiB at most), which bounds a larger budget too. Processes that share
+a cache must agree on it: a host takes it from its config file (`[jit] disk_cache_total` in Bifrost's).
 Every process that opens the cache cleans up for all of them: what another build stored goes a week after its last use,
 then the longest unused go until the rest fits. A cache that a process has open is left alone.
 

@@ -60,15 +60,16 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   which can shorten the pauses when a big game opens a menu. In our imitation of such a menu it saves about a seventh of the
   time. The maintainer plays Melon Sandbox, Solar Smash and Hungry Shark World with it on, but hasn't measured yet what it gains there.
   It's experimental: turn it off again if a game crashes or gets slower.
-- Subway Surfers keeps its translated code for the next start, so Bifrost has less to translate then. This **JIT disk cache** can take up
-  to 1 GB of disk space, and you can turn it off under **Settings → Compatibility**. It stays off for other games. We haven't
-  measured how much sooner the game starts.
+- The **JIT disk cache** is now on by default for Subway Surfers. It saves translated code for the next start and uses up to 1 GB of
+  disk space. You can turn it off under **Settings → Compatibility**. We haven't measured how much sooner the game starts.
 - On systems that hand out large memory pages only on request, programs run about 3% to 8% faster.
 
 ### App library
 
 - Asgard tells you when a new version of Bifrost is out. It looks once a day, and it doesn't download anything until you choose to.
   You can switch this off in **Library menu → About Bifrost…**, which also shows your version at the top now.
+- You can set how much disk space the saved code of all apps may use: **Library menu → Disk cache limit…**. The default is now 8 GiB
+  instead of 4, and the maximum is 64 GiB.
 - **Copy report** now says what the game was spoofed as, and which phone, chip and graphics card it saw. Without spoofing it
   names Bifrost's own device. A run from before this update doesn't have these lines.
 

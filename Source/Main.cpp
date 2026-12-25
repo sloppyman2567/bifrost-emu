@@ -41,6 +41,7 @@
 //                   libraries only; BIFROST_ROOT / --rootfs still wins. A profile that
 //                   is not installed is an error.
 //   --rootfs-default NAME  save NAME as the profile to use ("default" for the normal rootfs), then exit
+//   --jit-disk-cache-limit SIZE  save how much the JIT disk cache may take for all apps together ("default": 8 GiB), then exit
 //   --rootfs-list   list the installed rootfs profiles (* marks the one in use), then exit
 //   --config PATH   load config from PATH (overrides the auto-search)
 //   --print-config  print the resolved config and exit
@@ -141,6 +142,36 @@ static void print_start_page() {
            "    --no-jit                interpreter only, for debugging\n"
            "\n  bifrost-emu --help shows every option.\n\n");
 }
+// Saves one setting in the user's config file, says `done` and where, and names what keeps it from taking effect.
+static bool save_setting(const char* section, const char* key, const std::string& value, const std::string& done) {
+    std::string err;
+    const bool shadows_system = arm64emu::find_config_file() == "/etc/bifrost.toml";
+    const std::string path = arm64emu::save_config_value(section, key, value, err);
+    if (path.empty()) { fprintf(stderr, "bifrost-emu: %s\n", err.c_str()); return false; }
+    printf("%s (saved in %s).\n", done.c_str(), path.c_str());
+    if (shadows_system) printf("Note: this file is now read instead of /etc/bifrost.toml, so its settings no longer apply.\n");
+    // Only the first config file found is read, and the environment beats it.
+    const std::string active = arm64emu::find_config_file();
+    std::error_code ec;
+    if (!active.empty() && !std::filesystem::equivalent(active, path, ec))
+        printf("Note: %s is read instead of that file, so this has no effect while it exists.\n", active.c_str());
+    return true;
+}
+// --jit-disk-cache-limit SIZE: the most all applications' stored translated code may take together.
+static int set_disk_cache_limit(std::string size) {
+    const bool reset = size == "default";
+    if (reset) size = arm64emu::kDiskCacheTotalDefault;
+    if (!arm64emu::parse_disk_cache_total(size)) {
+        fprintf(stderr, "bifrost-emu: --jit-disk-cache-limit takes a size of up to 64 GiB, such as \"20 GiB\" or \"20000 MB\", "
+                        "or \"default\"\n");
+        return 2;
+    }
+    if (!save_setting("jit", "disk_cache_total", reset ? "" : "\"" + size + "\"",
+                      "JIT disk cache limit set to " + size)) return 1;
+    if (const char* env = getenv("BIFROST_JIT_DISK_CACHE_TOTAL_KB"); env && *env)
+        printf("Note: BIFROST_JIT_DISK_CACHE_TOTAL_KB=%s overrides this in the current environment.\n", env);
+    return 0;
+}
 // --rootfs-default NAME: remember which rootfs Linux programs use, without editing a config file by hand.
 static int set_default_rootfs(const std::string& name) {
     const bool reset = name == "default";
@@ -158,17 +189,7 @@ static int set_default_rootfs(const std::string& name) {
             return 2;
         }
     }
-    std::string err;
-    const bool shadows_system = arm64emu::find_config_file() == "/etc/bifrost.toml";
-    const std::string path = arm64emu::save_default_rootfs_profile(reset ? "" : name, err);
-    if (path.empty()) { fprintf(stderr, "bifrost-emu: %s\n", err.c_str()); return 1; }
-    printf("Linux programs now use the %s rootfs (saved in %s).\n", name.c_str(), path.c_str());
-    if (shadows_system) printf("Note: this file is now read instead of /etc/bifrost.toml, so its settings no longer apply.\n");
-    // Only the first config file found is read, and the environment beats it.
-    const std::string active = arm64emu::find_config_file();
-    std::error_code ec;
-    if (!active.empty() && !std::filesystem::equivalent(active, path, ec))
-        printf("Note: %s is read instead of that file, so this has no effect while it exists.\n", active.c_str());
+    if (!save_setting("paths", "profile", reset ? "" : "\"" + name + "\"", "Linux programs now use the " + name + " rootfs")) return 1;
     if (const char* env = getenv("BIFROST_ROOTFS_PROFILE"); env && *env)
         printf("Note: BIFROST_ROOTFS_PROFILE=%s overrides this in the current environment.\n", env);
     if (const char* env = getenv("BIFROST_ROOT"); env && *env)
@@ -200,6 +221,8 @@ static void print_help(bool all) {
            "    --jit-threshold N       interpret for N instructions, then switch to the JIT\n"
            "    --jit-disk-cache[=verify]  experimental: reuse JIT translations across launches\n"
            "    --no-jit-disk-cache     do not use that cache\n"
+           "    --jit-disk-cache-limit SIZE  save its limit for all apps together, then exit\n"
+           "                            (such as \"20 GiB\"; default 8 GiB, up to 64 GiB)\n"
            "\n  Display\n"
            "    --window-stats          show presentation stats (off by default)\n"
            "    --window-stats-mode M   1|minimal title, 2|normal title and overlay, 3|overlay\n"
@@ -397,6 +420,7 @@ int main(int argc, char** argv) {
         if (argc != 3) { fprintf(stderr, "bifrost-emu: --rootfs-default requires one NAME (see --rootfs-list)\n"); return 2; }
         return set_default_rootfs(argv[2]);
     }
+    if (argc >= 2 && std::string(argv[1]) == "--jit-disk-cache-limit") return set_disk_cache_limit(argc == 3 ? argv[2] : "");
     // Not a guest run: hand the remaining arguments to the rootfs installer.
     const bool setup_rootfs = argc >= 2 && std::string(argv[1]) == "--setup-rootfs";
     const std::vector<std::string> setup_args(argv + (setup_rootfs ? 2 : argc), argv + argc);
@@ -745,6 +769,8 @@ int main(int argc, char** argv) {
         setenv("BIFROST_JIT_DISK_CACHE", cfg.jit_disk_cache.c_str(), 1);
     if (cfg.jit_disk_cache_mb && !getenv("BIFROST_JIT_DISK_CACHE_MB"))
         setenv("BIFROST_JIT_DISK_CACHE_MB", std::to_string(cfg.jit_disk_cache_mb).c_str(), 1);
+    if (const uint64_t total = arm64emu::parse_disk_cache_total(cfg.jit_disk_cache_total))
+        setenv("BIFROST_JIT_DISK_CACHE_TOTAL_KB", std::to_string(total >> 10).c_str(), 0);
     // --print-config: dump the resolved config and exit. Useful for
     // debugging "why isn't my config taking effect?"
     if (print_config_only) {

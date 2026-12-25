@@ -23,7 +23,7 @@ import android_gamepad
 import android_paths
 import android_updates
 from android_package import PACKAGE, ROOT
-from android_settings import (BACK_KEYS, DEVICE_PROPERTIES, ENTER_KEYS, GPU_NAMES, GRAPHICS_APIS, JIT_CARRIES, JIT_DISK_CACHE_SIZES, JIT_DISK_CACHES, JIT_REGIONS, NETWORKS, PHONES, RESOLUTIONS, ROTATIONS, FRAME_RATES, STATS_MODES, WINDOW_MODES,
+from android_settings import (BACK_KEYS, DEVICE_PROPERTIES, DISK_CACHE_LIMIT, DISK_CACHE_LIMITS, disk_cache_used, ENTER_KEYS, GPU_NAMES, GRAPHICS_APIS, JIT_CARRIES, JIT_DISK_CACHE_SIZES, JIT_DISK_CACHES, JIT_REGIONS, NETWORKS, PHONES, RESOLUTIONS, ROTATIONS, FRAME_RATES, STATS_MODES, WINDOW_MODES,
                               CONTROLLERS, NOTIFICATIONS,
                               device_facts, load as load_settings, save as save_settings)
 from android_processes import media_destinations, shared_folder
@@ -844,7 +844,7 @@ def settings_dialog(window, app, settings):
             self.disk_cache_mb.setCurrentIndex(max(0, self.disk_cache_mb.findData(settings.get("jit_disk_cache_mb", "default"))))
             self.disk_cache_mb.setToolTip("Most disk space this app's cache may use. "
                                           "Default follows [jit] disk_cache_mb in bifrost.toml, normally 1 GB. "
-                                          "All apps together stay under 4 GB: the ones unused for longest go first.")
+                                          "The limit for all apps is in the Library menu under Disk cache limit.")
             policy.addRow("JIT disk cache size", self.disk_cache_mb)
             self.carry = Choice()
             for name, text in JIT_CARRIES: self.carry.addItem(text, name)
@@ -2596,6 +2596,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 *([self.update_entry()] if self.update else []),       # first, where the gamepad layout's menu opens
                 ("Install APK…", self.install, True, ""), ("Google account…", self.google_account, True, ""),
                 *([] if self.update else [self.update_entry()]),
+                ("Disk cache limit…", self.disk_cache_limit, True, ""),
                 *([] if android_gamepad.in_game_mode() else      # Game Mode shows no file manager
                   [("Open saved files", lambda: self.open_path(shared_folder()), shared_folder().is_dir(), "")]),
                 *([("Steam shortcut…", self.prepare_steam, True, "")] if self.steamos else []),
@@ -2623,6 +2624,44 @@ def build(state, application, settings=None, pads=None, *, emu=None):
 
         def update_entry(self):
             return (f"Update to {self.update}…" if self.update else "Check for updates…", self.check_updates, True, "")
+
+        def disk_cache_limit(self):
+            """How much the JIT disk cache may take for all apps together. The size is in Bifrost's own config file, not in the
+            library's settings: every process that uses the cache cleans it up, so all of them have to read the same one."""
+            try:
+                said = subprocess.run([str(self.emu), "--print-config"], capture_output=True, text=True, timeout=5).stderr
+                now = re.search(r'^disk_cache_total = "([^"]+)"$', said, re.M)[1]
+            except (OSError, subprocess.SubprocessError, TypeError):
+                self.show_notice("Couldn't read the disk cache limit.", error=True); return
+            def tags(size):
+                words = [word for word, true in (("default", size == DISK_CACHE_LIMIT), ("current", size == now)) if true]
+                return size + (f" ({', '.join(words)})" if words else "")
+            number, unit = now.split(" ", 1); own = f"{int(number):,} {unit}"
+            offered = now in DISK_CACHE_LIMITS
+            sheet = self.show_sheet("Disk cache limit", [
+                *[(tags(size), functools.partial(self.set_disk_cache_limit, size), True, "") for size in DISK_CACHE_LIMITS],
+                ("Custom…" if offered else f"Custom ({own}, current)…", lambda: self.ask_disk_cache_limit("" if offered else own), True, ""),
+                ("Cancel", None, True, "")],
+                "Saved code helps apps start faster. All apps share this space, and the least recently used is removed first.\n"
+                f"In use: {disk_cache_used(os.environ) / (1 << 30):.1f} GiB")
+            sheet.rows[DISK_CACHE_LIMITS.index(now) if offered else len(DISK_CACHE_LIMITS)].setFocus()      # a stray press changes nothing
+
+        def ask_disk_cache_limit(self, size=""):
+            self.show_sheet("Custom limit", [("Save", self.set_disk_cache_limit, True, ""), ("Cancel", None, True, "")],
+                            fields=[("Size in MB, up to 68,719", size.removesuffix(" MB"), "20,000")])
+
+        def set_disk_cache_limit(self, size):
+            size = size.strip()
+            if re.fullmatch(r"[\d,\s]+", size): size += " MB"
+            try: done = subprocess.run([str(self.emu), "--jit-disk-cache-limit", size], capture_output=True, text=True, timeout=5)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                self.show_notice(f"Couldn't save the disk cache limit: {error}", error=True); return
+            if done.returncode == 2:
+                self.show_notice("Enter a size of up to 68,719 MB.", error=True)
+            elif done.returncode: self.show_notice("Couldn't save the disk cache limit. " + done.stderr.strip(), error=True)
+            else:
+                notes = [line for line in done.stdout.splitlines() if line.startswith("Note: ")]      # what overrides the saved size
+                self.show_notice(" ".join([f"Disk cache limit set to {size}. It applies the next time an app starts.", *notes]), timeout=8000)
 
         def updates_automatic(self):
             return str(self.settings.value("updates/automatic", "true")).lower() != "false"

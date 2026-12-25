@@ -175,6 +175,26 @@ wait "$playing" 2>/dev/null || true
 # about 1%, so whether app-b fits as well is chance; app-c always does.
 run unused BIFROST_JIT_DISK_CACHE_DIR="$full" BIFROST_JIT_DISK_CACHE_TOTAL_KB=$(( one_kb * 3 )) BIFROST_JIT_DISK_CACHE_KB=$one_kb
 unused_left=$(left "$full")
+# The limit people set: 8 GiB without a setting, a config file's number, and 64 GiB at most. The stored files are sparse.
+totals=""
+total_case() {  # total_case NAME GB_OF_EACH [ENV...]: which of three applications stay
+    local dir="$work/total-$1" name=$1 gb=$2; shift 2
+    mkdir -m 0700 "$dir"
+    for app in 1 2 3; do
+        store "$dir" "app-$app" 0
+        truncate -s "${gb}G" "$(ls "$dir/app-$app"/*/seg-*.bin | head -n 1)"
+        touch -d "$(( 5 - app )) days ago" "$dir/app-$app"/*
+    done
+    run "total_$name" BIFROST_JIT_DISK_CACHE_DIR="$dir" "$@"
+    totals+="$name:$(left "$dir" | tr -d ' ')"$'\n'
+}
+printf '[jit]\ndisk_cache_total = "4 GiB"\n' > "$work/total.toml"
+total_case default 3
+total_case config 3 BIFROST_CONFIG="$work/total.toml"
+total_case env 3 BIFROST_CONFIG="$work/total.toml" BIFROST_JIT_DISK_CACHE_TOTAL_KB=67108864
+total_case most 25 BIFROST_JIT_DISK_CACHE_TOTAL_KB=999999999
+[[ $totals == $'default:app-2app-3\nconfig:app-3\nenv:app-1app-2app-3\nmost:app-2app-3\n' ]] ||
+    { echo "jit_disk_cache: FAIL the limit for all applications: $totals"; exit 1; }
 relocated_run() {  # relocated_run LOG ADDRESS [ENV...]: the code page mapped at ADDRESS
     local log=$1 address=$2; shift 2
     env -u BIFROST_ROOT -u BIFROST_JIT_CACHE_APP BIFROST_JIT_DISK_CACHE_DIR="$work/relocated-cache" \

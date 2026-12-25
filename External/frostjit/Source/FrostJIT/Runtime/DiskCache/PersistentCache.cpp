@@ -157,7 +157,7 @@ Mapped map_readonly(const std::string& path, int lock_mode) {
 }
 // ── Cleanup ───────────────────────────────────────────────────────────
 // What all applications may use together, and how long the code of another build is kept after its last use.
-constexpr uint64_t kTotalBytes = 4ull << 30;
+constexpr uint64_t kTotalBytes = 8ull << 30, kTotalMaxBytes = 64ull << 30;  // BIFROST_JIT_DISK_CACHE_TOTAL_KB: default and most
 constexpr int64_t kOtherBuildSeconds = 7 * 24 * 3600;
 
 bool is_segment(const std::string& name) {
@@ -378,6 +378,12 @@ bool PersistentCache::init(uint64_t fp_hi, uint64_t fp_lo, const std::string& pr
         const unsigned long long v = strtoull(kb, nullptr, 10);
         if (v >= 1 && v <= 1u << 30) budget_ = v << 10;
     }
+    total_ = kTotalBytes;
+    if (const char* kb = getenv("BIFROST_JIT_DISK_CACHE_TOTAL_KB")) {
+        const unsigned long long v = strtoull(kb, nullptr, 10);
+        if (v >= 1) total_ = std::min<uint64_t>(v, kTotalMaxBytes >> 10) << 10;
+    }
+    budget_ = std::min(budget_, total_);
     // The application: the Android package (Asgard sets it for every process
     // of a session), else the guest program's name and a hash of its path.
     std::string app;
@@ -430,15 +436,10 @@ bool PersistentCache::init(uint64_t fp_hi, uint64_t fp_lo, const std::string& pr
 }
 
 // Every application's stored code: what other builds left behind goes a week after its last use, and all of it together
-// stays within kTotalBytes, the longest unused first. Budgets alone don't bound it: an application's own cleanup runs only
+// stays within total_, the longest unused first. Budgets alone don't bound it: an application's own cleanup runs only
 // when it starts, and some never start again.
 void PersistentCache::clean_up(const std::string& base) {
-    uint64_t limit = kTotalBytes;
-    if (const char* kb = getenv("BIFROST_JIT_DISK_CACHE_TOTAL_KB")) {  // tests
-        const unsigned long long v = strtoull(kb, nullptr, 10);
-        if (v >= 1 && v <= 1u << 30) limit = v << 10;
-    }
-    limit = std::max(limit, budget_);
+    const uint64_t limit = total_;
     // One process at a time: a second one would count what the first is deleting and delete more to make up for it.
     const int lock_fd = ::open((base + "/.cleanup").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     if (lock_fd < 0) return;

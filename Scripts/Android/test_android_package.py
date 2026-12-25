@@ -2800,6 +2800,38 @@ class LauncherLibraryTests(unittest.TestCase):
         self.window.sheet.rows[0].step(1); self.settle(lambda: opened)
         self.assertEqual(opened, [ROOT / "LICENSES"])
 
+    def test_the_disk_cache_limit_is_read_from_and_saved_by_the_emulator(self):
+        window, limit, cache = self.window, self.root / "limit", self.root / "cache"
+        limit.write_text("8 GiB"); (cache / "app/build").mkdir(parents=True)
+        with open(cache / "app/build/main.bin", "wb") as file: file.truncate(3 << 29)             # 1.5 GiB, sparse
+        window.emu = self.root / "emulator"; window.emu.write_text(f'''#!/bin/sh
+if [ "$1" = --print-config ]; then echo "disk_cache_total = \\"$(cat {limit})\\"" >&2; exit; fi
+case "$2" in lots) exit 2;; esac
+echo "$2" | tr -d , > {limit}; echo "saved"; echo "Note: something overrides this."
+'''); window.emu.chmod(0o755)
+        def names(): return [row.name.text() for row in window.sheet.rows]
+        def saved(size): return lambda: limit.read_text().strip() == size
+        def type_size(text):
+            window.disk_cache_limit(); self.settle(); window.sheet.rows[6].step(1); self.settle(lambda: window.sheet and window.sheet.fields)
+            window.sheet.fields[0].setText(text); window.sheet.rows[0].step(1)
+        with patch.dict(os.environ, {"BIFROST_JIT_DISK_CACHE_DIR": str(cache)}):
+            window.launcher_menu(); self.settle()
+            next(row for row in window.sheet.rows if row.name.text() == "Disk cache limit…").step(1); self.settle(lambda: window.sheet)
+            self.assertEqual(names(), ["2 GiB", "4 GiB", "8 GiB (default, current)", "16 GiB", "32 GiB", "64 GiB", "Custom…", "Cancel"])
+            self.assertTrue(window.sheet.rows[2].hasFocus())                 # a stray press changes nothing
+            self.assertIn("In use: 1.5 GiB", window.sheet.note.text())
+            window.sheet.rows[3].step(1); self.settle(saved("16 GiB"))
+            self.assertIn("limit set to 16 GiB.", window.notice_text.text()); self.assertIn("Note: something overrides this.", window.notice_text.text())
+            window.choose_layout(True); self.settle()
+            type_size("20 GiB"); self.settle(saved("20 GiB"))
+            type_size(" 68,719 "); self.settle(saved("68719 MB"))            # a number alone is MB
+            window.disk_cache_limit(); self.settle()
+            self.assertEqual((names()[2], names()[6]), ("8 GiB (default)", "Custom (68,719 MB, current)…")); self.assertTrue(window.sheet.rows[6].hasFocus())
+            window.sheet.rows[6].step(1); self.settle(lambda: window.sheet and window.sheet.fields)
+            self.assertEqual(window.sheet.fields[0].text(), "68,719")
+            window.sheet.close_sheet(); window.set_disk_cache_limit("lots")
+            self.assertIn("up to 68,719 MB", window.notice_text.text()); self.assertTrue(saved("68719 MB")())
+
     def test_a_newer_release_is_announced_once_a_day(self):
         import android_updates
         window, asked, answer = self.window, [], ["9.9.0"]

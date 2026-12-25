@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <strings.h>
 #include <unordered_map>
 #include <vector>
 namespace arm64emu {
@@ -139,6 +140,11 @@ bool Config::load_from_string(const std::string& text, std::string& err) {
             if (key == "disk_cache_mb") {
                 int64_t v; if (!parse_int(raw_val, v) || v < 1 || v > (1 << 20)) return false;
                 jit_disk_cache_mb = static_cast<uint64_t>(v); return true;
+            }
+            if (key == "disk_cache_total") {
+                std::string v = raw_val; unquote(v);
+                if (!parse_disk_cache_total(v)) return false;
+                jit_disk_cache_total = v; return true;
             }
         }
         // [fb]
@@ -310,6 +316,7 @@ void Config::dump(std::string& out) const {
     ss << "no_fma3     = " << (jit_no_fma3     ? "true" : "false") << "\n";
     ss << "disk_cache  = " << (jit_disk_cache == "verify" ? "\"verify\"" : jit_disk_cache.empty() ? "false" : "true") << "\n";
     if (jit_disk_cache_mb) ss << "disk_cache_mb = " << jit_disk_cache_mb << "\n";
+    ss << "disk_cache_total = \"" << (jit_disk_cache_total.empty() ? kDiskCacheTotalDefault : jit_disk_cache_total) << "\"\n";
     ss << "\n";
     ss << "[fb]\n";
     ss << "width  = " << fb_width  << "\n";
@@ -423,39 +430,59 @@ std::string find_config_file() {
     }
     return "";
 }
-std::string with_rootfs_profile(const std::string& text, const std::string& profile) {
-    const std::string line = "profile = \"" + profile + "\"";
-    const auto trimmed = [](const std::string& value) {
-        const size_t first = value.find_first_not_of(" \t\r");
-        return first == std::string::npos ? std::string() : value.substr(first);
+uint64_t parse_disk_cache_total(std::string& text) {
+    std::string digits, unit;
+    for (const char c : text) {
+        if (c == ' ' || (c == ',' && unit.empty() && !digits.empty())) continue;
+        if (c >= '0' && c <= '9' && unit.empty()) digits += c;
+        else unit += c;
+    }
+    static constexpr struct { const char* name; uint64_t bytes; } kUnits[] = {
+        {"MB", 1000ull * 1000}, {"GB", 1000ull * 1000 * 1000}, {"MiB", 1ull << 20}, {"GiB", 1ull << 30}};
+    if (digits.empty() || digits.size() > 6) return 0;
+    for (const auto& known : kUnits) {
+        if (strcasecmp(unit.c_str(), known.name) != 0) continue;
+        const uint64_t number = std::stoul(digits), bytes = number * known.bytes;
+        if (bytes > 64ull << 30) return 0;
+        text = std::to_string(number) + " " + known.name;
+        return bytes;
+    }
+    return 0;
+}
+
+std::string with_config_value(const std::string& text, const std::string& section_name, const std::string& key, const std::string& value) {
+    const std::string header = "[" + section_name + "]", line = key + " = " + value;
+    const auto trimmed = [](const std::string& item) {
+        const size_t first = item.find_first_not_of(" \t\r");
+        return first == std::string::npos ? std::string() : item.substr(first);
     };
     std::vector<std::string> lines;
     std::istringstream stream(text);
     for (std::string item; std::getline(stream, item);) lines.push_back(item);
     size_t section = lines.size();
     for (size_t i = 0; i < lines.size(); ++i)
-        if (trimmed(lines[i]).rfind("[paths]", 0) == 0) { section = i; break; }
+        if (trimmed(lines[i]).rfind(header, 0) == 0) { section = i; break; }
     if (section == lines.size()) {
-        if (profile.empty()) return text;
+        if (value.empty()) return text;
         if (!lines.empty() && !trimmed(lines.back()).empty()) lines.push_back("");
-        lines.push_back("[paths]");
+        lines.push_back(header);
         lines.push_back(line);
     } else {
         size_t found = 0;
         for (size_t i = section + 1; i < lines.size() && trimmed(lines[i]).rfind('[', 0) != 0; ++i) {
             const std::string body = trimmed(lines[i]);
-            if (body.rfind("profile", 0) == 0 && trimmed(body.substr(7)).rfind('=', 0) == 0) { found = i; break; }
+            if (body.rfind(key, 0) == 0 && trimmed(body.substr(key.size())).rfind('=', 0) == 0) { found = i; break; }
         }
-        if (found && profile.empty()) lines.erase(lines.begin() + static_cast<std::ptrdiff_t>(found));
+        if (found && value.empty()) lines.erase(lines.begin() + static_cast<std::ptrdiff_t>(found));
         else if (found) lines[found] = line;
-        else if (!profile.empty()) lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(section) + 1, line);
+        else if (!value.empty()) lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(section) + 1, line);
     }
     std::string out;
     for (const auto& item : lines) out += item + "\n";
     return out;
 }
 
-std::string save_default_rootfs_profile(const std::string& profile, std::string& err) {
+std::string save_config_value(const std::string& section, const std::string& key, const std::string& value, std::string& err) {
     namespace fs = std::filesystem;
     const char* home = getenv("HOME");
     const char* xdg = getenv("XDG_CONFIG_HOME");
@@ -482,7 +509,7 @@ std::string save_default_rootfs_profile(const std::string& profile, std::string&
     const std::string temporary = path + ".tmp";
     {
         std::ofstream out(temporary, std::ios::trunc);
-        out << with_rootfs_profile(text, profile);
+        out << with_config_value(text, section, key, value);
         if (!out.flush()) { err = "cannot write " + temporary; fs::remove(temporary, ec); return {}; }
     }
     fs::rename(temporary, path, ec);

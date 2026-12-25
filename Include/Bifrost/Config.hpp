@@ -84,6 +84,10 @@ struct Config {
     bool     jit_no_fma3       = false;    // BIFROST_NO_FMA3
     std::string jit_disk_cache;           // BIFROST_JIT_DISK_CACHE: "", "1" or "verify" (experimental)
     uint64_t jit_disk_cache_mb = 0;       // BIFROST_JIT_DISK_CACHE_MB (0: the default 1024)
+    // The most all applications' stored code may take together, as a size with its unit ("20 GiB", "68719 MB"); empty is the
+    // default. Every process that opens the cache cleans up for all of them, so they must agree: it belongs in a config
+    // file, not in one game's settings. Main.cpp passes it on as BIFROST_JIT_DISK_CACHE_TOTAL_KB (PersistentCache.cpp).
+    std::string jit_disk_cache_total;
     // ── [fb] ─────────────────────────────────────────────────────────
     uint32_t fb_width          = 1280;
     uint32_t fb_height         = 720;
@@ -142,6 +146,10 @@ struct Config {
     // fixes applied (0 = clean config).
     int validate();
 };
+// The JIT disk cache's limit for all applications: a whole number with MB, GB, MiB or GiB, thousands separated by commas or
+// not. Bytes, or 0 for anything else and for more than 64 GiB; `text` becomes the way it is saved ("68719 MB").
+constexpr const char* kDiskCacheTotalDefault = "8 GiB";
+uint64_t parse_disk_cache_total(std::string& text);
 // ── Path helpers ───────────────────────────────────────────────────────
 // Search these locations (in order) for a config file. Returns the first
 // match, or "" if none found.
@@ -151,9 +159,9 @@ struct Config {
 //   4. ~/.bifrost.toml
 //   5. /etc/bifrost.toml
 std::string find_config_file();
-// Saves `profile` as [paths] profile in the user's own config file (~/.bifrost.toml if that is the one in use, else the
-// XDG path), changing only that line; "" removes it. Returns the path written, or "" with err set.
-std::string save_default_rootfs_profile(const std::string& profile, std::string& err);
+// Saves `key = value` (value as TOML text) in [section] of the user's own config file (~/.bifrost.toml if that is the one in
+// use, else the XDG path), changing only that line; "" removes it. Returns the path written, or "" with err set.
+std::string save_config_value(const std::string& section, const std::string& key, const std::string& value, std::string& err);
 // The same edit on a config file's text.
-std::string with_rootfs_profile(const std::string& text, const std::string& profile);
+std::string with_config_value(const std::string& text, const std::string& section, const std::string& key, const std::string& value);
 } // namespace arm64emu

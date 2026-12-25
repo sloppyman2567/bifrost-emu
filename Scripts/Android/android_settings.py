@@ -1,5 +1,6 @@
 """Per-app settings saved beside the app and applied to every launch, from the CLI or the library."""
 import json
+import os
 import re
 
 SETTINGS = "launcher-settings.json"
@@ -19,6 +20,9 @@ JIT_DISK_CACHE_VALUES = {"on": "1", "off": "0", "verify": "verify"}
 # On-disk budget per app in MB (BIFROST_JIT_DISK_CACHE_MB); default follows [jit] disk_cache_mb, normally 1024.
 JIT_DISK_CACHE_SIZES = (("default", "Default (1 GB)"), ("128", "128 MB"), ("256", "256 MB"), ("512", "512 MB"),
                         ("1024", "1 GB"), ("2048", "2 GB"), ("4096", "4 GB"))
+# The cache's limit for all apps together: what the library offers, and the default. The emulator keeps the chosen one
+# in its config file (--jit-disk-cache-limit), because every process that opens the cache applies it.
+DISK_CACHE_LIMITS, DISK_CACHE_LIMIT = ("2 GiB", "4 GiB", "8 GiB", "16 GiB", "32 GiB", "64 GiB"), "8 GiB"
 # Carry (BIFROST_CARRY, on unless it is 0): the JIT keeps guest registers in host registers across forward branches and block edges.
 JIT_CARRIES = (("default", "Default (on)"), ("on", "On"), ("off", "Off"))
 JIT_CARRY_VALUES = {"on": "1", "off": "0"}
@@ -310,6 +314,20 @@ def launch_changes(settings):
 WINDOW_ENVIRONMENT = ("BIFROST_ANDROID_WINDOW_STATE", "BIFROST_ANDROID_WINDOW_MODE", "BIFROST_ANDROID_RESOLUTION",
                       "BIFROST_ANDROID_ROTATION", "BIFROST_ANDROID_REFRESH", "BIFROST_ANDROID_CLIPBOARD",
                       "BIFROST_ANDROID_AMD_ETC2", "BIFROST_GPU_NAME", "BIFROST_ANDROID_NOTIFICATIONS")
+
+
+def disk_cache_used(environment):
+    """Bytes of stored translations of every app (PersistentCache::init picks the folder)."""
+    folder = environment.get("BIFROST_JIT_DISK_CACHE_DIR", "")
+    if not folder.startswith("/"):
+        cache = environment.get("XDG_CACHE_HOME", "")
+        folder = os.path.join(cache if cache.startswith("/") else os.path.expanduser("~/.cache"), "bifrost/jit")
+    total = 0
+    for path, _, names in os.walk(folder):
+        for name in names:
+            try: total += os.lstat(os.path.join(path, name)).st_size
+            except OSError: pass      # merged or cleaned up meanwhile
+    return total
 
 
 def auxiliary_environment(environment):
