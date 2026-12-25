@@ -62,7 +62,8 @@ Solar Smash can still freeze if you maximize the window while pressing Play.
 Roblox and TrickCal are blocked.
 [Check the tested versions and known issues](Docs/Players/COMPATIBILITY.md) before downloading a game.
 
-**Found a game or app that works?** Tell us in [the pinned issue on GitHub](https://github.com/sloppyman2567/bifrost-emu/issues/9), if you can with a picture or a video of it.
+**Found a game or app that works?** Tell us in [the pinned issue on GitHub](https://github.com/sloppyman2567/bifrost-emu/issues/9) with a short description of how it
+runs, and a picture or a video if you can.
 
 ## Good to know
 

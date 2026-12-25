@@ -10,8 +10,8 @@ The app library and `asgard compat` read the Android statuses from
 
 "Maintainer-confirmed" and "maintainer-reported" mean Bifrost's maintainer played it. How well a game runs depends on your PC: "good performance" is what the maintainer saw on their own desktop PC.
 
-**Found a game or app that works?** Comment on [the pinned issue on GitHub](https://github.com/sloppyman2567/bifrost-emu/issues/9), if you can with a picture or a video of it
-running. Its version and your graphics card help too. Hide your name, player ID and email address before you post.
+**Found a game or app that works?** Comment on [the pinned issue on GitHub](https://github.com/sloppyman2567/bifrost-emu/issues/9) with a short description of how it runs,
+and a picture or a video if you can. Its version and your graphics card help too. Hide your name, player ID and email address before you post.
 
 | Program | Kind | Status |
 |---|---|---|
