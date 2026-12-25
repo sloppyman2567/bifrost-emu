@@ -27,9 +27,11 @@ Checked with the switch on: the 140 `jit_*` fixtures that need no arguments, aga
 600 programs with vector and float instructions and 600 integer programs, without a difference; 129 signal, fork, exec, syscall, thread and JIT tests, of which the three
 named below still fail by what they expect. `jit_mt_publication` now gets past the signal trampoline. With the switch off, `make verify`.
 
-One game, Subway Surfers, run by the user for 5:25 with it, regions and the disk cache on: 154 FPS, no frame over 71 ms. Two shorter recordings from the start of the game,
-on and then off (regions on, disk cache off), show no gain: the first five seconds lost 2.2 s and 2.0 s to slow frames. One run each, and the second one started with warm
-file caches.
+One game, Subway Surfers, run by the user for 5:25 with it, regions and the disk cache on: 154 FPS, no frame over 71 ms. Six more launches (on, off, off, on, on, off; regions
+on, disk cache off), timed from the launch by 416 log lines that all six share: 410 of them came sooner in each of the three launches with it than in any without it, none
+the other way round. Around ten seconds in it is 13% or 1.1 to 1.6 s ahead (one step: 7.40 to 7.89 s against 8.66 to 8.77 s). Recordings of the frames alone did not show
+it: they begin with the first frame, and the hitches while loading are as long as before. From a loaded game on, two recordings of 36 and 39 s are the same (163 FPS). Not
+measured: with the disk cache on, which is this game's default.
 
 ## Quick start (2026-12-25)
 
