@@ -115,6 +115,7 @@ bool FrostJIT::compile_ir_inst_fp_(const IRInst& inst) {
     // helpers return true if the op was handled (in which case it does
     // NOT end the block — FP ops never do — so we return false here).
     // The residual switch handles FRINT and the FMADD family.
+    if (emit_fp_run_op(inst))     return false;
     if (compile_ir_fparith(inst)) return false;
     if (compile_ir_simd(inst))    return false;
     switch (inst.op) {

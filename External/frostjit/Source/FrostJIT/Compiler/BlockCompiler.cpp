@@ -47,6 +47,7 @@ void FrostJIT::reset_block_state() {
     flags_match_pstate_ = false;
     flags_from_sub_ = false;
     fp_raw_flags_op_ = kNoFpRawFlags;
+    fp_select_end_ = 0;
     nzcv_lazy_ = NzcvRecompute{};
     nzcv_scan_ok_ = false;
     chain_target_pc_ = 0;
@@ -280,6 +281,7 @@ void FrostJIT::compile_block_ops(const BlockBuild& b) {
     for (size_t i = 0; i < b.ir_block.insts.size(); i++) {
         const IRInst& inst = b.ir_block.insts[i];
         cur_op_index_ = i;
+        if (fp_select_end_ && i > fp_select_end_) close_fp_select();
         // NZCV left out of memory (Flags.cpp): only the ops of its window may run before the next setter; anything else stores it first.
         if (nzcv_lazy_.active && !nzcv_lazy_safe_op(inst) && inst.op != IROp::ADDS && inst.op != IROp::SUBS && inst.op != IROp::TST)
             resolve_nzcv_lazy();
@@ -565,6 +567,7 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
     } insts_scope{cur_insts_};
     cur_insts_ = &b.ir_block.insts;
     compile_block_ops(b);
+    if (fp_select_end_) close_fp_select();
     emit_block_epilogue(b);
     emit_block_cold_code(b);
     if (dbg().regalloc_stats) print_regalloc_stats(b);

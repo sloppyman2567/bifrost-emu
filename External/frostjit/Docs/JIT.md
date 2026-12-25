@@ -282,7 +282,16 @@ The inline LD2–LD4 and ST2–ST4 emitters reserve only the address and
 shuffle-mask registers after the check. A single packed FMA keeps live
 integer registers when saving NZCV, including across a NaN fallback.
 Indexed packed FMA takes the old accumulator directly from its pin.
-A scalar FMA, FADD, FSUB, FMUL or FDIV that updates one register does it in place when the bits
+Scalar arithmetic is compiled in runs of up to eight operations with one NaN test. A NaN goes on into every result computed from
+it, so only the results that nothing in the run used are tested, two at a time. If one is a NaN, the interpreter repeats the
+whole run from the values before it; a register the run read and then overwrote is kept in XMM1 or XMM2 for that. Each result goes
+straight into its register when the bits above an operand are known to be zero. See
+[ScalarRuns.cpp](../Source/FrostJIT/CodeGen/FloatSIMD/ScalarRuns.cpp).
+An FCMP followed by selects keeps the host's own compare flags until the last of them. FCSEL blends with a mask made from
+the compare's operands, CSEL is one conditional move, and NZCV is stored only if something later can see it
+([CompareSelect.cpp](../Source/FrostJIT/CodeGen/FloatSIMD/CompareSelect.cpp)).
+Loads of one S or D register, or of a pair, go straight into XMM registers.
+By-element operations and blocks without runs do one operation at a time. There, a scalar FMA, FADD, FSUB, FMUL or FDIV that updates one register does it in place when the bits
 above the value are zero. An earlier scalar operation in the block shows that, or in a loop the
 previous pass. For a loop's first pass the entry checks the bits. If a vector is left there, the
 block is translated again and copies the result on every pass. A NaN exit restores the old value

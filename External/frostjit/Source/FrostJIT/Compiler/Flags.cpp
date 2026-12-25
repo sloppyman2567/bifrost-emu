@@ -33,6 +33,7 @@ uint32_t FrostJIT::stored_flag_mask(uint8_t cond, bool& true_if_set) const {
 // overwrites them. Without this, any ALU op after ADDS/SUBS/TST would
 // lose the flags, causing wrong branch decisions downstream.
 void FrostJIT::clobber_flags(bool dead, bool preserve_gprs) {
+    if (fp_select_open()) close_fp_select();
     if (flags_in_host_) {
         dead = dead || host_flags_match_pstate() || nzcv_flags_dead_ahead();
         // The NZCV pack uses only RAX, saved when mapped or reserved. Allocator-safe

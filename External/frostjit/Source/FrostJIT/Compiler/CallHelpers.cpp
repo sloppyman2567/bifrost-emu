@@ -413,6 +413,8 @@ void FrostJIT::flush_deferred_fp_steps() {
                 compile_simd_floating_point_((*cur_insts_)[first + j]);
             defer_guards_ = true;
             back = emit_jmp_rel32_placeholder();
+        } else if (step.run_first != SIZE_MAX) {
+            back = emit_fp_run_replay(step);
         } else {
             if (step.nan_fix.a >= 0) {
                 const size_t fixed = emit_packed_nan_fix(step.nan_fix);
@@ -461,6 +463,13 @@ void FrostJIT::emit_state_record(const IRInst& inst) {
         record.gprs |= uint16_t(1u << r);
         record.gpr_guest[r] = static_cast<uint8_t>(reg_vreg_[r]);
     }
+    if (inst.op == IROp::SIMD_NATIVE_EXTRA && classify_native_simd(inst.native_simd_opcode()) == NativeSimdKind::Reciprocal) {
+        record.flags |= StateRecord::Reciprocal;
+        record.opcode = inst.native_simd_opcode();
+    }
+    emit_vector_record(record);
+}
+void FrostJIT::emit_vector_record(StateRecord& record) {
     if (fp_cache_active_) record.flags |= StateRecord::LowHalves;
     for (int i = 0; vec_cache_active_ && i < vec_pinned_count_; ++i) {
         const int v = vec_pinned_[i], x = vec_cache_[v];
@@ -468,10 +477,6 @@ void FrostJIT::emit_state_record(const IRInst& inst) {
         record.xmm_guest[x] = static_cast<uint8_t>(v);
         // As in vec_cache_writeback_all_pinned: later writes of a loop's last trip count too.
         if (vec_valid_[v] && (vec_dirty_[v] || vec_written_this_block_[v])) record.stored |= uint16_t(1u << x);
-    }
-    if (inst.op == IROp::SIMD_NATIVE_EXTRA && classify_native_simd(inst.native_simd_opcode()) == NativeSimdKind::Reciprocal) {
-        record.flags |= StateRecord::Reciprocal;
-        record.opcode = inst.native_simd_opcode();
     }
     uint8_t bytes[StateRecord::kMaxBytes];
     const size_t size = record.write(bytes);
@@ -557,19 +562,20 @@ size_t FrostJIT::emit_fp_interp_step(const IRInst& inst) {
         emit_ret();
         patch_jcc_rel32(resume, static_cast<int32_t>(code_buf_used_ - (resume + 6)));
     }
-    // Reload every slot (memory is current after the step, including a
-    // vector guard's destination), but keep compile-time validity: the hot
-    // path skips this reload, so slots it left memory-authoritative after a
-    // helper clobber must stay invalid.
-    if (vec_cache_active_)
-        for (int i = 0; i < vec_pinned_count_; ++i) {
-            const int v = vec_pinned_[i];
-            const bool valid = vec_valid_[v];
-            vec_emit_load_lo_hi(vec_cache_[v], v);
-            vec_valid_[v] = valid;
-        }
+    reload_pinned_vectors();
     for (int i = 8; i >= 0; --i) emit_pop(saved[i]);
     return emit_jmp_rel32_placeholder();
+}
+// Reload every slot after a step (memory is current then, including a vector guard's destination), but keep compile-time validity: the
+// hot path skips this reload, so slots it left memory-authoritative after a helper clobber must stay invalid.
+void FrostJIT::reload_pinned_vectors() {
+    if (!vec_cache_active_) return;
+    for (int i = 0; i < vec_pinned_count_; ++i) {
+        const int v = vec_pinned_[i];
+        const bool valid = vec_valid_[v];
+        vec_emit_load_lo_hi(vec_cache_[v], v);
+        vec_valid_[v] = valid;
+    }
 }
 // ── emit_fmov_helper + emit_call_interp ─────────────────────────────────
 void FrostJIT::emit_fmov_helper(int dir, int fp_field, uint16_t idx,

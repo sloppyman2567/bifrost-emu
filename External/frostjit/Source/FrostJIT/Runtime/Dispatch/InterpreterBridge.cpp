@@ -22,6 +22,7 @@
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Compiler/StateRecord.hpp"
 #include "FrostJIT/Runtime/CodeCache/Generations.hpp"
+#include "Interpreter/Core/Interpreter.hpp"
 #include <bit>
 #include <cstdint>
 #include <cstdio>
@@ -95,6 +96,13 @@ extern "C" void jit_interp_step(arm64emu::ExecutionContext* emu, arm64emu::CPU* 
 extern "C" void jit_fp_interp_step(arm64emu::ExecutionContext* emu, arm64emu::CPU* cpu) {
     interp_step(emu, cpu, arm64emu::InterpretedProfileReason::FpSpecial);
 }
+// A scalar float instruction by its word: it touches vector registers and FPSR only, so there is no pc to move and no fault to raise.
+extern "C" void jit_fp_word_step(arm64emu::CPU* cpu, uint32_t word) {
+    const arm64emu::HostFloatCall host_float(*cpu);
+    const arm64emu::InterpretedProfileScope profile(arm64emu::InterpretedProfileReason::FpSpecial);
+    uint64_t next_pc = cpu->pc + 4;
+    arm64emu::interp_execute(*static_cast<arm64emu::ExecutionContext*>(cpu->jit_emu), word, next_pc, *cpu);
+}
 extern "C" uint64_t jit_fp_record_step(const uint64_t* gprs, arm64emu::VReg* xmms, arm64emu::CPU* cpu) {
     using arm64emu::StateRecord;
     constexpr int kJumpBytes = 5;
@@ -113,6 +121,11 @@ extern "C" uint64_t jit_fp_record_step(const uint64_t* gprs, arm64emu::VReg* xmm
         // Zeros and infinities are ordinary input for these, so the step is their helper: the same code as the
         // interpreter's (exec_reciprocal), without the fetch and decode. It cannot fault.
         native_simd_helper(arm64emu::NativeSimdKind::Reciprocal)(cpu, at.opcode);
+    } else if (at.flags & StateRecord::Run) {
+        for (int s = 0; s < 2; ++s)
+            if (at.run_saved[s] < 32) cpu->v[at.run_saved[s]] = xmms[1 + s];
+        cpu->pc = at.pc;  // the run's first instruction, for the profile of interpreted instructions
+        for (unsigned k = 0; k < at.run_count; ++k) jit_fp_word_step(cpu, at.run[k]);
     } else {
         cpu->pc = at.pc;
         jit_fp_interp_step(static_cast<arm64emu::ExecutionContext*>(cpu->jit_emu), cpu);

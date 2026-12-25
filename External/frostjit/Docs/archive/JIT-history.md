@@ -2,6 +2,33 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Runs of scalar float math, compares with selects, Bionic's sincosf (2026-12-25)
+
+Start: Melon Sandbox at 3 frames a second after a nuke. The recording showed no stall, only Box2D: 66% of the main thread, and 12.5% in `sincosf`.
+A stand-in was built from the public Box2D 2.4.1 (260 jointed bullets thrown together, 250 steps of 1/50 s). By sampled x86 instruction, 3.5% of its
+time was float arithmetic, 18.7% cleared the bits above results (`xorps; movss`), 13.5% tested each result for a NaN, and 8% took compares through
+NZCV in memory.
+
+| Box2D stand-in, regions on | ms a step |
+|---|---:|
+| Before | 12.3 |
+| Runs with one NaN test, results in place | 10.8 |
+| Compares that feed selects | 10.4 |
+| Pair loads into XMM registers | 9.9 |
+
+Regions off: 12.1 before, 9.9 after. The hot loop of `b2Distance` went from about 60 x86 instructions a pass to 30. QEMU takes 85 ms a step in an
+earlier build of the test. Small loops, two runs each: rotation -52%, scaled sum of doubles -33%, culling -25%, clamped audio mix about -12%,
+a loop that makes only NaNs -18%, dot product unchanged.
+
+Tried and dropped: STP of S registers straight from XMM registers (no gain).
+
+`sincosf`: 21.4 ns a call before, 9.7 with the emitted entry, about 4 on the host.
+
+Checked: 28,800 random scalar float sequences and 1,920 programs against QEMU, half of them with random FPCR (`sequence_fuzz.py` with its pool
+narrowed to these words), `make verify`, the float tests, and the disk cache. `jit_fp_runs` fails with each of four deliberate faults: saved values not
+restored, bits above an operand ignored, NZCV not stored, a pair load that writes its first register early. Not run: the full suite and any
+game, so the gain in Melon Sandbox isn't known.
+
 ## Regions as an option (2026-12-24)
 
 The version set aside on 2026-12-22 (it gained 0 to 5% and cost the script interpreter 8%) was measured again on code closer to a game: a

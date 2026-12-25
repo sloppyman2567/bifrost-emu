@@ -395,10 +395,15 @@ A new history section can make an older "not measured" or "next section" line wr
   on both paths. A new consumer or an op between the two must not see `fp_raw_flags_live()`; `jit_fcmp_branch` covers every
   condition and exit shape.
 - `FP_CMP` (not `FCCMP`) leaves SUB-convention host flags (`flags_in_host_`, `flags_from_sub_`) with no pstate store when its
-  consumer, found past constants, moves, register loads and adds, is a conditional branch or an integer select; `fcsel`, `mrs`
+  consumer, found past constants, moves, register loads and adds, is a conditional branch or an integer select; `mrs`
   and anything else keep the branchy pstate sequence (jumps on the compare's own PF/CF/ZF, never `pushfq`), which measured faster
   when the outcome is predictable. The choice reads
   `cur_insts_`, the Lean block being compiled (null elsewhere, where the pstate sequence is used); either path is correct.
+- An `FP_CMP` whose selects follow it (`FP_CSEL`, or `CSEL` with any condition but EQ and NE) opens a window up to the last of them
+  (`plan_fp_select`, `CodeGen/FloatSIMD/CompareSelect.cpp`; demand allocator only). In it the host flags are raw `ucomis` flags or
+  nothing at all: only `emit_fp_select` and `resolve_arm_cond_with_carry` may use them. An op let into the window must keep RFLAGS;
+  `clobber_flags` closes the window early, storing NZCV, should one not. A select that needs the compare's operands after one of them
+  was overwritten ends the window. `jit_fp_runs` covers every condition with NZCV read, overwritten and compared with zero.
 - `CCMP`/`CCMN` leave their result in the host flags on both paths (`flags_from_sub_` = CCMP) and store nothing. Every
   allocation happens before the condition's jcc so both paths end with one register state; the false path loads the
   immediate through `mov eax; add al, 0x7f; sahf`, saving RAX when it is mapped. It takes a
@@ -465,7 +470,8 @@ A new history section can make an older "not measured" or "next section" line wr
   for the whole block. Vd is written only after the load, so a fault leaves it intact.
   In Lean a 4- or 8-byte `LOAD_MEM` read only by the next `FMOV_G2F` (`fp_load_`) loads straight into the
   register's cached XMM with `movss`/`movsd` (a registered fault site, slot claimed before the guard captures
-  the layout) and the `FMOV_G2F` emits nothing. A scalar result written to a cached XMM leaves every bit above it
+  the layout) and the `FMOV_G2F` emits nothing. Of an `LDP` pair the first value waits in XMM1 and the second goes to its register:
+  a fault in the second load must find both registers unchanged. A scalar result written to a cached XMM leaves every bit above it
   zero (`vinsertps`, `xorps; movss` or `movq`), so the vector cache's `fp_zero_hi` is free that op (`fp_hi_zeroed_vreg_`, reset
   per op). A block whose FP code is all scalar uses the vector cache too (`vec_cache_may_enable` needs only one FP register);
   the lo-only FP cache, which stores a zero to `v_hi` after every scalar result, is the fallback when the vector cache
@@ -477,6 +483,14 @@ A new history section can make an older "not measured" or "next section" line wr
 - Standalone indexed packed FMA may broadcast into the tentative result and add the
   old pinned accumulator as a source. The guard still sees the scratch result, and the
   original operands survive a cold replay. `jit_simd_fp_indexed` covers active lowering.
+- With the demand allocator, scalar FADD, FSUB, FMUL, FDIV, FNMUL, FABD, FSQRT, FNEG, FABS, FMOV and the FMADD family (not by element)
+  compile through runs (`plan_fp_runs`, `emit_fp_run_op`, `CodeGen/FloatSIMD/ScalarRuns.cpp`), not the per-op emitters. While a
+  run is open its registers can hold a NaN with x86's sign, and XMM1-2 its saved values. So only pure integer ops and
+  `LOAD_REG`/`STORE_REG` may stand inside it: nothing that faults, leaves, calls (CRC32 is pure but calls) or uses XMM0-2. A
+  new kind of member must pass a NaN operand on into its result; FMAX, FMIN, compares and selects don't, so they end a run.
+  The cold half repeats the run by instruction word (`StateRecord::Run`, `jit_fp_word_step`) and can't fail, so these ops need no
+  `recovery_reads`. A recording emits the same steps inline. `jit_fp_runs` compares each run with its operations done alone.
+- `scalar_write_bytes` says which bits a scalar write leaves zero; a wrong answer there puts stale bits above a result.
 - A scalar accumulator (`scalar_accumulator`: FMADD and its variants, FADD, FSUB, FMUL, FDIV) is updated in place only with
   the demand allocator and a proof that the bits above the result are zero (`forward_acc`). `vec_cache_may_enable` drops that
   proof on unknown effects and tracks S and D separately. Its source is an earlier write in the block or, in a self-loop, the

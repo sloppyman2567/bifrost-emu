@@ -96,6 +96,7 @@ extern "C" void jit_fp_interp_step(ExecutionContext* emu, CPU* cpu);
 // The C++ part of fp_step_stub_. `gprs` and `xmms` are the block's registers by number; gprs[16] is the return address,
 // where the block has a jump and then its StateRecord.
 // Returns where the block goes on, or 0 when the step changed the guest's PC and the block must be left.
+extern "C" void jit_fp_word_step(CPU* cpu, uint32_t word);
 extern "C" uint64_t jit_fp_record_step(const uint64_t* gprs, VReg* xmms, CPU* cpu);
 // BIFROST_FAULT_TRACE memory-guard exit: jit_interp_step with the block's
 // start pc recorded for the [fault] line (InterpreterBridge.cpp).
@@ -1659,6 +1660,18 @@ private:
     bool fp_raw_flags_live() const { return flags_in_host_ && fp_raw_flags_op_ == cur_op_index_; }
     // Maps an ARM condition to the x86 jcc on raw ucomis flags (EQ/NE: the ZF jump, which BRCOND precedes with a jp); false for AL/NV.
     static bool fp_raw_flags_cc(uint8_t arm_cond, bool& swapped, uint8_t& cc);
+    // A window from a scalar FP_CMP to its last select, in which the raw ucomis flags stay in the host (CompareSelect.cpp).
+    // fp_select_end_ is the op index of that select, 0 when no window is open.
+    size_t fp_select_end_ = 0, fp_select_compare_ = 0;
+    bool fp_select_flags_ = false;  // ucomis is emitted: a CSEL reads its flags, or NZCV is stored from them
+    bool fp_select_live_ = false;   // something behind the window can see NZCV
+    bool fp_select_open() const { return fp_select_end_ != 0 && cur_op_index_ > fp_select_compare_ && cur_op_index_ <= fp_select_end_; }
+    bool plan_fp_select(const IRInst& compare);
+    void open_fp_select(const IRInst& compare);
+    bool emit_fp_select(const IRInst& select);  // false: not in a window
+    void close_fp_select();
+    bool nzcv_dead_after(const std::vector<IRInst>& insts, size_t at);
+    void emit_fp_raw_flags_store(bool swapped);
     // Builds SUB-convention host flags (SF=N, ZF=Z, CF=!C, OF=V) from raw ucomis flags; clobbers RAX, RCX, RDX.
     void emit_fp_raw_flags_to_sub(bool swapped);
     // A BRCOND exit's NZCV store from raw ucomis flags (the counterpart of materialize_flags_to_pstate).
@@ -1888,6 +1901,15 @@ private:
     void emit_fp_cold_tail(const IRInst& inst, std::initializer_list<size_t> cold_sites);
     size_t emit_fp_interp_step(const IRInst& inst);  // returns the jump behind the step, for the caller to patch
     void emit_state_record(const IRInst& inst);
+    void emit_vector_record(struct StateRecord& record);    // adds where the vectors are to `record` and writes it out
+    void reload_pinned_vectors();
+    // Runs of scalar float operations that share a NaN test (ScalarRuns.cpp).
+    static bool fp_run_eligible(const IRInst& inst);
+    static int scalar_write_bytes(const std::vector<IRInst>& insts, size_t at);
+    void plan_fp_runs(const std::vector<IRInst>& insts);
+    bool emit_fp_run_op(const IRInst& inst);  // false: not part of a run
+    void finish_fp_run(const IRInst& inst, uint32_t untested, bool is_double);
+    size_t emit_fp_run_replay(const DeferredFpStep& step);
     // FP-cache-aware operand load/store helpers. When the fp cache is
     // active and the FP reg is pinned, they use reg-reg moves (no memory);
     // otherwise they load/store cpu.v[vreg].lo exactly as the non-cached

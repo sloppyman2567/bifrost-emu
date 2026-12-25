@@ -39,9 +39,12 @@ struct LeanPrescan {
     // fp_load_[i] = 1: op i is a 4- or 8-byte LOAD_MEM whose only reader is the
     // FMOV_G2F at i + 1 (LDR S/D). When the destination is in the vector cache
     // the guarded load is `movss/movsd xmm, [mem]` straight into its XMM and
-    // sets fp_load_done_ = i; the FMOV_G2F then emits nothing.
+    // sets fp_load_done_ to the FMOV_G2F, which then emits nothing.
+    // LDP S/D loads both values before it writes either register: fp_load_ is 2 for both loads, whose FMOV_G2Fs are two ops on. With
+    // the demand allocator the second load goes straight to its register and the first to XMM1, because a fault in the second must
+    // leave both registers alone; fp_load_scratch_ is the FMOV_G2F that copies it from there.
     std::vector<uint8_t> fp_load_;
-    size_t fp_load_done_ = SIZE_MAX;
+    size_t fp_load_done_ = SIZE_MAX, fp_load_scratch_ = SIZE_MAX;
     // An adjacent same-instruction FP-to-GPR bridge can leave a cached
     // scalar in its XMM until STORE_MEM. -1 means no deferred bridge.
     int fp_store_src_ = -1;
@@ -102,7 +105,7 @@ struct LeanPrescan {
         guard_cover_.clear();
         guard_checked_.clear();
         fp_load_.clear();
-        fp_load_done_ = SIZE_MAX;
+        fp_load_done_ = fp_load_scratch_ = SIZE_MAX;
         fp_store_src_ = -1;
         lazy_load_.clear();
         lazy_load_vreg_ = -1;

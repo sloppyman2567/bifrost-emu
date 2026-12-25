@@ -213,7 +213,8 @@ bool FrostJIT::instruction_effects(const IRInst& inst, InstructionEffects& effec
     if (inst.dest_operand() == Operand::Vec) write(inst.dest);
     // Keep the original destination resident for scalar cold steps.
     // An in-place FMA restores that pin before the step publishes it.
-    if (inst.op != IROp::FP_MOV && inst.op != IROp::FP_MOVI && inst.op != IROp::FMOV_G2F)
+    // A run is repeated by instruction word, which cannot fail, so it needs only the values it reads.
+    if (!fp_run_eligible(inst) && inst.op != IROp::FP_MOVI && inst.op != IROp::FMOV_G2F)
         effects.recovery_reads = effects.writes;
     return true;
 }
@@ -260,9 +261,9 @@ bool FrostJIT::vec_cache_may_enable(const IRBlock& block) {
             zero_above_s &= ~writes;
             zero_above_d &= ~writes;
             from_entry &= ~writes;
-            if (scalar) {
+            if (const int bytes = scalar_write_bytes(block.insts, i)) {
                 zero_above_d |= writes;
-                if (!dbl) zero_above_s |= writes;
+                if (bytes == 4) zero_above_s |= writes;
             }
         }
         effects_by_op.push_back(effects);
@@ -422,6 +423,7 @@ bool FrostJIT::vec_cache_may_enable(const IRBlock& block) {
         }
     }
     for (int v = 0; v < 32; ++v) vec_entry_cache_[v] = vec_cache_[v];
+    plan_fp_runs(block.insts);
     return true;
 }
 
@@ -601,6 +603,7 @@ void FrostJIT::vec_cache_reset() {
     for (auto& uses : vec_uses_) uses.clear();
     fp_cache_active_ = false;
     vec_pinned_count_ = 0;
+    fp_runs_.clear();
     for (int i = 0; i < 32; i++) {
         vec_cache_[i] = -1;
         vec_entry_cache_[i] = -1;

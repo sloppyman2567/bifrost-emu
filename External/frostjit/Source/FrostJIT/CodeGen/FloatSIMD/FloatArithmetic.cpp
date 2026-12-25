@@ -69,8 +69,10 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
         // No CALL_INTERP needed — pure memory moves through RAX.
         case IROp::FMOV_G2F:
             // The guarded load before it already loaded the XMM (fp_load_).
-            if (fp_load_done_ != SIZE_MAX && fp_load_done_ + 1 == cur_op_index_) {
-                fp_load_done_ = SIZE_MAX;
+            if (fp_load_done_ == cur_op_index_) return true;
+            if (fp_load_scratch_ == cur_op_index_) {
+                emit_vex3(1, false, 0, 0, vec_xmm(inst.dest), 1, true, 0x28);  // vmovaps xd, xmm1
+                vec_cache_mark_dirty(inst.dest);
                 return true;
             }
             emit_fmov_helper(/*dir=*/0, /*field=*/0, inst.dest, inst.src1, inst.dest);
@@ -121,6 +123,7 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
         // The mask build (mov/cmov/vmovq) is RFLAGS-neutral, so the guest
         // flags stay valid in host RFLAGS after this op.
         case IROp::FP_CSEL: {
+            if (emit_fp_select(inst)) return true;
             const FpCselParams fp = inst.fp_csel_params();
             bool is_double = (fp.ftype == 1);
             if (!has_fma3()) {  // VEX-encoded blendv requires AVX (FMA3 implies AVX)
@@ -919,6 +922,10 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             // (host_from_arm_nzcv), which is stored whole.
             const FpCmpParams cp = inst.fp_cmp_params();
             bool is_double = (cp.ftype == 1);
+            if (plan_fp_select(inst)) {
+                open_fp_select(inst);
+                return true;
+            }
             clobber_flags();
             // FP_CMP clobbers RAX, RCX, RDX (flag manipulation).
             flush_invalidate_host_regs((1u << RAX) | (1u << RCX) | (1u << RDX));
@@ -994,7 +1001,7 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             // OF=V): greater 1-0, equal 0-0, less 0-1, unordered 0x80000000-1 (signed overflow).
             // a = 1 only for greater (seta: CF=0 and ZF=0), 0x80000000 if unordered (PF); b = CF.
             // mov leaves the flags alone, so the one ucomis feeds seta, setb and cmov.
-            // Other consumers (fcsel, mrs, a later op) keep the sequence below: its predicted branches
+            // Selects were handled above (plan_fp_select). Other consumers (mrs, a later op) keep the sequence below: its predicted branches
             // take the compare off their data path, which measured faster when the outcome is
             // predictable (a clamp that rarely fires), and the flags reach them through pstate.
             // The consumer is the first op after the compare that is not a constant, a move, a register
@@ -1029,21 +1036,7 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             // (less), then ZF (equal); none set is greater. The outcome is
             // usually predictable, which made this beat a branchless select;
             // reading the flags through pushfq was 15% of an audio mixer's ops.
-            emit_mov_imm32_zext(RDX, host_from_arm_nzcv(0x20000000));     // greater: C
-            const size_t to_unordered = emit_jcc_rel32_placeholder(0xA);  // JP
-            const size_t to_less = emit_jcc_rel32_placeholder(0x2);       // JB
-            const size_t greater_done = emit_jcc_rel32_placeholder(0x5);  // JNE
-            emit_mov_imm32_zext(RDX, host_from_arm_nzcv(0x60000000));     // equal: Z, C
-            const size_t equal_done = emit_jmp_rel32_placeholder();
-            patch_jcc_rel32(to_unordered, static_cast<int32_t>(code_buf_used_ - (to_unordered + 6)));
-            emit_mov_imm32_zext(RDX, host_from_arm_nzcv(0x30000000));     // unordered: C, V
-            const size_t unordered_done = emit_jmp_rel32_placeholder();
-            patch_jcc_rel32(to_less, static_cast<int32_t>(code_buf_used_ - (to_less + 6)));
-            emit_mov_imm32_zext(RDX, host_from_arm_nzcv(0x80000000));     // less: N
-            patch_jcc_rel32(greater_done, static_cast<int32_t>(code_buf_used_ - (greater_done + 6)));
-            patch_jmp_rel32(equal_done, static_cast<int32_t>(code_buf_used_ - (equal_done + 5)));
-            patch_jmp_rel32(unordered_done, static_cast<int32_t>(code_buf_used_ - (unordered_done + 5)));
-            emit_store32(CPU_REG, NZCV_OFF, RDX);  // RDX holds the whole nzcv_host image
+            emit_fp_raw_flags_store(false);
             if (skip_compare) patch_jmp_rel32(skip_compare,
                 static_cast<int32_t>(code_buf_used_ - (skip_compare + 5)));
             flags_in_host_ = false;

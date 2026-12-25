@@ -534,7 +534,7 @@ void FrostJIT::note_mirror_uses(const std::vector<IRInst>& insts) {
 void FrostJIT::scan_deferred_loads(const std::vector<IRInst>& insts) {
     const size_t n = insts.size();
     fp_load_.assign(n, 0);
-    fp_load_done_ = SIZE_MAX;
+    fp_load_done_ = fp_load_scratch_ = SIZE_MAX;
     fp_store_src_ = -1;
     lazy_load_.assign(n, 0);
     scaled_add_.assign(n, 0);
@@ -545,6 +545,15 @@ void FrostJIT::scan_deferred_loads(const std::vector<IRInst>& insts) {
         const IRInst& op = insts[i];
         const IRInst& nx = insts[i + 1];
         if (!(op.dest > 32 && op.dest < 4096)) continue;
+        if (op.op == IROp::LOAD_MEM && nx.op == IROp::LOAD_MEM && nx.arm_pc == op.arm_pc && i + 3 < n && nx.dest != op.dest) {
+            auto moves = [&](size_t k, uint16_t v) {
+                return insts[k].op == IROp::FMOV_G2F && insts[k].src1 == v && vreg_last_use_op_[v] == static_cast<int>(k);
+            };
+            const int width = op.load_mem_params().width;
+            if ((width == 4 || width == 8) && nx.load_mem_params().width == width && nx.dest > 32 && nx.dest < 4096 &&
+                nx.src1 != op.dest && moves(i + 2, op.dest) && moves(i + 3, nx.dest) && insts[i + 2].dest != insts[i + 3].dest)
+                fp_load_[i] = fp_load_[i + 1] = 2;
+        }
         if (op.op == IROp::SHL && op.dest != op.src1) {
             // The translator loads the base register between the shift
             // and the add of `[xN, xM, lsl #s]`: one LOAD_REG may sit there.

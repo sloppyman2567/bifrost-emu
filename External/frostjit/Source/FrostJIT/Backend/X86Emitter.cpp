@@ -531,6 +531,12 @@ uint8_t FrostJIT::arm_cond_to_x86(uint8_t arm_cond) const {
 //   - GE/LT/GT/LE: depend on N,V,Z only — default works
 uint8_t FrostJIT::resolve_arm_cond_with_carry(uint8_t arm_cond, bool& need_cmc) {
     need_cmc = false;
+    if (fp_select_open() && flags_in_host_) {
+        bool swapped = false;
+        uint8_t cc = 0;
+        fp_raw_flags_cc(arm_cond, swapped, cc);  // plan_fp_select let in no condition this can't answer
+        return cc;
+    }
     bool carry_is_direct = flags_in_host_ && !flags_from_sub_;
     uint8_t base = arm_cond & 0xE;
     if (!carry_is_direct) {

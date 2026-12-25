@@ -77,9 +77,14 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
     // (fp_load_). The slot is claimed here, before the guard captures the
     // layout, exactly as the FMOV_G2F's own preparation would.
     int fp_reg = -1, fp_xmm = -1;
-    if (load && defer_guards_ && vec_cache_active_ && cur_insts_ && cur_op_index_ < fp_load_.size() &&
-        fp_load_[cur_op_index_] && cur_op_index_ + 1 < cur_insts_->size()) {
-        fp_reg = (*cur_insts_)[cur_op_index_ + 1].dest & 31;
+    size_t fp_move = SIZE_MAX;  // the FMOV_G2F
+    if (load && defer_guards_ && vec_cache_active_ && cur_insts_ && cur_op_index_ < fp_load_.size() && fp_load_[cur_op_index_])
+        fp_move = cur_op_index_ + fp_load_[cur_op_index_];
+    if (fp_move < SIZE_MAX && fp_load_[cur_op_index_] == 2 && !vec_allocator_active_) fp_move = SIZE_MAX;
+    if (fp_move < SIZE_MAX && fp_load_[cur_op_index_] == 2 && (*cur_insts_)[cur_op_index_ + 1].op == IROp::LOAD_MEM) {
+        fp_xmm = 1;  // the first of a pair
+    } else if (fp_move < SIZE_MAX) {
+        fp_reg = (*cur_insts_)[fp_move].dest & 31;
         if (vec_allocator_active_) vec_prepare_operands(0, uint32_t(1) << fp_reg);
         fp_xmm = vec_xmm(fp_reg);
     }
@@ -308,7 +313,7 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
             emit_byte(rex(false, fp_xmm >= 8, effective >= 8, true));
             emit_byte(0x0F); emit_byte(0x10);
             emit_modrm_sib_win(fp_xmm, effective, disp);
-            fp_load_done_ = cur_op_index_;
+            (fp_reg < 0 ? fp_load_scratch_ : fp_load_done_) = fp_move;
         } else if (load) {
             // LDRSB/LDRSH/LDRSW: one sign-extending load (see sext_load_).
             const bool sext = sext_load_requested(inst);
@@ -338,7 +343,7 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
         memory_fault_stub_ = 0;
         deferred_guards_.push_back(std::move(guard));
         if (cur_op_index_ < guard_checked_.size()) guard_checked_[cur_op_index_] = covered || gated;
-        if (fp_load_done_ == cur_op_index_) {
+        if (load && fp_xmm >= 0 && fp_reg >= 0) {
             // After the capture: the fault exit sees the layout before the load.
             vec_cache_mark_dirty(fp_reg);
             if (fp_cache_active_) fp_zero_hi(fp_reg);  // the lo-only cache keeps v_hi in memory

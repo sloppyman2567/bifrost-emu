@@ -49,7 +49,10 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   Zenless Zone Zero, the thread that feeds the graphics card spends about a quarter of its time in loops like that. We haven't
   measured the gain in the game yet.
 - Android games work out sines and cosines about twice as fast, with exactly the same results. 2D physics does this all the time. In
-  Melon Sandbox it was about an eighth of the work when a nuke sets bodies on fire. We haven't measured the gain in the game yet.
+  Melon Sandbox it was about an eighth of the work when a nuke sets a pile of melons on fire. We haven't measured the gain in the
+  game yet.
+- Plain decimal math, the kind 2D physics is made of, takes much less translated code. A test with the Box2D physics engine and a pile
+  of colliding shapes runs 18% faster, with exactly the same result. This one isn't measured in a game yet either.
 - Programs that call many small functions run faster. Android's app compiler needs 14% to 21% less processor time.
 - The translated code is smaller, about a quarter in the busiest parts of Unity. That leaves more room in your processor's
   cache.

@@ -74,6 +74,9 @@ struct DeferredExits {
         int restore_acc = -1; // an accumulator updated in place: its old value is in XMM0 (finish_accumulator)
         unsigned replay_count = 0; // replay the original guarded sequence on an exceptional result
         PackedNanFix nan_fix = {}; // tried before the step
+        // A run of scalar operations (ScalarRuns.cpp): its first and last op, and the guest registers kept in XMM1 and XMM2.
+        size_t run_first = SIZE_MAX, run_last = 0;
+        int8_t run_saved[2] = {-1, -1};
     };
     std::vector<DeferredFpStep> deferred_fp_steps_;
     // A conditional exit out of the middle of a block (CBZ/CBNZ whose IR `aux` is 1): the test and a jcc stay in the hot path, and the
