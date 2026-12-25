@@ -9,7 +9,7 @@ EMU=${EMU:-./bifrost-emu}
 TASK_TMP=$(mktemp -d)
 trap 'rm -rf "$TASK_TMP"' EXIT
 display=Source/System/Graphics/Display
-stats=("$display"/{WindowStats,HostSensors,StatsOverlay,Benchmark}.cpp)
+stats=("$display"/{WindowStats,GraphicsCard,HostSensors,StatsOverlay,Benchmark}.cpp)
 ${CXX:-g++} -std=c++20 -pthread -IInclude -ISource -IExternal/frostjit/Include -IExternal/frostjit/Source -IThirdParty/VulkanHeaders/include Tests/Unit/window_stats_clock.cpp \
     "${stats[@]}" -ldl -o "$TASK_TMP/clock"
 "$TASK_TMP/clock"

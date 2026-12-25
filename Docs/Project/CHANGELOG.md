@@ -65,6 +65,8 @@ These are results of test programs, compared with 2.3.0. How much a game gains d
   you can switch the notice off in **Library menu → About Bifrost…**.
 - You can set how much disk space the saved code of all apps may use: **Library menu → Disk cache limit…**. The default is now 8 GiB
   instead of 4, and the maximum is 64 GiB.
+- On a PC with two graphics cards, like many laptops, you can choose which one a game uses: **Settings → Performance → Graphics card**.
+  Pick **Dedicated** for speed or **Integrated** to save battery. For Linux programs, use `--graphics-card dedicated`.
 - A game's settings have a **Performance** tab. In the gamepad layout they're on tabs now too, instead of in one long list: switch
   with **LB** and **RB**.
 - The row of games in the gamepad layout no longer moves when you close a menu after scrolling with a mouse.

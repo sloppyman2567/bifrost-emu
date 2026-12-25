@@ -367,6 +367,7 @@ UNIT_TESTS=(
     "linux_exec_linker|Scripts/Testing/test_linux_exec_linker.sh||90|linux_exec_linker: ALL PASS|HOST_JIT"
     "sdl_surface_format|Scripts/Testing/test_sdl_surface_format.sh||60|ALL PASS: copied SDL surface formats and palettes|HOST_JIT"
     "window_stats|Scripts/Testing/test_window_stats.sh||150|window_stats regression: ALL PASS|HOST_JIT"
+    "graphics_card|Scripts/Testing/test_graphics_card.sh||90|graphics card regression: ALL PASS|HOST_JIT"
     "jit_emitter_slow_paths|Scripts/Testing/test_jit_emitter_slow_paths.sh||90|jit_emitter_slow_paths: ALL PASS|HOST_JIT"
     "jit_cache_invalidation|External/frostjit/Tests/Unit/jit_cache_invalidation.elf||15|jit_cache_invalidation: ALL PASS"
     "jit_dispatch_cache_growth|External/frostjit/Tests/Unit/jit_dispatch_cache_growth.elf||15|jit_dispatch_cache_growth: ALL PASS"

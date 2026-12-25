@@ -1,8 +1,10 @@
 #include "System/Graphics/Display/WindowStats.hpp"
 #include "System/Graphics/Display/Benchmark.hpp"
 #include "Bifrost/Version.hpp"
+#include "System/Graphics/Display/GraphicsCard.hpp"
 #include "System/Graphics/Display/HostSensors.hpp"
 #include "System/Core/DebugFlags.hpp"
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -460,37 +462,12 @@ static bool gpu_info(std::string &name, uint64_t &vram, std::string &device, boo
 // renderer, and the kernel driver alone ("amdgpu") does not name the card. One instance is
 // created the first time a present path needs it; a host without the loader returns empty.
 static std::string host_vulkan_name() {
-  void *vk = dlopen("libvulkan.so.1", RTLD_LAZY | RTLD_LOCAL);
-  if (!vk) return {};
-  auto create = reinterpret_cast<PFN_vkCreateInstance>(dlsym(vk, "vkCreateInstance"));
-  auto destroy = reinterpret_cast<PFN_vkDestroyInstance>(dlsym(vk, "vkDestroyInstance"));
-  auto enumerate = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(dlsym(vk, "vkEnumeratePhysicalDevices"));
-  auto properties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(dlsym(vk, "vkGetPhysicalDeviceProperties"));
-  std::string name, first;
-  VkInstance instance{};
-  VkApplicationInfo app{};
-  app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO; app.apiVersion = VK_API_VERSION_1_1;
-  VkInstanceCreateInfo info{};
-  info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO; info.pApplicationInfo = &app;
-  if (create && destroy && enumerate && properties && create(&info, nullptr, &instance) == VK_SUCCESS) {
-    uint32_t count = 0;
-    if (enumerate(instance, &count, nullptr) == VK_SUCCESS && count && count <= 64) {
-      std::vector<VkPhysicalDevice> devices(count);
-      if (enumerate(instance, &count, devices.data()) == VK_SUCCESS) {
-        // A game renders on the discrete GPU; any other host falls back to its first device.
-        VkPhysicalDeviceProperties props{};
-        for (auto gpu : devices) {
-          properties(gpu, &props);
-          if (first.empty()) first = props.deviceName;
-          if (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) { name = props.deviceName; break; }
-        }
-        if (name.empty()) name = first;
-      }
-    }
-    destroy(instance, nullptr);
-  }
-  dlclose(vk);
-  return name;
+  const auto cards = graphics_card::host_cards();
+  if (cards.empty()) return {};
+  // The card the user chose, else the dedicated one, which a game renders on; any other host falls back to its first device.
+  int index = graphics_card::pick(cards, graphics_card::chosen());
+  if (index < 0) index = graphics_card::pick(cards, graphics_card::Choice::Dedicated);
+  return cards[std::max(index, 0)].name;
 }
 
 // The guest's own graphics API, for an Android window's backend label. An EGL swap is OpenGL ES, and a Vulkan app's frame

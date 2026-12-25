@@ -7,6 +7,7 @@
 //
 // Vulkan.cpp has the commands whose arguments the plans cannot express.
 #include "System/Core/TracyProfile.hpp"
+#include "System/Graphics/Display/GraphicsCard.hpp"
 #include "System/Graphics/Thunks/DisplayThunk/DisplayThunkInternal.hpp"
 namespace arm64emu {
 using thunk::VkCmd;
@@ -121,6 +122,39 @@ uint64_t call_host(void* fn, size_t n_args, const uint64_t* a, const float* f) {
 void rename_device(VkPhysicalDeviceProperties& properties) {
     const std::string& name = sys_dbg().gpu_name;
     if (!name.empty()) std::snprintf(properties.deviceName, sizeof(properties.deviceName), "%s", name.c_str());
+}
+
+// vkEnumeratePhysicalDevices and vkEnumeratePhysicalDeviceGroups with a graphics card chosen: that card alone, as a phone has
+// one. False when nothing is chosen or the PC has no such card: the driver answers.
+bool enumerate_chosen(void* library, VkCmd cmd, const uint64_t* args, uint64_t& result) {
+    const auto choice = graphics_card::chosen();
+    if (choice == graphics_card::Choice::Automatic) return false;
+    const auto enumerate = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(dlsym(library, "vkEnumeratePhysicalDevices"));
+    const auto properties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(dlsym(library, "vkGetPhysicalDeviceProperties"));
+    const auto instance = host<VkInstance_T>(args[0]);
+    uint32_t count = 0;
+    if (!enumerate || !properties || !args[1] || enumerate(instance, &count, nullptr) != VK_SUCCESS) return false;
+    std::vector<VkPhysicalDevice> devices(count);
+    if (enumerate(instance, &count, devices.data()) != VK_SUCCESS) return false;
+    std::vector<graphics_card::Card> cards(count);
+    for (uint32_t i = 0; i < count; i++) {
+        VkPhysicalDeviceProperties device;
+        properties(devices[i], &device);
+        cards[i].dedicated = device.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+        cards[i].integrated = device.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+    }
+    const int index = graphics_card::pick(cards, choice);
+    if (index < 0) return false;
+    uint32_t& room = *host<uint32_t>(args[1]);
+    result = static_cast<uint64_t>(args[2] && !room ? VK_INCOMPLETE : VK_SUCCESS);
+    if (args[2] && !room) return true;
+    room = 1;
+    if (args[2] && cmd == VkCmd::vkEnumeratePhysicalDevices) *host<VkPhysicalDevice>(args[2]) = devices[index];
+    else if (args[2]) {
+        auto& group = *host<VkPhysicalDeviceGroupProperties>(args[2]);
+        group.physicalDeviceCount = 1; group.physicalDevices[0] = devices[index]; group.subsetAllocation = VK_FALSE;
+    }
+    return true;
 }
 
 // Whether the handles a begin-render-pass gives the driver are live: it reads both objects without a check (RADV faults
@@ -256,7 +290,9 @@ void DisplayThunk::vk_call_(CPU& cpu, const SymbolEntry& entry, bool trace) {
         fprintf(stderr, "[vulkan] %s fn=%p a0=0x%llx a1=0x%llx a2=0x%llx a3=0x%llx\n", info.name, fn,
                 static_cast<unsigned long long>(args[0]), static_cast<unsigned long long>(args[1]),
                 static_cast<unsigned long long>(args[2]), static_cast<unsigned long long>(args[3]));
-    uint64_t ret = call_host(fn, n_args, args, floats);
+    uint64_t ret = 0;
+    const bool lists_cards = cmd == VkCmd::vkEnumeratePhysicalDevices || cmd == VkCmd::vkEnumeratePhysicalDeviceGroups;
+    if (!lists_cards || !enumerate_chosen(d.vk_lib_, cmd, args, ret)) ret = call_host(fn, n_args, args, floats);
     if (cmd == VkCmd::vkCreateDevice && placed.active && static_cast<int32_t>(ret) != 0) {
         // A driver that refuses the longer create info gets the app's own.
         DisplayThunkImpl::vk_placed_note("device refused the placed-map extension: created without it");

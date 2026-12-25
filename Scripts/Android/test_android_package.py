@@ -659,6 +659,16 @@ class LauncherArgumentTests(unittest.TestCase):
         with self.assertRaises(ValueError): parse("phone", "s23")
         self.assertFalse(valid_default("phone", "s24-ultra"))                            # never from compatibility.json
 
+    def test_a_chosen_graphics_card_reaches_every_process_of_the_app(self):
+        from android_settings import auxiliary_environment, launch_changes, parse, valid_default
+        for name in ("dedicated", "integrated"):
+            env = launch_changes({"graphics_card": parse("graphics_card", name)})[1]
+            self.assertEqual(env, {"BIFROST_GRAPHICS_CARD": name})
+            self.assertEqual(auxiliary_environment(env), env)                            # one app never draws on two cards
+        self.assertEqual(launch_changes({"graphics_card": "auto"}), ([], {}))
+        with self.assertRaises(ValueError): parse("graphics_card", "fast")
+        self.assertFalse(valid_default("graphics_card", "dedicated"))                    # never from compatibility.json
+
     def test_opengl_only_names_no_vulkan_driver(self):
         from android_settings import launch_changes, parse, valid_default, vulkan_driver
         self.assertEqual(vulkan_driver({}), "bifrost")
@@ -1023,6 +1033,16 @@ class LauncherProfileTests(unittest.TestCase):
         self.assertEqual(dialog.graphics_api.currentText(), "OpenGL only")
         dialog.reset_profile()
         self.assertNotIn("graphics_api", dialog.result_settings())
+
+    def test_a_graphics_card_is_picked_and_resets(self):
+        dialog = self.edit({})
+        self.assertNotIn("graphics_card", dialog.result_settings())
+        dialog.graphics_card.setCurrentIndex(1)
+        self.assertEqual(dialog.result_settings()["graphics_card"], "dedicated")
+        dialog = self.edit(dialog.result_settings())
+        self.assertEqual(dialog.graphics_card.currentText(), "Dedicated")
+        dialog.reset_profile()
+        self.assertNotIn("graphics_card", dialog.result_settings())
 
     def test_a_phone_is_picked_and_resets(self):
         dialog = self.edit({"property.ro.soc.model": "SM8975"})
@@ -2641,8 +2661,8 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertEqual(list(dialog.tab_labels), ["General", "Performance", "Compatibility", "App"])
         seen = set(shown())
         self.press(window, pads.RIGHT_SHOULDER)
-        self.assertEqual((dialog.pad_tab, self.row()), ("Performance", "JIT disk cache"))
-        self.assertEqual(shown(), ["JIT disk cache", "JIT disk cache size", "Disk cache limit for all apps…", "JIT Carry", "JIT regions",
+        self.assertEqual((dialog.pad_tab, self.row()), ("Performance", "Graphics card"))
+        self.assertEqual(shown(), ["Graphics card", "JIT disk cache", "JIT disk cache size", "Disk cache limit for all apps…", "JIT Carry", "JIT regions",
                                    "Benchmarks…", "Save", "Cancel"])
         self.assertEqual(dialog.pad_rows[[row.name.text() for row in dialog.pad_rows].index("Disk cache limit for all apps…")].shown.text(), "20,000 MB")
         self.press(window, pads.DPAD_UP); self.press(window, pads.DPAD_DOWN)

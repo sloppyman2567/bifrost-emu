@@ -23,7 +23,7 @@ import android_gamepad
 import android_paths
 import android_updates
 from android_package import PACKAGE, ROOT
-from android_settings import (BACK_KEYS, DEVICE_PROPERTIES, DISK_CACHE_LIMIT, DISK_CACHE_LIMITS, disk_cache_used, ENTER_KEYS, GPU_NAMES, GRAPHICS_APIS, JIT_CARRIES, JIT_DISK_CACHE_SIZES, JIT_DISK_CACHES, JIT_REGIONS, NETWORKS, PHONES, RESOLUTIONS, ROTATIONS, FRAME_RATES, STATS_MODES, WINDOW_MODES,
+from android_settings import (BACK_KEYS, DEVICE_PROPERTIES, DISK_CACHE_LIMIT, DISK_CACHE_LIMITS, disk_cache_used, ENTER_KEYS, GPU_NAMES, GRAPHICS_APIS, GRAPHICS_CARDS, JIT_CARRIES, JIT_DISK_CACHE_SIZES, JIT_DISK_CACHES, JIT_REGIONS, NETWORKS, PHONES, RESOLUTIONS, ROTATIONS, FRAME_RATES, STATS_MODES, WINDOW_MODES,
                               CONTROLLERS, NOTIFICATIONS,
                               device_facts, load as load_settings, save as save_settings)
 from android_processes import media_destinations, shared_folder
@@ -835,6 +835,12 @@ def settings_dialog(window, app, settings):
                                      "Pick or type the chip name the game should see. Leave it empty to show your own card. "
                                      "Online games may have rules against this, so use it at your own risk.")
             policy.addRow("Graphics card name", self.gpu_name)
+            self.graphics_card = Choice()
+            for name, text in GRAPHICS_CARDS: self.graphics_card.addItem(text, name)
+            self.graphics_card.setCurrentIndex(max(0, self.graphics_card.findData(settings.get("graphics_card", "auto"))))
+            self.graphics_card.setToolTip("For PCs with two graphics cards, like many laptops. Dedicated is usually faster, integrated "
+                                          "saves battery. It changes nothing on a PC with one card.")
+            speed.addRow("Graphics card", self.graphics_card)
             self.disk_cache = Choice()
             for name, text in JIT_DISK_CACHES: self.disk_cache.addItem(text, name)
             self.disk_cache.setCurrentIndex(max(0, self.disk_cache.findData(settings.get("jit_disk_cache", "default"))))
@@ -941,7 +947,7 @@ def settings_dialog(window, app, settings):
                             "jit_disk_cache": self.disk_cache, "jit_disk_cache_mb": self.disk_cache_mb, "jit_carry": self.carry, "jit_regions": self.regions, "network": self.network,
                             "window_mode": self.window_mode, "resolution": self.resolution,
                             "rotation": self.rotation, "controller": self.controller, "frame_rate": self.frame_rate,
-                            "notifications": self.notifications, "graphics_api": self.graphics_api, "phone": self.phone}
+                            "notifications": self.notifications, "graphics_card": self.graphics_card, "graphics_api": self.graphics_api, "phone": self.phone}
             managed = app.get("launcher") == "managed_activity"
             if not managed:
                 self.emulator.setEnabled(False); self.properties.setEnabled(False); self.bionic_time.setEnabled(False)
@@ -961,7 +967,7 @@ def settings_dialog(window, app, settings):
                             self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                             self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
                             self.clipboard.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked(),
-                            self.graphics_api.currentData(), self.phone.currentData())
+                            self.graphics_card.currentData(), self.graphics_api.currentData(), self.phone.currentData())
             # The gamepad page's rows draw their own focus; the desktop widgets get a ring.
             if getattr(window, "big", False): self.pad_page(intro, tabs, buttons, managed)
             else: android_gamepad.focus_ring(self)
@@ -1055,6 +1061,7 @@ def settings_dialog(window, app, settings):
                     *([toggle("Let this app use your Google account", self.google)] if managed else []),
                     toggle("Show in the desktop's application menu", self.menu)],
                 "Performance": [
+                    choice("Graphics card", self.graphics_card),
                     choice("JIT disk cache", self.disk_cache), choice("JIT disk cache size", self.disk_cache_mb), limit,
                     choice("JIT Carry", self.carry), choice("JIT regions", self.regions),
                     action("Benchmarks…", lambda: window.show_benchmarks(app))],
@@ -1284,7 +1291,7 @@ def settings_dialog(window, app, settings):
             self.disk_cache_mb.setCurrentIndex(0); self.carry.setCurrentIndex(0); self.regions.setCurrentIndex(0); self.network.setCurrentIndex(0); self.window_mode.setCurrentIndex(0)
             self.resolution.setCurrentIndex(0); self.rotation.setCurrentIndex(0); self.controller.setCurrentIndex(0); self.frame_rate.setCurrentIndex(0)
             self.menu.setChecked(self.menu_default); self.clipboard.setChecked(True); self.google.setChecked(self.google_default)
-            self.notifications.setCurrentIndex(0); self.graphics_api.setCurrentIndex(0); self.phone.setCurrentIndex(0)
+            self.notifications.setCurrentIndex(0); self.graphics_card.setCurrentIndex(0); self.graphics_api.setCurrentIndex(0); self.phone.setCurrentIndex(0)
             for key, value in defaults.items():   # the app's own defaults, not the global ones
                 if key in self.choices: self.choices[key].setCurrentIndex(max(0, self.choices[key].findData(value)))
                 elif key == "window_stats": self.stats.setChecked(value)
@@ -1296,7 +1303,7 @@ def settings_dialog(window, app, settings):
                             self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                             self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
                             self.clipboard.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked(),
-                            self.graphics_api.currentData(), self.phone.currentData())
+                            self.graphics_card.currentData(), self.graphics_api.currentData(), self.phone.currentData())
             self.amd_etc2.setChecked(True); self.gpu_name.setCurrentIndex(0); self.gpu_name.setEditText("")
             self.bionic_time.setCurrentIndex(0)
             self.emulator.setCurrentIndex(0); self.properties.setRowCount(0); self.error.hide()
@@ -1305,13 +1312,13 @@ def settings_dialog(window, app, settings):
             result = {k: v for k, v in self.settings.items() if not android_settings.property_name(k)}
             for key, value, initial in zip(("window_stats", "window_stats_mode", "back_key", "enter_key", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry", "jit_regions",
                      "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "clipboard", "notifications",
-                     "menu_entry", "google_account", "graphics_api", "phone"),
+                     "menu_entry", "google_account", "graphics_card", "graphics_api", "phone"),
                     (self.stats.isChecked(), self.stats_mode.currentData(), self.back.currentData(),
                      self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(), self.regions.currentData(),
                      self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                      self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
                      self.clipboard.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked(),
-                     self.graphics_api.currentData(), self.phone.currentData()),
+                     self.graphics_card.currentData(), self.graphics_api.currentData(), self.phone.currentData()),
                     self.initial):
                 if value != initial or key in result: result[key] = value
             if self.amd_etc2.isChecked(): result.pop("amd_etc2", None)

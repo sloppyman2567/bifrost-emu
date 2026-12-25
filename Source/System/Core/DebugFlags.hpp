@@ -84,6 +84,8 @@ struct DebugFlags {
     // BIFROST_GPU_NAME=text: the graphics card name guests are told (Vulkan's deviceName, GL_RENDERER) instead of the
     // driver's, for a game that picks its quality by name. Only the name: vendor, limits and features stay the driver's.
     std::string gpu_name;
+    // BIFROST_GRAPHICS_CARD=auto|dedicated|integrated: which card of a PC with two the guest draws on (Graphics/Display/GraphicsCard.hpp).
+    std::string graphics_card;
     bool no_native_mutex = false;  // BIFROST_NO_NATIVE_MUTEX — Android's own pthread_mutex_lock and _unlock run even for a free mutex
     bool frame_trace = false;  // BIFROST_FRAME_TRACE — per-present frame counter
     // Where F9's recordings of an Android window go (Graphics/Display/Benchmark.hpp): BIFROST_BENCHMARK_DIR, and what the launcher says
@@ -196,6 +198,7 @@ struct DebugFlags {
         if (const char* value = std::getenv("BIFROST_LAZY_TAG"); value && *value) f.lazy_tag = std::strcmp(value, "0") != 0;
         if (const char* value = std::getenv("BIFROST_ANDROID_AMD_ETC2"); value && *value) f.amd_etc2 = std::strcmp(value, "0") != 0;
         if (const char* value = std::getenv("BIFROST_GPU_NAME")) f.gpu_name = value;
+        if (const char* value = std::getenv("BIFROST_GRAPHICS_CARD")) f.graphics_card = value;
         if (const char* value = std::getenv("BIFROST_BENCHMARK_DIR")) f.benchmark_dir = value;
         if (const char* value = std::getenv("BIFROST_BENCHMARK_LAUNCH")) f.benchmark_launch = value;
         f.no_native_mutex = C::env("BIFROST_NO_NATIVE_MUTEX");

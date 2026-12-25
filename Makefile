@@ -972,6 +972,6 @@ test-nb: lib $(TARGET) $(NB_TESTLIB)
 	@./$(OBJDIR)/test_nb_host
 
 # Hardware telemetry uses the vendored Vulkan ABI without a host SDK dependency.
-$(OBJDIR)/Source/System/Graphics/Display/WindowStats.o: CXXFLAGS += -IThirdParty/VulkanHeaders/include
+$(OBJDIR)/Source/System/Graphics/Display/WindowStats.o $(OBJDIR)/Source/System/Graphics/Display/GraphicsCard.o: CXXFLAGS += -IThirdParty/VulkanHeaders/include
 $(OBJDIR)/Source/System/Graphics/Thunks/DisplayThunk/%.o: CXXFLAGS += -IThirdParty/VulkanHeaders/include
 $(OBJDIR)/Source/System/Android/Surface/Surface.o $(OBJDIR)/Source/System/Android/Window/VulkanWindow.o: CXXFLAGS += -IThirdParty/VulkanHeaders/include

@@ -99,7 +99,7 @@ expect "--help says options go first" 'Options go before the program' "$help"
 # Every option the parser accepts, except the easter eggs and the prefixes it matches on.
 if [[ -r "$REPO_ROOT/Source/Main.cpp" ]]; then
     while read -r option; do
-        case "$option" in --bifrost|--rainbow|--|--no-|--window-stats-|--window-stats-mode=|--window_stats) continue ;; esac
+        case "$option" in --bifrost|--rainbow|--|--no-|--window-stats-|--window-stats-mode=|--graphics-card=|--window_stats) continue ;; esac
         grep -qF -- "$option" <<<"$all" || { echo "FAIL --help-all omits $option"; fail=1; }
     done < <(grep -oE '"--?[a-zA-Z][a-zA-Z_-]*=?"' "$REPO_ROOT/Source/Main.cpp" | tr -d '"' | sort -u)
 fi

@@ -63,6 +63,10 @@ NOTIFICATIONS = (("ask", "Ask when the app requests them (default)"), ("allow", 
 # out the name of the Vulkan driver (ro.hardware.vulkan), so Android's loader reports no graphics card, as on a phone
 # without Vulkan: an app that supports both draws with OpenGL ES, and one made only for Vulkan does not start.
 GRAPHICS_APIS = (("auto", "Let the app choose (default)"), ("opengl", "OpenGL only"))
+# Which card of a PC with two the app draws on (BIFROST_GRAPHICS_CARD, emulator --graphics-card). auto (the default) leaves it to
+# the app and the drivers. The app sees the chosen card alone; on a PC without that kind nothing changes. Only the user sets
+# it: compatibility.json knows nothing of the PC.
+GRAPHICS_CARDS = (("auto", "Automatic (default)"), ("dedicated", "Dedicated"), ("integrated", "Integrated"))
 # Layout of the stats when window_stats is on (emulator --window-stats-mode): the window title, the in-window
 # overlay, or both.
 STATS_MODES = (("minimal", "Minimal: window title only"), ("normal", "Normal: title and overlay"),
@@ -97,9 +101,10 @@ CHOICES = {"bionic_time": ("stock", "inverse-v1"),
            "controller": tuple(name for name, _ in CONTROLLERS),
            "notifications": tuple(name for name, _ in NOTIFICATIONS),
            "graphics_api": tuple(name for name, _ in GRAPHICS_APIS),
+           "graphics_card": tuple(name for name, _ in GRAPHICS_CARDS),
            "phone": tuple(name for name, _ in PHONES)}
 KEYS = ("window_stats", "window_stats_mode", "back_key", "enter_key", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry", "jit_regions",
-        "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "graphics_api", "amd_etc2", "phone", "gpu_name", "clipboard",
+        "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "graphics_card", "graphics_api", "amd_etc2", "phone", "gpu_name", "clipboard",
         "notifications", "menu_entry", "google_account", "bionic_time")
 # Settings that are on or off. amd_etc2 is on by default: Bifrost decodes ETC2 textures and leaves AMD out of the
 # renderer name on an AMD GPU without ETC2, and offers ETC2 to Vulkan apps on any GPU without it (off
@@ -165,7 +170,7 @@ def load(app):
 
 def valid_default(key, value):
     """Whether compatibility.json may start an app with this setting."""
-    return key in KEYS and key not in ("gpu_name", "phone") and valid(key, value)
+    return key in KEYS and key not in ("gpu_name", "graphics_card", "phone") and valid(key, value)
 
 
 def app_defaults(package, data=None):
@@ -298,6 +303,8 @@ def launch_changes(settings):
         env["BIFROST_ANDROID_CONTROLLER"] = settings["controller"]
     if settings.get("frame_rate", "display") != "display":
         env["BIFROST_ANDROID_REFRESH"] = settings["frame_rate"]
+    if settings.get("graphics_card", "auto") != "auto":
+        env["BIFROST_GRAPHICS_CARD"] = settings["graphics_card"]
     if settings.get("amd_etc2") is False:
         env["BIFROST_ANDROID_AMD_ETC2"] = "0"
     card = settings.get("gpu_name") or phone_device(settings)[1]
@@ -350,7 +357,7 @@ def auxiliary_arguments(emu_args):
 
 
 # The settings that can change how fast a game runs, for a benchmark's file.
-SPEED_SETTINGS = ("jit_disk_cache", "jit_carry", "jit_regions", "window_mode", "resolution", "frame_rate", "graphics_api", "amd_etc2", "bionic_time",
+SPEED_SETTINGS = ("jit_disk_cache", "jit_carry", "jit_regions", "window_mode", "resolution", "frame_rate", "graphics_card", "graphics_api", "amd_etc2", "bionic_time",
                   "window_stats")
 
 

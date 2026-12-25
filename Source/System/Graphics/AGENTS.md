@@ -201,6 +201,12 @@
   decisions (ETC2, window stats) read the driver's name, never this one; the stats show both. Only a user sets it: `android_settings.valid_default` keeps it
   out of `compatibility.json`. Zenless Zone Zero draws its title at 1176x472 of 3440x1384 under a Radeon name and at 1568x632 as
   `Adreno (TM) 750` (2026-12-23). `vulkan_gpu_name` and `test_gles_etc2.sh` cover it.
+- `BIFROST_GRAPHICS_CARD` (`Display/GraphicsCard.hpp`, `--graphics-card`, per-app `graphics_card`) picks a card by kind, never by number or
+  address, so a saved choice survives a new card or slot. Vulkan: `enumerate_chosen` in `DisplayThunk/VulkanCall.cpp` lists that card alone, for
+  devices and device groups. OpenGL: `Main.cpp` calls `steer_opengl` before any thread or driver starts, which sets `DRI_PRIME=pci-...` or
+  NVIDIA's offload variables; a value the user set wins. It asks the Vulkan drivers in a child process (about 9 ms), and only on a PC with
+  two PCI display controllers. Every process of an app gets the choice, so its GL and Vulkan parts share one card. `graphics_card` covers the
+  rules and Vulkan with a stand-in second card. Not run: OpenGL on a real second card, and NVIDIA's driver.
 - `GL_CURRENT_PROGRAM` is answered by the tracker, which says 0 once the app deletes the current program, while the driver keeps it (known bug).
 - ASTC LDR for Vulkan guests on a host without it (`DisplayThunk/VulkanTextures.cpp`, codecs in
   [TextureCodec](TextureCodec/AGENTS.md)): when the host reports no `textureCompressionASTC_LDR` but has

@@ -53,6 +53,7 @@
 #include "Bifrost/Emulator.hpp"
 #include "Bifrost/Config.hpp"
 #include "Interpreter/Decoder/Decoder.hpp"
+#include "System/Graphics/Display/GraphicsCard.hpp"
 #include "System/Graphics/Display/WindowStats.hpp"
 #include "System/Android/Package/PackageLauncher.hpp"
 #include "System/Android/Surface/Surface.hpp"
@@ -228,6 +229,7 @@ static void print_help(bool all) {
            "    --window-stats-mode M   1|minimal title, 2|normal title and overlay, 3|overlay\n"
            "    --[no-]window-stats-title|window|overlay  choose the stats displays\n"
            "    --no-window-stats       turn every stats display off\n"
+           "    --graphics-card CARD    auto, dedicated or integrated, on a PC with two (default auto)\n"
            "    --render-log, --no-render-log  log the first frame presented (on by default)\n"
            "    --raw-tty               force raw terminal input (per character, no echo)\n"
            "\n  Android\n"
@@ -542,6 +544,15 @@ int main(int argc, char** argv) {
             setenv("BIFROST_WINDOW_STATS", "1", 1);  // choosing a layout turns the stats on
             arg_i++; continue;
         }
+        if (a == "--graphics-card" || a.rfind("--graphics-card=", 0) == 0) {
+            const std::string value = a.size() > 15 ? a.substr(16) : arg_i + 1 < argc ? argv[++arg_i] : "";
+            if (arm64emu::graphics_card::Choice choice; !arm64emu::graphics_card::parse(value, choice)) {
+                fprintf(stderr, "bifrost-emu: --graphics-card takes auto, dedicated or integrated\n");
+                return 2;
+            }
+            setenv("BIFROST_GRAPHICS_CARD", value.c_str(), 1);
+            arg_i++; continue;
+        }
         bool stats_option = false;
         for (auto mode : {"title", "window", "overlay"}) {
             std::string flag = std::string("--window-stats-") + mode;
@@ -830,6 +841,7 @@ int main(int argc, char** argv) {
     // Zone Zero's writes past its upload buffer). RADV decodes ETC2 on the card when Mesa's option asks; for other
     // drivers VulkanTextures does. Set before anything starts a thread; a value the user set stays.
     if (sys_dbg().offers_etc2(android_runtime)) setenv("vk_require_etc2", "true", 0);
+    arm64emu::graphics_card::steer_opengl(arm64emu::graphics_card::chosen());
     // Under gamescope (the Steam Deck's Game Mode) its Vulkan layer shows a window-sized swapchain in place of the whole
     // window. An Android app's dialogs, web views and the window stats are drawn above its swapchain in that window.
     if (android_runtime) setenv("DISABLE_GAMESCOPE_WSI", "1", 0);
