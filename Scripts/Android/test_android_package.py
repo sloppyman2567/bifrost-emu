@@ -2828,9 +2828,20 @@ echo "$2" | tr -d , > {limit}; echo "saved"; echo "Note: something overrides thi
             window.disk_cache_limit(); self.settle()
             self.assertEqual((names()[2], names()[6]), ("8 GiB (default)", "Custom (68,719 MB, current)…")); self.assertTrue(window.sheet.rows[6].hasFocus())
             window.sheet.rows[6].step(1); self.settle(lambda: window.sheet and window.sheet.fields)
-            self.assertEqual(window.sheet.fields[0].text(), "68,719")
+            field = window.sheet.fields[0]; self.assertEqual(field.text(), "68,719 MB")
+            from qt_binding.QtCore import Qt
+            from qt_binding.QtTest import QTest
+            field.clear(); shown = []
+            for key in "20000": QTest.keyClicks(field, key); shown.append(field.text())
+            self.assertEqual(shown, ["2 MB", "20 MB", "200 MB", "2,000 MB", "20,000 MB"])       # commas and unit write themselves
+            field.setCursorPosition(1); QTest.keyClicks(field, "5"); QTest.keyClicks(field, "x"); self.assertEqual(field.text(), "250,000 MB")
+            QTest.keyClick(field, Qt.Key.Key_End)
+            for _ in range(3): QTest.keyClick(field, Qt.Key.Key_Backspace)
+            self.assertEqual(field.text(), "2,500 MB")                                         # the first one passes the unit
+            for _ in range(9): QTest.keyClick(field, Qt.Key.Key_Backspace)
+            self.assertEqual(field.text(), "")
             window.sheet.close_sheet(); window.set_disk_cache_limit("lots")
-            self.assertIn("up to 68,719 MB", window.notice_text.text()); self.assertTrue(saved("68719 MB")())
+            self.assertIn("from 1,073 to 68,719 MB", window.notice_text.text()); self.assertTrue(saved("68719 MB")())
 
     def test_a_newer_release_is_announced_once_a_day(self):
         import android_updates

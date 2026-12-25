@@ -1629,7 +1629,23 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.page.ensureWidgetVisible(self, 0, 12)      # the pad and the arrow keys walk past the edge of a short window
 
     class SheetField(QLineEdit):
-        """A line of text in a sheet. Up and Down leave it, as they leave a row."""
+        """A line of text in a sheet. Up and Down leave it, as they leave a row. With a `unit` it takes a whole number, and writes
+        the commas and the unit itself while one types: 68,719 MB."""
+        def __init__(self, text, unit=""):
+            super().__init__(text)
+            self.unit = unit
+            if unit: self.textEdited.connect(self.complete)
+
+        def complete(self, text):
+            before = sum(c in "0123456789" for c in text[:self.cursorPosition()])
+            digits = "".join(c for c in text if c in "0123456789")[:9]
+            shown = f"{int(digits):,}" if digits else ""
+            self.setText(f"{shown} {self.unit}" if shown else "")
+            before = max(0, min(before, len(digits)) - (len(digits) - len(shown.replace(",", ""))))      # leading zeros went
+            at = 0
+            while before and at < len(shown): before -= shown[at] != ","; at += 1
+            self.setCursorPosition(at)
+
         def keyPressEvent(self, event):
             if event.key() == Qt.Key.Key_Down: self.focusNextChild()
             elif event.key() == Qt.Key.Key_Up: self.focusPreviousChild()
@@ -1638,7 +1654,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
     class Sheet(QFrame):
         """A menu or a question drawn inside the library window: a dimmed backdrop over it and a panel of rows. The gamepad
         layout uses these in place of popup menus and message boxes, which are windows of their own and take keys and focus
-        differently from the cards the pad is known to steer. `fields` are lines to type in, (name, text, example): the entry
+        differently from the cards the pad is known to steer. `fields` are lines to type in, (name, text, example[, unit]): the entry
         that is chosen gets their texts, and Return in the last one chooses the first entry."""
         def __init__(self, window, title, entries, message="", fields=()):
             body = window.centralWidget()
@@ -1657,8 +1673,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.page, self.rows = Page(content), []
             self.page.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)     # a short menu stays short
             self.fields = []
-            for name, text, example in fields:
-                field = SheetField(text); field.setPlaceholderText(example); field.setAccessibleName(name); field.setObjectName("padfield")
+            for name, text, example, *unit in fields:
+                field = SheetField(text, *unit); field.setPlaceholderText(example); field.setAccessibleName(name); field.setObjectName("padfield")
                 field.returnPressed.connect(self.next_field)
                 inner.addWidget(muted(QLabel(name))); inner.addWidget(field); self.fields.append(field)
             for text, run, enabled, tone in entries:
@@ -2640,7 +2656,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             offered = now in DISK_CACHE_LIMITS
             sheet = self.show_sheet("Disk cache limit", [
                 *[(tags(size), functools.partial(self.set_disk_cache_limit, size), True, "") for size in DISK_CACHE_LIMITS],
-                ("Custom…" if offered else f"Custom ({own}, current)…", lambda: self.ask_disk_cache_limit("" if offered else own), True, ""),
+                ("Custom…" if offered else f"Custom ({own}, current)…", lambda: self.ask_disk_cache_limit(own if unit == "MB" else ""), True, ""),
                 ("Cancel", None, True, "")],
                 "Saved code helps apps start faster. All apps share this space, and the least recently used is removed first.\n"
                 f"In use: {disk_cache_used(os.environ) / (1 << 30):.1f} GiB")
@@ -2648,7 +2664,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
 
         def ask_disk_cache_limit(self, size=""):
             self.show_sheet("Custom limit", [("Save", self.set_disk_cache_limit, True, ""), ("Cancel", None, True, "")],
-                            fields=[("Size in MB, up to 68,719", size.removesuffix(" MB"), "20,000")])
+                            fields=[("From 1,073 to 68,719 MB", size, "20,000 MB", "MB")])
 
         def set_disk_cache_limit(self, size):
             size = size.strip()
@@ -2657,7 +2673,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 self.show_notice(f"Couldn't save the disk cache limit: {error}", error=True); return
             if done.returncode == 2:
-                self.show_notice("Enter a size of up to 68,719 MB.", error=True)
+                self.show_notice("Enter a size from 1,073 to 68,719 MB.", error=True)
             elif done.returncode: self.show_notice("Couldn't save the disk cache limit. " + done.stderr.strip(), error=True)
             else:
                 notes = [line for line in done.stdout.splitlines() if line.startswith("Note: ")]      # what overrides the saved size

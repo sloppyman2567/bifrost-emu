@@ -38,7 +38,7 @@ no_fma3     = false       # force decomposed mul+add even on FMA3 hosts
 disk_cache  = false       # BIFROST_JIT_DISK_CACHE — experimental: reuse translations across
                           # launches (true, or "verify" to compare each with a fresh compile)
 # disk_cache_mb = 1024    # BIFROST_JIT_DISK_CACHE_MB — on-disk budget per application
-# disk_cache_total = "8 GiB"  # the most all applications take together: MB, GB, MiB or GiB, at most "64 GiB"
+# disk_cache_total = "8 GiB"  # the most all applications take together: MB, GB, MiB or GiB, from 1 to 64 GiB
 
 # ── Framebuffer (/dev/fb0) ────────────────────────────────────────────
 [fb]

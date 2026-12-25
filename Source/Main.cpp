@@ -162,7 +162,7 @@ static int set_disk_cache_limit(std::string size) {
     const bool reset = size == "default";
     if (reset) size = arm64emu::kDiskCacheTotalDefault;
     if (!arm64emu::parse_disk_cache_total(size)) {
-        fprintf(stderr, "bifrost-emu: --jit-disk-cache-limit takes a size of up to 64 GiB, such as \"20 GiB\" or \"20000 MB\", "
+        fprintf(stderr, "bifrost-emu: --jit-disk-cache-limit takes a size from 1 GiB to 64 GiB, such as \"20 GiB\" or \"20000 MB\", "
                         "or \"default\"\n");
         return 2;
     }
@@ -222,7 +222,7 @@ static void print_help(bool all) {
            "    --jit-disk-cache[=verify]  experimental: reuse JIT translations across launches\n"
            "    --no-jit-disk-cache     do not use that cache\n"
            "    --jit-disk-cache-limit SIZE  save its limit for all apps together, then exit\n"
-           "                            (such as \"20 GiB\"; default 8 GiB, up to 64 GiB)\n"
+           "                            (such as \"20 GiB\"; default 8 GiB, from 1 to 64 GiB)\n"
            "\n  Display\n"
            "    --window-stats          show presentation stats (off by default)\n"
            "    --window-stats-mode M   1|minimal title, 2|normal title and overlay, 3|overlay\n"

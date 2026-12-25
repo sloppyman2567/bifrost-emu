@@ -147,8 +147,10 @@ struct Config {
     int validate();
 };
 // The JIT disk cache's limit for all applications: a whole number with MB, GB, MiB or GiB, thousands separated by commas or
-// not. Bytes, or 0 for anything else and for more than 64 GiB; `text` becomes the way it is saved ("68719 MB").
+// not. Bytes, or 0 for anything else and for a size out of range; `text` becomes the way it is saved ("68719 MB").
 constexpr const char* kDiskCacheTotalDefault = "8 GiB";
+// 1,073 MB: about what one application may use by default. Less would keep deleting and rebuilding a big game's code.
+constexpr uint64_t kDiskCacheTotalLeast = 1073ull * 1000 * 1000, kDiskCacheTotalMost = 64ull << 30;
 uint64_t parse_disk_cache_total(std::string& text);
 // ── Path helpers ───────────────────────────────────────────────────────
 // Search these locations (in order) for a config file. Returns the first

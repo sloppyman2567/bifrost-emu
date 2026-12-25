@@ -84,11 +84,12 @@ expect "the disk cache limit is 8 GiB at first" '^"8 GiB"$' "$(limit)"
 expect "saying the new limit" "limit set to 20 GiB \(saved in " "$(run --jit-disk-cache-limit 20GiB)"
 expect "the new limit is read" '^"20 GiB"$' "$(limit)"
 expect "the other settings stay" 'threshold = 7' "$(cat "$conf")"
-for size in '0 GiB' '65 GiB' '68,720 MB' '-3 GiB' '2.5 GiB' '20' 'lots' 'GiB' ''; do
+for size in '0 GiB' '1,072 MB' '65 GiB' '68,720 MB' '-3 GiB' '2.5 GiB' '20' 'lots' 'GiB' ''; do
     status=0; run --jit-disk-cache-limit "$size" > /dev/null || status=$?
     [[ $status == 2 && $(limit) == '"20 GiB"' ]] || { echo "FAIL a limit of '$size' got status $status and $(limit)"; fail=1; }
 done
 run --jit-disk-cache-limit '68,719 mb' > /dev/null; expect "68,719 MB is the most" '^"68719 MB"$' "$(limit)"
+run --jit-disk-cache-limit 1073MB > /dev/null; expect "1,073 MB is the least" '^"1073 MB"$' "$(limit)"
 run --jit-disk-cache-limit default > /dev/null; expect "default goes back to 8 GiB" '^"8 GiB"$' "$(limit)"
 
 help=$(run --help); all=$(run --help-all)

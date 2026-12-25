@@ -443,7 +443,7 @@ uint64_t parse_disk_cache_total(std::string& text) {
     for (const auto& known : kUnits) {
         if (strcasecmp(unit.c_str(), known.name) != 0) continue;
         const uint64_t number = std::stoul(digits), bytes = number * known.bytes;
-        if (bytes > 64ull << 30) return 0;
+        if (bytes < kDiskCacheTotalLeast || bytes > kDiskCacheTotalMost) return 0;
         text = std::to_string(number) + " " + known.name;
         return bytes;
     }
