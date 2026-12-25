@@ -60,6 +60,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   which can shorten the pauses when a big game opens a menu. In our imitation of such a menu it saves about a seventh of the
   time. The maintainer plays Melon Sandbox, Solar Smash and Hungry Shark World with it on, but hasn't measured yet what it gains there.
   It's experimental: turn it off again if a game crashes or gets slower.
+- Subway Surfers keeps its translated code for the next start, so Bifrost has less to translate then. This **JIT disk cache** can take up
+  to 1 GB of disk space, and you can turn it off under **Settings → Compatibility**. It stays off for other games. We haven't
+  measured how much sooner the game starts.
 - On systems that hand out large memory pages only on request, programs run about 3% to 8% faster.
 
 ### App library

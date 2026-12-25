@@ -28,7 +28,7 @@ a mouse, a keyboard, a touchscreen or a gamepad. Linux games run too; you start 
   measure it again, then look at what's left. [Frame tracing](../Development/PROFILING.md) shows which frames were late.
 - **The JIT disk cache.** It keeps translated code for the next launch, and it helps: Melon Sandbox showed its
   [first picture](../Development/PERFORMANCE.md#melon-sandbox-startup) after 13 seconds instead of 17, and Umamusume spent a quarter of the time
-  translating while it loaded. It's still off by default. Compare more games with it on and off, then decide whether to turn it on for everyone.
+  translating while it loaded. It's still off by default, except in Subway Surfers. Compare more games with it on and off, then decide whether to turn it on for everyone.
 - **Vulkan games.** They draw straight on their window since 2.3.0. Play longer sessions that way, also on the Steam Deck and on NVIDIA and Intel
   cards, and try ray tracing in a real game.
 - **Fast monitors.** A phone switches its screen to a rate that fits the game. Bifrost doesn't, so a 60 FPS game can look uneven at 144 or 165 Hz.

@@ -35,6 +35,7 @@
       <li>Programs that call many small functions run faster. Android’s app compiler needs 14% to 21% less processor time.</li>
       <li>The translated code is smaller, about a quarter in the busiest parts of Unity. That leaves more room in your processor’s cache.</li>
       <li><strong>JIT regions</strong> is a new switch under <strong>Settings → Compatibility</strong>, off by default. It translates busy code in longer pieces, which can shorten the pauses when a big game opens a menu. In our imitation of such a menu it saves about a seventh of the time. The maintainer plays Melon Sandbox, Solar Smash and Hungry Shark World with it on, but hasn’t measured yet what it gains there. It’s experimental: turn it off again if a game crashes or gets slower.</li>
+      <li>Subway Surfers keeps its translated code for the next start, so Bifrost has less to translate then. This <strong>JIT disk cache</strong> can take up to 1 GB of disk space, and you can turn it off under <strong>Settings → Compatibility</strong>. It stays off for other games. We haven’t measured how much sooner the game starts.</li>
       <li>On systems that hand out large memory pages only on request, programs run about 3% to 8% faster.</li>
     </ul>
     <h3>App library</h3>
