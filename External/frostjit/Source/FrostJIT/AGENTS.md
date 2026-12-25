@@ -94,7 +94,7 @@ A new history section can make an older "not measured" or "next section" line wr
 - Quick start (`BIFROST_QUICK_START=1`, off by default; `dbg().quick_start`, `Compiler/QuickStart.cpp`) must change nothing while it is off:
   no stubs, no budget table, no longer mapping. Every result is stored in `CPU` before the next instruction, because a fault exit carries only the
   instruction's index; a load or an `LDP` writes no register before all of its accesses are done. NZCV stays out of memory only where a later instruction
-  sets it with no access or exit in between (`find_dead_flags`). A new instruction needs its case in `covers()` and in `emit()`, and one that reads
+  sets it with no access or exit in between (`find_dead_flags`); scalar floating point can exit (`leave_on_nan`), so it counts as an access. A new instruction needs its case in `covers()` and in `emit()`, and one that reads
   NZCV or touches memory also in `find_dead_flags()`. `run()` reserves 8 KiB for the largest block: raise it with the length limit. No block may be
   shorter than `kQuickGranule`, or two would share a budget. `test_jit_quick_start.sh` runs fixtures as new code only, promoted early and as usual;
   after a change here run `sequence_fuzz.py` (with and without `--programs`) with the switch on too.

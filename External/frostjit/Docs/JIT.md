@@ -68,8 +68,11 @@ optimizer or register allocator (`Compiler/QuickStart.cpp`). It holds up to 64 g
 guest state at once and keeps registers only to save loads. After 2,048 entries (`BIFROST_CARRY_AFTER`) the block is translated
 again with Carry, so there is no such code without Carry.
 
-It covers the common integer instructions, loads and stores (also of vector registers) and branches. Another instruction ends the
-block, and a block that starts with one is a Lean block. A block that calls a native library routine, a recording for the disk
+It covers the common integer instructions, loads and stores (also of vector registers, and `LDAR`), branches, system calls, the thread
+pointer, barriers, scalar floating point and the simplest vector instructions. Another instruction ends the
+block, and a block that starts with one is a Lean block. Floating point leaves a NaN result, an unordered compare and a conversion out of
+range to the interpreter, through the same exit as a memory fault. Not covered: exclusives and other atomics, `STLR` (all share the
+exclusive monitor), fused multiply-add and the rest of the vector instructions. A block that calls a native library routine, a recording for the disk
 cache and the tracing switches also stay with Lean.
 
 The count is a word behind the code buffer that belongs to a fixed 64 bytes of code. `-v` shows how many such blocks were made. The

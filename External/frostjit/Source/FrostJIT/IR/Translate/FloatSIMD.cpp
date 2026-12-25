@@ -28,6 +28,73 @@ static void emit_fp_zero_from_xzr(IRBlock& block, uint16_t rd, uint8_t ftype, ui
     mp.bits = 0;
     emit_fp_movi(block, rd, mp, cur_pc);
 }
+// The constant of a MOVI, MVNI, FMOV (vector), ORR or BIC immediate, one 64-bit half of it. False: unallocated.
+bool expand_modified_immediate(uint32_t op, uint64_t& pattern, bool& orr_bic) {
+    pattern = 0;
+    orr_bic = false;
+    uint8_t cmode = (op >> 12) & 0xF;
+    uint8_t imm8 = static_cast<uint8_t>(
+        (((op >> 16) & 0x7) << 5) | ((op >> 5) & 0x1F));
+    bool opbit = (op >> 29) & 1;
+    const bool q = (op >> 30) & 1;
+    if ((cmode & 0x9) == 0x0) {
+        // 0xx0: MOVI/MVNI 32-bit LSL #((cmode>>1)&3)*8
+        uint32_t imm = static_cast<uint32_t>(imm8)
+                       << (((cmode >> 1) & 3) * 8);
+        if (opbit) imm = ~imm;
+        pattern = (uint64_t)imm | ((uint64_t)imm << 32);
+    } else if ((cmode & 0x9) == 0x1) {
+        // 0xx1: ORR/BIC 32-bit LSL (read Vd)
+        uint32_t imm = static_cast<uint32_t>(imm8)
+                       << (((cmode >> 1) & 3) * 8);
+        pattern = (uint64_t)imm | ((uint64_t)imm << 32);
+        orr_bic = true;
+    } else if ((cmode & 0xD) == 0x8) {
+        // 10x0: MOVI/MVNI 16-bit LSL #((cmode&2)?8:0)
+        uint64_t imm = static_cast<uint16_t>(
+            static_cast<uint16_t>(imm8) << ((cmode & 2) ? 8 : 0));
+        if (opbit) imm = static_cast<uint16_t>(~imm) & 0xFFFFu;
+        pattern = imm | (imm << 16) | (imm << 32) | (imm << 48);
+    } else if ((cmode & 0xD) == 0x9) {
+        // 10x1: ORR/BIC 16-bit LSL (read Vd)
+        uint64_t imm = static_cast<uint16_t>(
+            static_cast<uint16_t>(imm8) << ((cmode & 2) ? 8 : 0));
+        pattern = imm | (imm << 16) | (imm << 32) | (imm << 48);
+        orr_bic = true;
+    } else if ((cmode & 0xE) == 0xC) {
+        // 110x: MOVI/MVNI 32-bit MSL #((cmode&1)+1)*8
+        int shift = ((cmode & 1) + 1) * 8;
+        uint32_t ones = (shift == 16) ? 0xFFFFu : 0xFFu;
+        uint32_t imm = (static_cast<uint32_t>(imm8) << shift) | ones;
+        if (opbit) imm = ~imm;
+        pattern = (uint64_t)imm | ((uint64_t)imm << 32);
+    } else if (cmode == 0xE && !opbit) {
+        // MOVI 8-bit: replicate imm8 across all bytes
+        for (int i = 0; i < 8; i++)
+            pattern |= static_cast<uint64_t>(imm8) << (i * 8);
+    } else if (cmode == 0xE && opbit) {
+        // MOVI 64-bit: each imm8 bit selects 0x00/0xFF byte
+        for (int i = 0; i < 8; i++)
+            if (imm8 & (1u << i))
+                pattern |= 0xFFULL << (i * 8);
+    } else if (!opbit) {
+        // FMOV .2S/.4S: AdvSIMDExpandImm's single-precision
+        // constant (sign, NOT(b), b x5, cdefgh, zeros) per lane.
+        uint32_t imm = (static_cast<uint32_t>(imm8 & 0x80) << 24) |
+                       (static_cast<uint32_t>(imm8 & 0x3F) << 19) |
+                       ((imm8 & 0x40) ? 0x3E000000u : 0x40000000u);
+        pattern = (uint64_t)imm | ((uint64_t)imm << 32);
+    } else if (q) {
+        // FMOV .2D: the double-precision constant in both lanes.
+        pattern = (static_cast<uint64_t>(imm8 & 0x3F) << 48) |
+                  ((imm8 & 0x80) ? 0x8000000000000000ULL : 0) |
+                  ((imm8 & 0x40) ? 0x3FC0000000000000ULL
+                                 : 0x4000000000000000ULL);
+    } else {
+        return false;
+    }
+    return true;
+}
 // Returns `true` if `d.cls` was one of the FP/SIMD cases handled here
 // (structured memory operations also terminate the block). Returns false
 // to let the caller
@@ -1005,69 +1072,10 @@ bool translate_fp(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
                 // broadcast constant; ORR/BIC read-modify-write the
                 // DESTINATION. cmode=0xF with op=1 and Q=0 is the one
                 // unallocated form: the interpreter raises SIGILL for it.
-                uint8_t cmode = (op >> 12) & 0xF;
-                uint8_t imm8 = static_cast<uint8_t>(
-                    (((op >> 16) & 0x7) << 5) | ((op >> 5) & 0x1F));
-                bool opbit = (op >> 29) & 1;
-                bool q = (op >> 30) & 1;
                 uint64_t pattern = 0;
-                bool orr_bic = false;   // ORR/BIC read Vd as their source
-                if ((cmode & 0x9) == 0x0) {
-                    // 0xx0: MOVI/MVNI 32-bit LSL #((cmode>>1)&3)*8
-                    uint32_t imm = static_cast<uint32_t>(imm8)
-                                   << (((cmode >> 1) & 3) * 8);
-                    if (opbit) imm = ~imm;
-                    pattern = (uint64_t)imm | ((uint64_t)imm << 32);
-                } else if ((cmode & 0x9) == 0x1) {
-                    // 0xx1: ORR/BIC 32-bit LSL (read Vd)
-                    uint32_t imm = static_cast<uint32_t>(imm8)
-                                   << (((cmode >> 1) & 3) * 8);
-                    pattern = (uint64_t)imm | ((uint64_t)imm << 32);
-                    orr_bic = true;
-                } else if ((cmode & 0xD) == 0x8) {
-                    // 10x0: MOVI/MVNI 16-bit LSL #((cmode&2)?8:0)
-                    uint64_t imm = static_cast<uint16_t>(
-                        static_cast<uint16_t>(imm8) << ((cmode & 2) ? 8 : 0));
-                    if (opbit) imm = static_cast<uint16_t>(~imm) & 0xFFFFu;
-                    pattern = imm | (imm << 16) | (imm << 32) | (imm << 48);
-                } else if ((cmode & 0xD) == 0x9) {
-                    // 10x1: ORR/BIC 16-bit LSL (read Vd)
-                    uint64_t imm = static_cast<uint16_t>(
-                        static_cast<uint16_t>(imm8) << ((cmode & 2) ? 8 : 0));
-                    pattern = imm | (imm << 16) | (imm << 32) | (imm << 48);
-                    orr_bic = true;
-                } else if ((cmode & 0xE) == 0xC) {
-                    // 110x: MOVI/MVNI 32-bit MSL #((cmode&1)+1)*8
-                    int shift = ((cmode & 1) + 1) * 8;
-                    uint32_t ones = (shift == 16) ? 0xFFFFu : 0xFFu;
-                    uint32_t imm = (static_cast<uint32_t>(imm8) << shift) | ones;
-                    if (opbit) imm = ~imm;
-                    pattern = (uint64_t)imm | ((uint64_t)imm << 32);
-                } else if (cmode == 0xE && !opbit) {
-                    // MOVI 8-bit: replicate imm8 across all bytes
-                    for (int i = 0; i < 8; i++)
-                        pattern |= static_cast<uint64_t>(imm8) << (i * 8);
-                } else if (cmode == 0xE && opbit) {
-                    // MOVI 64-bit: each imm8 bit selects 0x00/0xFF byte
-                    for (int i = 0; i < 8; i++)
-                        if (imm8 & (1u << i))
-                            pattern |= 0xFFULL << (i * 8);
-                } else if (!opbit) {
-                    // FMOV .2S/.4S: AdvSIMDExpandImm's single-precision
-                    // constant (sign, NOT(b), b x5, cdefgh, zeros) per lane.
-                    uint32_t imm = (static_cast<uint32_t>(imm8 & 0x80) << 24) |
-                                   (static_cast<uint32_t>(imm8 & 0x3F) << 19) |
-                                   ((imm8 & 0x40) ? 0x3E000000u : 0x40000000u);
-                    pattern = (uint64_t)imm | ((uint64_t)imm << 32);
-                } else if (q) {
-                    // FMOV .2D: the double-precision constant in both lanes.
-                    pattern = (static_cast<uint64_t>(imm8 & 0x3F) << 48) |
-                              ((imm8 & 0x80) ? 0x8000000000000000ULL : 0) |
-                              ((imm8 & 0x40) ? 0x3FC0000000000000ULL
-                                             : 0x4000000000000000ULL);
-                } else {
-                    break;  // unallocated: the interpreter raises SIGILL
-                }
+                bool orr_bic = false;  // ORR/BIC read Vd as their source
+                if (!expand_modified_immediate(op, pattern, orr_bic)) break;  // unallocated: the interpreter raises SIGILL
+                const bool opbit = (op >> 29) & 1, q = Q;
                 if (orr_bic) {
                     SimdOrrImmParams op;
                     op.pattern = pattern;

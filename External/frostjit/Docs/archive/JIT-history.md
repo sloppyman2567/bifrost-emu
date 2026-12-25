@@ -2,6 +2,31 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Quick start: more instructions (2026-12-25)
+
+What ended a quick block or refused it, counted over dex2oat64, the menu stand-in and the Box2D stand-in: `MRS TPIDR_EL0` alone was 46% in dex2oat64 (the stack
+protector reads it in nearly every function there), then `MOVI` 22% and `LDAR` 9%; in Box2D, scalar floating point. Added: `MRS` of the thread pointers and of constants,
+`LDAR`, `SVC` (through one shared stub), `DMB` and `DSB`, `CLZ`, `RBIT`, `REV`, scalar moves, arithmetic, compares, selects and conversions of S and D, vector constants,
+`DUP`, `UMOV`, `AND`, `ORR`, `EOR`, `BIC`, `ADD`, `SUB` and `CMEQ`, and B and H loads and stores.
+
+Wall time, pinned, median of three runs, off against on:
+
+| Program | Off | On |
+|---|---|---|
+| dex2oat64, apache-xml.jar | 569 ms | 374 ms |
+| dex2oat64, okhttp.jar | 547 ms | 359 ms |
+| dex2oat64, service-art.jar | 1,873 ms | 1,510 ms |
+| Menu stand-in, first opening | 16.8 ms | 7.5 ms |
+
+Against the first version, in user cycles on a busy PC (median of three): okhttp.jar 1,605 to 1,376 M, service-art.jar 7,082 to 6,744 M. The Lean blocks of service-art.jar fell
+from about 6,600 to 2,514. The test of 24,000 integer functions and the Box2D stand-in did not change beyond their noise.
+
+`STLR` is left out: it takes the exclusive monitor's lock.
+
+Checked with the switch on: the 140 `jit_*` fixtures that need no arguments, again in three modes; against QEMU 4,000 vector and float sequences, 2,400 more with random FPCR,
+600 programs with vector and float instructions and 600 integer programs, without a difference; 129 signal, fork, exec, syscall, thread and JIT tests, of which the three
+named below still fail by what they expect. `jit_mt_publication` now gets past the signal trampoline. With the switch off, `make verify`. Not tested: a game.
+
 ## Quick start (2026-12-25)
 
 A rematch with xef 12 times slower on new code showed what a first translation through the IR costs: 4.3 us and 32 bytes an instruction there, against a tier of

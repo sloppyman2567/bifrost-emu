@@ -739,7 +739,7 @@ private:
     class QuickCompiler;
     static constexpr size_t kQuickGranule = 64;  // bytes of code to one entry of quick_budgets_; no such block is shorter
     int32_t* quick_budgets_ = nullptr;           // behind the code buffer and the poll page, in reach of RIP
-    uint32_t quick_leave_ = 0, quick_promote_ = 0, quick_probe_[2] = {};  // quick_probe_[mt]
+    uint32_t quick_leave_ = 0, quick_promote_ = 0, quick_syscall_ = 0, quick_probe_[2] = {};  // quick_probe_[mt]
     std::atomic<uint64_t> quick_blocks{0}, quick_insts{0}, quick_bytes{0};
     bool compile_quick(BlockBuild& b);
     void emit_quick_stubs();

@@ -463,4 +463,5 @@ uint16_t rev32_64_ir(IRBlock& b, uint16_t v);
 // see FloatSIMD.cpp and Memory.cpp for the bodies.
 bool translate_fp(IRBlock& block, const DecodedInst& d, uint64_t cur_pc);
 bool translate_mem(IRBlock& block, const DecodedInst& d, uint64_t cur_pc);
+bool expand_modified_immediate(uint32_t op, uint64_t& pattern, bool& orr_bic);  // FloatSIMD.cpp; orr_bic: Vd is read too
 } // namespace arm64emu
