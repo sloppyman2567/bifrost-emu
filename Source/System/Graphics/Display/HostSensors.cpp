@@ -420,18 +420,39 @@ std::set<long> session_members(const std::string &proc_root, long self) {
   return members;
 }
 
-SessionMemory session_memory(const std::string &proc_root, const std::set<long> &members) {
+static bool parse_memory(const std::string &text, const char *ram, const char *swap, SessionMemory &memory) {
+  if (!detail::parse_kb_field(text, ram, memory.ram)) return false;
+  if (!detail::parse_kb_field(text, swap, memory.swap)) memory.swap = 0;
+  return true;
+}
+
+SessionMemory session_memory(const std::string &proc_root, const std::set<long> &members, MemoryOffsets *offsets) {
   SessionMemory total;
-  const auto add = [&](const std::string &text, const char *ram, const char *swap) {
-    uint64_t bytes = 0;
-    if (!detail::parse_kb_field(text, ram, bytes)) return false;
-    total.ram += bytes;
-    if (detail::parse_kb_field(text, swap, bytes)) total.swap += bytes;
-    return true;
-  };
-  for (const long pid : members)
-    if (!add(read_member_file(proc_root, pid, "smaps_rollup"), "Pss:", "SwapPss:"))
-      add(read_member_file(proc_root, pid, "status"), "VmRSS:", "VmSwap:");
+  if (offsets) offsets->clear();
+  for (const long pid : members) {
+    SessionMemory share, counters;
+    const bool shared = parse_memory(read_member_file(proc_root, pid, "smaps_rollup"), "Pss:", "SwapPss:", share);
+    const bool counted = (!shared || offsets) &&
+                         parse_memory(read_member_file(proc_root, pid, "status"), "VmRSS:", "VmSwap:", counters);
+    if (!shared) share = counters;
+    total.ram += share.ram;
+    total.swap += share.swap;
+    if (offsets && counted)
+      (*offsets)[pid] = {int64_t(share.ram) - int64_t(counters.ram), int64_t(share.swap) - int64_t(counters.swap)};
+  }
+  return total;
+}
+
+SessionMemory session_memory_estimate(const std::string &proc_root, const std::set<long> &members, const MemoryOffsets &offsets) {
+  SessionMemory total;
+  for (const long pid : members) {
+    SessionMemory counters;
+    if (!parse_memory(read_member_file(proc_root, pid, "status"), "VmRSS:", "VmSwap:", counters)) continue;
+    const auto found = offsets.find(pid);
+    const MemoryOffset offset = found == offsets.end() ? MemoryOffset{} : found->second;
+    total.ram += uint64_t(std::max<int64_t>(0, int64_t(counters.ram) + offset.ram));
+    total.swap += uint64_t(std::max<int64_t>(0, int64_t(counters.swap) + offset.swap));
+  }
   return total;
 }
 

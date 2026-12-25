@@ -97,6 +97,24 @@ int main() {
     assert(session_memory(session.string(), session_members(session.string(), 41)).ram == uint64_t(16000) * 1024);  // no realm: only itself and descendants
     assert(session_memory(session.string(), session_members(session.string(), 11)).ram == uint64_t(50 + 5) * 1024);
     assert(session_members((session / "missing").string(), 10).empty() && session_memory(session.string(), {}).ram == 0);
+    {
+      // Between full readings each process moves with its own counters; one that came since counts in full, one that left not at all.
+      const auto status = [&](int pid, int rss_kb, int swap_kb) {
+        put(session / std::to_string(pid) / "status", "VmRSS: " + std::to_string(rss_kb) + " kB\nVmSwap: " + std::to_string(swap_kb) + " kB\n");
+      };
+      status(10, 1500, 350); status(20, 260, 0); status(32, 90, 20);
+      MemoryOffsets offsets;
+      const auto full = session_memory(session.string(), {10, 20, 32}, &offsets);
+      assert(full.ram == uint64_t(1000 + 200 + 90) * 1024 && full.swap == uint64_t(300 + 20) * 1024 && offsets.size() == 3);
+      const auto same = session_memory_estimate(session.string(), {10, 20, 32}, offsets);
+      assert(same.ram == full.ram && same.swap == full.swap);
+      status(10, 2500, 250); status(12, 40, 0); status(32, 100, 0);
+      const auto later = session_memory_estimate(session.string(), {10, 12, 32}, offsets);
+      assert(later.ram == uint64_t(2000 + 40 + 100) * 1024 && later.swap == uint64_t(200) * 1024);
+      status(10, 100, 0);  // less than was shared: never below nothing
+      assert(session_memory_estimate(session.string(), {10}, offsets).ram == 0);
+      fs::remove(session / "12/status");
+    }
     // Their GPU use: every member's DRM clients on the rendering GPU, each client once, nobody else's.
     const std::string gpu = "/sys/devices/pci0000:00/0000:03:00.0";
     const auto drm = [&](int pid, int fd, const char *id, const char *pdev, int vram_mib, const char *ns) {

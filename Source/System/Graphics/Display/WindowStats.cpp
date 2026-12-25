@@ -529,6 +529,7 @@ struct State {
   OverlayImage overlay;
   uint64_t overlay_seq = 0, overlay_taken = 0;
   std::unique_ptr<Benchmark> benchmark;
+  uint64_t armed_ns = 0;        // when it was asked for
   BenchmarkResult result;       // the last recording's
   uint64_t result_until = 0;    // how long the panel shows it; 0: not now
   bool showing_benchmark() const { return benchmark || result_until; }
@@ -618,8 +619,9 @@ static void record_present(State &state, const char *backend, uint64_t now, void
 }
 
 // What the whole session uses, read away from the render path. session_memory() walks page tables, and the mmap lock it
-// holds there is one the guest's own mmap calls wait for, so it runs every fifth second; the GPU's figures run every
-// second. It rests while nobody uses the figures, as after a benchmark with the statistics off. A forked child starts its own sampler.
+// holds there is one the guest's own mmap calls wait for, so it runs every fifth second and never in a recording. Every other
+// second session_memory_estimate() follows the memory from there; the GPU's figures run every second. It rests while nobody
+// uses the figures, as after a benchmark with the statistics off. A forked child starts its own sampler.
 static std::atomic<uint64_t> session_ram{0}, session_swap{0};
 static std::atomic<int64_t> session_vram{-1};
 static std::atomic<double> session_gpu_percent{-1};
@@ -638,21 +640,22 @@ static void start_session_sampler() {
   try {
     std::thread([pid] {
       std::set<long> members;
+      MemoryOffsets offsets;
       detail::EngineLoad engines;
       for (unsigned second = 0;; ++second) {
         if (now_ns() - session_used_ns > 3000000000ULL) {
           members.clear();
+          offsets.clear();
           session_ram = 0; session_swap = 0;  // out of date by the time someone asks again
           std::this_thread::sleep_for(std::chrono::seconds(1));
           continue;
         }
-        // Who belongs to the session is needed even by a recording that starts first.
-        if (members.empty() && recordings) members = session_members("/proc", pid);
-        if ((second % 5 == 0 || members.empty()) && !recordings) {
-          members = session_members("/proc", pid);
-          const auto memory = session_memory("/proc", members);
-          session_ram = memory.ram; session_swap = memory.swap;
-        }
+        const bool fifth = second % 5 == 0 || members.empty();
+        if (fifth) members = session_members("/proc", pid);
+        // A recording waits for the first full reading (update), so it only makes one itself when none came in time.
+        const auto memory = offsets.empty() || (fifth && !recordings) ? session_memory("/proc", members, &offsets)
+                                                                      : session_memory_estimate("/proc", members, offsets);
+        session_ram = memory.ram; session_swap = memory.swap;
         if (const std::string *gpu = session_gpu) {
           const auto clients = session_drm_clients("/proc", members);
           session_gpu_percent = engines.sample(now_ns(), *gpu, clients);
@@ -777,7 +780,8 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
     state.title = info.title;
   snprintf(packet.app, sizeof(packet.app), "%s", state.title.c_str());
   const OverlayStats stats = overlay_stats(packet, now - state.clock.last_ns <= 2000000000ULL);
-  if (state.benchmark) {
+  // It begins once the session's memory has been read in full, so that reading is not in it; two seconds is long enough to wait.
+  if (state.benchmark && (state.benchmark->recording() || session_ram || now - state.armed_ns >= 2000000000ULL)) {
     state.benchmark->sample(stats);
     if (!state.benchmark->recording()) { state.benchmark->begin(now_ns()); ++recordings; }
   }
@@ -857,7 +861,7 @@ void toggle_benchmark(void *key) {
   if (it == windows.end() || !it->second.clock.frames) return;  // nothing drawn yet
   State &state = it->second;
   if (state.benchmark) finish_benchmark(state, now_ns());
-  else { state.benchmark = std::make_unique<Benchmark>(); state.result_until = 0; }
+  else { state.benchmark = std::make_unique<Benchmark>(); state.armed_ns = now_ns(); state.result_until = 0; }
   state.update_ns = 0;  // show it with the next update
 }
 

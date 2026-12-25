@@ -538,6 +538,10 @@ std::vector<OverlayRow> benchmark_rows(const BenchmarkResult &r) {
                           "100 ms: " + std::to_string(r.over_100), kText));
   if (r.busiest_ms >= 0)
     rows.push_back(note_row(detail::overlay_text(r.busiest_thread) + ": " + format("%.1f", r.busiest_ms) + " ms CPU per frame", kText));
+  // The averages of the whole computer's processor and graphics card, and the most memory the emulator held.
+  rows.push_back(note_row("CPU " + percent(r.cpu_percent) + dot + "GPU " + percent(r.gpu_percent), kText));
+  rows.push_back(note_row("Most RAM " + (r.ram ? gigabytes(r.ram) + " GB" : std::string("--")) + dot + "VRAM " +
+                          (r.vram >= 0 ? gigabytes(static_cast<uint64_t>(r.vram)) + " GB" : std::string("--")), kText));
   rows.push_back(note_row(format("%.0f s, ", r.seconds) + std::to_string(r.frame_ms.size()) + " frames" + dot +
                           (r.file.empty() ? "not saved" : "saved"), kDim));
   OverlayRow gap;

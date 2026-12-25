@@ -48,9 +48,10 @@ the kernel moved out to swap is no longer in that figure and follows it from 50 
 The kernel leaves swapped-out shared memory (memfds, tmpfs) out of it. With compressed swap
 in RAM (zram) that memory still takes some room there. Where `smaps_rollup` cannot be read (an old kernel, a
 process that is not dumpable, restricted `/proc`), that process counts its `VmRSS`, which
-counts shared pages in full, and its `VmSwap`. A background thread samples every 5 seconds, because the
+counts shared pages in full, and its `VmSwap`. A background thread takes this full reading every 5 seconds, because the
 read walks page tables (about 37 ms in total for a 2.7 GB game on the development
-machine) and holds a lock the guest's `mmap` calls wait for. Until its first sample,
+machine) and holds a lock the guest's `mmap` calls wait for. In the seconds between, and throughout a benchmark, it adds what each
+process's `VmRSS` and `VmSwap` changed since; the kernel keeps those as counters, so reading them costs almost nothing. Until its first sample,
 and if the thread cannot start, the value is this process's `VmRSS`. CPU share remains
 this process only.
 

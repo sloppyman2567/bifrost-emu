@@ -135,7 +135,15 @@ std::set<long> session_members(const std::string &proc_root, long self);
 struct SessionMemory {
   uint64_t ram = 0, swap = 0;
 };
-SessionMemory session_memory(const std::string &proc_root, const std::set<long> &members);
+// For each process of a full reading, how far its share was from its VmRSS and VmSwap (usually below: shared pages).
+struct MemoryOffset {
+  int64_t ram = 0, swap = 0;
+};
+using MemoryOffsets = std::map<long, MemoryOffset>;
+SessionMemory session_memory(const std::string &proc_root, const std::set<long> &members, MemoryOffsets *offsets = nullptr);
+// The same figures between two full readings: VmRSS and VmSwap now, moved by those offsets. The kernel keeps both as counters, so
+// this walks no page tables and takes no lock the guest's mmap waits for. A process without an offset counts its shared pages in full.
+SessionMemory session_memory_estimate(const std::string &proc_root, const std::set<long> &members, const MemoryOffsets &offsets);
 // The fdinfo text of every DRM descriptor these processes hold; a client open twice appears twice.
 std::vector<std::string> session_drm_clients(const std::string &proc_root, const std::set<long> &members);
 class HostSensors {

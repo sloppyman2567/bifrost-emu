@@ -77,6 +77,13 @@ def listing(found):
     return lines
 
 
+def usage(r):
+    """How busy the computer was on average, and the most memory the emulator held; only what was measured."""
+    parts = [f"{name} {r[key]:.0f}%" for name, key in (("processor", "cpu_percent"), ("graphics card", "gpu_percent")) if r.get(key) is not None]
+    held = [f"{r[key] / 1e9:.1f} GB {name}" for name, key in (("RAM", "ram"), ("VRAM", "vram")) if r.get(key)]
+    return [f"In use on average: {', '.join(parts)}"] * bool(parts) + [f"Most memory held by Bifrost: {', '.join(held)}"] * bool(held)
+
+
 def details(r):
     """Everything about one recording."""
     lines = [f"{r['app'] or 'App'}, {r['started']}, Bifrost {r['bifrost']}, {length(r['seconds'])} minutes, {len(r['frame_ms'])} frames"]
@@ -84,8 +91,7 @@ def details(r):
         figure = value(r)
         if figure is not None: lines.append(f"  {name}: {figure:.{digits}f} {unit}".rstrip())
     lines.append(f"  Frames over 25, 50 and 100 ms: {r['over_25']}, {r['over_50']}, {r['over_100']}")
-    for name, key, unit in (("Processor in use", "cpu_percent", "%"), ("Graphics card in use", "gpu_percent", "%")):
-        if r.get(key) is not None: lines.append(f"  {name}: {r[key]:.0f} {unit}")
+    lines += ["  " + line for line in usage(r)]
     lines += [f"  {name.capitalize()}: {found}" for name, value in CONDITIONS if (found := value(r))]
     if r.get("pauses"): lines.append(f"  The window was out of sight {r['pauses']} time{'s' if r['pauses'] > 1 else ''}; that time isn't counted")
     return lines + [f"  File: {r['file']}"]
@@ -161,6 +167,7 @@ def brief(r):
     lines = [f"Average {r['fps']:.1f} FPS, 1% low {r['low_1']:.1f} FPS",
              f"Longest frame {r['longest_ms']:.1f} ms. Over 25 ms: {r['over_25']}, over 50 ms: {r['over_50']}, over 100 ms: {r['over_100']}"]
     if r.get("busiest_ms") is not None: lines.append(f"CPU a frame: {r['busiest_ms']:.2f} ms in {r['busiest_thread']}, the busiest thread")
+    lines += usage(r)
     lines.append(f"{length(r['seconds'])} minutes, {len(r['frame_ms'])} frames, window {r['window'][0]} x {r['window'][1]}, {r['backend']}")
     if spoofed := r["launch"].get("device", {}).get("Spoofed as"): lines.append("Spoofed as: " + spoofed)
     return lines

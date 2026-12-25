@@ -472,7 +472,10 @@ asgard benchmark APP --json                    # the files' contents, every fram
 - A comparison calls something better or worse only with two or more runs on each side that don't overlap. It names what else was
   different: window, graphics card, game version, spoofed device or settings. The file keeps those settings, never a property's value beyond the
   device facts that **Copy report** also shows.
-- The memory reading that walks page tables pauses during a recording. Reading the sensors four times a second does not, so it is part of every run.
+- "In use on average" is the whole computer's processor and graphics card. "Most memory held by Bifrost" is the most RAM and VRAM the
+  session held at once, read every second.
+- The full memory reading walks page tables, so a recording begins after one (within about a second) and then follows the kernel's counters
+  ([details](../window-stats.md)). Reading the sensors goes on, so it is part of every run.
 
 ## Compatibility status
 

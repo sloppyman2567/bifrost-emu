@@ -2,6 +2,7 @@
 // ended in a native window, with the panel it shows while the statistics are off.
 #include "System/Graphics/Display/Benchmark.hpp"
 #include "System/Graphics/Display/WindowStats.hpp"
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <cmath>
@@ -12,8 +13,14 @@
 #include <iterator>
 #include <pthread.h>
 #include <thread>
+#include <vector>
 using namespace arm64emu::window_stats;
 static bool near(double a, double b, double by = 0.01) { return std::abs(a - b) <= by; }
+static double figure(const std::string &json, const char *key) {
+  const auto at = json.find(std::string("\"") + key + "\": ");
+  assert(at != std::string::npos);
+  return std::atof(json.c_str() + at + std::string(key).size() + 4);
+}
 static void sleep_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 int main(int argc, char **argv) {
   assert(argc == 2);
@@ -67,6 +74,8 @@ int main(int argc, char **argv) {
   toggle_benchmark(&key);
   update_native(&key, info);
   assert(overlay_native(&key, image) && image.w > 0);  // "REC"
+  // It begins once the session's memory has been read, after two seconds at the latest.
+  for (int i = 0; i < 9; ++i) { sleep_ms(260); update_native(&key, info); }
   std::thread busy([] {
     pthread_setname_np(pthread_self(), "busy one");
     for (const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(300); std::chrono::steady_clock::now() < until;) {}
@@ -90,10 +99,20 @@ int main(int argc, char **argv) {
                            "\"busiest_thread\": \"busy one\"", "\"launch\": \"{\\\"package\\\": \\\"a.b\\\"}\""})
     assert(text.find(part) != std::string::npos || (fprintf(stderr, "missing %s in %s\n", part, text.c_str()), false));
   // Closing the window ends a recording and saves it; one that never saw a second frame leaves no file.
+  // Memory taken while it records is in its figure.
+  const double before = figure(text, "ram");
   toggle_benchmark(&key);
   update_native(&key, info);
-  for (int i = 0; i < 3; ++i) note_present(&key, "Test");
+  constexpr size_t taken = 200000000;
+  const std::vector<char> memory(taken, 1);
+  for (int i = 0; i < 9; ++i) { sleep_ms(260); note_present(&key, "Test"); update_native(&key, info); }
   forget(&key);
+  double most = 0;
+  for (const auto &entry : std::filesystem::directory_iterator(folder)) {
+    std::ifstream file(entry.path());
+    most = std::max(most, figure({std::istreambuf_iterator<char>(file), {}}, "ram"));
+  }
+  assert(before > 0 && most > before + 0.9 * taken && memory.back() == 1);
   note_present(&key, "Test");
   toggle_benchmark(&key);
   forget(&key);

@@ -73,6 +73,14 @@ class BenchmarkTests(unittest.TestCase):
         self.assertIn("at their 60 FPS limit", benchmark.comparison(runs("2.3.0", 59.8, 60), runs("2.4.0", 59.9, 60)))
         self.assertIn("Average: 50.0 to 55.0 FPS (+10.0%, better)", benchmark.brief_comparison(old, new))
 
+    def test_a_recording_shows_what_was_in_use(self):
+        one = self.recording("2.4.0", 50, cpu_percent=18.8, gpu_percent=47.7, ram=2984624128, vram=647430144)
+        for text in (benchmark.details(one), benchmark.brief(one)):
+            self.assertIn("In use on average: processor 19%, graphics card 48%", "\n".join(text))
+            self.assertIn("Most memory held by Bifrost: 3.0 GB RAM, 0.6 GB VRAM", "\n".join(text))
+        unknown = self.recording("2.4.0", 50, cpu_percent=None, gpu_percent=None, ram=0, vram=None)
+        self.assertEqual(benchmark.usage(unknown), [])
+
     def recording(self, version, fps, **changes):
         write(self.app, "one", version=version, fps=fps, **changes)
         return benchmark.load(self.app / benchmark.FOLDER / "one.json")
