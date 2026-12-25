@@ -97,11 +97,12 @@ if [ -n "$INTO" ] && ! has_loader "$INTO"; then echo "error: $INTO is not a root
 
 # Adds LIBRARIES to a rootfs. Status 4: some could not be added, and the script said which.
 add_libraries() {
-    local status=0
-    echo "Looking up the libraries in Debian's package lists (about 22 MB)..."
+    local status=0 count=$((${#LIBRARIES[@]} / 2)) noun=libraries
+    [ "$count" != 1 ] || noun=library
+    echo "Looking up $count $noun in Debian's package lists (about 22 MB)..."
     python3 -I Scripts/Setup/fetch-game-libs.py "$1" "${LIBRARIES[@]}" || status=$?
     [ "$status" = 0 ] || [ "$status" = 4 ] || return "$status"
-    python3 -I Scripts/Setup/make-ld-cache.py "$1" || return 1
+    python3 -I Scripts/Setup/make-ld-cache.py "$1" >/dev/null || return 1
     return "$status"
 }
 if [ "${#LIBRARIES[@]}" != 0 ] && [ "$UNINSTALL$REBUILD$GAMES$FULL" = 0000 ] && has_loader "$DEST"; then
@@ -109,7 +110,6 @@ if [ "${#LIBRARIES[@]}" != 0 ] && [ "$UNINSTALL$REBUILD$GAMES$FULL" = 0000 ] && 
         echo "error: you can't write to $DEST. It belongs to the whole system: run the same command with sudo." >&2; exit 1
     fi
     add_libraries "$DEST" || exit $?
-    echo "Added to $(cd "$DEST" && pwd)"
     exit 0
 fi
 

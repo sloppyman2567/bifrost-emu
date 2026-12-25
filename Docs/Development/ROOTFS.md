@@ -112,7 +112,7 @@ It looks the names up in Debian `trixie`'s package lists (about 22 MB each time)
 checked like the game libraries below. They go into the rootfs in use, and nothing in it is removed. Without a rootfs it installs the default one first.
 If you know the name, `bifrost-emu --setup-rootfs --library libpng16.so.16` adds that library to your own default rootfs.
 
-- It sees the libraries a program starts with, not those it loads later by itself.
+- It sees the libraries a program starts with, not those it loads later by itself. Having them all doesn't promise that the program runs.
 - It can't add parts of the graphics, sound and window system, which come from your PC, or libraries Debian doesn't have, such as an old
   `libssl.so.1.1`. It says so, and adds the others.
 - Bifrost's stand-ins for your PC's libraries don't have every function. FluidSynth, for example, doesn't start because one ALSA function is missing.

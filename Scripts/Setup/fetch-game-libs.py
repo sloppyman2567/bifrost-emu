@@ -279,8 +279,7 @@ def add_libraries(args, rootfs, glibc, release, packages, provides):
     with concurrent.futures.ThreadPoolExecutor(DOWNLOADS) as pool:
         debs = dict(zip(new, pool.map(lambda name: download(args.mirror, name, chosen[name]), new)))
     for name in new:
-        files = unpack_libraries(debs[name], rootfs)
-        print(f"  {name} {chosen[name]['Version']}: {len(files)} library files")
+        unpack_libraries(debs[name], rootfs)
         added[name] = (chosen[name]["Version"], chosen[name]["SHA256"])
     if new:
         write_manifest(manifest_path, f"Debian {args.suite} arm64 packages added for programs by fetch-game-libs.py --library", added)
@@ -290,6 +289,8 @@ def add_libraries(args, rootfs, glibc, release, packages, provides):
     for name in unknown:
         print(f"not added: Debian {args.suite} has no {name}. Look for it with the program itself, or use a newer version of it",
               file=sys.stderr)
+    if new:
+        print("The others were added." if from_host or unknown else "Libraries added.")
     return 4 if from_host or unknown else 0
 
 

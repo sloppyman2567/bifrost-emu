@@ -97,6 +97,18 @@ static MissingLibraries missing_for(const std::string& program, Emulator& emu) {
     return find_missing_libraries(program, [&](const std::string& name) { return emu.host_backs_library(name); });
 }
 
+static void print_names(const std::vector<std::string>& names) {
+    for (const std::string& name : names) fprintf(stderr, "  %s\n", name.c_str());
+}
+
+// `program` as a word of a shell command.
+static std::string shell_word(const std::string& program) {
+    if (program.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789./_-+") == std::string::npos) return program;
+    std::string quoted = "'";
+    for (const char c : program) quoted += c == '\'' ? std::string("'\\''") : std::string(1, c);
+    return quoted + "'";
+}
+
 int setup_rootfs_for_program(const std::vector<std::string>& args, Emulator& emu) {
     std::string program;
     for (size_t i = 0; i < args.size(); ++i) {
@@ -126,7 +138,7 @@ int setup_rootfs_for_program(const std::vector<std::string>& args, Emulator& emu
     const std::string rootfs = find_default_rootfs();
     if (missing.musl && !missing.names.empty() && !rootfs.empty()) {
         fprintf(stderr, "bifrost-emu: '%s' uses musl, and the libraries this command can add are for glibc. It needs:\n", program.c_str());
-        for (const std::string& name : missing.names) fprintf(stderr, "  %s\n", name.c_str());
+        print_names(missing.names);
         return 1;
     }
     if (missing.names.empty() && !rootfs.empty()) {
@@ -138,28 +150,38 @@ int setup_rootfs_for_program(const std::vector<std::string>& args, Emulator& emu
     else if (const std::string profile = requested_rootfs_profile(); !profile.empty()) command = {"--profile", profile};
     if (!missing.musl)
         for (const std::string& name : missing.names) command.insert(command.end(), {"--library", name});
-    return run_rootfs_setup(command);
+    const int status = run_rootfs_setup(command);
+    if (status != 0) return status;
+    // The new libraries can need more. A rootfs that was only just installed is looked up in the next run.
+    if (!rootfs.empty()) {
+        const MissingLibraries left = missing_for(program, emu);
+        if (!left.names.empty()) {
+            fprintf(stderr, "Still missing:\n");
+            print_names(left.names);
+            return 1;
+        }
+    }
+    // It can still fail for another reason, so this promises nothing.
+    const std::string profile = requested_rootfs_profile();
+    printf("Try starting it again:\n  bifrost-emu %s%s\n", profile.empty() ? "" : ("--rootfs-profile " + profile + " ").c_str(),
+           shell_word(program).c_str());
+    return 0;
 }
 
 void report_missing_libraries(const std::string& program, Emulator& emu) {
     const MissingLibraries missing = missing_for(program, emu);
     if (missing.names.empty()) return;
     fprintf(stderr, "\nbifrost-emu: these libraries are missing:\n");
-    for (const std::string& name : missing.names) fprintf(stderr, "  %s\n", name.c_str());
+    print_names(missing.names);
     const char* root = getenv("BIFROST_ROOT");
     if (root && *root) {
         fprintf(stderr, "Add their AArch64 versions to %s.\n", root);
     } else if (missing.musl) {
         fprintf(stderr, "The program uses musl. Put musl's AArch64 versions in a folder and name it in LD_LIBRARY_PATH.\n");
     } else {
-        std::string quoted = "'";
-        for (const char c : program) quoted += c == '\'' ? std::string("'\\''") : std::string(1, c);
-        quoted += "'";
         const std::string profile = requested_rootfs_profile();
         fprintf(stderr, "To add them, run:\n  bifrost-emu --setup-rootfs %s--for %s\n",
-                profile.empty() ? "" : ("--profile " + profile + " ").c_str(),
-                program.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789./_-+") == std::string::npos
-                    ? program.c_str() : quoted.c_str());
+                profile.empty() ? "" : ("--profile " + profile + " ").c_str(), shell_word(program).c_str());
     }
 }
 

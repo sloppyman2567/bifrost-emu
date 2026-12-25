@@ -77,6 +77,10 @@ check "every missing library is named, with the command" yes \
 out=$(run_app --setup-rootfs --profile demo --for "$WORK/app/game") && rc=0 || rc=$?
 check "--for hands them to the installer" yes \
     "$([[ $rc == 7 && $out == *"with: --into $PKG/bin/../share/bifrost/rootfs.d/demo --library libgone.so.2 "*"--library libfar.so.1" ]] && echo yes || echo no)"
+sed -i 's/^exit 7$/exit 0/' "$PKG/share/bifrost/setup/Scripts/Setup/install-rootfs.sh"   # says it worked, adds nothing
+out=$(run_app --setup-rootfs --profile demo --for "$WORK/app/game") && rc=0 || rc=$?
+check "--for looks again and lists what is still missing" yes \
+    "$([[ $rc == 1 && $out == *"Still missing:"$'\n'"  libgone.so.2"* && $out != *"Try starting"* ]] && echo yes || echo no)"
 out=$(LD_LIBRARY_PATH="$WORK" "$PKG/bin/bifrost-emu" --rootfs-profile demo "$WORK/app/game" 2>&1) && rc=0 || rc=$?
 check "with the libraries there it runs" 0 "$rc"
 out=$(run_app --setup-rootfs --for "$WORK/main.c") && rc=0 || rc=$?
