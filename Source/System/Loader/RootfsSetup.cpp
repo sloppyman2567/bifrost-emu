@@ -1,7 +1,11 @@
 // RootfsSetup.cpp — locate and run the rootfs installer for `--setup-rootfs`.
 #include "System/Loader/RootfsSetup.hpp"
+#include "System/Core/Emulator.hpp"
+#include "System/Loader/LibrarySearch.hpp"
+#include "System/Loader/RootfsDiscovery.hpp"
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -64,7 +68,8 @@ int run_rootfs_setup(const std::vector<std::string>& args) {
         return 127;
     }
     // The scripts download and build next to themselves, so a packaged (read-only) copy runs from a
-    // per-user cache. Copying again on each run keeps the scripts current; downloaded toolchains stay.
+    // per-user cache. Copying again on each run keeps the scripts current (-f: the last copy can be read-only too);
+    // downloaded toolchains stay.
     const size_t packaged_at = script.find(kPackagedTree);
     if (packaged_at != std::string::npos) {
         const char* cache_home = getenv("XDG_CACHE_HOME");
@@ -77,7 +82,7 @@ int run_rootfs_setup(const std::vector<std::string>& args) {
         }
         const std::string tree = script.substr(0, script.size() - strlen("/Scripts/Setup/install-rootfs.sh"));
         const std::string work = cache + "/bifrost/setup";
-        if (run_command({"mkdir", "-p", work}) != 0 || run_command({"cp", "-a", tree + "/.", work + "/"}) != 0) {
+        if (run_command({"mkdir", "-p", work}) != 0 || run_command({"cp", "-af", tree + "/.", work + "/"}) != 0) {
             fprintf(stderr, "bifrost-emu: --setup-rootfs: cannot prepare %s\n", work.c_str());
             return 1;
         }
@@ -86,6 +91,76 @@ int run_rootfs_setup(const std::vector<std::string>& args) {
     std::vector<std::string> command{"bash", script};
     command.insert(command.end(), args.begin(), args.end());
     return run_command(command);
+}
+
+static MissingLibraries missing_for(const std::string& program, Emulator& emu) {
+    return find_missing_libraries(program, [&](const std::string& name) { return emu.host_backs_library(name); });
+}
+
+int setup_rootfs_for_program(const std::vector<std::string>& args, Emulator& emu) {
+    std::string program;
+    for (size_t i = 0; i < args.size(); ++i) {
+        const bool value = i + 1 < args.size() && !args[i + 1].empty();
+        if (args[i] == "--for" && value && program.empty()) program = args[++i];
+        else if (args[i] == "--profile" && value && valid_rootfs_profile_name(args[i + 1]))
+            setenv("BIFROST_ROOTFS_PROFILE", args[++i].c_str(), 1);
+        else {
+            fprintf(stderr, "bifrost-emu: use --setup-rootfs --for PROGRAM [--profile NAME]\n");
+            return 2;
+        }
+    }
+    if (const char* root = getenv("BIFROST_ROOT"); root && *root) {
+        fprintf(stderr, "bifrost-emu: --for doesn't change the root you chose yourself (%s); add the libraries there.\n", root);
+        return 2;
+    }
+    if (::access(program.c_str(), R_OK) != 0) {
+        fprintf(stderr, "bifrost-emu: cannot open '%s': %s\n", program.c_str(), strerror(errno));
+        return 2;
+    }
+    const MissingLibraries missing = missing_for(program, emu);
+    if (!missing.dynamic) {
+        fprintf(stderr, "bifrost-emu: '%s' is not an AArch64 program that loads libraries. If it's a script, name the program it starts.\n",
+                program.c_str());
+        return 2;
+    }
+    const std::string rootfs = find_default_rootfs();
+    if (missing.musl && !missing.names.empty() && !rootfs.empty()) {
+        fprintf(stderr, "bifrost-emu: '%s' uses musl, and the libraries this command can add are for glibc. It needs:\n", program.c_str());
+        for (const std::string& name : missing.names) fprintf(stderr, "  %s\n", name.c_str());
+        return 1;
+    }
+    if (missing.names.empty() && !rootfs.empty()) {
+        printf("Every library '%s' starts with is there already.\n", program.c_str());
+        return 0;
+    }
+    std::vector<std::string> command;
+    if (!rootfs.empty()) command = {"--into", rootfs};
+    else if (const std::string profile = requested_rootfs_profile(); !profile.empty()) command = {"--profile", profile};
+    if (!missing.musl)
+        for (const std::string& name : missing.names) command.insert(command.end(), {"--library", name});
+    return run_rootfs_setup(command);
+}
+
+void report_missing_libraries(const std::string& program, Emulator& emu) {
+    const MissingLibraries missing = missing_for(program, emu);
+    if (missing.names.empty()) return;
+    fprintf(stderr, "\nbifrost-emu: these libraries are missing:\n");
+    for (const std::string& name : missing.names) fprintf(stderr, "  %s\n", name.c_str());
+    const char* root = getenv("BIFROST_ROOT");
+    if (root && *root) {
+        fprintf(stderr, "Add their AArch64 versions to %s.\n", root);
+    } else if (missing.musl) {
+        fprintf(stderr, "The program uses musl. Put musl's AArch64 versions in a folder and name it in LD_LIBRARY_PATH.\n");
+    } else {
+        std::string quoted = "'";
+        for (const char c : program) quoted += c == '\'' ? std::string("'\\''") : std::string(1, c);
+        quoted += "'";
+        const std::string profile = requested_rootfs_profile();
+        fprintf(stderr, "To add them, run:\n  bifrost-emu --setup-rootfs %s--for %s\n",
+                profile.empty() ? "" : ("--profile " + profile + " ").c_str(),
+                program.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789./_-+") == std::string::npos
+                    ? program.c_str() : quoted.c_str());
+    }
 }
 
 }  // namespace arm64emu

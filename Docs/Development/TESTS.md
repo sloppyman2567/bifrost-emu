@@ -511,7 +511,7 @@ make test-android-properties                   # which property source wins: the
 make test-android-window-size                  # the remembered window size file (SDL-free): load/store, damaged files, fitting to the room; test-android-sdl-backend restores and saves it through the backend
 ./Scripts/Testing/test_window_stats.sh         # window stats modes, overlay, sensors and the benchmark recorder (SDL probes open windows unless SDL_VIDEODRIVER=offscreen; exit 77 without host SDL2)
 ./Scripts/Testing/test_rootfs_profile.sh   # named rootfs profiles: install, list, select, errors, uninstall (exit 77 without the fetched toolchains)
-./Scripts/Testing/test_setup_rootfs.sh     # bifrost-emu --setup-rootfs installs, uninstalls, runs a packaged installer from the cache and reports a missing one
+./Scripts/Testing/test_setup_rootfs.sh     # bifrost-emu --setup-rootfs installs, uninstalls, runs a packaged installer from the cache, reports a missing one, and names a program's missing libraries
 ./Scripts/Testing/test_guest_env.sh         # the guest gets the caller's environment (curated one in a sandbox)
 ./Scripts/Testing/test_interp_elf_validation.sh # a malformed PT_INTERP file (bad segment range, header table past the file, non-AArch64) ends the launch with an "interpreter:" error, not a host fault; a valid one still loads
 ./Scripts/Testing/test_elf_bss_only.sh     # GNU ld executables and interpreters with a zero-filled segment whose nominal file offset is past EOF
@@ -532,7 +532,7 @@ bash Scripts/Testing/run_tests.sh --filter vulkan_astc  # ASTC textures through 
 make test-astc-bc7-transcode                # ASTC LDR decoder (hand-built blocks, unquantization tables, fuzz), BC7 encoder (every mode packed and decoded by an independent decoder) and the strip transcoder; not compared with ARM's decoder or a GPU
 ./Scripts/Testing/test_asgard_install.py    # install-asgard.py install, update, removal, provisioning checks and microG download (fake checkout, offline)
 ./Scripts/Testing/test_install_deps.py      # install-deps.sh per package manager, with fake managers (offline); tools/libraries found without their package, find-host-tools.sh, fetch-sdl3.py's window-system check
-./Scripts/Testing/test_rootfs_library_fetch.py # the rootfs library fetchers and install-rootfs.sh --full against a broken or changed mirror (fake curl, offline)
+./Scripts/Testing/test_rootfs_library_fetch.py # the rootfs library fetchers and install-rootfs.sh --full against a broken or changed mirror, and libraries added for one program (offline)
 ./Scripts/Testing/test_missing_symbol.sh    # a missing library function is named when called (status 127); needs the glibc rootfs
 ./Scripts/Testing/test_late_tls.sh          # late GD/TLSDESC and rejected initial-exec
 ./Scripts/Testing/test_late_tls_pthread.sh  # existing/new threads, reuse, pointer/alignment/weak cases

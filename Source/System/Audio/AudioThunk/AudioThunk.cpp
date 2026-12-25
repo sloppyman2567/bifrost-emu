@@ -357,7 +357,8 @@ void AudioThunk::register_known_symbols_() {
     REG(alsa_libs, snd_pcm_avail_update);
     REG(alsa_libs, snd_pcm_delay);
     // ── libpulse.so.0 (PulseAudio simple) ─────────────────────────
-    const char* pulse_libs[] = {"libpulse.so.0", "libpulse.so"};
+    // PulseAudio has these in libpulse-simple; the libpulse names stay for programs that find them there.
+    const char* pulse_libs[] = {"libpulse-simple.so.0", "libpulse-simple.so", "libpulse.so.0", "libpulse.so"};
     REG(pulse_libs, pa_simple_new);
     REG(pulse_libs, pa_simple_write);
     REG(pulse_libs, pa_simple_drain);

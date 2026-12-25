@@ -35,7 +35,8 @@
 //                   supplies libraries only.
 //   --setup-rootfs [OPTIONS]  build and install the guest rootfs, then exit; takes
 //                   install-rootfs.sh's options (--system, --prefix DIR, --full,
-//                   --no-fetch, --uninstall). Needs the checkout's Scripts/.
+//                   --no-fetch, --uninstall). Needs the checkout's Scripts/. With --for PROGRAM
+//                   [--profile NAME] it adds the libraries PROGRAM is missing to the rootfs in use.
 //   --rootfs-profile NAME  use the installed rootfs profile NAME (rootfs.d/NAME) for
 //                   libraries only; BIFROST_ROOT / --rootfs still wins. A profile that
 //                   is not installed is an error.
@@ -62,6 +63,7 @@
 #include <string>
 #include <filesystem>
 #include <vector>
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <cerrno>
@@ -129,6 +131,7 @@ static void print_start_page() {
     printf("\n  Common options\n"
            "    --setup-rootfs          install or update the libraries Linux programs need\n"
            "    --setup-rootfs --games  add the libraries Linux games need\n"
+           "    --setup-rootfs --for PROGRAM  add the libraries that program is missing\n"
            "    --rootfs-list           list the installed Linux libraries\n"
            "    --rootfs-profile NAME   use other Linux libraries for this run, e.g. games\n"
            "    --rootfs-default NAME   always use them\n"
@@ -180,6 +183,7 @@ static void print_help(bool all) {
            "\n  Libraries\n"
            "    --setup-rootfs [OPTS]   build and install the rootfs Linux programs use, then exit\n"
            "                            (--games, --system, --prefix DIR, --full, --uninstall)\n"
+           "                            --for PROGRAM adds the libraries that program is missing\n"
            "                            --games adds the libraries Linux games need. Android apps\n"
            "                            use neither: Asgard brings its own\n"
            "    --rootfs-profile NAME   use the installed rootfs profile NAME for libraries\n"
@@ -394,8 +398,10 @@ int main(int argc, char** argv) {
         return set_default_rootfs(argv[2]);
     }
     // Not a guest run: hand the remaining arguments to the rootfs installer.
-    if (argc >= 2 && std::string(argv[1]) == "--setup-rootfs")
-        return arm64emu::run_rootfs_setup(std::vector<std::string>(argv + 2, argv + argc));
+    const bool setup_rootfs = argc >= 2 && std::string(argv[1]) == "--setup-rootfs";
+    const std::vector<std::string> setup_args(argv + (setup_rootfs ? 2 : argc), argv + argc);
+    const bool setup_for_program = std::find(setup_args.begin(), setup_args.end(), "--for") != setup_args.end();
+    if (setup_rootfs && !setup_for_program) return arm64emu::run_rootfs_setup(setup_args);
     bool debug   = false;
     bool verbose = false;
     bool quiet   = false;
@@ -456,6 +462,10 @@ int main(int argc, char** argv) {
     // BIFROST_ROOT, like --rootfs below; an environment value wins.
     if (!cfg.rootfs_path.empty()) setenv("BIFROST_ROOT", cfg.rootfs_path.c_str(), 0);
     if (!cfg.rootfs_profile.empty()) setenv("BIFROST_ROOTFS_PROFILE", cfg.rootfs_profile.c_str(), 0);
+    if (setup_for_program) {  // which rootfs is in use depends on the config
+        Emulator emu;
+        return arm64emu::setup_rootfs_for_program(setup_args, emu);
+    }
     {
         int back = frost::android_keycode_for_name(cfg.android_back_key);
         if (back < 0) {
@@ -829,6 +839,8 @@ int main(int argc, char** argv) {
         emu.load_initial_elf(elf_path, guest_argv, linux_desktop_event);
         int code = emu.run();
         restore_terminal();
+        // 127 is what ld.so exits with when it can't load a library. A program may use it too: then nothing is missing.
+        if (code == 127 && emu.guest_linker() && !quiet) arm64emu::report_missing_libraries(elf_path, emu);
         // Optional framebuffer dump on exit. Useful for headless
         // debugging of programs that draw to /dev/fb0.
         if (!cfg.fb_dump_path.empty() && emu.graphics().ready()) {

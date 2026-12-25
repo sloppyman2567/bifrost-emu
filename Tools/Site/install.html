@@ -101,6 +101,8 @@ sh install.sh</code></pre>
   downloads (about 4 MB):</p>
 <pre><code>bifrost-emu --setup-rootfs
 bifrost-emu ./program-arm64</code></pre>
+  <p>If a program is missing a library, Bifrost names it and shows the command that downloads it:
+  <code>bifrost-emu --setup-rootfs --for ./program-arm64</code>.</p>
   <p>Linux games often need more libraries. Add <code>--games</code> to the first command, then start the game with
   <code>bifrost-emu --rootfs-profile games ./game</code>. The <a href="$repo/blob/main/Docs/Development/ROOTFS.md">Linux rootfs
   guide</a> has the other options, such as keeping the rootfs you already have.</p>

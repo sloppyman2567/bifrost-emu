@@ -100,6 +100,12 @@ separate profile without replacing your default rootfs; launch with `--rootfs-pr
 An older AppImage installation may not include the setup command: run
 `bash Scripts/Setup/install-rootfs.sh` from an up-to-date checkout in that case, without rebuilding.
 
+If a program is missing a library, Bifrost tells you which one and shows a command like this, which downloads it:
+
+```sh
+bifrost-emu --setup-rootfs --for ./program-arm64
+```
+
 For Linux games that need
 [extra libraries](../Development/ROOTFS.md#game-libraries), run `bifrost-emu --setup-rootfs --games` once,
 then `bifrost-emu --rootfs-profile games ./program-arm64` to use them.

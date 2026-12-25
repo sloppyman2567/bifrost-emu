@@ -62,6 +62,7 @@ is a small stub, which is why Linux games need the `games` profile below.
 ```sh
 bifrost-emu --setup-rootfs                      # default user rootfs: glibc 2.44 and musl (~4 MB download)
 bifrost-emu --setup-rootfs --glibc-2.44         # same runtime, separate glibc-2.44 profile
+bifrost-emu --setup-rootfs --for ./program      # add the libraries that program is missing
 bifrost-emu --setup-rootfs --games              # profile games with extra shared libraries
 bifrost-emu --setup-rootfs --games --rebuild    # replace the games profile, including its base runtime
 bifrost-emu --setup-rootfs --toolchain-runtime --profile old-linux  # older SDK-based setup, kept separate
@@ -98,6 +99,28 @@ if rollback also fails. Uninstalling the emulator does not remove rootfs data or
 The libraries `--full` adds are optional: if the Debian mirror fails, the script shows curl's error and a warning and still
 installs the rootfs without them. Run `--full` again later to add them. Package versions come from the Debian index.
 
+### Libraries for one program
+
+When a program can't start because a library is missing, Bifrost lists every missing one and the command that adds them:
+
+```sh
+bifrost-emu --setup-rootfs --for ./program
+bifrost-emu --setup-rootfs --profile games --for ./program   # into a profile
+```
+
+It looks the names up in Debian `trixie`'s package lists (about 22 MB each time), then downloads those packages and what they need,
+checked like the game libraries below. They go into the rootfs in use, and nothing in it is removed. Without a rootfs it installs the default one first.
+If you know the name, `bifrost-emu --setup-rootfs --library libpng16.so.16` adds that library to your own default rootfs.
+
+- It sees the libraries a program starts with, not those it loads later by itself.
+- It can't add parts of the graphics, sound and window system, which come from your PC, or libraries Debian doesn't have, such as an old
+  `libssl.so.1.1`. It says so, and adds the others.
+- Bifrost's stand-ins for your PC's libraries don't have every function. FluidSynth, for example, doesn't start because one ALSA function is missing.
+- Debian's libraries need glibc, so programs built for musl only get the list.
+- The packages are recorded in `etc/bifrost-program-libs.txt`. Building the rootfs again (a plain `--setup-rootfs`, or `--rebuild`)
+  drops them; run the command again then.
+- It doesn't touch a root you chose with `--rootfs` or `BIFROST_ROOT`.
+
 ### Game libraries
 
 The rootfs and its profiles are for Linux programs; Android apps use neither, because Asgard brings its own.
@@ -113,7 +136,7 @@ is fetched. When the destination already is a rootfs, `--games` first runs `fetc
 `etc/bifrost-game-libs.txt` with the suite's current index: if nothing is new or changed it stops, otherwise it copies the
 installed rootfs to a staging directory, downloads only the new or changed packages, rebuilds `ld.so.cache` and renames it
 into place (no toolchains needed; packages dropped from the list leave their old files behind until `--rebuild`).
-If `libcurl.so.4` is missing, check that the games profile is installed and selected:
+If a game is missing `libcurl.so.4`, check that the games profile is installed and selected:
 
 ```sh
 bifrost-emu --setup-rootfs --games
@@ -134,7 +157,7 @@ through guest `execve`. Omitting the switch restores the default. A missing gues
 use an in-memory [host-backed stub](#host-backed-libraries) where supported.
 
 With the games profile, dhewm3 ran for two minutes under each linker without input. Neverball ran in an earlier test,
-but the later `--rootfs-profile games` run lacked `libudev.so.1` for `libopenhmd`. vkQuake crashed at
+but the later `--rootfs-profile games` run lacked `libudev.so.1` for `libopenhmd`, which `--for` now adds. vkQuake crashed at
 startup under `--guest-ld` before its worker-stack fix; that run wasn't repeated afterward. See
 [remaining linker work](../Project/roadmap.md#linux-games).
 

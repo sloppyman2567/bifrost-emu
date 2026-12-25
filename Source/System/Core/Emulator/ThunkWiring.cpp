@@ -11,6 +11,7 @@
 #include "System/Audio/AudioThunk.hpp"  // AudioThunk
 #include "System/Graphics/Thunks/DisplayThunk.hpp"// DisplayThunk
 #include "System/VFS/Nodes/HostNode.hpp"  // wl fd publisher wraps duped host fds
+#include "System/Loader/LibrarySearch.hpp"
 #include "System/Loader/ThunkStub.hpp"
 #include <sys/mman.h>
 #include <fstream>
@@ -29,7 +30,6 @@
 #include <memory>
 #include <mutex>
 #include <set>
-#include <sstream>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -605,53 +605,21 @@ std::vector<std::pair<std::string, uint64_t>> Emulator::thunk_symbols(const std:
     add_all(graphics_.display_thunk());
     return out;
 }
-namespace {
-// True if some directory a guest ld.so searches holds a real AArch64 file
-// named `soname`. The guest linker tries LD_LIBRARY_PATH, the cache and the
-// default directories in turn, so the first miss must not be answered with a
-// stub while a real library sits further down the list.
-bool real_library_in_rootfs(const std::string& soname) {
-    std::vector<std::string> dirs;
-    if (const char* v = getenv("LD_LIBRARY_PATH")) {
-        std::stringstream ss(v);
-        for (std::string d; std::getline(ss, d, ':');)
-            if (!d.empty()) dirs.push_back(d);
-    }
-    for (const char* d : {"/lib64", "/usr/lib64", "/lib", "/usr/lib", "/usr/lib/aarch64-linux-gnu"})
-        dirs.push_back(d);
-    // Both reads go through the guest-path open: confined under BIFROST_ROOT, or found in the
-    // default rootfs (library overlay), exactly where the guest ld.so will look.
-    if (int fd = yggdrasil::Yggdrasil::open_host_fd("/etc/ld.so.conf", O_RDONLY | O_CLOEXEC); fd >= 0) {
-        if (FILE* conf = fdopen(fd, "r")) {
-            char line[4096];
-            while (fgets(line, sizeof(line), conf)) {
-                std::string text(line);
-                while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
-                if (!text.empty() && text[0] == '/') dirs.push_back(text);
-            }
-            fclose(conf);
-        } else {
-            ::close(fd);
-        }
-    }
-    for (const auto& d : dirs) {
-        const int fd = yggdrasil::Yggdrasil::open_host_fd(d + "/" + soname, O_RDONLY | O_CLOEXEC);
-        if (fd < 0) continue;
-        unsigned char h[20];
-        const bool aarch64_elf = ::read(fd, h, sizeof(h)) == static_cast<ssize_t>(sizeof(h)) &&
-            h[0] == 0x7f && h[1] == 'E' && h[2] == 'L' && h[3] == 'F' && h[18] == 183 && h[19] == 0;
-        ::close(fd);
-        if (aarch64_elf) return true;
-    }
-    return false;
+bool Emulator::host_backs_library(const std::string& soname) {
+    if (!DynamicLinker::is_thunk_supported_lib_(soname)) return false;
+    if (auto* t = graphics_.thunk(); t && t->enabled()) t->init(mem_);
+    if (auto* t = graphics_.audio_thunk(); t && t->enabled()) t->init(mem_);
+    if (auto* t = graphics_.display_thunk(); t && t->enabled()) t->init(mem_);
+    return !thunk_symbols(soname).empty();
 }
-}  // namespace
-
 std::unique_ptr<yggdrasil::Node> Emulator::open_thunk_stub(const std::string& path) {
     const size_t slash = path.find_last_of('/');
     const std::string soname = slash == std::string::npos ? path : path.substr(slash + 1);
     if (!DynamicLinker::is_thunk_supported_lib_(soname)) return nullptr;
-    if (real_library_in_rootfs(soname)) return nullptr;
+    // The guest linker tries its directories in turn, so the first miss must not be answered with a stub while a real library
+    // sits further down the list.
+    for (const std::string& dir : guest_library_dirs())
+        if (is_guest_library(dir + "/" + soname)) return nullptr;
     const auto syms = thunk_symbols(soname);
     if (syms.empty()) return nullptr;
     const std::vector<uint8_t> image = build_thunk_stub_elf(soname, syms);

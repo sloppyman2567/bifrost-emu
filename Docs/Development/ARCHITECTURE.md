@@ -412,7 +412,8 @@ Large host adapters are split by the APIs or protocols they implement. Paths her
   missing functions, glibc patches, ld-linux shims and thread TLS.
 - `Loader/RootfsDiscovery.cpp`: finds the library root (`BIFROST_ROOT`, else the selected rootfs profile, else a default
   rootfs next to the executable or in the user or system data folders) and prints `--rootfs-list`.
-- `Loader/RootfsSetup.cpp`: `--setup-rootfs`, which runs the checkout's `install-rootfs.sh`.
+- `Loader/RootfsSetup.cpp`: `--setup-rootfs`, which runs the checkout's `install-rootfs.sh`, and the hint after a program with a missing library.
+- `Loader/LibrarySearch.cpp`: which libraries a program needs and doesn't have.
 - `Loader/GuestLibcSymbol.cpp`: finds symbols in the libc and `ld.so` that a guest `ld.so` mapped, for the thread flag
   and TLS of threads the emulator creates.
 

@@ -185,6 +185,8 @@ public:
     // an in-memory shared object whose functions branch to the thunk
     // trampolines. Null when `path` does not name a thunked library.
     std::unique_ptr<yggdrasil::Node> open_thunk_stub(const std::string& path);
+    // Does the host stand in for this library? Works without a loaded program.
+    bool host_backs_library(const std::string& soname);
     void enable_android_services() { vfs_.enable_android_services(); }
     std::atomic<uint32_t> guest_membarrier_registrations{0};
     std::atomic<int> guest_dumpable{1};

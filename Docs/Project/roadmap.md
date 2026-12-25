@@ -83,9 +83,10 @@ a mouse, a keyboard, a touchscreen or a gamepad. Linux games run too; you start 
 ### Linux games
 
 - New [Linux rootfs installs](../Development/ROOTFS.md#installing-one) use glibc 2.44. Check more Linux games on it.
-- Repeat the `--guest-ld` checks. In the last ones, Neverball missed `libudev.so.1`, and vkQuake crashed before its stack fix and wasn't
-  tried again. Both [play fine](../Players/COMPATIBILITY.md) otherwise.
+- Repeat the `--guest-ld` checks. In the last ones, Neverball missed `libudev.so.1`, which `--setup-rootfs --for` can add now, and vkQuake
+  crashed before its stack fix and wasn't tried again. Both [play fine](../Players/COMPATIBILITY.md) otherwise.
 - Doom 3's frame pacing.
+- Some of your PC's sound and graphics functions that Linux libraries expect are missing. FluidSynth doesn't start because of one in ALSA.
 - Starting a child process can wait up to 3 seconds while other threads map memory (`test_fork_lock_contention` fails because of this).
 - A Linux program only has the top byte of an address ignored after it turns tagged addresses on, where arm64 Linux always ignores it. One that uses tags
   without asking crashes here, and its signal handler sees the tag.

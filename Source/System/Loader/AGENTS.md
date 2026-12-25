@@ -64,7 +64,8 @@
   ENOENT, `open_guest_at` returns `Emulator::open_thunk_stub`, a memfd holding
   `build_thunk_stub_elf`'s ET_DYN whose functions branch (x16) to the existing
   thunk trampolines. Keep it relocation-free with a writable PT_DYNAMIC (ld.so
-  adjusts it in place); the thunks must be initialized first. A real AArch64
+  adjusts it in place); the thunks must be initialized first, and a row must name the library that really has the function
+  (`pa_simple_*` under `libpulse-simple.so.0`), or programs that link it don't start. A real AArch64
   file of that name in any directory ld.so searches (LD_LIBRARY_PATH,
   `ld.so.conf`, the defaults) wins, as with the native linker: ld.so tries the
   directories in turn, so answering the first miss would shadow a real
@@ -74,7 +75,7 @@
   `run_tests.sh --guest-ld` alongside the default dynamic suite. With a
   discovered rootfs and no `BIFROST_ROOT`, the guest linker's own opens (interpreter
   via `open_host_fd`, libraries, `ld.so.cache`) resolve through the VFS library
-  overlay (see the VFS guide); the thunk-stub check (`real_library_in_rootfs`) uses
+  overlay (see the VFS guide); the thunk-stub check (`is_guest_library`) uses
   the same opens so it sees what ld.so sees.
 - Under `--guest-ld` the emulator does not index the guest's libc. Threads it creates itself
   (`spawn_sdl_thread`, audio pump, SDL filter worker) call `Emulator::mark_guest_multithreaded_`, which clears
@@ -86,6 +87,11 @@
 - `RootfsSetup` implements `--setup-rootfs`: it only locates and runs `install-rootfs.sh` (a checkout's, or an installed
   package's `share/bifrost/setup` copied to `$XDG_CACHE_HOME/bifrost/setup` first; status 127 without either); the build
   stays in the scripts. `debian/rules` installs that tree, so a script the installer needs must be added there.
+- `LibrarySearch` walks DT_NEEDED as ld.so would. `Main` calls `report_missing_libraries` when a `--guest-ld` program ended with 127, so a
+  normal launch pays nothing; `--setup-rootfs --for PROGRAM` turns the same list into the installer's `--library` options. Which names the
+  host backs comes from the thunk tables (`Emulator::host_backs_library`), never from a second list. `fetch-game-libs.py --library` finds
+  the package in Debian's Contents index and leaves out only `HOST_BACKED`; `--games` also skips the rest of `EXCLUDED`. The two
+  keep separate records, because `--games --check` compares its own. `test_setup_rootfs.sh` and `test_rootfs_library_fetch.py` cover both halves.
 - Rootfs profiles: `rootfs.d/NAME` beside the default rootfs, chosen by `BIFROST_ROOTFS_PROFILE` (set by
   `--rootfs-profile` / `[paths] profile`); a profile is library-only like a discovered rootfs, an uninstalled one is an
   error in `Main`, and `BIFROST_ROOT` outranks it. `fetch-game-libs.py` must keep the host-backed libraries (audio,

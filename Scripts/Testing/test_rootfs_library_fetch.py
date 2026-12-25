@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""fetch-realworld-libs.sh, fetch-curl-deps.sh and install-rootfs.sh --full against a broken or changed mirror.
+"""fetch-realworld-libs.sh, fetch-curl-deps.sh and install-rootfs.sh --full against a broken or changed mirror, and
+fetch-game-libs.py --library against a small mirror of its own.
 
 Offline: a fake `curl` earlier on PATH serves a small mirror from a temporary directory, or fails
 the way the real one does. It logs its arguments, so the download limits can be checked too."""
 import gzip
 import hashlib
 import io
+import lzma
 import os
 import runpy
 import shutil
@@ -36,18 +38,92 @@ cp "$source" "$output"
 '''
 
 
-def make_deb(path, library):
-    """A .deb holding usr/lib/<library>, in the layout the fetchers unpack."""
+def make_deb(path, library, directory="usr/lib"):
+    """A .deb holding <directory>/<library>, in the layout the fetchers unpack."""
     work = path.parent / (path.name + ".build")
     work.mkdir()
     with tarfile.open(work / "data.tar.xz", "w:xz") as data:
-        info = tarfile.TarInfo(f"./usr/lib/{library}")
+        info = tarfile.TarInfo(f"./{directory}/{library}")
         content = b"library " + library.encode()
         info.size = len(content)
         data.addfile(info, io.BytesIO(content))
     (work / "debian-binary").write_text("2.0\n")
     subprocess.run(["ar", "rc", str(path.resolve()), "debian-binary", "data.tar.xz"], cwd=work, check=True)
     shutil.rmtree(work)
+
+
+class ProgramLibraryTests(unittest.TestCase):
+    """fetch-game-libs.py --library, which bifrost-emu --setup-rootfs --for PROGRAM runs."""
+    PACKAGES = {"libsynth3": ("libsynth.so.3", "libc6 (>= 2.17), libudev1, libpulse0"), "libudev1": ("libudev.so.1", ""),
+                "libpulse0": ("libpulse-simple.so.0", ""), "libnew1": ("libnew.so.1", "libc6 (>= 9.9)")}
+
+    def setUp(self):
+        self.work = Path(tempfile.mkdtemp(prefix="bifrost-program-libraries."))
+        self.addCleanup(shutil.rmtree, self.work, ignore_errors=True)
+        self.mirror = self.work / "mirror"
+        self.suite = self.mirror / "dists/trixie"
+        (self.suite / "main/binary-arm64").mkdir(parents=True)
+        (self.mirror / "pool").mkdir()
+        self.rootfs = self.work / "rootfs"
+        for directory in ("lib", "etc", "usr/lib"):
+            (self.rootfs / directory).mkdir(parents=True)
+        (self.rootfs / "lib/libc.so.6").write_text("GNU C Library stable release version 2.44.")
+        index, contents = "", "usr/lib/aarch64-linux-gnu/libsynth.so  libdevel/libsynth-dev\n"
+        for name, (library, depends) in self.PACKAGES.items():
+            deb = self.mirror / f"pool/{name}.deb"
+            make_deb(deb, library, "usr/lib/aarch64-linux-gnu")
+            index += (f"Package: {name}\nVersion: 1.0\nDepends: {depends}\nFilename: pool/{name}.deb\n"
+                      f"Size: {deb.stat().st_size}\nSHA256: {hashlib.sha256(deb.read_bytes()).hexdigest()}\n\n")
+            # A transitional package in front of the real one.
+            contents += f"usr/lib/aarch64-linux-gnu/{library}    oldlibs/{name}-compat,libs/{name}\n"
+        self.write_suite(index, contents)
+
+    def write_suite(self, index, contents):
+        files = {"main/binary-arm64/Packages.xz": lzma.compress(index.encode()), "main/Contents-arm64.gz": gzip.compress(contents.encode())}
+        for path, data in files.items():
+            (self.suite / path).write_bytes(data)
+        (self.suite / "Release").write_text("SHA256:\n" + "".join(
+            f" {hashlib.sha256(data).hexdigest()} {len(data):>8} {path}\n" for path, data in files.items()))
+
+    def add(self, *names):
+        return subprocess.run(["python3", "-I", str(REPOSITORY / "Scripts/Setup/fetch-game-libs.py"), str(self.rootfs), "--mirror",
+                               self.mirror.as_uri(), *(part for name in names for part in ("--library", name))],
+                              capture_output=True, text=True)
+
+    def installed(self):
+        return sorted(path.name for path in (self.rootfs / "usr/lib").iterdir())
+
+    def test_adds_the_package_and_what_it_needs(self):
+        result = self.add("libsynth.so.3")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.installed(), ["libsynth.so.3", "libudev.so.1"])  # libpulse0 comes from the host
+        listed = (self.rootfs / "etc/bifrost-program-libs.txt").read_text()
+        self.assertIn("libsynth3 1.0 ", listed)
+        self.assertFalse((self.rootfs / "etc/bifrost-game-libs.txt").exists())  # --games --check compares that one
+        shutil.rmtree(self.mirror / "pool")
+        self.assertEqual(self.add("libsynth.so.3").returncode, 0)  # nothing left to download
+
+    def test_says_what_it_cannot_add_and_adds_the_rest(self):
+        result = self.add("libudev.so.1", "libpulse-simple.so.0", "libcrypto.so.1.1")
+        self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
+        self.assertEqual(self.installed(), ["libudev.so.1"])
+        self.assertIn("not added: libpulse-simple.so.0 belongs to the graphics, sound or window system", result.stderr)
+        self.assertIn("not added: Debian trixie has no libcrypto.so.1.1", result.stderr)
+
+    def test_a_bad_download_changes_nothing(self):
+        (self.mirror / "pool/libudev1.deb").write_bytes(b"damaged")
+        result = self.add("libsynth.so.3")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("libudev1 does not match the package index", result.stderr)
+        self.assertEqual(self.installed(), [])
+        (self.suite / "main/Contents-arm64.gz").write_bytes(b"damaged")
+        self.assertIn("Contents-arm64.gz does not match the hash", self.add("libsynth.so.3").stderr)
+
+    def test_needs_a_newer_glibc(self):
+        result = self.add("libnew.so.1")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("libnew1 needs glibc >= 9.9", result.stderr)
+        self.assertEqual(self.installed(), [])
 
 
 class RootfsLibraryFetchTests(unittest.TestCase):

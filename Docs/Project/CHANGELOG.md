@@ -69,6 +69,13 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - **Copy report** now says what the game was spoofed as, and which phone, chip and graphics card it saw. Without spoofing it
   names Bifrost's own device. A run from before this update doesn't have these lines.
 
+### Linux programs
+
+- When a program can't start because libraries are missing, Bifrost lists them all and shows the command that downloads them:
+  `bifrost-emu --setup-rootfs --for ./program`. [The guide](../Development/ROOTFS.md#libraries-for-one-program) says what it can't add.
+- Programs that use PulseAudio's simple library (`libpulse-simple`) no longer fail to start because it's missing.
+- `--setup-rootfs` works a second time when Bifrost's own files are read-only.
+
 ### Fixes
 
 - A program that waits for another one it started now reacts right away when it gets a signal, for example a request to stop. Before, it

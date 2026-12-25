@@ -11,6 +11,9 @@
 #   ./Scripts/Setup/install-rootfs.sh --full         # also real-world and curl libraries
 #   ./Scripts/Setup/install-rootfs.sh --profile NAME # a named rootfs: <data>/rootfs.d/NAME (bifrost-emu --rootfs-profile NAME)
 #   ./Scripts/Setup/install-rootfs.sh --games        # also Linux game libraries (OpenAL, SDL2_ttf, Vorbis, ...); profile "games"
+#   ./Scripts/Setup/install-rootfs.sh --library NAME # add one library and what it needs, e.g. libfluidsynth.so.3 (repeatable);
+#                                                    # bifrost-emu --setup-rootfs --for PROGRAM finds the names for you
+#   ./Scripts/Setup/install-rootfs.sh --into DIR     # with --library: the installed rootfs to add it to
 #   ./Scripts/Setup/install-rootfs.sh --rebuild      # with --games: rebuild from scratch instead of updating an existing install
 #   ./Scripts/Setup/install-rootfs.sh --no-fetch     # use cached runtime archives or local toolchains; extras may still download
 #   ./Scripts/Setup/install-rootfs.sh --uninstall    # remove the rootfs at the chosen location
@@ -26,6 +29,7 @@
 # --games gets the game libraries from Debian (fetch-game-libs.py). When the
 # destination already is a rootfs, --games checks its game libraries against the Debian index, exits if they are
 # current, and otherwise updates a copy of it in place of rebuilding (no toolchains needed); --rebuild forces a rebuild.
+# --library adds to an existing rootfs in place, and builds one first when there is none.
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -39,6 +43,8 @@ FETCH=1
 REBUILD=0
 UNINSTALL=0
 NAMED_244=0
+INTO=""
+LIBRARIES=()
 TOOLCHAIN_RUNTIME=0
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -48,6 +54,10 @@ while [ $# -gt 0 ]; do
                      BASE="${2%/}/share/bifrost"; shift ;;
         --profile)   [ $# -ge 2 ] || { echo "--profile needs a name" >&2; exit 2; }
                      PROFILE="$2"; shift ;;
+        --library)   [ $# -ge 2 ] || { echo "--library needs a name" >&2; exit 2; }
+                     LIBRARIES+=(--library "$2"); shift ;;
+        --into)      [ $# -ge 2 ] || { echo "--into needs a directory" >&2; exit 2; }
+                     INTO="${2%/}"; shift ;;
         --games)     GAMES=1 ;;
         --glibc-2.44) NAMED_244=1 ;;
         --toolchain-runtime) TOOLCHAIN_RUNTIME=1 ;;
@@ -74,10 +84,34 @@ if [ -n "$PROFILE" ] && ! [[ "$PROFILE" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$ ]]
 fi
 [ -n "${BASE:-}" ] || BASE="${XDG_DATA_HOME:-${HOME:?HOME is not set}/.local/share}/bifrost"
 if [ -n "$PROFILE" ]; then DEST="$BASE/rootfs.d/$PROFILE"; else DEST="$BASE/rootfs"; fi
+[ -z "$INTO" ] || DEST="$INTO"
 
 has_loader() {
     [ -e "$1/lib/ld-linux-aarch64.so.1" ] || [ -e "$1/lib/ld-musl-aarch64.so.1" ]
 }
+
+if [ -n "$INTO" ] && { [ "${#LIBRARIES[@]}" = 0 ] || [ "$UNINSTALL$REBUILD$GAMES$FULL" != 0000 ]; }; then
+    echo "--into only goes with --library" >&2; exit 2
+fi
+if [ -n "$INTO" ] && ! has_loader "$INTO"; then echo "error: $INTO is not a rootfs" >&2; exit 1; fi
+
+# Adds LIBRARIES to a rootfs. Status 4: some could not be added, and the script said which.
+add_libraries() {
+    local status=0
+    echo "Looking up the libraries in Debian's package lists (about 22 MB)..."
+    python3 -I Scripts/Setup/fetch-game-libs.py "$1" "${LIBRARIES[@]}" || status=$?
+    [ "$status" = 0 ] || [ "$status" = 4 ] || return "$status"
+    python3 -I Scripts/Setup/make-ld-cache.py "$1" || return 1
+    return "$status"
+}
+if [ "${#LIBRARIES[@]}" != 0 ] && [ "$UNINSTALL$REBUILD$GAMES$FULL" = 0000 ] && has_loader "$DEST"; then
+    if [ ! -w "$DEST/usr/lib" ] || [ ! -w "$DEST/etc" ]; then
+        echo "error: you can't write to $DEST. It belongs to the whole system: run the same command with sudo." >&2; exit 1
+    fi
+    add_libraries "$DEST" || exit $?
+    echo "Added to $(cd "$DEST" && pwd)"
+    exit 0
+fi
 
 if [ "$UNINSTALL" = 1 ]; then
     if [ ! -e "$DEST" ]; then
@@ -190,6 +224,14 @@ if [ "$GAMES" = 1 ]; then
     python3 -I Scripts/Setup/fetch-game-libs.py "$STAGE"
     python3 -I Scripts/Setup/make-ld-cache.py "$STAGE"
 fi
+LIBRARY_STATUS=0
+if [ "${#LIBRARIES[@]}" != 0 ]; then
+    add_libraries "$STAGE" || LIBRARY_STATUS=$?
+    [ "$LIBRARY_STATUS" = 0 ] || [ "$LIBRARY_STATUS" = 4 ] || exit "$LIBRARY_STATUS"
+fi
+# A rebuild starts from nothing, so what --library added before is gone.
+DROPPED=0
+[ "$UPDATE" = 1 ] || [ ! -f "$DEST/etc/bifrost-program-libs.txt" ] || DROPPED=1
 has_loader "$STAGE" || { echo "error: the built rootfs has no AArch64 loader" >&2; exit 1; }
 chmod 755 "$STAGE"   # mktemp creates 0700; other users must be able to read an installed rootfs
 
@@ -220,3 +262,5 @@ if [ -n "$PROFILE" ]; then
 else
     echo "bifrost-emu finds it automatically (see Docs/Development/ROOTFS.md for the search order)."
 fi
+[ "$DROPPED" = 0 ] || echo "Libraries you had added for single programs are not in it: run bifrost-emu --setup-rootfs --for PROGRAM again."
+exit "$LIBRARY_STATUS"
