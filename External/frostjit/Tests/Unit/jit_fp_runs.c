@@ -4,6 +4,8 @@
  * Here each run executes once as a whole and once with every operation in a block of its own; all 128 bits of every register must
  * agree, for numbers, zeros, infinities and quiet and signalling NaNs, with bits left above the inputs, and with FPCR.DN.
  * The selects are checked against the condition worked out in C, with NZCV read afterwards and with NZCV overwritten.
+ * A run with a guest load or store in it is done with a good and with a bad address: the signal handler must find the same registers
+ * in both forms, whatever NaNs the operations before the fault made.
  * A pair load whose second half faults must leave both registers alone. (Arm leaves them undefined; QEMU writes the first and fails that check.)
  */
 #define _GNU_SOURCE
@@ -149,9 +151,12 @@ static void selects(void) {
 }
 
 static volatile sig_atomic_t faults;
+static V at_fault[8];
 static void on_fault(int sig, siginfo_t* info, void* context) {
     (void)sig; (void)info;
     ++faults;
+    struct fpsimd_context* fp = (struct fpsimd_context*)((ucontext_t*)context)->uc_mcontext.__reserved;
+    if (fp->head.magic == FPSIMD_MAGIC) memcpy(at_fault, fp->vregs, sizeof at_fault);
     ((ucontext_t*)context)->uc_mcontext.pc += 4;
 }
 __attribute__((noinline)) static void load_pair(const float* from, float out[2]) {
@@ -173,10 +178,63 @@ static void pairs(void) {
     if (faults != 1 || out[0] != 1 || out[1] != 2) { ++failures; printf("FAIL: faulting pair load: %d faults, %g %g\n", (int)faults, out[0], out[1]); }
 }
 
-int main(void) {
+/* An access in the middle of a run. The product before it overwrites a factor, so the run keeps the old value somewhere. */
+#define ACCESS(O, r, access) \
+    O("fmul " r "4, " r "0, " r "1\n") O("fmul " r "0, " r "2, " r "0\n") O("fsub " r "1, " r "4, " r "3\n") access "\n" ALONE_##O \
+    O("fadd " r "5, " r "4, " r "0\n") O("fadd " r "5, " r "5, " r "1\n") O("fadd " r "5, " r "5, " r "6\n")
+#define ALONE_WHOLE
+#define ALONE_SPLIT ALONE
+#define ACCESS_FN(name, r, access) \
+    __attribute__((noinline)) static void name##_whole(V* v, void* at) { \
+        __asm__ volatile(LOAD ACCESS(WHOLE, r, access) STORE : : "r"(v), "r"(at) \
+                         : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "x9", "memory", "cc"); } \
+    __attribute__((noinline)) static void name##_split(V* v, void* at) { \
+        __asm__ volatile(LOAD ACCESS(SPLIT, r, access) STORE : : "r"(v), "r"(at) \
+                         : "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "x9", "memory", "cc"); }
+ACCESS_FN(load_s, "s", "ldr s6, [%1]")
+ACCESS_FN(load_d, "d", "ldr d6, [%1]")
+ACCESS_FN(load_pair_s, "s", "ldp s6, s7, [%1]")
+ACCESS_FN(load_x, "d", "ldr x9, [%1]")
+ACCESS_FN(store_input, "s", "str s2, [%1]")
+ACCESS_FN(store_result, "s", "str s1, [%1]")
+ACCESS_FN(store_x, "d", "str xzr, [%1]")
+static void (*const kAccess[][2])(V*, void*) = {{load_s_whole, load_s_split}, {load_d_whole, load_d_split}, {load_pair_s_whole, load_pair_s_split},
+    {load_x_whole, load_x_split}, {store_input_whole, store_input_split}, {store_result_whole, store_result_split}, {store_x_whole, store_x_split}};
+static void accesses(int faulting) {
+    void* bad = mmap(0, 65536, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    for (unsigned f = 0; f < sizeof kAccess / sizeof *kAccess; ++f)
+        for (int dbl = 0; dbl < 2; ++dbl)
+            for (int fault = 0; fault <= faulting; ++fault)
+                for (int pick = 0; pick < kValues * kValues * kValues * kValues; pick += fault ? 7 : 1) {
+                    V start[8], end[2][8], seen[2][8];
+                    uint64_t memory[2][2];
+                    for (int i = 0, p = pick; i < 8; ++i, p /= kValues) {
+                        const int at = i < 4 ? p % kValues : i;
+                        start[i].lo = dbl ? kDouble[at] : kSingle[at];
+                        start[i].hi = i & 1 ? 0x1234567800000000 : 0;
+                    }
+                    for (int form = 0; form < 2; ++form) {
+                        memory[form][0] = 0x40490fdb3f800000; memory[form][1] = 0x4000000000000000;
+                        memcpy(end[form], start, sizeof start);
+                        memset(at_fault, 0, sizeof at_fault);
+                        const int before = faults;
+                        kAccess[f][form](end[form], fault ? bad : memory[form]);
+                        if (faults != before + fault && failures++ < 10) printf("FAIL: access %u: %d faults\n", f, (int)faults - before);
+                        memcpy(seen[form], at_fault, sizeof at_fault);
+                    }
+                    if ((memcmp(end[0], end[1], sizeof *end) || memcmp(seen[0], seen[1], sizeof *seen) || memcmp(memory[0], memory[1], sizeof *memory)) &&
+                        failures++ < 10)
+                        printf("FAIL: access %u %c case %d%s: %s differs\n", f, dbl ? 'd' : 's', pick, fault ? " with a fault" : "",
+                               memcmp(seen[0], seen[1], sizeof *seen) ? "what the handler saw" : memcmp(end[0], end[1], sizeof *end) ? "the end" : "memory");
+                }
+}
+
+int main(int argc, char** argv) {
+    const int faulting = argc < 2 || strcmp(argv[1], "no-fault");  /* frost-run delivers no signals */
     runs();
     selects();
-    pairs();
+    if (faulting) pairs();
+    accesses(faulting);
     printf(failures ? "jit_fp_runs: %d FAILED\n" : "jit_fp_runs: ALL PASS\n", failures);
     return failures != 0;
 }

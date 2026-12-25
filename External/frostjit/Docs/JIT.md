@@ -284,7 +284,9 @@ integer registers when saving NZCV, including across a NaN fallback.
 Indexed packed FMA takes the old accumulator directly from its pin.
 Scalar arithmetic is compiled in runs of up to eight operations with one NaN test. A NaN goes on into every result computed from
 it, so only the results that nothing in the run used are tested, two at a time. If one is a NaN, the interpreter repeats the
-whole run from the values before it; a register the run read and then overwrote is kept in XMM1 or XMM2 for that. Each result goes
+whole run from the values before it; a register the run read and then overwrote is kept in XMM1 or XMM2 for that. Guest loads and
+stores may stand inside a run, unless they store one of its results or load a register it used. If one faults, its exit repeats the
+operations before it, so a signal handler sees Arm's values. Each result goes
 straight into its register when the bits above an operand are known to be zero. See
 [ScalarRuns.cpp](../Source/FrostJIT/CodeGen/FloatSIMD/ScalarRuns.cpp).
 An FCMP followed by selects keeps the host's own compare flags until the last of them. FCSEL blends with a mask made from

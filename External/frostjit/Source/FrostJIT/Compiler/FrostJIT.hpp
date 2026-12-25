@@ -1905,11 +1905,14 @@ private:
     void reload_pinned_vectors();
     // Runs of scalar float operations that share a NaN test (ScalarRuns.cpp).
     static bool fp_run_eligible(const IRInst& inst);
+    bool stays_in_fp_run(const IRInst& inst, uint32_t used, uint32_t written) const;
+    bool guards_scalar_access(const IRInst& inst) const;
     static int scalar_write_bytes(const std::vector<IRInst>& insts, size_t at);
     void plan_fp_runs(const std::vector<IRInst>& insts);
     bool emit_fp_run_op(const IRInst& inst);  // false: not part of a run
     void finish_fp_run(const IRInst& inst, uint32_t untested, bool is_double);
-    size_t emit_fp_run_replay(const DeferredFpStep& step);
+    FpRunPart open_fp_run() const;            // what a fault here has to repeat
+    size_t emit_fp_run_replay(const FpRunPart& run);
     // FP-cache-aware operand load/store helpers. When the fp cache is
     // active and the FP reg is pinned, they use reg-reg moves (no memory);
     // otherwise they load/store cpu.v[vreg].lo exactly as the non-cached

@@ -25,6 +25,7 @@ struct FpRunOp {
     uint8_t save = 0;         // XMM1 or XMM2 keeps the destination's value from before the run
     uint32_t zero_above = 0;  // the registers with zeros above a value of this operation's width
     uint32_t untested = 0;    // of the last: the results to test for a NaN
+    bool repeats = false;     // of the first: the run ends in such a test
 };
 struct VectorCacheState {
     // ── XMM vector register cache ───────────────────
@@ -55,6 +56,7 @@ struct VectorCacheState {
     std::vector<uint16_t> vec_uses_[32];
     std::vector<FpRunOp> fp_runs_;             // by op index
     size_t fp_run_first_ = 0;                  // of the run being compiled
+    size_t fp_run_last_ = SIZE_MAX;            // its latest operation so far, while it has results nothing has tested; else SIZE_MAX
     int8_t fp_run_saved_[2] = {-1, -1};        // the guest registers in XMM1 and XMM2
     uint64_t vec_evictions_ = 0;
     uint64_t vec_reloads_ = 0;

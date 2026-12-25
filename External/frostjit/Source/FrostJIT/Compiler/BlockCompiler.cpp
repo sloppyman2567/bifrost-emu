@@ -48,6 +48,7 @@ void FrostJIT::reset_block_state() {
     flags_from_sub_ = false;
     fp_raw_flags_op_ = kNoFpRawFlags;
     fp_select_end_ = 0;
+    fp_run_last_ = SIZE_MAX;
     nzcv_lazy_ = NzcvRecompute{};
     nzcv_scan_ok_ = false;
     chain_target_pc_ = 0;

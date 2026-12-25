@@ -71,7 +71,7 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             // The guarded load before it already loaded the XMM (fp_load_).
             if (fp_load_done_ == cur_op_index_) return true;
             if (fp_load_scratch_ == cur_op_index_) {
-                emit_vex3(1, false, 0, 0, vec_xmm(inst.dest), 1, true, 0x28);  // vmovaps xd, xmm1
+                emit_vex3(1, false, 0, 0, vec_xmm(inst.dest), 0, true, 0x28);  // vmovaps xd, xmm0
                 vec_cache_mark_dirty(inst.dest);
                 return true;
             }

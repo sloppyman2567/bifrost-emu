@@ -413,8 +413,8 @@ void FrostJIT::flush_deferred_fp_steps() {
                 compile_simd_floating_point_((*cur_insts_)[first + j]);
             defer_guards_ = true;
             back = emit_jmp_rel32_placeholder();
-        } else if (step.run_first != SIZE_MAX) {
-            back = emit_fp_run_replay(step);
+        } else if (step.run) {
+            back = emit_fp_run_replay(step.run);
         } else {
             if (step.nan_fix.a >= 0) {
                 const size_t fixed = emit_packed_nan_fix(step.nan_fix);

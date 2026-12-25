@@ -44,6 +44,13 @@ bool FrostJIT::lazy_tag_strip(uint64_t width) const {
 bool FrostJIT::untag_with_bzhi() const {
     return data_tbi() && has_bmi2() && !dbg().no_bzhi && !recording_;
 }
+// Does compile_guarded_mem take this LOAD_MEM or STORE_MEM, rather than leave it to the checked paths?
+bool FrostJIT::guards_scalar_access(const IRInst& inst) const {
+    if (!fault_sites_ || !guest_memory_ || !window_base_ || !inst.arm_pc) return false;
+    const MemParams mp = inst.op == IROp::LOAD_MEM ? inst.load_mem_params() : inst.store_mem_params();
+    const int64_t offset = static_cast<int64_t>(mp.offset);
+    return (mp.width == 1 || mp.width == 2 || mp.width == 4 || mp.width == 8) && offset >= INT32_MIN && offset <= INT32_MAX;
+}
 bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
     if (inst.op == IROp::SIMD_LD16 || inst.op == IROp::SIMD_ST16 || inst.op == IROp::SIMD_STRUCT_LANE)
         return compile_guarded_vector(inst);
@@ -55,12 +62,9 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
         return compile_guarded_mem(load);
     }
     const bool load = inst.op == IROp::LOAD_MEM;
-    if ((!load && inst.op != IROp::STORE_MEM) || !fault_sites_ ||
-        !guest_memory_ || !window_base_ || !inst.arm_pc) return false;
+    if ((!load && inst.op != IROp::STORE_MEM) || !guards_scalar_access(inst)) return false;
     const MemParams mp = load ? inst.load_mem_params() : inst.store_mem_params();
     const int64_t offset = static_cast<int64_t>(mp.offset);
-    if ((mp.width != 1 && mp.width != 2 && mp.width != 4 && mp.width != 8) ||
-        offset < INT32_MIN || offset > INT32_MAX) return false;
     // Forced slow-store tracing disables fault_sites_, retaining the old path.
     // A pair (LDP/STP) takes this path too: translation completes both loads
     // before writing either register and writes no register before a store, so
@@ -82,7 +86,7 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
         fp_move = cur_op_index_ + fp_load_[cur_op_index_];
     if (fp_move < SIZE_MAX && fp_load_[cur_op_index_] == 2 && !vec_allocator_active_) fp_move = SIZE_MAX;
     if (fp_move < SIZE_MAX && fp_load_[cur_op_index_] == 2 && (*cur_insts_)[cur_op_index_ + 1].op == IROp::LOAD_MEM) {
-        fp_xmm = 1;  // the first of a pair
+        fp_xmm = 0;  // the first of a pair; XMM1 and XMM2 can hold a run's values
     } else if (fp_move < SIZE_MAX) {
         fp_reg = (*cur_insts_)[fp_move].dest & 31;
         if (vec_allocator_active_) vec_prepare_operands(0, uint32_t(1) << fp_reg);
@@ -299,6 +303,7 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
                             std::move(cold), capture_guard_state()};
         guard.covered = covered;
         guard.lazy_tag = lazy_tag;
+        guard.run = open_fp_run();
         guard.access = code_buf_used_;
         // Placeholder recovery offset: flush_deferred_guards patches the
         // registered site with the real stub offset before publication.
@@ -816,13 +821,17 @@ void FrostJIT::flush_deferred_guards() {
         const size_t at = g.state.op_index;
         swap_guard_state(g.state);
         emit_carry_writes(at);
+        if (g.run) {
+            const size_t repeated = emit_fp_run_replay(g.run);
+            patch_jmp_rel32(repeated, static_cast<int32_t>(code_buf_used_ - (repeated + 5)));
+        }
         emit_memory_fault_exit(g.inst, true);
         swap_guard_state(g.state);
         // Keep the hot self-loop and its normal exits together. Pack recovery
         // backwards in the same leased chunk, so it retires with its block.
         // Only the shared guard call, the conditional returns and the terminal
-        // jump to fault_exit_stub_ are relative. Never move inline page checks.
-        if (has_selfloop_slot_ && data_tbi() && (g.covered || checked != SIZE_MAX) && g.has_site &&
+        // jump to fault_exit_stub_ are relative. Never move inline page checks or a run's repeat, which calls a stub.
+        if (has_selfloop_slot_ && !g.run && data_tbi() && (g.covered || checked != SIZE_MAX) && g.has_site &&
             use_cold_stubs() && core_->recycles_code_ && !recording_ && !code_buf_overflow_) {
             const size_t bytes = code_buf_used_ - tail;
             const size_t dest = code_lease_end_ - bytes;

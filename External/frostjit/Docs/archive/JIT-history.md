@@ -2,6 +2,21 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Guest accesses inside runs of float math (2026-12-25)
+
+After the runs below, NaN tests were still 7.8% of the x86 instructions in the hot code of the Box2D stand-in and the copies for a repeat
+4.6%, with 1.9 operations to a test. A run ended at every guest access. Now it goes on, and the access's fault exit repeats the
+operations before it. That gives 2.2 operations a test: 1.1% fewer instructions and 1 to 2% fewer cycles (14 alternating runs with another
+game open). Expected were 5 to 9%, from a profile that counted what follows an access as the test's cost.
+
+What ends the runs in the hot code now: a load into a register the run used 24%, no third place for an old value 19%, a compare 11%,
+a third untested result 11%, a conversion between single and double 8%. None of these was tried.
+
+`jit_fp_runs` does each access with a good and a bad address; without the repeat in the fault exit 624 of its cases fail.
+Checked: `make verify`, 32 float, guard, fault and disk cache tests, 7,200 random float sequences and 1,920 programs against QEMU. Not run:
+the full suite and any game. `make verify` fails on 976bd930, the commit of the section below: `frost-run` delivers no signals, and
+the test's faulting part has to be left out there (`no-fault`).
+
 ## Runs of scalar float math, compares with selects, Bionic's sincosf (2026-12-25)
 
 Start: Melon Sandbox at 3 frames a second after a nuke. The recording showed no stall, only Box2D: 66% of the main thread, and 12.5% in `sincosf`.

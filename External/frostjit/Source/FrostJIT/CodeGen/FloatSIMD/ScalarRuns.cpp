@@ -7,6 +7,9 @@
 //
 // plan_fp_runs chooses the runs once the vector cache has its layout; emit_fp_run_op compiles one operation of a run in place, in its
 // destination's own register. Only blocks with the demand allocator have runs, so every operand is in an XMM.
+//
+// Guest loads and stores may stand between the operations of a run. The hot path does nothing for them, but a fault shows the
+// registers: the access's fault exit first repeats the operations before it (DeferredGuard::run), test or no test.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Compiler/StateRecord.hpp"
 #include "FrostJIT/IR/IR.hpp"
@@ -107,10 +110,8 @@ void FrostJIT::plan_fp_runs(const std::vector<IRInst>& insts) {
         uint32_t last_untested = 0;
         for (size_t k = first; k < insts.size() && ops < kMaxOps; ++k) {
             const RunOp op = run_op(insts[k]);
-            // Between two operations of a run only what cannot leave the block, fault, call a helper or see NZCV or a vector register.
             if (!op.member) {
-                const IROp other = insts[k].op;
-                if ((has_trait(other, kPure) && other != IROp::CRC32) || other == IROp::LOAD_REG || other == IROp::STORE_REG) continue;
+                if (stays_in_fp_run(insts[k], old_reads | written, written)) continue;
                 break;
             }
             if (op.is_double != start.is_double) break;
@@ -134,12 +135,32 @@ void FrostJIT::plan_fp_runs(const std::vector<IRInst>& insts) {
         }
         const size_t last = members[kept - 1];
         fp_runs_[first].first = true;
+        fp_runs_[first].repeats = last_untested != 0;
         fp_runs_[last].last = true;
         fp_runs_[last].untested = last_untested;
         if (!last_untested)                   // nothing to repeat
             for (unsigned m = 0; m < kept; ++m) fp_runs_[members[m]].save = 0;
         first = last;
     }
+}
+
+// May `inst` stand between two operations of a run that has `used` and `written` these registers? Not if it leaves the block, calls a
+// helper, or sees NZCV or a result of the run. An access must be one that compile_guarded_mem takes, whose fault exit repeats the run.
+bool FrostJIT::stays_in_fp_run(const IRInst& inst, uint32_t used, uint32_t written) const {
+    const auto among = [](uint32_t set, unsigned v) { return (set >> (v & 31) & 1) != 0; };
+    switch (inst.op) {
+        case IROp::LOAD_REG: case IROp::STORE_REG: return true;
+        case IROp::CRC32: return false;                               // calls out without SSE4.2
+        case IROp::LOAD_MEM: case IROp::STORE_MEM: return guards_scalar_access(inst);
+        case IROp::FMOV_G2F: return !among(used, inst.dest);          // a repeat needs what was there; a new input it finds
+        case IROp::FMOV_F2G: return !among(written, inst.src1);
+        default: return has_trait(inst.op, kPure);
+    }
+}
+
+FrostJIT::FpRunPart FrostJIT::open_fp_run() const {
+    if (fp_run_last_ == SIZE_MAX) return {};
+    return {fp_run_first_, fp_run_last_, {fp_run_saved_[0], fp_run_saved_[1]}};
 }
 
 bool FrostJIT::emit_fp_run_op(const IRInst& inst) {
@@ -150,6 +171,9 @@ bool FrostJIT::emit_fp_run_op(const IRInst& inst) {
     if (plan.first) {
         fp_run_first_ = cur_op_index_;
         fp_run_saved_[0] = fp_run_saved_[1] = -1;
+        fp_run_last_ = plan.repeats ? cur_op_index_ : SIZE_MAX;
+    } else if (fp_run_last_ != SIZE_MAX) {
+        fp_run_last_ = cur_op_index_;
     }
     GprScope regs(*this);
     const int xd = vec_xmm(inst.dest);
@@ -211,6 +235,7 @@ bool FrostJIT::emit_fp_run_op(const IRInst& inst) {
         fp_zero_hi(inst.dest);
     }
     if (plan.last && plan.untested) finish_fp_run(inst, plan.untested, dbl);
+    if (plan.last) fp_run_last_ = SIZE_MAX;
     return true;
 }
 
@@ -241,22 +266,19 @@ void FrostJIT::finish_fp_run(const IRInst& inst, uint32_t untested, bool is_doub
     }
     DeferredFpStep step{inst, branch[0], code_buf_used_, capture_guard_state()};
     step.extra = branch[1];
-    step.run_first = fp_run_first_;
-    step.run_last = cur_op_index_;
-    step.run_saved[0] = fp_run_saved_[0];
-    step.run_saved[1] = fp_run_saved_[1];
+    step.run = open_fp_run();
     deferred_fp_steps_.push_back(std::move(step));
 }
 
 // The cold half: the interpreter does the run's operations again, from the values the run began with. It gets their instruction words,
 // so nothing is fetched and nothing can fault. Returns the jump behind it, for the caller to patch.
-size_t FrostJIT::emit_fp_run_replay(const DeferredFpStep& step) {
+size_t FrostJIT::emit_fp_run_replay(const FpRunPart& run) {
     StateRecord record;
     record.flags = StateRecord::Run;
-    record.pc = (*cur_insts_)[step.run_first].arm_pc & StateRecord::kPcMask;
-    for (size_t k = step.run_first; k <= step.run_last; ++k)
+    record.pc = (*cur_insts_)[run.first].arm_pc & StateRecord::kPcMask;
+    for (size_t k = run.first; k <= run.last; ++k)
         if (fp_runs_[k].member) record.run[record.run_count++] = fetch_code((*cur_insts_)[k].arm_pc);
-    for (int s = 0; s < 2; ++s) record.run_saved[s] = static_cast<uint8_t>(step.run_saved[s]);
+    for (int s = 0; s < 2; ++s) record.run_saved[s] = static_cast<uint8_t>(run.saved[s]);
     if (cold_stubs_ready_ && !recording_) {
         const size_t call = code_buf_used_;
         emit_byte(0xE8); emit_u32(0);  // call rel32
@@ -267,7 +289,7 @@ size_t FrostJIT::emit_fp_run_replay(const DeferredFpStep& step) {
     }
     vec_cache_writeback_all_pinned(false);
     for (int s = 0; s < 2; ++s)
-        if (step.run_saved[s] >= 0) store_v16(1 + s, step.run_saved[s]);
+        if (run.saved[s] >= 0) store_v16(1 + s, run.saved[s]);
     const int saved[] = {RAX, RCX, RDX, RSI, RDI, R8, R9, R10, R11};
     for (int r : saved) emit_push(r);
     for (unsigned k = 0; k < record.run_count; ++k) {

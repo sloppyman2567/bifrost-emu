@@ -470,7 +470,7 @@ A new history section can make an older "not measured" or "next section" line wr
   for the whole block. Vd is written only after the load, so a fault leaves it intact.
   In Lean a 4- or 8-byte `LOAD_MEM` read only by the next `FMOV_G2F` (`fp_load_`) loads straight into the
   register's cached XMM with `movss`/`movsd` (a registered fault site, slot claimed before the guard captures
-  the layout) and the `FMOV_G2F` emits nothing. Of an `LDP` pair the first value waits in XMM1 and the second goes to its register:
+  the layout) and the `FMOV_G2F` emits nothing. Of an `LDP` pair the first value waits in XMM0 and the second goes to its register:
   a fault in the second load must find both registers unchanged. A scalar result written to a cached XMM leaves every bit above it
   zero (`vinsertps`, `xorps; movss` or `movq`), so the vector cache's `fp_zero_hi` is free that op (`fp_hi_zeroed_vreg_`, reset
   per op). A block whose FP code is all scalar uses the vector cache too (`vec_cache_may_enable` needs only one FP register);
@@ -485,11 +485,14 @@ A new history section can make an older "not measured" or "next section" line wr
   original operands survive a cold replay. `jit_simd_fp_indexed` covers active lowering.
 - With the demand allocator, scalar FADD, FSUB, FMUL, FDIV, FNMUL, FABD, FSQRT, FNEG, FABS, FMOV and the FMADD family (not by element)
   compile through runs (`plan_fp_runs`, `emit_fp_run_op`, `CodeGen/FloatSIMD/ScalarRuns.cpp`), not the per-op emitters. While a
-  run is open its registers can hold a NaN with x86's sign, and XMM1-2 its saved values. So only pure integer ops and
-  `LOAD_REG`/`STORE_REG` may stand inside it: nothing that faults, leaves, calls (CRC32 is pure but calls) or uses XMM0-2. A
+  run is open its registers can hold a NaN with x86's sign, and XMM1-2 its saved values. What may stand inside it is in
+  `stays_in_fp_run`: pure integer ops, `LOAD_REG`/`STORE_REG` and guest accesses that `guards_scalar_access` accepts, but nothing that
+  leaves, calls (CRC32 is pure but calls), uses XMM1-2, reads a register the run wrote or loads one it used. Every other way an
+  access can leave or fault must repeat the run first, as its fault exit does (`DeferredGuard::run`, `open_fp_run`). A
   new kind of member must pass a NaN operand on into its result; FMAX, FMIN, compares and selects don't, so they end a run.
   The cold half repeats the run by instruction word (`StateRecord::Run`, `jit_fp_word_step`) and can't fail, so these ops need no
-  `recovery_reads`. A recording emits the same steps inline. `jit_fp_runs` compares each run with its operations done alone.
+  `recovery_reads`. A recording emits the same steps inline. `jit_fp_runs` compares each run with its operations done alone,
+  and what a signal handler sees when an access inside one faults.
 - `scalar_write_bytes` says which bits a scalar write leaves zero; a wrong answer there puts stale bits above a result.
 - A scalar accumulator (`scalar_accumulator`: FMADD and its variants, FADD, FSUB, FMUL, FDIV) is updated in place only with
   the demand allocator and a proof that the bits above the result are zero (`forward_acc`). `vec_cache_may_enable` drops that

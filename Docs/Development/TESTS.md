@@ -354,7 +354,8 @@ whose code isn't known fails it. `BENCH=1` prints the time of a lock and unlock 
 ### Runs of scalar float math (2026-12-25)
 
 `jit_fp_runs` (in the suite and `make verify`) does each run of operations as a whole and one at a time, for numbers, zeros,
-infinities and NaNs, and compares every bit. It also checks `fcmp` with `fcsel` and `csel` for all conditions, and a pair load that
+infinities and NaNs, and compares every bit. The same goes for a run with a load or store in the middle, with a good and a bad
+address: the signal handler must find the same registers. It also checks `fcmp` with `fcsel` and `csel` for all conditions, and a pair load that
 faults halfway. QEMU fails that last check, because it writes the first register; Arm allows both.
 
 ### Bionic's sincosf (2026-12-25)
