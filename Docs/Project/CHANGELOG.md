@@ -39,11 +39,11 @@ These are results of test programs, compared with 2.3.0. How much a game gains d
 - **Short loops** that run for a long time take about a fifth less time in apps with several threads.
 - The translated code is about a quarter smaller in the busiest parts of Unity, which leaves more room in your processor's cache.
 - On systems that hand out large memory pages only on request, programs run 3% to 8% faster.
-- **JIT regions** is a new option under **Settings → Compatibility**. It translates busy code in longer pieces, which took a seventh off
+- **JIT regions** is a new option under **Settings → Performance**. It translates busy code in longer pieces, which took a seventh off
   the time in our imitation of a big game's menu. It's experimental and off by default, so turn it off again if a game crashes or gets
   slower.
 - The **JIT disk cache** is on by default for Subway Surfers. It saves translated code for the next start and uses up to 1 GB of disk
-  space. You can turn it off under **Settings → Compatibility**.
+  space. You can turn it off under **Settings → Performance**.
 
 ### Controllers
 
@@ -65,6 +65,9 @@ These are results of test programs, compared with 2.3.0. How much a game gains d
   you can switch the notice off in **Library menu → About Bifrost…**.
 - You can set how much disk space the saved code of all apps may use: **Library menu → Disk cache limit…**. The default is now 8 GiB
   instead of 4, and the maximum is 64 GiB.
+- A game's settings have a **Performance** tab. In the gamepad layout they're on tabs now too, instead of in one long list: switch
+  with **LB** and **RB**.
+- The row of games in the gamepad layout no longer moves when you close a menu after scrolling with a mouse.
 - **Copy report** now says which phone, chip and graphics card the game saw, and what it was spoofed as.
 
 ### Linux programs

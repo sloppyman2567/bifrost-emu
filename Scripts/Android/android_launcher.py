@@ -804,6 +804,7 @@ def settings_dialog(window, app, settings):
 
             compatibility = QWidget(); compat = QVBoxLayout(compatibility); compat.setContentsMargins(14, 14, 14, 14); compat.setSpacing(10)
             policy = QFormLayout()
+            speed = QFormLayout(); speed.setVerticalSpacing(10); speed.setHorizontalSpacing(14)
             self.graphics_api = Choice()
             for name, text in GRAPHICS_APIS: self.graphics_api.addItem(text, name)
             self.graphics_api.setCurrentIndex(max(0, self.graphics_api.findData(settings.get("graphics_api", "auto"))))
@@ -839,27 +840,27 @@ def settings_dialog(window, app, settings):
             self.disk_cache.setCurrentIndex(max(0, self.disk_cache.findData(settings.get("jit_disk_cache", "default"))))
             self.disk_cache.setToolTip("Keep translated code between launches so later starts compile less. "
                                        "Default follows [jit] disk_cache in bifrost.toml, which is off unless you set it")
-            policy.addRow("JIT disk cache", self.disk_cache)
+            speed.addRow("JIT disk cache", self.disk_cache)
             self.disk_cache_mb = Choice()
             for name, text in JIT_DISK_CACHE_SIZES: self.disk_cache_mb.addItem(text, name)
             self.disk_cache_mb.setCurrentIndex(max(0, self.disk_cache_mb.findData(settings.get("jit_disk_cache_mb", "default"))))
             self.disk_cache_mb.setToolTip("Most disk space this app's cache may use. "
                                           "Default follows [jit] disk_cache_mb in bifrost.toml, normally 1 GB. "
                                           "The limit for all apps is in the Library menu under Disk cache limit.")
-            policy.addRow("JIT disk cache size", self.disk_cache_mb)
+            speed.addRow("JIT disk cache size", self.disk_cache_mb)
             self.carry = Choice()
             for name, text in JIT_CARRIES: self.carry.addItem(text, name)
             self.carry.setCurrentIndex(max(0, self.carry.findData(settings.get("jit_carry", "default"))))
             self.carry.setToolTip("The JIT keeps guest registers in host registers across branches and between blocks. "
                                   "Faster code, but translating takes longer. Code loaded from the JIT disk cache gets it once it runs often. Default is on")
-            policy.addRow("JIT Carry", self.carry)
+            speed.addRow("JIT Carry", self.carry)
             self.regions = Choice()
             for name, text in JIT_REGIONS: self.regions.addItem(text, name)
             self.regions.setCurrentIndex(max(0, self.regions.findData(settings.get("jit_regions", "default"))))
             self.regions.setToolTip("Translate busy code in longer pieces, straight through the functions it calls. This can shorten the "
                                     "pauses when a big game opens a menu. It's new and has run in few games: turn it off if a "
                                     "game crashes or gets slower. Needs JIT Carry. Default is off")
-            policy.addRow("JIT regions", self.regions)
+            speed.addRow("JIT regions", self.regions)
             self.bionic_time = Choice()
             default = "Fast" if defaults.get("bionic_time") == "inverse-v1" else "Stock"
             self.bionic_time.addItem(f"App default ({default})", None)
@@ -927,10 +928,15 @@ def settings_dialog(window, app, settings):
                 text = "Compatibility report unavailable"
             report = QLabel(text); report.setWordWrap(True)
             report.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse); compat.addWidget(report)
+            performance = QWidget(); fast = QVBoxLayout(performance); fast.setContentsMargins(14, 14, 14, 14); fast.setSpacing(12)
+            fast.addLayout(speed)
+            shared = dim(QLabel("The disk cache limit for all apps together is in the Library menu.")); shared.setWordWrap(True)
+            fast.addWidget(shared); fast.addStretch()
+            tabs.addTab(Page(performance), "Performance")
             tabs.addTab(Page(compatibility), "Compatibility")
-            tabs.addTab(Page(self.benchmark_page(dim)), "Benchmarks")
+            benchmarks = Page(self.benchmark_page(dim)); tabs.addTab(benchmarks, "Benchmarks")
             # Read when it is first looked at: every file holds all of its frames.
-            tabs.currentChanged.connect(lambda index: self.load_benchmarks() if index == 2 and not self.benchmark.count() else None)
+            tabs.currentChanged.connect(lambda index: self.load_benchmarks() if tabs.widget(index) is benchmarks and not self.benchmark.count() else None)
             self.choices = {"window_stats_mode": self.stats_mode, "back_key": self.back, "enter_key": self.enter,
                             "jit_disk_cache": self.disk_cache, "jit_disk_cache_mb": self.disk_cache_mb, "jit_carry": self.carry, "jit_regions": self.regions, "network": self.network,
                             "window_mode": self.window_mode, "resolution": self.resolution,
@@ -1005,7 +1011,7 @@ def settings_dialog(window, app, settings):
 
         def pad_page(self, intro, tabs, buttons, managed):
             """The gamepad layout of this dialog: one large row per setting over the same widgets, changed with the d-pad or a
-            mouse. Only a name or value of the user's own is typed; the desktop widgets stay, hidden, as the model that saves."""
+            mouse, on tabs that the shoulder buttons switch. Only a name or value of the user's own is typed; the desktop widgets stay, hidden, as the model that saves."""
             for widget in (intro, tabs, buttons): widget.hide()
             # A panel inside the library window, which stays in view behind it, not a screen of its own.
             self.setObjectName("padsettings"); self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -1034,42 +1040,64 @@ def settings_dialog(window, app, settings):
             def action(title, run, enabled=None, tone=""):
                 return PadRow(title, None, lambda d: run() if d > 0 else None, enabled, tone, changed)
 
-            # The desktop page's order: its General tab, then Compatibility.
-            rows = [choice("Window", self.window_mode), choice("Frame rate", self.frame_rate),
+            # The desktop's tabs, and one for what is done to the app.
+            limit = PadRow("Disk cache limit for all apps…", lambda: window.cache_limit, lambda d: window.disk_cache_limit() if d > 0 else None)
+            if not window.cache_limit: window.read_disk_cache_limit()
+            clear, uninstall = self.removals
+            pages = {
+                "General": [
+                    choice("Window", self.window_mode), choice("Frame rate", self.frame_rate),
                     choice("Resolution", self.resolution), choice("Rotation", self.rotation), choice("Controller", self.controller),
                     choice("Back key", self.back), choice("Enter key", self.enter),
                     toggle("Show FPS, load and temperatures", self.stats), choice("Stats layout", self.stats_mode),
-                    action("Benchmarks…", lambda: window.show_benchmarks(app)),
                     choice("Network", self.network), toggle("Share the clipboard with the desktop", self.clipboard),
-                    choice("Notifications", self.notifications)]
-            if managed: rows.append(toggle("Let this app use your Google account", self.google))
-            rows += [toggle("Show in the desktop's application menu", self.menu),
-                     *([choice("Graphics", self.graphics_api)] if managed else []),
-                     toggle("Decode ETC2 textures on the GPU", self.amd_etc2),
-                     *([choice("Appear as", self.phone)] if managed else []),
-                     choice("Graphics card name", self.gpu_name, self.choose_card),
-                     choice("JIT disk cache", self.disk_cache), choice("JIT disk cache size", self.disk_cache_mb),
-                     choice("JIT Carry", self.carry), choice("JIT regions", self.regions)]
-            if managed: rows += [choice("Time conversion", self.bionic_time), choice("Android emulator flag", self.emulator)]
-            self.device_rows, before = None, len(rows)
-            clear, uninstall = self.removals
-            rows += [action("Clear data…", clear.click, clear.isEnabled),
-                     action("Uninstall…", uninstall.click, uninstall.isEnabled, "danger"),
-                     action("Restore defaults", self.pad_menu), action("Save", self.accept), action("Cancel", self.reject)]
+                    choice("Notifications", self.notifications),
+                    *([toggle("Let this app use your Google account", self.google)] if managed else []),
+                    toggle("Show in the desktop's application menu", self.menu)],
+                "Performance": [
+                    choice("JIT disk cache", self.disk_cache), choice("JIT disk cache size", self.disk_cache_mb), limit,
+                    choice("JIT Carry", self.carry), choice("JIT regions", self.regions),
+                    action("Benchmarks…", lambda: window.show_benchmarks(app))],
+                "Compatibility": [
+                    *([choice("Graphics", self.graphics_api)] if managed else []),
+                    toggle("Decode ETC2 textures on the GPU", self.amd_etc2),
+                    *([choice("Appear as", self.phone)] if managed else []),
+                    choice("Graphics card name", self.gpu_name, self.choose_card),
+                    *([choice("Time conversion", self.bionic_time), choice("Android emulator flag", self.emulator)] if managed else [])],
+                "App": [
+                    action("Clear data…", clear.click, clear.isEnabled),
+                    action("Uninstall…", uninstall.click, uninstall.isEnabled, "danger"),
+                    action("Restore defaults", self.pad_menu)]}
+            self.pad_tabs = {name: list(page) for name, page in pages.items()}       # what each one shows
+            before = sum(len(pages[name]) for name in ("General", "Performance", "Compatibility"))
+            rows = [*(row for page in pages.values() for row in page), action("Save", self.accept), action("Cancel", self.reject)]
+            self.device_rows = None
             body = QWidget(); column = QVBoxLayout(body); column.setContentsMargins(0, 0, 14, 0); column.setSpacing(8)
             for row in rows: column.addWidget(row); self.pad_rows.append(row)
             column.addStretch()
             if managed:                      # the device properties, between the emulator flag and the actions
                 self.device_rows = QWidget(); device = QVBoxLayout(self.device_rows); device.setContentsMargins(0, 0, 0, 0)
                 device.setSpacing(8); column.insertWidget(before, self.device_rows)
+                self.pad_tabs["Compatibility"].append(self.device_rows)
                 self.fixed_rows = rows[:before], rows[before:]; self.show_properties()
             scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.Shape.NoFrame)
             scroll.setWidget(body); layout.insertWidget(1, scroll, 1)
             reader = getattr(window, "pad_reader", None)
             label = reader.label if reader else (lambda button, default: default)
+            Hint = clickable_label_class()
+            strip = QWidget(); line = QHBoxLayout(strip); line.setContentsMargins(4, 0, 4, 6); line.setSpacing(10)
+            # What the pads themselves call the shoulder buttons.
+            sides = ("L1", "R1") if label(android_gamepad.SOUTH, "A") == "Cross" or "Steam" in getattr(reader, "name", "") else ("LB", "RB")
+            self.tab_labels = {name: Hint(name) for name in pages}
+            for name, side, step in ((None, sides[0], -1), *((name, None, 0) for name in pages), (None, sides[1], 1)):
+                part = Hint(side) if side else self.tab_labels[name]
+                part.setObjectName("padkey" if side else "padtab"); part.setCursor(Qt.CursorShape.PointingHandCursor)
+                part.on_click = (lambda step=step: self.next_tab(step)) if side else (lambda name=name: self.show_tab(name))
+                line.addWidget(part)
+            line.addStretch(); layout.insertWidget(1, strip)
+            self.pad_scroll = scroll
             bar = QFrame(); bar.setObjectName("hints"); line = QHBoxLayout(bar); line.setContentsMargins(4, 10, 4, 0); line.setSpacing(8)
             # A click on a hint does what its button does, as in the library's own bar.
-            Hint = clickable_label_class()
             for name, words, run in ((label(android_gamepad.SOUTH, "A"), "Change", self.press_row), ("Left / Right", "Adjust", None),
                                      (label(android_gamepad.NORTH, "Y"), "Restore defaults", self.pad_menu),
                                      (label(android_gamepad.EAST, "B"), "Cancel", self.reject), ("Start", "Save", self.accept)):
@@ -1078,7 +1106,26 @@ def settings_dialog(window, app, settings):
                 for part in (key, text) if run else (): part.setCursor(Qt.CursorShape.PointingHandCursor)
                 line.addWidget(key); line.addWidget(text); line.addSpacing(16)
             line.addStretch(); layout.addWidget(bar)
-            self.refresh_rows(); QTimer.singleShot(0, rows[0].setFocus)
+            self.refresh_rows(); self.show_tab("General", focus=False); QTimer.singleShot(0, rows[0].setFocus)
+
+        def show_tab(self, name, focus=True):
+            self.pad_tab = name
+            for other, page in self.pad_tabs.items():
+                for row in page: row.setVisible(other == name)
+                label = self.tab_labels[other]; label.setProperty("on", other == name)
+                label.style().unpolish(label); label.style().polish(label)
+            self.pad_scroll.verticalScrollBar().setValue(0)
+            if focus: next(row for row in self.pad_rows if row.isVisibleTo(self) and row.isEnabled()).setFocus()
+
+        def next_tab(self, step):
+            names = list(self.pad_tabs); self.show_tab(names[(names.index(self.pad_tab) + step) % len(names)])
+
+        def keyPressEvent(self, event):
+            """Ctrl+Tab and Ctrl+Shift+Tab, which a pad's shoulder buttons press, as in the desktop's tabs."""
+            if getattr(self, "pad_tabs", None) and event.key() in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab) \
+                    and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                self.next_tab(1 if event.key() == Qt.Key.Key_Tab else -1)
+            else: super().keyPressEvent(event)
 
         def refresh_rows(self):
             for row in self.pad_rows: row.refresh()
@@ -1435,6 +1482,9 @@ def build(state, application, settings=None, pads=None, *, emu=None):
         QLabel#padvalue {{ color: {colors["accent_text"].name()}; font-weight: 600; }}
         QLabel#padvalue[on="true"] {{ color: {good.name()}; }}
         QDialog#padsettings {{ background: rgba(13, 16, 20, 192); border: 2px solid rgba(255, 255, 255, .16); border-radius: 18px; }}
+        QLabel#padtab {{ border-radius: 12px; padding: 6px 16px; color: {colors["muted"].name()}; }}
+        QLabel#padtab:hover {{ background: {tint(colors["text"], .10)}; }}
+        QLabel#padtab[on="true"] {{ background: {tint(accent, .28)}; color: {colors["text"].name()}; font-weight: 600; }}
         QLabel#padkey {{ border: 2px solid {colors["muted"].name()}; border-radius: {cap // 2 + 2}px; min-height: {cap}px;
             max-height: {cap}px; min-width: {cap}px; padding: 0 7px; font-weight: 700; qproperty-alignment: AlignCenter; }}
         QFrame#hints {{ border: none; border-top: 1px solid {tint(colors["text"], .18)}; }}
@@ -2140,6 +2190,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.checking_updates = False
             # The look for a new release every UPDATE_INTERVAL (watch_updates): the thread's Future, the version installed, and the newer one if any.
             self.watching_updates, self.update_look, self.update_retry = False, None, 0.0
+            self.cache_limit = ""                          # the disk cache limit as last read (read_disk_cache_limit)
             self.installed, self.update = "", None
             self.icons_scanned = None
             self.warned = ""   # the last warning Asgard printed before its output, shown once
@@ -2642,18 +2693,24 @@ def build(state, application, settings=None, pads=None, *, emu=None):
         def update_entry(self):
             return (f"Update to {self.update}…" if self.update else "Check for updates…", self.check_updates, True, "")
 
-        def disk_cache_limit(self):
-            """How much the JIT disk cache may take for all apps together. The size is in Bifrost's own config file, not in the
-            library's settings: every process that uses the cache cleans it up, so all of them have to read the same one."""
+        def read_disk_cache_limit(self):
+            """The limit as the emulator says it ("8 GiB"), or "" from one that can't. `cache_limit` is it for the settings page."""
             try:
                 said = subprocess.run([str(self.emu), "--print-config"], capture_output=True, text=True, timeout=5).stderr
                 now = re.search(r'^disk_cache_total = "([^"]+)"$', said, re.M)[1]
-            except (OSError, subprocess.SubprocessError, TypeError):
-                self.show_notice("Couldn't read the disk cache limit.", error=True); return
+            except (OSError, subprocess.SubprocessError, TypeError): self.cache_limit = ""; return ""
+            number, unit = now.split(" ", 1); self.cache_limit = f"{int(number):,} {unit}"
+            return now
+
+        def disk_cache_limit(self):
+            """How much the JIT disk cache may take for all apps together. The size is in Bifrost's own config file, not in the
+            library's settings: every process that uses the cache cleans it up, so all of them have to read the same one."""
+            now = self.read_disk_cache_limit()
+            if not now: self.show_notice("Couldn't read the disk cache limit.", error=True); return
             def tags(size):
                 words = [word for word, true in (("default", size == DISK_CACHE_LIMIT), ("current", size == now)) if true]
                 return size + (f" ({', '.join(words)})" if words else "")
-            number, unit = now.split(" ", 1); own = f"{int(number):,} {unit}"
+            own, unit = self.cache_limit, now.split(" ", 1)[1]
             offered = now in DISK_CACHE_LIMITS
             sheet = self.show_sheet("Disk cache limit", [
                 *[(tags(size), functools.partial(self.set_disk_cache_limit, size), True, "") for size in DISK_CACHE_LIMITS],
@@ -2677,6 +2734,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 self.show_notice("Enter a size from 1,073 to 68,719 MB.", error=True)
             elif done.returncode: self.show_notice("Couldn't save the disk cache limit. " + done.stderr.strip(), error=True)
             else:
+                self.read_disk_cache_limit()
+                if self.sheet_widget is not None: self.sheet_widget.refresh_rows()           # opened from an app's settings
                 notes = [line for line in done.stdout.splitlines() if line.startswith("Note: ")]      # what overrides the saved size
                 self.show_notice(" ".join([f"Disk cache limit set to {size}. It applies the next time an app starts.", *notes]), timeout=8000)
 
@@ -3233,11 +3292,16 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             return next((a for a in self.apps if a["package"] == package), None)
 
         def select(self, package):
+            # The focus back on the same tile, after a menu say: a row someone scrolled stays put while the tile is in view.
+            tile, bar = self.cards.get(package), self.row_scroll.horizontalScrollBar()
+            stay = (package == self.selected and tile is not None and tile.x() >= bar.value()
+                    and tile.x() + tile.width() <= bar.value() + self.row_scroll.viewport().width())
             self.selected = package
             for name, card in self.cards.items(): card.set_selected(name == package)
             if self.drawer.isVisible() and package != self.drawer_package: self.open_drawer(package)
             if self.big:                                 # after the layout has taken the focused tile's new size
-                self.show_hero(); QTimer.singleShot(0, self.reveal_selected)
+                self.show_hero()
+                if not stay: QTimer.singleShot(0, self.reveal_selected)
             self.update_hints()
 
         def act(self, app):

@@ -1463,7 +1463,7 @@ class LauncherLibraryTests(unittest.TestCase):
             tabs = dialog.findChild(QTabWidget)
             for index in range(tabs.count()):
                 tabs.setCurrentIndex(index); self.settle(); page = tabs.widget(index)
-                if tabs.tabText(index) != "Benchmarks": self.assertGreater(page.verticalScrollBar().maximum(), 0)    # short: none recorded
+                if tabs.tabText(index) in ("General", "Compatibility"): self.assertGreater(page.verticalScrollBar().maximum(), 0)    # short: none recorded
                 self.assertLessEqual(page.widget().width(), page.viewport().width(), "cut off at the side")
             tabs.setCurrentIndex(0); self.settle()
             choice = dialog.findChild(QComboBox); before = choice.currentIndex()
@@ -2144,9 +2144,7 @@ class LauncherLibraryTests(unittest.TestCase):
         window.apps[0]["launcher"] = "native_activity"
         app = window.apps[0]
         dialog = self.settings_dialog(window)
-        for _ in range(len(dialog.pad_rows)):                       # down to the Uninstall row
-            if self.row() == "Uninstall…": break
-            self.press(window, pads.DPAD_DOWN)
+        self.press(window, pads.LEFT_SHOULDER); self.press(window, pads.DPAD_DOWN)                # the last tab, second row
         self.assertEqual(self.row(), "Uninstall…")
         started, seen = [], []
         def answer():
@@ -2170,9 +2168,7 @@ class LauncherLibraryTests(unittest.TestCase):
         from qt_binding.QtCore import QTimer
         window = self.pad_window(layout="big")
         dialog = self.settings_dialog(window)
-        for _ in range(len(dialog.pad_rows)):
-            if self.row() == "Uninstall…": break
-            self.press(window, pads.DPAD_DOWN)
+        self.press(window, pads.LEFT_SHOULDER); self.press(window, pads.DPAD_DOWN)
         started = []
         QTimer.singleShot(50, lambda: self.press(window, pads.EAST))                              # B cancels the question
         with patch.object(window, "command", lambda arguments, done=None, env=None: started.append(arguments)):
@@ -2385,7 +2381,7 @@ class LauncherLibraryTests(unittest.TestCase):
         window = self.pad_window(layout="desktop")
         window.apps[0]["launcher"] = "managed_activity"
         dialog = self.settings_dialog(window, **{"property.a.b": "1", "property.c.d": "2"})
-        dialog.findChild(QTabWidget).setCurrentIndex(1); self.settle()
+        dialog.findChild(QTabWidget).setCurrentIndex(2); self.settle()
         table = dialog.properties
         table.setFocus(); table.setCurrentCell(0, 0); self.settle()
         self.press(window, pads.DPAD_DOWN)
@@ -2461,7 +2457,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertEqual(dialog.back.currentIndex(), dialog.back.count() - 1)           # Left wraps round
         self.assertIn("‹", rows["Back key"].shown.text())
         self.press(window, pads.DPAD_DOWN); self.press(window, pads.DPAD_DOWN); self.press(window, pads.DPAD_DOWN)
-        self.assertEqual(self.row(), "Benchmarks…")                                      # the dimmed "Stats layout" is skipped
+        self.assertEqual(self.row(), "Network")                                          # the dimmed "Stats layout" is skipped
         self.press(window, pads.DPAD_UP)
         self.assertEqual(self.row(), "Show FPS, load and temperatures")
         self.press(window, pads.SOUTH)
@@ -2474,7 +2470,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertFalse(dialog.stats.isChecked())
         self.assertEqual(dialog.back.currentIndex(), 0)
         self.assertFalse(rows["Stats layout"].isEnabled())
-        self.press(window, pads.DPAD_DOWN); self.assertEqual(self.row(), "Network"); self.press(window, pads.DPAD_RIGHT)
+        self.assertEqual(self.row(), "Network"); self.press(window, pads.DPAD_RIGHT)
         self.press(window, pads.START)                                                   # Start saves
         self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
         other = self.settings_dialog(window)
@@ -2509,9 +2505,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertTrue(dialog.pad_rows[-5].isEnabled() and dialog.pad_rows[-4].isEnabled())
         calls = []
         with patch.object(window, "remove_app", lambda app, command: calls.append(command) or command == "uninstall"):
-            for _ in range(len(names)):                                                  # down to the first action
-                if self.row() == "Clear data…": break
-                self.press(window, pads.DPAD_DOWN)
+            self.press(window, pads.LEFT_SHOULDER)                                       # round to the last tab
             self.assertEqual(self.row(), "Clear data…")
             self.press(window, pads.SOUTH)
             self.assertEqual(calls, ["clear-data"])
@@ -2546,8 +2540,9 @@ class LauncherLibraryTests(unittest.TestCase):
         self.click(window, value, 4); self.click(window, value, 4)                       # the left one, which wraps round
         self.assertEqual(dialog.back.currentIndex(), dialog.back.count() - 1)
         calls = []
+        self.click(window, dialog.tab_labels["App"])
         with patch.object(window, "remove_app", lambda app, command: calls.append(command)): click("Clear data…")
-        self.assertEqual(calls, ["clear-data"])
+        self.assertEqual(calls, ["clear-data"]); self.click(window, dialog.tab_labels["General"])
         def hint(dialog, words):
             bar = dialog.findChild(QFrame, "hints")
             self.click(window, next(label for label in bar.findChildren(QLabel) if label.text() == words))
@@ -2595,6 +2590,7 @@ class LauncherLibraryTests(unittest.TestCase):
                 self.press(window, pads.DPAD_DOWN)
             self.press(window, pads.SOUTH); done(sheet)
         def enter(field): sheet = window.sheet; QTest.keyClick(field, Qt.Key.Key_Return); done(sheet)
+        self.press(window, pads.RIGHT_SHOULDER); self.press(window, pads.RIGHT_SHOULDER)
         self.assertEqual(rows()["Chip (ro.soc.model)"].shown.text(), "SM8650")
         rows()["Add a device property…"].setFocus(); self.press(window, pads.SOUTH)
         self.assertNotIn("Chip (ro.soc.model)", [row.name.text() for row in window.sheet.rows])     # it has one already
@@ -2627,6 +2623,35 @@ class LauncherLibraryTests(unittest.TestCase):
         QTest.keyClicks(window.sheet.fields[0], "Mali-G720"); enter(window.sheet.fields[0])
         self.assertEqual(dialog.result_settings()["gpu_name"], "Mali-G720")
         self.assertIn("Mali-G720", rows()["Graphics card name"].shown.text())
+
+    def test_closing_a_menu_leaves_the_row_of_apps_where_it_was(self):
+        import android_gamepad as pads
+        window = self.pad_window(count=24, layout="big"); bar = window.row_scroll.horizontalScrollBar()
+        window.cards[window.order[12]].setFocus(); self.settle(); self.settle(); kept = bar.value()
+        def menu(): self.press(window, pads.START); self.press(window, pads.EAST); self.settle(); self.settle(); return bar.value()
+        self.assertGreater(kept, 0); self.assertEqual(menu(), kept)
+        bar.setValue(kept - 37); self.assertEqual(menu(), kept - 37)                     # scrolled a little by a mouse
+        bar.setValue(0); self.assertEqual(menu(), kept)                                  # the selected app out of view: back to it
+
+    def test_the_gamepad_settings_page_has_tabs(self):
+        import android_gamepad as pads
+        window = self.pad_window(layout="big"); window.apps[0]["launcher"] = "managed_activity"
+        window.cache_limit = "20,000 MB"; dialog = self.settings_dialog(window)
+        def shown(): return [row.name.text() for row in dialog.pad_rows if row.isVisible()]
+        self.assertEqual(list(dialog.tab_labels), ["General", "Performance", "Compatibility", "App"])
+        seen = set(shown())
+        self.press(window, pads.RIGHT_SHOULDER)
+        self.assertEqual((dialog.pad_tab, self.row()), ("Performance", "JIT disk cache"))
+        self.assertEqual(shown(), ["JIT disk cache", "JIT disk cache size", "Disk cache limit for all apps…", "JIT Carry", "JIT regions",
+                                   "Benchmarks…", "Save", "Cancel"])
+        self.assertEqual(dialog.pad_rows[[row.name.text() for row in dialog.pad_rows].index("Disk cache limit for all apps…")].shown.text(), "20,000 MB")
+        self.press(window, pads.DPAD_UP); self.press(window, pads.DPAD_DOWN)
+        self.assertIn(self.row(), shown())                                               # Up and Down stay on the tab
+        for tab in ("Compatibility", "App"):
+            seen |= set(shown()); self.click(window, dialog.tab_labels[tab]); self.assertEqual(dialog.pad_tab, tab); self.assertIn(self.row(), shown())
+        seen |= set(shown()); self.assertEqual(seen, {row.name.text() for row in dialog.pad_rows})       # every setting is on one
+        self.press(window, pads.RIGHT_SHOULDER); self.assertEqual(dialog.pad_tab, "General")
+        self.press(window, pads.START); self.assertFalse(dialog.isVisible())             # Start saves from any tab
 
     def test_a_running_app_cannot_be_cleared_or_uninstalled_from_the_gamepad_page(self):
         window = self.pad_window(layout="big")
@@ -2923,11 +2948,11 @@ echo "$2" | tr -d , > {limit}; echo "saved"; echo "Note: something overrides thi
         from test_android_benchmark import write
         window = self.pad_window(layout="desktop"); app = window.apps[0]; folder = window.state / app["package"]
         dialog = self.settings_dialog(window); tabs = dialog.findChild(QTabWidget)
-        self.assertEqual([tabs.tabText(i) for i in range(tabs.count())], ["General", "Compatibility", "Benchmarks"])
-        tabs.setCurrentIndex(2); self.settle()
+        self.assertEqual([tabs.tabText(i) for i in range(tabs.count())], ["General", "Performance", "Compatibility", "Benchmarks"])
+        tabs.setCurrentIndex(3); self.settle()
         self.assertEqual(dialog.benchmark_text.text(), "Nothing recorded yet."); self.assertFalse(dialog.benchmark_copy.isVisible())
         write(folder, "1", version="2.3.0"); write(folder, "2", fps=55.0, started="2026-12-24 08:00:00")
-        tabs.setCurrentIndex(0); tabs.setCurrentIndex(2); self.settle()
+        tabs.setCurrentIndex(0); tabs.setCurrentIndex(3); self.settle()
         self.assertEqual(dialog.benchmark.count(), 3); self.assertIn("Average 55.0 FPS", dialog.benchmark_text.text())      # the newest first
         dialog.benchmark_copy.click(); self.assertIn("Average 55.0 FPS", self.qt.clipboard().text())
         self.assertEqual(dialog.benchmark_copy.text(), "Copied")
@@ -2942,7 +2967,7 @@ echo "$2" | tr -d , > {limit}; echo "saved"; echo "Note: something overrides thi
         # The gamepad layout: a row of its page, and sheets over it that end where they began.
         window = self.pad_window(layout="big"); dialog = self.settings_dialog(window)
         row = next(row for row in dialog.pad_rows if row.name.text() == "Benchmarks…")
-        row.setFocus(); row.act(); self.settle(lambda: window.sheet)
+        dialog.show_tab("Performance"); row.setFocus(); row.act(); self.settle(lambda: window.sheet)
         self.assertIn("55.0 FPS", window.sheet.rows[1].name.text())
         window.sheet.rows[1].step(1); self.settle(lambda: window.sheet and window.sheet.rows[0].name.text() == "Back")
         window.sheet.close_sheet(); self.settle(lambda: window.sheet is None)

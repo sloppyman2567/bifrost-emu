@@ -10,11 +10,11 @@ These names use the Xbox layout. On a PlayStation pad, the bottom button is **Cr
 - **Start** opens the library menu. Choose **Install APK…** to add a game or **Desktop layout** to search.
   For the full-screen view on a desktop, choose **Gamepad layout** there.
 - **Y** opens the selected game's menu. **Select/View** opens its last session when one is available.
-- To change a setting in the gamepad layout, open **Settings**, move up or down to the row and use
-  **Left/Right** to change a choice or **A** to flip a switch. **Start** saves. **B** cancels.
+- To change a setting in the gamepad layout, open **Settings**, pick a tab with **LB** and **RB**, and move up or down
+  to the row. Use **Left/Right** to change a choice or **A** to flip a switch. **Start** saves. **B** cancels.
   In this screen **Y** restores defaults instead of opening the menu.
 - A mouse works there too. Click a row to change it, or click the arrows beside its value.
-- To change what a game is told about its phone, scroll down to **Add a device property…**. On a Steam Deck, hold
+- To change what a game is told about its phone, open the **Compatibility** tab and choose **Add a device property…**. On a Steam Deck, hold
   **STEAM** and press **X** to type.
 
 ## Play a touch-only game

@@ -356,10 +356,14 @@ The launcher and the CLI edit the same per-app settings. In the desktop launcher
   notifications, Google account access and the application menu shortcut. It also shows
   the bundled Android API and lets you open the app folder, clear data or uninstall.
   Window stats and remembered size apply to the main app, not helper windows such as microG.
-- **Compatibility** has ETC2 texture decoding, JIT disk cache and Carry, Time conversion, the Android
+- **Performance** has the JIT disk cache and its size, Carry and regions.
+- **Compatibility** has ETC2 texture decoding, Time conversion, the Android
   emulator flag (Runtime default / Off / On) and an editable property list.
 - **Benchmarks** has the app's [recordings](#benchmarks-2026-12-24): one's figures, or the two latest versions compared, to copy, show in the
-  file manager or delete. The gamepad layout has a **Benchmarks…** row under the window stats, and a game's menu has the same pages.
+  file manager or delete. The gamepad layout has a **Benchmarks…** row under **Performance**, and a game's menu has the same pages.
+
+The gamepad layout has the same tabs, switched with the shoulder buttons, a click, or Ctrl+Tab and Ctrl+Shift+Tab. Its **Performance** tab also
+opens the disk cache limit for all apps, and clearing data, uninstalling and restoring the defaults are on a tab of their own, **App**.
 
 For the emulator flag, **Off** stores `property.ro.kernel.qemu=0`; arbitrary saved values
 are preserved as a Custom choice. Native-only apps show the device controls
@@ -549,10 +553,10 @@ Up and Down walk the focus order. Face buttons are named as the pad names them (
 
 In the gamepad layout an app's settings are a large panel over the library (82% of its width, 90% of its height, the library in view
 behind it), translucent so the app's art shows through, with the console's header at its top: the app's icon and name large.
-Below it are large rows, one per setting, over the same widgets the desktop
+Below it are the tabs, and under them large rows, one per setting, over the same widgets the desktop
 dialog uses (so saving and validation are the same): Up and Down move between rows, **Left and Right change the value** (a choice
 steps through its options and wraps; A steps on too), A switches an On/Off row, **Y** restores the defaults, **Start** saves and
-**B** cancels, and the rows at the bottom (Clear data, Uninstall, Restore defaults, Save, Cancel) act on A. A row whose setting
+**B** cancels, and the rows that do something (Save and Cancel on every tab, Clear data, Uninstall and Restore defaults on **App**) act on A. A row whose setting
 does not apply (Stats layout while the stats are off, Clear data and Uninstall while the app runs) is dimmed and skipped.
 
 For a managed app the page also has a row per device property. A on one changes or removes it; **Add a device property…** offers the
