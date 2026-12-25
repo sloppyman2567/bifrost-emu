@@ -218,6 +218,17 @@ keeps rewriting a function the others call, and one forks three times. A model i
 sets the sizes. One run rarely shows a race: loop it, with a small `kCodeChunk` ([contract](../../External/frostjit/Source/FrostJIT/AGENTS.md)). It does not cover
 signals other than its own faults, code-cache recycling and renewal (`jit_generations`) or a game.
 
+### Quick start (2026-12-25)
+
+`Scripts/Testing/test_jit_quick_start.sh` (`run_tests.sh` entry `jit_quick_start`, about 1 s) runs 18 fixtures (integer instructions, NZCV, memory faults, calls and
+returns, code that is rewritten, threads) with `BIFROST_QUICK_START=1`: as new code only, promoted after 32 entries and as usual. `-v` must report
+such blocks there, and none without the switch, with `BIFROST_QUICK_START=0` or without Carry. To compare with QEMU, or to put every JIT test under it:
+
+```sh
+BIFROST_QUICK_START=1 python3 Scripts/Testing/sequence_fuzz.py --programs --groups imm,reg --seed 1 --batches 5
+BIFROST_QUICK_START=1 bash Scripts/Testing/run_tests.sh --unit --filter 'jit|thread|signal'
+```
+
 ### Regions (2026-12-24)
 
 `Scripts/Testing/test_jit_regions.sh` (`run_tests.sh` entry `jit_regions`, about 1 s) runs `jit_return_ring`, `jit_late_registers`, `jit_nzcv_fault` and

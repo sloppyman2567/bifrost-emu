@@ -1,0 +1,873 @@
+// QuickStart.cpp — a new block's first translation without IR or optimizer (BIFROST_QUICK_START=1, off by default).
+//
+// Most code of a starting program runs a few times, and then translating it costs more than running it. This goes from the decoded
+// instructions straight to x86. The block counts its entries like a Lean block, and after BIFROST_CARRY_AFTER of them the usual stages
+// translate it again with Carry (carry_promote).
+//
+// Every result goes to CPU at once, and registers only save loads of what is there already. So guest state is complete at every
+// instruction: a fault exit needs no more than the instruction's index, and every edge is the plain one, without passed registers.
+// Memory accesses have the same checks as in other blocks (compile_guarded_mem); one that fails them is run by the interpreter, which
+// then leaves the block.
+//
+// An instruction that covers() does not know ends the block in front of it. When it is the first one, compile_quick declines and the
+// usual stages take the block.
+//
+// The count is a 32-bit word behind the code buffer, one for every kQuickGranule bytes of code: a block's is the one its first byte
+// belongs to. It is reused with the code, so nothing keeps track of it.
+#include "FrostJIT/Compiler/FrostJIT.hpp"
+#include "FrostJIT/Compiler/BlockBuild.hpp"
+#include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
+#include "System/Core/CoreDebugFlags.hpp"
+#include <cstdint>
+#include <cstring>
+namespace arm64emu {
+extern "C" void jit_carry_promote(FrostJIT* jit, int32_t* budget, uint64_t pc);
+class FrostJIT::QuickCompiler {
+public:
+    QuickCompiler(FrostJIT& j, BlockBuild& b) : jit(j), build(b), start(b.start_pc) {}
+    bool run();
+
+private:
+    static constexpr int kMaxInsts = 64, kZero = 32;  // guest ids: 0-30, 31 = SP, 32 = XZR
+    static constexpr int kPool[9] = {RSI, RDI, R8, R9, R11, R12, R13, R14, R15};
+    FrostJIT& jit;
+    BlockBuild& build;
+    const uint64_t start;
+    uint8_t* c = nullptr;
+    DecodedInst insts[kMaxInsts];
+    bool flags_needed[kMaxInsts];
+    int count = 0, at = 0;
+    int8_t host_of[33];   // guest id -> host register, -1
+    int8_t guest_in[16];  // host register -> guest id, -1
+    uint16_t held = 0;    // host registers this instruction uses
+    int next = 0;
+    bool host_flags = false;  // RFLAGS hold NZCV as a subtraction leaves it
+    bool ended = false;
+    struct Fault { size_t site; uint8_t* jump; uint8_t inst; };  // a way out of instruction `inst`: a jump, or a fault site
+    Fault faults[kMaxInsts * 3];
+    int n_faults = 0;
+
+    // Bytes.
+    void u8(int v) { *c++ = static_cast<uint8_t>(v); }
+    void u32(uint32_t v) { std::memcpy(c, &v, 4); c += 4; }
+    void u64(uint64_t v) { std::memcpy(c, &v, 8); c += 8; }
+    size_t here() const { return static_cast<size_t>(c - jit.code_buf_); }
+    void sync() { jit.code_buf_used_ = here(); }
+    void resync() { c = jit.code_buf_ + jit.code_buf_used_; }
+    void rexb(bool w, int reg, int index, int base, bool force = false) {
+        const int r = 0x40 | (w << 3) | ((reg >> 3) << 2) | ((index >> 3) << 1) | (base >> 3);
+        if (r != 0x40 || force) u8(r);
+    }
+    void rr(int op, int reg, int rm, bool w) { rexb(w, reg, 0, rm); u8(op); u8(0xC0 | (reg & 7) << 3 | (rm & 7)); }
+    void rr0f(int op, int reg, int rm, bool w, bool force = false) { rexb(w, reg, 0, rm, force); u8(0x0F); u8(op); u8(0xC0 | (reg & 7) << 3 | (rm & 7)); }
+    void cpu_operand(int reg, int off) {
+        off -= kCpuBias;
+        if (off >= -128 && off <= 127) { u8(0x40 | (reg & 7) << 3 | RBX); u8(off); }
+        else { u8(0x80 | (reg & 7) << 3 | RBX); u32(static_cast<uint32_t>(off)); }
+    }
+    void load_cpu(int reg, int off, bool w = true) { rexb(w, reg, 0, 0); u8(0x8B); cpu_operand(reg, off); }
+    void store_cpu(int reg, int off, bool w = true) { rexb(w, reg, 0, 0); u8(0x89); cpu_operand(reg, off); }
+    void sib_operand(int reg, int base, int index, int scale, int32_t disp) {
+        const int mod = disp == 0 && (base & 7) != 5 ? 0 : disp >= -128 && disp <= 127 ? 1 : 2;
+        u8(mod << 6 | (reg & 7) << 3 | 4);
+        u8(scale << 6 | (index & 7) << 3 | (base & 7));
+        if (mod == 1) u8(disp); else if (mod == 2) u32(static_cast<uint32_t>(disp));
+    }
+    void lea_disp(int d, int base, int32_t disp, bool w) {
+        rexb(w, d, 0, base); u8(0x8D);
+        if ((base & 7) == 4) { sib_operand(d, base, 4, 0, disp); return; }
+        const int mod = disp == 0 && (base & 7) != 5 ? 0 : disp >= -128 && disp <= 127 ? 1 : 2;
+        u8(mod << 6 | (d & 7) << 3 | (base & 7));
+        if (mod == 1) u8(disp); else if (mod == 2) u32(static_cast<uint32_t>(disp));
+    }
+    void lea_index(int d, int base, int index, int scale, bool w) { rexb(w, d, index, base); u8(0x8D); sib_operand(d, base, index, scale, 0); }
+    void mov(int d, int s, bool w = true) { if (d != s || !w) rr(0x8B, d, s, w); }
+    void alu_imm(int kind, int d, int32_t imm, bool w) {
+        rexb(w, 0, 0, d);
+        const bool small = imm >= -128 && imm <= 127;
+        u8(small ? 0x83 : 0x81); u8(0xC0 | kind << 3 | (d & 7));
+        if (small) u8(imm); else u32(static_cast<uint32_t>(imm));
+    }
+    void shift_imm(int kind, int d, int n, bool w) { if (n) { rexb(w, 0, 0, d); u8(0xC1); u8(0xC0 | kind << 3 | (d & 7)); u8(n); } }
+    void unary(int kind, int d, bool w) { rexb(w, 0, 0, d); u8(0xF7); u8(0xC0 | kind << 3 | (d & 7)); }
+    void constant(int d, uint64_t v) {
+        if (v <= 0xFFFFFFFFu) { rexb(false, 0, 0, d); u8(0xB8 | (d & 7)); u32(static_cast<uint32_t>(v)); }
+        else if (static_cast<int64_t>(v) == static_cast<int32_t>(v)) { rexb(true, 0, 0, d); u8(0xC7); u8(0xC0 | (d & 7)); u32(static_cast<uint32_t>(v)); }
+        else { rexb(true, 0, 0, d); u8(0xB8 | (d & 7)); u64(v); }
+    }
+    uint8_t* jcc8(int cc) { u8(0x70 | cc); u8(0); return c; }
+    uint8_t* jmp8() { u8(0xEB); u8(0); return c; }
+    void land8(uint8_t* from) { from[-1] = static_cast<uint8_t>(c - from); }
+    void jump_to(size_t target) { u8(0xE9); u32(static_cast<uint32_t>(static_cast<int64_t>(target) - static_cast<int64_t>(here() + 4))); }
+
+    // Guest registers.
+    static int xzr(int r) { return r == 31 ? kZero : r; }
+    static int slot(int g) { return g == 31 ? SP_OFF : reg_off(g); }
+    int claim() {
+        for (;;) {
+            const int h = kPool[next];
+            next = next == 8 ? 0 : next + 1;
+            if (held >> h & 1) continue;
+            if (guest_in[h] >= 0) host_of[guest_in[h]] = -1;
+            guest_in[h] = -1;
+            held |= 1u << h;
+            return h;
+        }
+    }
+    void forget(int g) { if (const int h = host_of[g]; h >= 0) { guest_in[h] = -1; host_of[g] = -1; } }
+    void bind(int g, int h) { forget(g); host_of[g] = static_cast<int8_t>(h); guest_in[h] = static_cast<int8_t>(g); }
+    int use(int g) {
+        if (const int h = host_of[g]; h >= 0) { held |= 1u << h; return h; }
+        const int h = claim();
+        if (g == kZero) constant(h, 0); else load_cpu(h, slot(g));
+        bind(g, h);
+        return h;
+    }
+    // The register for the result of `g`: the one it is in when `in_place` (the operation reads it first), else a new one.
+    int result(int g, bool in_place = false) {
+        if (in_place && g != kZero) if (const int h = host_of[g]; h >= 0) { held |= 1u << h; return h; }
+        const int h = claim();
+        if (g != kZero) bind(g, h);
+        return h;
+    }
+    void done(int g) { if (g != kZero) store_cpu(host_of[g], slot(g)); }
+
+    // Flags.
+    static int x86_cond(int cond) {
+        static constexpr uint8_t map[14] = {4, 5, 3, 2, 8, 9, 0, 1, 7, 6, 13, 12, 15, 14};
+        return map[cond];
+    }
+    void pack_flags(bool sub) {
+        if (!sub) u8(0xF5);
+        u8(0x9F); u8(0x0F); u8(0x90); u8(0xC0);
+        store_cpu(RAX, NZCV_OFF, false);
+    }
+    void set_flags(bool sub) {
+        if (flags_needed[at]) pack_flags(sub);
+        host_flags = flags_needed[at];
+    }
+    void need_flags() {
+        if (host_flags) return;
+        load_cpu(RAX, NZCV_OFF, false);
+        u8(0x04); u8(0x7F); u8(0x9E);
+        host_flags = true;
+    }
+
+    // Memory.
+    void fault_jump(int cc) { u8(0x0F); u8(0x80 | cc); u32(0); faults[n_faults++] = {SIZE_MAX, c, static_cast<uint8_t>(at)}; }
+    void fault_site() {
+        jit.append_fault_site(here(), 0);
+        faults[n_faults++] = {jit.fault_last_site_, nullptr, static_cast<uint8_t>(at)};
+    }
+    // The checked address of [base + index + disp] as {register, displacement} for win().
+    struct Address { int reg; int32_t disp; };
+    Address address(int base, int32_t disp, int span) {
+        if (jit.access_unguarded(pc_of(at))) return {base, disp};
+        if (base != RAX || disp) lea_disp(RAX, base, disp, true);
+        host_flags = false;
+        if (jit.data_tbi()) { rexb(true, RAX, 0, WIN_REG); u8(0x23); u8(0x80 | RAX << 3 | (WIN_REG & 7)); u32(static_cast<uint32_t>(Memory::JIT_UNTAG_MASK_OFF)); }
+        rexb(true, RAX, 0, WIN_REG); u8(0x3B); u8(0x80 | RAX << 3 | (WIN_REG & 7)); u32(static_cast<uint32_t>(Memory::jit_window_limit_off(span)));
+        fault_jump(3);
+        return {RAX, 0};
+    }
+    void win(int reg, Address a, int32_t more) { sib_operand(reg, WIN_REG, a.reg, 0, a.disp + more); }
+    void load(int d, Address a, int32_t more, int size, bool sign, bool to64) {
+        fault_site();
+        if (size == 3) { rexb(true, d, a.reg, WIN_REG); u8(0x8B); }
+        else if (size == 2) { rexb(sign, d, a.reg, WIN_REG); u8(sign ? 0x63 : 0x8B); }
+        else { rexb(sign && to64, d, a.reg, WIN_REG); u8(0x0F); u8((sign ? 0xBE : 0xB6) | size); }
+        win(d, a, more);
+    }
+    void store(int s, Address a, int32_t more, int size) {
+        fault_site();
+        if (size == 1) u8(0x66);
+        rexb(size == 3, s, a.reg, WIN_REG, size == 0);
+        u8(size == 0 ? 0x88 : 0x89);
+        win(s, a, more);
+    }
+    void vector(int x, Address a, int32_t more, int bytes, bool is_store) {
+        fault_site();
+        if (bytes == 8) u8(0xF2); else if (bytes == 4) u8(0xF3);
+        rexb(false, x, a.reg, WIN_REG); u8(0x0F); u8(is_store ? 0x11 : 0x10);
+        win(x, a, more);
+    }
+    void vector_cpu(int x, int v, bool is_store) { u8(0x0F); u8(is_store ? 0x11 : 0x10); cpu_operand(x, vlo_off(v)); }
+
+    bool decode_block();
+    void find_dead_flags();
+    bool emit(const DecodedInst& d);
+    bool memory(const DecodedInst& d);
+    bool pair(const DecodedInst& d);
+    bool add_sub(const DecodedInst& d);
+    bool logic(const DecodedInst& d);
+    bool bitfield(const DecodedInst& d);
+    int shifted(const DecodedInst& d);
+    void exit_to(uint64_t target, bool taken, uint64_t return_pc);
+    void exit_indirect(uint64_t return_pc, bool is_ret);
+    void conditional(int cc, uint64_t target, uint64_t next_pc);
+    void fault_tail();
+    uint64_t pc_of(int i) const { return start + 4 * static_cast<uint64_t>(i); }
+};
+
+static bool covers(const DecodedInst& d) {
+    switch (d.cls) {
+        case InstClass::B: case InstClass::BL: case InstClass::Bcond: case InstClass::BR: case InstClass::BLR: case InstClass::RET:
+        case InstClass::CBZ: case InstClass::CBNZ: case InstClass::TBZ: case InstClass::TBNZ: case InstClass::ADR: case InstClass::ADRP:
+        case InstClass::MOVN: case InstClass::MOVZ: case InstClass::MOVK:
+        case InstClass::ADD_IMM: case InstClass::SUB_IMM: case InstClass::ADDS_IMM: case InstClass::SUBS_IMM:
+        case InstClass::ADD_REG: case InstClass::SUB_REG: case InstClass::ADDS_REG: case InstClass::SUBS_REG:
+        case InstClass::AND_IMM: case InstClass::ORR_IMM: case InstClass::EOR_IMM: case InstClass::ANDS_IMM:
+        case InstClass::AND_REG: case InstClass::ORR_REG: case InstClass::EOR_REG: case InstClass::ANDS_REG:
+        case InstClass::SBFM: case InstClass::UBFM: case InstClass::BFM: case InstClass::EXTR:
+        case InstClass::MADD: case InstClass::MSUB: case InstClass::SMADDL: case InstClass::UMADDL: case InstClass::SMSUBL: case InstClass::UMSUBL:
+        case InstClass::SMULH: case InstClass::UMULH: case InstClass::UDIV: case InstClass::SDIV:
+        case InstClass::LSL: case InstClass::LSR: case InstClass::ASR: case InstClass::ROR:
+        case InstClass::CSEL: case InstClass::CSINC: case InstClass::CSINV: case InstClass::CSNEG: case InstClass::CCMP: case InstClass::CCMN:
+            return true;
+        case InstClass::HINT:
+            return (d.raw & 0xFFFFF000u) != 0xD5033000u;  // a prefetch or a NOP, not DMB, DSB or ISB
+        case InstClass::LDR_IMM: case InstClass::LDR_UNS: case InstClass::LDR_REG: case InstClass::LDRSW: case InstClass::LDRSB: case InstClass::LDRSH:
+        case InstClass::STR_IMM: case InstClass::STR_UNS: case InstClass::STR_REG:
+            if (d.is_vec) return d.size >= 2 || (d.opc_ls & 2);
+            return !(d.writeback && d.rn == d.rt && d.rn != 31);
+        case InstClass::LDP: case InstClass::STP:
+            return d.is_vec || d.mode == 2 || d.rn == 31 || (d.rn != d.rt && d.rn != d.rt2);
+        default:
+            return false;
+    }
+}
+static bool ends_block(InstClass c) {
+    switch (c) {
+        case InstClass::B: case InstClass::BL: case InstClass::Bcond: case InstClass::BR: case InstClass::BLR: case InstClass::RET:
+        case InstClass::CBZ: case InstClass::CBNZ: case InstClass::TBZ: case InstClass::TBNZ: return true;
+        default: return false;
+    }
+}
+
+bool FrostJIT::QuickCompiler::decode_block() {
+    for (uint64_t pc = start; count < kMaxInsts; pc += 4) {
+        uint32_t word;
+        try { word = jit.fetch_code(pc); } catch (...) { break; }
+        DecodedInst& d = insts[count];
+        d = DecodedInst{};
+        if (!decode(d, word) || !covers(d)) break;
+        jit.block_words_.push_back(word);
+        ++count;
+        if (ends_block(d.cls)) { ended = true; break; }
+    }
+    return count > 0;
+}
+
+// NZCV need not be stored when a later instruction sets it before anything can read it or leave the block.
+void FrostJIT::QuickCompiler::find_dead_flags() {
+    bool needed = true;
+    for (int i = count - 1; i >= 0; --i) {
+        flags_needed[i] = needed;
+        switch (insts[i].cls) {
+            case InstClass::ADDS_IMM: case InstClass::SUBS_IMM: case InstClass::ADDS_REG: case InstClass::SUBS_REG:
+            case InstClass::ANDS_IMM: case InstClass::ANDS_REG: needed = false; break;
+            case InstClass::CSEL: case InstClass::CSINC: case InstClass::CSINV: case InstClass::CSNEG: case InstClass::CCMP: case InstClass::CCMN:
+            case InstClass::LDR_IMM: case InstClass::LDR_UNS: case InstClass::LDR_REG: case InstClass::LDRSW: case InstClass::LDRSB: case InstClass::LDRSH:
+            case InstClass::STR_IMM: case InstClass::STR_UNS: case InstClass::STR_REG: case InstClass::LDP: case InstClass::STP: needed = true; break;
+            default: break;
+        }
+    }
+}
+
+// The second operand of a register form: Rm itself, or RAX with the shift or extension applied.
+int FrostJIT::QuickCompiler::shifted(const DecodedInst& d) {
+    const bool logical = d.cls == InstClass::AND_REG || d.cls == InstClass::ORR_REG || d.cls == InstClass::EOR_REG || d.cls == InstClass::ANDS_REG;
+    const int m = use(xzr(d.rm));
+    if (!logical && (d.raw & 0x00200000u)) {
+        switch (d.extend) {
+            case 0: rr0f(0xB6, RAX, m, false, true); break;
+            case 1: rr0f(0xB7, RAX, m, false); break;
+            case 2: mov(RAX, m, false); break;
+            case 4: rr0f(0xBE, RAX, m, true); break;
+            case 5: rr0f(0xBF, RAX, m, true); break;
+            case 6: rr(0x63, RAX, m, true); break;
+            default: if (!d.shift) return m; mov(RAX, m); break;
+        }
+        if (d.shift) { shift_imm(4, RAX, d.shift, true); host_flags = false; }
+        return RAX;
+    }
+    if (!d.shift) return m;
+    static constexpr int kinds[4] = {4, 5, 7, 1};
+    mov(RAX, m, d.sf);
+    shift_imm(kinds[d.shift_type], RAX, d.shift, d.sf);
+    host_flags = false;
+    return RAX;
+}
+
+bool FrostJIT::QuickCompiler::add_sub(const DecodedInst& d) {
+    const bool imm = d.cls == InstClass::ADD_IMM || d.cls == InstClass::SUB_IMM || d.cls == InstClass::ADDS_IMM || d.cls == InstClass::SUBS_IMM;
+    const bool sub = d.cls == InstClass::SUB_IMM || d.cls == InstClass::SUB_REG || d.cls == InstClass::SUBS_IMM || d.cls == InstClass::SUBS_REG;
+    const bool sets = d.cls == InstClass::ADDS_IMM || d.cls == InstClass::SUBS_IMM || d.cls == InstClass::ADDS_REG || d.cls == InstClass::SUBS_REG;
+    const int gn = d.rn == 31 && d.reads_sp ? 31 : xzr(d.rn);
+    const int gd = d.rd == 31 ? (d.writes_sp && !sets ? 31 : kZero) : d.rd;
+    const bool w = d.sf;
+    if (gd == kZero && !sets) return true;
+    if (imm) {
+        const int32_t v = static_cast<int32_t>(d.imm_u << d.shift);
+        const int n = use(gn);
+        if (!sets) {
+            const int r = result(gd, gd == gn);
+            if (!v) mov(r, n, w); else lea_disp(r, n, sub ? -v : v, w);
+            done(gd);
+            return true;
+        }
+        if (gd == kZero && sub) alu_imm(7, n, v, w);
+        else {
+            const int r = gd == kZero ? RAX : result(gd, gd == gn);
+            mov(r, n);
+            alu_imm(sub ? 5 : 0, r, v, w);
+        }
+        set_flags(sub);
+        done(gd);
+        return true;
+    }
+    const bool extended = d.raw & 0x00200000u;
+    const int gm = xzr(d.rm);
+    // LEA takes a small left shift.
+    if (!sub && !sets && d.shift <= 3 && (extended ? (d.extend & 3) == 3 : d.shift_type == 0)) {
+        const int n = use(gn), m = use(gm), r = result(gd, gd == gn || gd == gm);
+        lea_index(r, n, m, d.shift, w);
+        done(gd);
+        return true;
+    }
+    const int m = shifted(d);
+    if (gn == kZero && sub && !sets) {
+        const int r = result(gd, gd == gm);
+        mov(r, m); unary(3, r, w);
+        host_flags = false;
+        done(gd);
+        return true;
+    }
+    const int n = use(gn);
+    if (gd == kZero && sub) { rr(0x3B, n, m, w); set_flags(true); return true; }
+    if (gd == kZero) { mov(RCX, n); rr(0x03, RCX, m, w); set_flags(false); return true; }
+    const int r = result(gd, gd == gn);
+    mov(r, n);
+    rr(sub ? 0x2B : 0x03, r, m, w);
+    if (sets) set_flags(sub); else host_flags = false;
+    done(gd);
+    return true;
+}
+
+bool FrostJIT::QuickCompiler::logic(const DecodedInst& d) {
+    const bool imm = d.cls == InstClass::AND_IMM || d.cls == InstClass::ORR_IMM || d.cls == InstClass::EOR_IMM || d.cls == InstClass::ANDS_IMM;
+    const bool sets = d.cls == InstClass::ANDS_IMM || d.cls == InstClass::ANDS_REG;
+    const bool is_or = d.cls == InstClass::ORR_IMM || d.cls == InstClass::ORR_REG, is_xor = d.cls == InstClass::EOR_IMM || d.cls == InstClass::EOR_REG;
+    const int gn = xzr(d.rn);
+    const int gd = d.rd == 31 ? (d.writes_sp && !sets ? 31 : kZero) : d.rd;
+    const bool w = d.sf;
+    if (gd == kZero && !sets) return true;
+    int m;
+    if (imm) {
+        const uint64_t v = w ? d.imm_u : static_cast<uint32_t>(d.imm_u);
+        if (is_or && gn == kZero) { const int r = result(gd); constant(r, v); done(gd); return true; }
+        const bool small = w ? static_cast<int64_t>(v) == static_cast<int32_t>(v) : true;
+        if (small) {
+            const int n = use(gn);
+            const int32_t v32 = static_cast<int32_t>(v);
+            if (gd == kZero) { rexb(w, 0, 0, n); u8(0xF7); u8(0xC0 | (n & 7)); u32(static_cast<uint32_t>(v32)); set_flags(false); return true; }
+            const int r = result(gd, gd == gn);
+            mov(r, n);
+            alu_imm(is_or ? 1 : is_xor ? 6 : 4, r, v32, w);
+            if (sets) set_flags(false); else host_flags = false;
+            done(gd);
+            return true;
+        }
+        constant(RAX, v);
+        m = RAX;
+    } else {
+        const int gm = xzr(d.rm);
+        if (is_or && gn == kZero && !d.N && !d.shift) {  // MOV
+            if (w) { const int s = use(gm); forget(gd); store_cpu(s, slot(gd)); return true; }
+            const int s = use(gm), r = result(gd, gd == gm);
+            mov(r, s, false);
+            done(gd);
+            return true;
+        }
+        m = shifted(d);
+        if (d.N) { mov(RAX, m); unary(2, RAX, w); m = RAX; }
+        if (is_or && gn == kZero) { const int r = result(gd); mov(r, m, w); done(gd); return true; }
+    }
+    const int n = use(gn);
+    if (gd == kZero) { rr(0x85, m, n, w); set_flags(false); return true; }
+    const int r = result(gd, gd == gn);
+    mov(r, n);
+    rr(is_or ? 0x0B : is_xor ? 0x33 : 0x23, r, m, w);
+    if (sets) set_flags(false); else host_flags = false;
+    done(gd);
+    return true;
+}
+
+bool FrostJIT::QuickCompiler::bitfield(const DecodedInst& d) {
+    const bool w = d.sf;
+    const int width = w ? 64 : 32, gd = xzr(d.rd), gn = xzr(d.rn);
+    if (gd == kZero) return true;
+    const int n = use(gn);
+    if (d.cls == InstClass::EXTR) {
+        const int m = use(xzr(d.rm));
+        if (!d.imms) { const int r = result(gd); mov(r, m, w); done(gd); return true; }
+        mov(RAX, m, w);
+        if (d.rn == d.rm) shift_imm(1, RAX, d.imms, w);
+        else { rexb(w, n, 0, RAX); u8(0x0F); u8(0xAC); u8(0xC0 | (n & 7) << 3 | RAX); u8(d.imms); }
+        const int r = result(gd);
+        mov(r, RAX);
+        host_flags = false;
+        done(gd);
+        return true;
+    }
+    const int left = width - 1 - d.imms;
+    const int right = d.imms >= d.immr ? left + d.immr : left - (width - d.immr);
+    if (d.cls == InstClass::BFM) {
+        const int bits = d.imms >= d.immr ? d.imms - d.immr + 1 : d.imms + 1, lsb = d.imms >= d.immr ? 0 : width - d.immr;
+        uint64_t mask = (bits == 64 ? ~uint64_t(0) : (uint64_t(1) << bits) - 1) << lsb;
+        mov(RAX, n);
+        shift_imm(4, RAX, left, w); shift_imm(5, RAX, right, w);
+        const int r = use(gd);
+        constant(RCX, w ? ~mask : static_cast<uint32_t>(~mask));
+        rr(0x23, r, RCX, w); rr(0x0B, r, RAX, w);
+        host_flags = false;
+        done(gd);
+        return true;
+    }
+    const bool sign = d.cls == InstClass::SBFM;
+    const int r = result(gd, gd == gn);
+    if (!d.immr && d.imms == 31 && w) { if (sign) rr(0x63, r, n, true); else mov(r, n, false); }
+    else if (!d.immr && d.imms == 15) rr0f(sign ? 0xBF : 0xB7, r, n, sign && w);
+    else if (!d.immr && d.imms == 7) rr0f(sign ? 0xBE : 0xB6, r, n, sign && w, true);
+    else {
+        mov(r, n, w);
+        shift_imm(4, r, left, w);
+        shift_imm(sign ? 7 : 5, r, right, w);
+        host_flags = false;
+    }
+    done(gd);
+    return true;
+}
+
+bool FrostJIT::QuickCompiler::memory(const DecodedInst& d) {
+    const bool quad = d.is_vec && d.size == 0;
+    const int bytes = quad ? 16 : 1 << d.size;
+    const bool is_load = d.is_load;
+    // The value of a store first: address() leaves RAX in use.
+    const int value = !is_load && !d.is_vec ? use(xzr(d.rt)) : -1;
+    Address a;
+    const bool post = d.mode == 1 && d.writeback;
+    if (d.pc_relative) {
+        const int h = claim();
+        constant(h, pc_of(at) + static_cast<uint64_t>(d.disp));
+        a = address(h, 0, bytes);
+    } else if (d.cls == InstClass::LDR_REG || d.cls == InstClass::STR_REG) {
+        const int n = use(d.rn), m = use(xzr(d.rm));
+        const int scale = d.shift & 1 ? (quad ? 4 : d.size) : 0;
+        int index = m;
+        if ((d.extend & 3) == 2) { if (d.extend & 4) rr(0x63, RAX, m, true); else mov(RAX, m, false); index = RAX; }
+        if (scale > 3) { if (index != RAX) mov(RAX, index); shift_imm(4, RAX, scale, true); index = RAX; host_flags = false; }
+        lea_index(RAX, n, index, scale > 3 ? 0 : scale, true);
+        a = address(RAX, 0, bytes);
+    } else {
+        a = address(use(d.rn), post ? 0 : static_cast<int32_t>(d.disp), bytes);
+    }
+    if (d.is_vec) {
+        if (is_load) { vector(0, a, 0, bytes, false); vector_cpu(0, d.rt, true); }
+        else { vector_cpu(0, d.rt, false); vector(0, a, 0, bytes, true); }
+    } else if (is_load) {
+        const int g = xzr(d.rt), r = result(g);
+        load(r, a, 0, d.size, d.opc_ls & 2, !(d.opc_ls & 1));
+        done(g);
+    } else {
+        store(value, a, 0, d.size);
+    }
+    if (d.writeback) {
+        const int n = use(d.rn);
+        lea_disp(n, n, static_cast<int32_t>(d.disp), true);
+        done(d.rn);
+    }
+    return true;
+}
+
+bool FrostJIT::QuickCompiler::pair(const DecodedInst& d) {
+    const int opc = d.raw >> 30, bytes = d.is_vec ? 4 << opc : opc == 2 ? 8 : 4;
+    const bool post = d.mode == 1;
+    const int v1 = !d.is_load && !d.is_vec ? use(xzr(d.rt)) : -1, v2 = !d.is_load && !d.is_vec ? use(xzr(d.rt2)) : -1;
+    const Address a = address(use(d.rn), post ? 0 : static_cast<int32_t>(d.disp), bytes * 2);
+    const int size = bytes == 8 ? 3 : 2;
+    if (d.is_vec) {
+        if (d.is_load) {
+            vector(0, a, 0, bytes, false); vector(1, a, bytes, bytes, false);
+            vector_cpu(0, d.rt, true); vector_cpu(1, d.rt2, true);
+        } else {
+            vector_cpu(0, d.rt, false); vector_cpu(1, d.rt2, false);
+            vector(0, a, 0, bytes, true); vector(1, a, bytes, bytes, true);
+        }
+    } else if (d.is_load) {
+        // Neither register is written before both loads are done.
+        const int h1 = claim(), h2 = claim();
+        load(h1, a, 0, size, opc == 1, true);
+        load(h2, a, bytes, size, opc == 1, true);
+        if (d.rt != 31) { bind(d.rt, h1); done(d.rt); }
+        if (d.rt2 != 31) { bind(d.rt2, h2); done(d.rt2); }
+    } else {
+        store(v1, a, 0, size);
+        store(v2, a, bytes, size);
+    }
+    if (d.writeback || d.mode == 1 || d.mode == 3) {
+        const int n = use(d.rn);
+        lea_disp(n, n, static_cast<int32_t>(d.disp), true);
+        done(d.rn);
+    }
+    return true;
+}
+
+void FrostJIT::QuickCompiler::exit_to(uint64_t target, bool taken, uint64_t return_pc) {
+    const bool mt = jit.mt_active(), pc_first = mt && target <= start;
+    if (pc_first) constant(RAX, target);
+    sync();
+    const size_t expired = mt ? SIZE_MAX : jit.emit_st_slot_poll(target, CPU_REG, false);
+    const size_t off = jit.code_buf_used_;
+    if (mt) jit.emit_mt_chain_slot(target, false, CPU_REG, return_pc);
+    else jit.emit_slot_nop5();
+    if (expired != SIZE_MAX) jit.patch_jcc_rel8(expired, static_cast<int8_t>(jit.code_buf_used_ - (expired + 2)));
+    if (taken) {
+        jit.has_taken_chain_slot_ = true;
+        jit.taken_chain_patch_off_ = off;
+        jit.taken_chain_target_pc_ = target;
+    } else {
+        build.chain_patch_off = off;
+        jit.chain_target_pc_ = target;
+    }
+    resync();
+    if (!pc_first) constant(RAX, target);
+    jump_to(jit.core_->quick_leave_);
+}
+
+// RAX = the target.
+void FrostJIT::QuickCompiler::exit_indirect(uint64_t return_pc, bool is_ret) {
+    store_cpu(RAX, PC_OFF);
+    sync();
+    build.chain_patch_off = jit.code_buf_used_;
+    jit.unchainable_end_ = true;
+    if (!jit.mt_active()) jit.emit_slot_nop5();
+    if (is_ret && jit.uses_return_ring()) jit.emit_ring_return();
+    if (return_pc) {
+        jit.emit_indirect_branch_probe(return_pc);
+        resync();
+        jump_to(jit.frame_exit_stub_);
+        return;
+    }
+    resync();
+    jump_to(jit.core_->quick_probe_[jit.mt_active()]);
+}
+
+void FrostJIT::QuickCompiler::conditional(int cc, uint64_t target, uint64_t next_pc) {
+    u8(0x0F); u8(0x80 | cc); u32(0);
+    uint8_t* const jump = c;
+    exit_to(next_pc, false, 0);
+    const int32_t rel = static_cast<int32_t>(c - jump);
+    std::memcpy(jump - 4, &rel, 4);
+    exit_to(target, true, 0);
+}
+
+bool FrostJIT::QuickCompiler::emit(const DecodedInst& d) {
+    const uint64_t pc = pc_of(at);
+    held = 0;
+    const uint64_t ring = jit.uses_return_ring() ? pc + 4 : 0;
+    switch (d.cls) {
+        case InstClass::HINT: return true;
+        case InstClass::MOVZ: case InstClass::MOVN: case InstClass::ADR: case InstClass::ADRP: {
+            uint64_t v = static_cast<uint64_t>(d.imm16) << (d.hw * 16);
+            if (d.cls == InstClass::MOVN) v = ~v;
+            if (d.cls == InstClass::ADR) v = pc + static_cast<uint64_t>(d.imm);
+            else if (d.cls == InstClass::ADRP) v = (pc & ~uint64_t(0xFFF)) + static_cast<uint64_t>(d.imm);
+            else if (!d.sf) v = static_cast<uint32_t>(v);
+            // The rest of a constant: MOVK, or the low part of an address.
+            while (at + 1 < count && d.rd != 31) {
+                const DecodedInst& e = insts[at + 1];
+                if (e.cls == InstClass::MOVK && e.rd == d.rd) {
+                    v = (v & ~(uint64_t(0xFFFF) << (e.hw * 16))) | static_cast<uint64_t>(e.imm16) << (e.hw * 16);
+                    if (!e.sf) v = static_cast<uint32_t>(v);
+                } else if (e.cls == InstClass::ADD_IMM && e.sf && e.rd == d.rd && e.rn == d.rd) {
+                    v += e.imm_u << e.shift;
+                } else break;
+                ++at;
+            }
+            if (d.rd == 31) return true;
+            const int r = result(d.rd);
+            constant(r, v);
+            done(d.rd);
+            return true;
+        }
+        case InstClass::MOVK: {
+            if (d.rd == 31) return true;
+            const int r = use(d.rd);
+            constant(RAX, ~(uint64_t(0xFFFF) << (d.hw * 16)) & (d.sf ? ~uint64_t(0) : 0xFFFFFFFFu));
+            rr(0x23, r, RAX, true);
+            constant(RAX, static_cast<uint64_t>(d.imm16) << (d.hw * 16));
+            rr(0x0B, r, RAX, true);
+            host_flags = false;
+            done(d.rd);
+            return true;
+        }
+        case InstClass::ADD_IMM: case InstClass::SUB_IMM: case InstClass::ADDS_IMM: case InstClass::SUBS_IMM:
+        case InstClass::ADD_REG: case InstClass::SUB_REG: case InstClass::ADDS_REG: case InstClass::SUBS_REG: return add_sub(d);
+        case InstClass::AND_IMM: case InstClass::ORR_IMM: case InstClass::EOR_IMM: case InstClass::ANDS_IMM:
+        case InstClass::AND_REG: case InstClass::ORR_REG: case InstClass::EOR_REG: case InstClass::ANDS_REG: return logic(d);
+        case InstClass::SBFM: case InstClass::UBFM: case InstClass::BFM: case InstClass::EXTR: return bitfield(d);
+        case InstClass::MADD: case InstClass::MSUB: case InstClass::SMADDL: case InstClass::UMADDL: case InstClass::SMSUBL: case InstClass::UMSUBL: {
+            const bool sub = d.cls == InstClass::MSUB || d.cls == InstClass::SMSUBL || d.cls == InstClass::UMSUBL;
+            const bool wide = d.cls != InstClass::MADD && d.cls != InstClass::MSUB, w = d.sf || wide;
+            const int gd = xzr(d.rd), ga = xzr(d.ra);
+            if (gd == kZero) return true;
+            const int n = use(xzr(d.rn)), m = use(xzr(d.rm));
+            host_flags = false;
+            if (wide) {
+                const bool sign = d.cls == InstClass::SMADDL || d.cls == InstClass::SMSUBL;
+                if (sign) { rr(0x63, RAX, n, true); rr(0x63, RCX, m, true); } else { mov(RAX, n, false); mov(RCX, m, false); }
+                rr0f(0xAF, RAX, RCX, true);
+            } else { mov(RAX, n); rr0f(0xAF, RAX, m, w); }
+            if (ga == kZero) { if (sub) unary(3, RAX, w); const int r = result(gd); mov(r, RAX); done(gd); return true; }
+            const int a = use(ga);
+            const int r = result(gd, gd == ga);
+            if (sub) { mov(r, a); rr(0x2B, r, RAX, w); } else lea_index(r, a, RAX, 0, w);
+            done(gd);
+            return true;
+        }
+        case InstClass::SMULH: case InstClass::UMULH: {
+            if (d.rd == 31) return true;
+            const int n = use(xzr(d.rn)), m = use(xzr(d.rm));
+            mov(RAX, n); unary(d.cls == InstClass::SMULH ? 5 : 4, m, true);
+            const int r = result(d.rd); mov(r, RDX);
+            host_flags = false;
+            done(d.rd);
+            return true;
+        }
+        case InstClass::UDIV: case InstClass::SDIV: {
+            if (d.rd == 31) return true;
+            const bool w = d.sf, sign = d.cls == InstClass::SDIV;
+            const int n = use(xzr(d.rn)), m = use(xzr(d.rm));
+            mov(RCX, n);
+            rr(0x33, RAX, RAX, false);
+            rr(0x85, m, m, w);
+            uint8_t* const zero = jcc8(4);
+            mov(RAX, RCX, w);
+            uint8_t* minus = nullptr;
+            if (sign) {
+                alu_imm(7, m, -1, w);
+                uint8_t* const divide = jcc8(5);
+                unary(3, RAX, w);
+                minus = jmp8();
+                land8(divide);
+                rexb(w, 0, 0, 0); u8(0x99);
+            } else rr(0x33, RDX, RDX, false);
+            unary(sign ? 7 : 6, m, w);
+            if (minus) land8(minus);
+            land8(zero);
+            const int r = result(d.rd); mov(r, RAX);
+            host_flags = false;
+            done(d.rd);
+            return true;
+        }
+        case InstClass::LSL: case InstClass::LSR: case InstClass::ASR: case InstClass::ROR: {
+            if (d.rd == 31) return true;
+            const int n = use(xzr(d.rn)), m = use(xzr(d.rm));
+            mov(RCX, m);
+            const int r = result(d.rd, d.rd == d.rn);
+            mov(r, n, d.sf);
+            rexb(d.sf, 0, 0, r); u8(0xD3);
+            u8(0xC0 | (d.cls == InstClass::LSL ? 4 : d.cls == InstClass::LSR ? 5 : d.cls == InstClass::ASR ? 7 : 1) << 3 | (r & 7));
+            host_flags = false;
+            done(d.rd);
+            return true;
+        }
+        case InstClass::CSEL: case InstClass::CSINC: case InstClass::CSINV: case InstClass::CSNEG: {
+            if (d.rd == 31) return true;
+            const int gn = xzr(d.rn), gm = xzr(d.rm);
+            const bool w = d.sf;
+            if (d.cond >= 0xE) { const int n = use(gn), r = result(d.rd); mov(r, n, w); done(d.rd); return true; }
+            need_flags();
+            const int cc = x86_cond(d.cond);
+            if (gn == kZero && gm == kZero && d.cls == InstClass::CSINC) {  // CSET
+                u8(0x0F); u8(0x90 | (cc ^ 1)); u8(0xC0);
+                const int r = result(d.rd);
+                rr0f(0xB6, r, RAX, false);
+                done(d.rd);
+                return true;
+            }
+            const int n = use(gn), m = use(gm), r = result(d.rd);
+            if (d.cls == InstClass::CSINC) lea_disp(r, m, 1, w);
+            else mov(r, m, w);
+            if (d.cls == InstClass::CSINV || d.cls == InstClass::CSNEG) unary(2, r, w);
+            if (d.cls == InstClass::CSNEG) lea_disp(r, r, 1, w);
+            rr0f(0x40 | cc, r, n, w);
+            done(d.rd);
+            return true;
+        }
+        case InstClass::CCMP: case InstClass::CCMN: {
+            const bool sub = d.cls == InstClass::CCMP;
+            const int n = use(xzr(d.rn)), m = d.is_register ? use(xzr(d.rm)) : -1;
+            uint8_t* skip = nullptr;
+            if (d.cond < 0xE) {
+                need_flags();
+                skip = jcc8(x86_cond(d.cond) ^ 1);
+            }
+            int l = n;
+            if (!sub) { mov(RCX, n); l = RCX; }
+            if (m >= 0) rr(sub ? 0x3B : 0x03, l, m, d.sf);
+            else alu_imm(sub ? 7 : 0, l, static_cast<int32_t>(d.imm_u), d.sf);
+            if (!sub) u8(0xF5);
+            u8(0x9F); u8(0x0F); u8(0x90); u8(0xC0);
+            host_flags = !skip;
+            if (skip) {
+                uint8_t* const join = jmp8();
+                land8(skip);
+                constant(RAX, host_from_arm_nzcv(static_cast<uint32_t>(d.nzcv_field) << 28));
+                land8(join);
+            }
+            store_cpu(RAX, NZCV_OFF, false);
+            return true;
+        }
+        case InstClass::LDP: case InstClass::STP: return pair(d);
+        case InstClass::B: exit_to(pc + static_cast<uint64_t>(d.imm), false, 0); return true;
+        case InstClass::BL: {
+            const int r = result(30);
+            constant(r, pc + 4);
+            done(30);
+            exit_to(pc + static_cast<uint64_t>(d.imm), false, ring);
+            return true;
+        }
+        case InstClass::Bcond:
+            if (d.cond >= 0xE) { exit_to(pc + static_cast<uint64_t>(d.imm), false, 0); return true; }
+            need_flags();
+            conditional(x86_cond(d.cond), pc + static_cast<uint64_t>(d.imm), pc + 4);
+            return true;
+        case InstClass::CBZ: case InstClass::CBNZ: {
+            const int r = use(xzr(d.rt));
+            rr(0x85, r, r, d.sf);
+            conditional(d.cls == InstClass::CBZ ? 4 : 5, pc + static_cast<uint64_t>(d.imm), pc + 4);
+            return true;
+        }
+        case InstClass::TBZ: case InstClass::TBNZ: {
+            const int r = use(xzr(d.rt)), bit = static_cast<int>(d.imm_u & 63);
+            rexb(bit > 31, 0, 0, r); u8(0x0F); u8(0xBA); u8(0xC0 | 4 << 3 | (r & 7)); u8(bit);
+            conditional(d.cls == InstClass::TBZ ? 3 : 2, pc + static_cast<uint64_t>(d.imm), pc + 4);
+            return true;
+        }
+        case InstClass::BR: case InstClass::BLR: case InstClass::RET: {
+            mov(RAX, use(xzr(d.rn)));
+            if (d.cls == InstClass::BLR) { const int r = result(30); constant(r, pc + 4); done(30); }
+            exit_indirect(d.cls == InstClass::BLR ? ring : 0, d.cls == InstClass::RET);
+            return true;
+        }
+        default: return memory(d);
+    }
+}
+
+// Every way out of an access: its instruction's index in AL, then the pc from it. The interpreter runs that instruction.
+void FrostJIT::QuickCompiler::fault_tail() {
+    if (!n_faults) return;
+    uint8_t* joins[kMaxInsts];
+    int n_joins = 0;
+    int last = -1;
+    size_t stub = 0;
+    for (int i = 0; i < n_faults; ++i) {
+        const Fault& f = faults[i];
+        if (f.inst != last) {
+            last = f.inst;
+            stub = here();
+            u8(0xB0); u8(f.inst);
+            u8(0xE9); u32(0);
+            joins[n_joins++] = c;
+        }
+        if (f.jump) { const int32_t rel = static_cast<int32_t>(jit.code_buf_ + stub - f.jump); std::memcpy(f.jump - 4, &rel, 4); }
+        else jit.fault_sites_[f.site].store((jit.fault_sites_[f.site].load(std::memory_order_relaxed) & ~uint64_t(0xFFFFFFFF)) | stub, std::memory_order_relaxed);
+    }
+    c -= 5;  // the last one falls through
+    --n_joins;
+    for (int i = 0; i < n_joins; ++i) { const int32_t rel = static_cast<int32_t>(c - joins[i]); std::memcpy(joins[i] - 4, &rel, 4); }
+    u8(0x0F); u8(0xB6); u8(0xC0);                       // movzx eax, al
+    constant(RCX, start);
+    u8(0x48); u8(0x8D); u8(0x04); u8(0x81);             // lea rax, [rcx+rax*4]
+    jump_to(jit.fault_exit_stub_);
+}
+
+bool FrostJIT::QuickCompiler::run() {
+    // More than 64 of the longest instructions, their exits and the block's own can take.
+    if (!jit.ensure_code_space(8192)) return false;
+    if (!decode_block()) return false;
+    find_dead_flags();
+    std::memset(host_of, -1, sizeof host_of);
+    std::memset(guest_in, -1, sizeof guest_in);
+    resync();
+    const size_t begin = here();
+    build.block_start = build.chain_entry_publish = begin;
+    int32_t* const budget = jit.core_->quick_budgets_ + begin / kQuickGranule;
+    *budget = static_cast<int32_t>(dbg().carry_after);
+    const auto budget_from = [&](const uint8_t* end) { return static_cast<uint32_t>(reinterpret_cast<uint8_t*>(budget) - end); };
+    u8(0x83); u8(0x2D); u32(budget_from(c + 5)); u8(1);      // sub dword [rip + budget], 1
+    u8(0x0F); u8(0x8E); u32(0);                              // jle promote
+    uint8_t* const promote = c;
+    sync();
+    jit.emit_guest_stat(static_cast<uint32_t>(count));
+    resync();
+    for (at = 0; at < count; ++at) emit(insts[at]);
+    if (!ended) exit_to(pc_of(count), false, 0);
+    build.epilogue_off = build.recovery_start = here();
+    fault_tail();
+    const int32_t rel = static_cast<int32_t>(c - promote);
+    std::memcpy(promote - 4, &rel, 4);
+    u8(0x48); u8(0x8D); u8(0x35); u32(budget_from(c + 4));   // lea rsi, [rip + budget]
+    constant(RDX, start);
+    jump_to(jit.core_->quick_promote_);
+    while (here() - begin < kQuickGranule) u8(0xCC);
+    sync();
+    build.instr_count = build.ir_block.count = count;
+    build.ir_block.ends_with_branch = ended;
+    build.cur_pc = pc_of(count);
+    jit.core_->quick_blocks.fetch_add(1, std::memory_order_relaxed);
+    jit.core_->quick_insts.fetch_add(static_cast<uint64_t>(count), std::memory_order_relaxed);
+    jit.core_->quick_bytes.fetch_add(here() - begin, std::memory_order_relaxed);
+    return true;
+}
+
+size_t FrostJIT::quick_budget_bytes() const { return dbg().quick_start ? code_buf_limit_ / kQuickGranule * sizeof(int32_t) : 0; }
+
+// Emits the whole block, or nothing. Only a block that Carry may take over later: this code is slower than a Lean block's.
+bool FrostJIT::compile_quick(BlockBuild& b) {
+    if (!core_->quick_leave_ || recording_ || !b.lean_first || b.carry_hot || !shared_entry() || dbg().no_chain || dbg().jit_slow_stores ||
+        dbg().need_store_pc() || bifrost::CoreDebugFlags::in_ranges(dbg().block_trace, b.start_pc) ||
+        (!dbg().no_native_libc && b.emu.native_libc_kind(b.start_pc) != NativeLibcKind::None))
+        return false;
+    defer_guards_ = true;  // use_cold_stubs
+    const bool compiled = QuickCompiler(*this, b).run();
+    defer_guards_ = false;
+    if (compiled) note_profile_sections(b.block_start, b.epilogue_off, b.recovery_start);
+    else block_words_.clear();
+    return compiled;
+}
+
+// What every such block shares, behind the other shared stubs (emit_cold_stubs).
+void FrostJIT::emit_quick_stubs() {
+    if (!quick_budgets_) return;
+    const size_t leave = code_buf_used_;  // RAX = the next pc
+    emit_store(CPU_REG, PC_OFF, RAX);
+    emit_frame_return(true);
+    const size_t promote = code_buf_used_;  // RSI = the budget, RDX = the block's pc
+    emit_store(CPU_REG, PC_OFF, RDX);
+    emit_mov_imm64(RDI, reinterpret_cast<uint64_t>(core_));
+    emit_byte(0x48); emit_byte(0x83); emit_byte(0xE4); emit_byte(0xF0);  // and rsp, -16: the frame is left right after
+    emit_call_abs(reinterpret_cast<void*>(&jit_carry_promote));
+    emit_load(RAX, CPU_REG, PC_OFF);  // as at every exit
+    emit_frame_return(true);
+    for (const bool mt : {false, true}) {
+        quick_probe_[mt] = static_cast<uint32_t>(code_buf_used_);
+        emit_indirect_branch_probe(0, mt);
+        emit_frame_return(true);
+    }
+    quick_promote_ = static_cast<uint32_t>(promote);
+    quick_leave_ = static_cast<uint32_t>(leave);
+}
+}  // namespace arm64emu

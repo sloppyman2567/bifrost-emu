@@ -2,6 +2,34 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Quick start (2026-12-25)
+
+A rematch with xef 12 times slower on new code showed what a first translation through the IR costs: 4.3 us and 32 bytes an instruction there, against a tier of
+xef's that has no IR. `BIFROST_QUICK_START=1` adds such a tier (`Compiler/QuickStart.cpp`), off by default.
+
+Same build, off against on, one pinned core, Ryzen 7 5800X3D:
+
+| Program | Off | On |
+|---|---|---|
+| 24,000 new functions, first pass | 205 ms | 67 ms |
+| The same functions, eighth pass | 6.2 ms | 2.7 ms |
+| Menu stand-in, first opening | 17.0 ms | 9.7 ms |
+| Menu stand-in, later openings | 1.06 ms | 1.07 ms |
+| dex2oat64, apache-xml.jar (wall) | 564 ms | 397 ms |
+| dex2oat64, okhttp.jar (wall) | 557 ms | 386 ms |
+| dex2oat64, service-art.jar (wall) | 1,896 ms | 1,582 ms |
+
+CoreMark and the Box2D stand-in stayed within their noise, and every output was the same. In the first test the tier makes 63,000 blocks of 7.4 instructions and 21
+bytes each instruction. What is left there is mostly not translation: publishing a block, its hash tables and the dispatcher. xef needs about 15 ms.
+
+The first version of the shared exit that promotes a block did not leave the next pc in RAX. Bifrost's loop did not notice; `jit_mt_publication` did.
+
+Checked with the switch on: all 141 `jit_*` fixtures as new code only and promoted after 32 entries, 2,100 random programs and 3,200 random sequences (integer groups)
+against QEMU without a difference, and the runner's JIT, thread, signal, fork and exec tests. Three of those fail by what they expect, not by a result: `jit_lazy_tag`
+counts Lean's late tag strips, `jit_profiler` reads the register allocator's log, and `jit_mt_publication` wants the signal trampoline and a split loop in one block each and
+the NZCV store that Lean leaves out before a loop's head. With the switch off, `make verify` passes and a program's blocks come out with the same sizes as before. Not
+tested: a game, vector sequences in the fuzzer, and the disk cache together with it beyond three runs of the menu stand-in.
+
 ## 2.4.0 against the released 2.3.0 (2026-12-25)
 
 Both built the same way on one PC (Ryzen 7 5800X3D), default settings, paired alternating runs, user cycles of the whole run. Standard errors in brackets.

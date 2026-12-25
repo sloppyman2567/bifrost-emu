@@ -346,6 +346,7 @@ UNIT_TESTS=(
     "jit_reg_pass|Scripts/Testing/test_jit_reg_pass.sh||240|jit_reg_pass: ALL PASS|HOST_JIT"
     "jit_carry_follow|Scripts/Testing/test_jit_carry_follow.sh||240|jit_carry_follow: ALL PASS|HOST_JIT"
     "jit_regions|Scripts/Testing/test_jit_regions.sh||120|jit_regions: ALL PASS|HOST_JIT"
+    "jit_quick_start|Scripts/Testing/test_jit_quick_start.sh||120|jit_quick_start: ALL PASS|HOST_JIT"
     # BIFROST_PROF prints a [stall] line for a second-long call on a busy thread (futex address, caller, time of day), not for idle ones.
     "wait_stall|Scripts/Testing/test_wait_stall.sh||90|wait_stall: ALL PASS|HOST_JIT"
     # The AArch64 syscall name table matches the kernel's header, and BIFROST_SYSCALL_TRACE names the socket calls by their real numbers

@@ -491,6 +491,9 @@ class LauncherArgumentTests(unittest.TestCase):
             for value, expected in (("on", "1"), ("off", "0")):
                 self.assertEqual(launch_changes({"jit_regions": value}), ([], {"BIFROST_REGIONS": expected}))
             self.assertEqual(launch_changes({"jit_regions": "default"}), ([], {}))
+            for value, expected in (("on", "1"), ("off", "0")):
+                self.assertEqual(launch_changes({"jit_quick_start": value}), ([], {"BIFROST_QUICK_START": expected}))
+            self.assertEqual(launch_changes({"jit_quick_start": "default"}), ([], {}))
             native = dict(app, launcher="native_activity")
             self.assertNotIn("--trace-apk", launch_request(native, trace=True))
             # Saved choices apply to every launch, below the command line and the environment.
@@ -2663,7 +2666,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.press(window, pads.RIGHT_SHOULDER)
         self.assertEqual((dialog.pad_tab, self.row()), ("Performance", "Graphics card"))
         self.assertEqual(shown(), ["Graphics card", "JIT disk cache", "JIT disk cache size", "Disk cache limit for all apps…", "JIT Carry", "JIT regions",
-                                   "Benchmarks…", "Save", "Cancel"])
+                                   "JIT quick start", "Benchmarks…", "Save", "Cancel"])
         self.assertEqual(dialog.pad_rows[[row.name.text() for row in dialog.pad_rows].index("Disk cache limit for all apps…")].shown.text(), "20,000 MB")
         self.press(window, pads.DPAD_UP); self.press(window, pads.DPAD_DOWN)
         self.assertIn(self.row(), shown())                                               # Up and Down stay on the tab

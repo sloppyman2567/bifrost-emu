@@ -315,6 +315,9 @@ void FrostJIT::dump_code_cache_stats() {
     if (dbg().carry && dbg().carry_after)
         fprintf(stderr, "[JIT] carry when hot: Lean blocks counted=%llu, given Carry=%llu\n", (unsigned long long)lean_budgeted.load(std::memory_order_relaxed),
                 (unsigned long long)carry_promotions.load());
+    if (dbg().quick_start)
+        fprintf(stderr, "[JIT] quick start: blocks=%llu, guest instructions %llu, bytes %llu\n", (unsigned long long)quick_blocks.load(std::memory_order_relaxed),
+                (unsigned long long)quick_insts.load(std::memory_order_relaxed), (unsigned long long)quick_bytes.load(std::memory_order_relaxed));
     if (dbg().carry && !dbg().no_carry_follow)
         fprintf(stderr, "[JIT] carry follow: blocks profiled=%zu, trips=%llu, branches flipped=%llu\n", static_cast<size_t>(carry_profiled.load(std::memory_order_relaxed)),
                 (unsigned long long)carry_trips.load(), (unsigned long long)carry_flips.load());
@@ -502,7 +505,7 @@ size_t FrostJIT::emit_mt_chain_slot(uint64_t target_pc, bool cold_entry, int cpu
 // caller's cold exit (dispatcher return) on any miss. Immutable code that
 // reads only data, so it is valid in ST and MT publication alike.
 // With `return_pc` it is a BLR that goes on the return ring.
-void FrostJIT::emit_indirect_branch_probe(uint64_t return_pc) {
+void FrostJIT::emit_indirect_branch_probe(uint64_t return_pc, bool mt) {
     // Every miss lands just past this probe, in reach of a short jump. A shared
     // lookup would be smaller but made an indirect-call loop 44% slower: the
     // call, and the shared branches lose their per-site prediction.
@@ -516,7 +519,7 @@ void FrostJIT::emit_indirect_branch_probe(uint64_t return_pc) {
     // Every generation change advances the epoch, and every native entry takes
     // its lease before it syncs the table, so a stale table fails the epoch
     // compare below. Only code without that compare checks the generation.
-    if (mt_active()) {
+    if (mt) {
         emit_byte(0x4C); emit_byte(0x8B); emit_byte(0x59);      // mov r11,[rcx+epoch]
         emit_byte(offsetof(IblTable, epoch));
     } else {
@@ -540,7 +543,7 @@ void FrostJIT::emit_indirect_branch_probe(uint64_t return_pc) {
     miss(0x5);                                                   // jne
     // Return to dispatch (signals, exit) regularly: the shared 256-edge budget
     // in ST, the read-only preemption epoch once MT code is published.
-    if (mt_active()) {
+    if (mt) {
         emit_byte(0x45); emit_byte(0x8B); emit_byte(0x1B);      // mov r11d,[r11]
         emit_byte(0x44); emit_byte(0x3B);                        // cmp r11d,[rbx+seen]
         emit_modrm_disp(R11, CPU_REG, offsetof(CPU, jit_epoch_seen));

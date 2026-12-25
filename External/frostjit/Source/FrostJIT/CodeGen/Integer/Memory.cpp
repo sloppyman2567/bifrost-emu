@@ -779,6 +779,7 @@ void FrostJIT::emit_cold_stubs() {
         emit_entry_setup(kChainSkipFrameBytes);
         emit_return_ring_setup();
         emit_byte(0xFF); emit_byte(0xE2);  // jmp rdx
+        emit_quick_stubs();
     }
     if (code_buf_overflow_) {
         code_buf_used_ = start;

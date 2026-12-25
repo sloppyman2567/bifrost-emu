@@ -91,6 +91,13 @@ A new history section can make an older "not measured" or "next section" line wr
   `BL_CALL` is off), and no path goes through a `jit_stop_pc`. One below `CPU::kStopPcLimit` names no code; one above is learned at the native
   entry (`keep_stop_apart`), which retires the blocks that hold it and keeps later paths off it. `jit_mt_publication`
   (`check_carry_call`, `check_stop_in_code`) covers stop PCs, changed return targets and invalidation. `jit_reg_pass` checks the PC and LR at a callee fault.
+- Quick start (`BIFROST_QUICK_START=1`, off by default; `dbg().quick_start`, `Compiler/QuickStart.cpp`) must change nothing while it is off:
+  no stubs, no budget table, no longer mapping. Every result is stored in `CPU` before the next instruction, because a fault exit carries only the
+  instruction's index; a load or an `LDP` writes no register before all of its accesses are done. NZCV stays out of memory only where a later instruction
+  sets it with no access or exit in between (`find_dead_flags`). A new instruction needs its case in `covers()` and in `emit()`, and one that reads
+  NZCV or touches memory also in `find_dead_flags()`. `run()` reserves 8 KiB for the largest block: raise it with the length limit. No block may be
+  shorter than `kQuickGranule`, or two would share a budget. `test_jit_quick_start.sh` runs fixtures as new code only, promoted early and as usual;
+  after a change here run `sequence_fuzz.py` (with and without `--programs`) with the switch on too.
 - Regions (`BIFROST_REGIONS=1`, off by default; `dbg().regions`) must change nothing while they are off: `regions_allowed()` guards what forms them and what a
   profile learns for them, and the exits' constants (`plan_carry_writes`), `carry_bias_` and load forwarding beside an ATOMIC (`optimize_ir`) ask the switch
   themselves. To check a change, compare `code-shape` in `-v` between builds with regions off (`BIFROST_NO_ASLR=1`). What they rest on:

@@ -393,7 +393,8 @@ public:
     bool can_read_poll_page() const { return poll_page_.address() && fault_sites_ && !recording_ && !mt_active(); }
     void emit_poll_page_read(int reg);
     // Chain-skip BR/BLR/RET exit: jump through the IBL table on a hit.
-    void emit_indirect_branch_probe(uint64_t return_pc = 0);
+    void emit_indirect_branch_probe(uint64_t return_pc = 0) { emit_indirect_branch_probe(return_pc, mt_active()); }
+    void emit_indirect_branch_probe(uint64_t return_pc, bool mt);  // `mt`: for multithreaded code
     bool emit_selfloop_backedge(uint64_t target_pc, bool compact_epoch = false);
     void emit_selfloop_stop_entry_check(uint64_t start_pc);
     void emit_selfloop_exit(uint64_t target_pc);
@@ -734,6 +735,16 @@ private:
     int32_t* loop_ticks_ = nullptr;            // this compile: ticks left until a short loop's passes are counted (emit_selfloop_exit), in lean_budgets_ too
     CarryProfile* new_carry_profile();         // reused from a recycled chunk when one is free
     int32_t* new_lean_budget();
+    // ── Quick start (Compiler/QuickStart.cpp). Read these through core_; 0 while it is off ──
+    class QuickCompiler;
+    static constexpr size_t kQuickGranule = 64;  // bytes of code to one entry of quick_budgets_; no such block is shorter
+    int32_t* quick_budgets_ = nullptr;           // behind the code buffer and the poll page, in reach of RIP
+    uint32_t quick_leave_ = 0, quick_promote_ = 0, quick_probe_[2] = {};  // quick_probe_[mt]
+    std::atomic<uint64_t> quick_blocks{0}, quick_insts{0}, quick_bytes{0};
+    bool compile_quick(BlockBuild& b);
+    void emit_quick_stubs();
+    size_t quick_budget_bytes() const;  // 0 while it is off
+    size_t code_mapping_bytes() const { return code_buf_limit_ + (is_recorder_ ? 0 : PollPage::kBytes + quick_budget_bytes()); }
     // ── Code chunk recycling (Runtime/CodeCache/CodeRecycling.cpp; state in CodeRecycling.hpp) ──
     void run_recycler();
     void run_recycle_round();

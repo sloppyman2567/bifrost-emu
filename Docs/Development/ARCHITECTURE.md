@@ -189,6 +189,10 @@ A lot of code runs only a few times, so the first translation is quick and later
 - A Carry block with such exits counts how often each one is taken during its first 1,024 passes. If an exit turns out to
   be the common path, the block is translated again to follow that side. This happens at most three times.
 
+With `BIFROST_QUICK_START=1`, which is off by default, most new code gets an even simpler translation in front of Lean:
+`QuickStart.cpp` turns each instruction into x86 on its own, without IR. A program that is mostly new code then
+runs about three times faster. The code itself is slower, and Carry replaces it after the same 2,048 entries.
+
 Longer blocks help because guest registers can stay in x86 registers across what used to be a block edge.
 
 ### Registers

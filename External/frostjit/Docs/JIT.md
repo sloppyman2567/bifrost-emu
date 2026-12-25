@@ -27,7 +27,7 @@ the source directory and the files to start with.
 |---|---|
 | Shared decode and reference execution | `Interpreter/Decoder/`, `Interpreter/Core/`, `Interpreter/FloatSIMD/` |
 | Build and optimize IR | `FrostJIT/IR/`: `Ops.def` (every op and what the passes may assume about it), `Translate/`, `IR.hpp`, `Factories.hpp`, `Passes/` |
-| Plan a block and its exits | `FrostJIT/Compiler/`: `BlockCompiler.cpp` (the order of the stages), `BlockFormation.cpp`, `BlockFrame.cpp`, `BlockPrologue.cpp`, `LeanPrescan.cpp`, `BlockEpilogue.cpp`, `SideExit.cpp`, `BlockAnalysis.cpp` |
+| Plan a block and its exits | `FrostJIT/Compiler/`: `BlockCompiler.cpp` (the order of the stages), `BlockFormation.cpp`, `BlockFrame.cpp`, `BlockPrologue.cpp`, `LeanPrescan.cpp`, `BlockEpilogue.cpp`, `SideExit.cpp`, `BlockAnalysis.cpp`; `QuickStart.cpp` does all of it for new blocks when it is on |
 | Allocate registers and emit x86-64 | `FrostJIT/RegisterAlloc/`, `FrostJIT/CodeGen/`, `FrostJIT/Backend/X86Emitter.cpp` |
 | Profile and promote hot blocks | `FrostJIT/Carry/`: `HotSide.cpp`; `LoopReport.cpp` only reports |
 | Find and run the next block | `FrostJIT/Runtime/Dispatch/`: `Dispatch.cpp`, `DispatchCaches.hpp`, `Preemption.hpp`, `PollPage.hpp` |
@@ -60,6 +60,20 @@ eligible fresh translation; it doesn't exercise the normal promotion path.
 from the [disk cache](#persistent-translation-cache) are promoted the same way, after more entries.
 
 Every block ends at an `ISB`, because the program may expect code there that another thread has just written.
+
+### Quick start (experimental, off by default)
+
+`BIFROST_QUICK_START=1` adds a step in front of Lean. A new block goes from the decoded instructions straight to x86, without IR,
+optimizer or register allocator (`Compiler/QuickStart.cpp`). It holds up to 64 guest instructions, writes every result to the
+guest state at once and keeps registers only to save loads. After 2,048 entries (`BIFROST_CARRY_AFTER`) the block is translated
+again with Carry, so there is no such code without Carry.
+
+It covers the common integer instructions, loads and stores (also of vector registers) and branches. Another instruction ends the
+block, and a block that starts with one is a Lean block. A block that calls a native library routine, a recording for the disk
+cache and the tracing switches also stay with Lean.
+
+The count is a word behind the code buffer that belongs to a fixed 64 bytes of code. `-v` shows how many such blocks were made. The
+[history](archive/JIT-history.md#quick-start-2026-12-25) has the measurements.
 
 ### Regions (experimental, off by default)
 

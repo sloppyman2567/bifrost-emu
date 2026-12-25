@@ -1,7 +1,7 @@
 // BlockCompiler.cpp — FrostJIT block translation.
 //
-// translate_block() translates the ARM64 block at a guest pc to x86-64 code and publishes it. Its stages, in order; BlockBuild.hpp holds
-// what they hand on:
+// translate_block() translates the ARM64 block at a guest pc to x86-64 code and publishes it. With BIFROST_QUICK_START=1 a new block that
+// compile_quick (QuickStart.cpp) can take skips stages 1 to 6. The stages, in order; BlockBuild.hpp holds what they hand on:
 //   1. form_block (BlockFormation.cpp): decode and translate to IR, and decide where the block ends.
 //   2. optimize_block: the IR passes (IR/Passes/).
 //   3. prepare_block_frame (BlockFrame.cpp): size the frame, choose the vector or scalar FP cache.
@@ -546,35 +546,37 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
     b.carry_formation = b.carry_now && b.side_exits_allowed;
     b.region = carry_hot && b.carry_formation && core_->carry_tripped_.may_contain(start_pc) &&
                with_table([&](const FrostJIT& t) { return t.carry_regions_.count(start_pc) != 0; });
-    form_block(b);
-    if (b.instr_count == 0) {
-        make_executable();  // W^X: balance the make_writable() above
-        return nullptr;
+    if (!compile_quick(b)) {
+        form_block(b);
+        if (b.instr_count == 0) {
+            make_executable();  // W^X: balance the make_writable() above
+            return nullptr;
+        }
+        if (runs_interpreted(b)) {
+            publish_interpreted(b);
+            make_executable();
+            return nullptr;
+        }
+        classify_block(b);
+        optimize_block(b);
+        b.stack_bytes = prepare_block_frame(b.ir_block);  // the prologue chooses between this frame and the shared chain frame
+        plan_carry_profile(b);
+        emit_block_prologue(b);
+        plan_block_ops(b);
+        struct InstsScope {
+            const std::vector<IRInst>*& slot;
+            ~InstsScope() { slot = nullptr; }
+        } insts_scope{cur_insts_};
+        cur_insts_ = &b.ir_block.insts;
+        compile_block_ops(b);
+        if (fp_select_end_) close_fp_select();
+        emit_block_epilogue(b);
+        emit_block_cold_code(b);
+        if (dbg().regalloc_stats) print_regalloc_stats(b);
+        defer_guards_ = false;
+        write_allocation_profile(b.block_start, b.epilogue_off, b.recovery_start);
+        note_profile_sections(b.block_start, b.epilogue_off, b.recovery_start);
     }
-    if (runs_interpreted(b)) {
-        publish_interpreted(b);
-        make_executable();
-        return nullptr;
-    }
-    classify_block(b);
-    optimize_block(b);
-    b.stack_bytes = prepare_block_frame(b.ir_block);  // the prologue chooses between this frame and the shared chain frame
-    plan_carry_profile(b);
-    emit_block_prologue(b);
-    plan_block_ops(b);
-    struct InstsScope {
-        const std::vector<IRInst>*& slot;
-        ~InstsScope() { slot = nullptr; }
-    } insts_scope{cur_insts_};
-    cur_insts_ = &b.ir_block.insts;
-    compile_block_ops(b);
-    if (fp_select_end_) close_fp_select();
-    emit_block_epilogue(b);
-    emit_block_cold_code(b);
-    if (dbg().regalloc_stats) print_regalloc_stats(b);
-    defer_guards_ = false;
-    write_allocation_profile(b.block_start, b.epilogue_off, b.recovery_start);
-    note_profile_sections(b.block_start, b.epilogue_off, b.recovery_start);
     if (code_buf_overflow_) {
         const bool again = recover_from_overflow(b);
         make_executable();

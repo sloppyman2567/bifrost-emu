@@ -44,7 +44,7 @@ FrostJIT::FrostJIT() {
     int initial_prot = disable_wex
         ? (PROT_READ | PROT_WRITE | PROT_EXEC)
         : (PROT_READ | PROT_WRITE);
-    void* p = mmap(nullptr, code_buf_limit_ + PollPage::kBytes, initial_prot,
+    void* p = mmap(nullptr, code_mapping_bytes(), initial_prot,
                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (p == MAP_FAILED) {
         fprintf(stderr, "[frostjit] mmap code buffer failed (%zu bytes): %s\n",
@@ -53,6 +53,9 @@ FrostJIT::FrostJIT() {
     } else {
         code_buf_ = static_cast<uint8_t*>(p);
         host_pages_huge(code_buf_, code_buf_limit_);
+        if (uint8_t* const budgets = code_buf_ + code_buf_limit_ + PollPage::kBytes;
+            quick_budget_bytes() && mprotect(budgets, quick_budget_bytes(), PROT_READ | PROT_WRITE) == 0)
+            quick_budgets_ = reinterpret_cast<int32_t*>(budgets);
     }
     // Initialize W^X state. If we started RW (no EXEC), enable W^X and
     // mark the buffer as currently writable (since we just allocated it
@@ -106,7 +109,7 @@ FrostJIT::~FrostJIT() {
     poll_page_.detach();
     destroy_fault_recovery();
     if (code_buf_ && dbg().cpu_profile) prof_release_code(code_buf_, code_buf_limit_);
-    if (code_buf_) munmap(code_buf_, code_buf_limit_ + (is_recorder_ ? 0 : PollPage::kBytes));
+    if (code_buf_) munmap(code_buf_, code_mapping_bytes());
 }
 // ── W^X protection toggle (reference-counted) ──────────────────────────
 // make_writable: increment the write depth. If this is the first writer

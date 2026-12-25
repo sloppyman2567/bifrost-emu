@@ -29,6 +29,9 @@ JIT_CARRY_VALUES = {"on": "1", "off": "0"}
 # Regions (BIFROST_REGIONS, experimental, off unless it is set): the JIT translates a hot path through several calls as one piece.
 JIT_REGIONS = (("default", "Default (off)"), ("on", "On (experimental)"), ("off", "Off"))
 JIT_REGION_VALUES = {"on": "1", "off": "0"}
+# Quick start (BIFROST_QUICK_START, experimental, off unless it is set): new code gets a simple translation first, and Carry once it runs often.
+JIT_QUICK_STARTS = (("default", "Default (off)"), ("on", "On (experimental)"), ("off", "Off"))
+JIT_QUICK_START_VALUES = {"on": "1", "off": "0"}
 # What a gamepad does for an app that only takes touch: auto (the default) leaves the pad a pad and lets Start and Select
 # together turn on a touch cursor (BIFROST_ANDROID_CONTROLLER), gamepad never has a cursor and leaves Start and Select to the
 # game, cursor has the cursor on from the start.
@@ -93,7 +96,8 @@ CHOICES = {"bionic_time": ("stock", "inverse-v1"),
            "enter_key": tuple(name for name, _ in ENTER_KEYS),
            "jit_disk_cache": tuple(name for name, _ in JIT_DISK_CACHES),
            "jit_disk_cache_mb": tuple(name for name, _ in JIT_DISK_CACHE_SIZES),
-           "jit_carry": tuple(name for name, _ in JIT_CARRIES), "jit_regions": tuple(name for name, _ in JIT_REGIONS), "network": NETWORKS,
+           "jit_carry": tuple(name for name, _ in JIT_CARRIES), "jit_regions": tuple(name for name, _ in JIT_REGIONS),
+           "jit_quick_start": tuple(name for name, _ in JIT_QUICK_STARTS), "network": NETWORKS,
            "window_mode": tuple(name for name, _ in WINDOW_MODES),
            "resolution": tuple(name for name, _ in RESOLUTIONS),
            "rotation": tuple(name for name, _ in ROTATIONS),
@@ -104,7 +108,7 @@ CHOICES = {"bionic_time": ("stock", "inverse-v1"),
            "graphics_card": tuple(name for name, _ in GRAPHICS_CARDS),
            "phone": tuple(name for name, _ in PHONES)}
 KEYS = ("window_stats", "window_stats_mode", "back_key", "enter_key", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry", "jit_regions",
-        "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "graphics_card", "graphics_api", "amd_etc2", "phone", "gpu_name", "clipboard",
+        "jit_quick_start", "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "graphics_card", "graphics_api", "amd_etc2", "phone", "gpu_name", "clipboard",
         "notifications", "menu_entry", "google_account", "bionic_time")
 # Settings that are on or off. amd_etc2 is on by default: Bifrost decodes ETC2 textures and leaves AMD out of the
 # renderer name on an AMD GPU without ETC2, and offers ETC2 to Vulkan apps on any GPU without it (off
@@ -291,6 +295,8 @@ def launch_changes(settings):
         env["BIFROST_CARRY"] = JIT_CARRY_VALUES[settings["jit_carry"]]
     if settings.get("jit_regions") in JIT_REGION_VALUES:
         env["BIFROST_REGIONS"] = JIT_REGION_VALUES[settings["jit_regions"]]
+    if settings.get("jit_quick_start") in JIT_QUICK_START_VALUES:
+        env["BIFROST_QUICK_START"] = JIT_QUICK_START_VALUES[settings["jit_quick_start"]]
     if settings.get("network") == "offline":
         env["BIFROST_ANDROID_OFFLINE"] = "1"
     if "window_mode" in settings:
@@ -357,7 +363,7 @@ def auxiliary_arguments(emu_args):
 
 
 # The settings that can change how fast a game runs, for a benchmark's file.
-SPEED_SETTINGS = ("jit_disk_cache", "jit_carry", "jit_regions", "window_mode", "resolution", "frame_rate", "graphics_card", "graphics_api", "amd_etc2", "bionic_time",
+SPEED_SETTINGS = ("jit_disk_cache", "jit_carry", "jit_regions", "jit_quick_start", "window_mode", "resolution", "frame_rate", "graphics_card", "graphics_api", "amd_etc2", "bionic_time",
                   "window_stats")
 
 

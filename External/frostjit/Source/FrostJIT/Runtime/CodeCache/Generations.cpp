@@ -232,7 +232,7 @@ void FrostJIT::release_resources() {
     for (auto& compiler : compilers_) compiler.reset();
     free_compilers_.clear();
     if (code_buf_) {
-        munmap(code_buf_, code_buf_limit_ + PollPage::kBytes);
+        munmap(code_buf_, code_mapping_bytes());
         code_buf_ = nullptr;
         enter_ = nullptr;
         code_buf_used_ = 0;
