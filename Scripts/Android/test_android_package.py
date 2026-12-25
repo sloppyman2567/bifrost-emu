@@ -1462,7 +1462,7 @@ class LauncherLibraryTests(unittest.TestCase):
             tabs = dialog.findChild(QTabWidget)
             for index in range(tabs.count()):
                 tabs.setCurrentIndex(index); self.settle(); page = tabs.widget(index)
-                self.assertGreater(page.verticalScrollBar().maximum(), 0)
+                if tabs.tabText(index) != "Benchmarks": self.assertGreater(page.verticalScrollBar().maximum(), 0)    # short: none recorded
                 self.assertLessEqual(page.widget().width(), page.viewport().width(), "cut off at the side")
             tabs.setCurrentIndex(0); self.settle()
             choice = dialog.findChild(QComboBox); before = choice.currentIndex()
@@ -2460,7 +2460,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertEqual(dialog.back.currentIndex(), dialog.back.count() - 1)           # Left wraps round
         self.assertIn("‹", rows["Back key"].shown.text())
         self.press(window, pads.DPAD_DOWN); self.press(window, pads.DPAD_DOWN); self.press(window, pads.DPAD_DOWN)
-        self.assertEqual(self.row(), "Network")                                          # the dimmed "Stats layout" is skipped
+        self.assertEqual(self.row(), "Benchmarks…")                                      # the dimmed "Stats layout" is skipped
         self.press(window, pads.DPAD_UP)
         self.assertEqual(self.row(), "Show FPS, load and temperatures")
         self.press(window, pads.SOUTH)
@@ -2473,7 +2473,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertFalse(dialog.stats.isChecked())
         self.assertEqual(dialog.back.currentIndex(), 0)
         self.assertFalse(rows["Stats layout"].isEnabled())
-        self.press(window, pads.DPAD_RIGHT)
+        self.press(window, pads.DPAD_DOWN); self.assertEqual(self.row(), "Network"); self.press(window, pads.DPAD_RIGHT)
         self.press(window, pads.START)                                                   # Start saves
         self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
         other = self.settings_dialog(window)
@@ -2813,11 +2813,9 @@ class LauncherLibraryTests(unittest.TestCase):
         press(0); self.assertIn("Average: 50.0 to 55.0 FPS", self.window.sheet.note.text())
         press(0); press(1); self.assertIn("Average 55.0 FPS", self.window.sheet.note.text())
         self.assertEqual(rows(), ["Back", "Copy results", "Show file", "Delete…"])
-        self.window.sheet.rows[1].step(1); self.settle(lambda: self.window.sheet is None and self.qt.clipboard().text())
-        copied = self.qt.clipboard().text()
+        press(1); copied = self.qt.clipboard().text()
         self.assertIn("Average 55.0 FPS", copied); self.assertIn("Bifrost 2.4.0", copied); self.assertNotIn(str(self.root), copied)
-        self.assertIn("Results copied", self.window.notice_text.text())
-        entry(); self.settle(); press(1)
+        self.assertIn("Results copied", self.window.sheet.note.text())
         with patch.object(self.window, "open_path") as opened:
             self.window.sheet.rows[2].step(1); self.settle(lambda: opened.called)
         opened.assert_called_once_with(folder / "benchmarks")
@@ -2836,6 +2834,36 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertEqual(asked, [["Cancel", "Delete"]])
         self.settle(lambda: self.window.sheet and "Close" in rows())
         self.assertEqual(rows(), rows()[:1] + ["Close"]); self.assertFalse((folder / "benchmarks/2.json").exists())
+
+    def test_the_settings_hold_an_apps_benchmarks_in_both_layouts(self):
+        from qt_binding.QtWidgets import QTabWidget
+        from test_android_benchmark import write
+        window = self.pad_window(layout="desktop"); app = window.apps[0]; folder = window.state / app["package"]
+        dialog = self.settings_dialog(window); tabs = dialog.findChild(QTabWidget)
+        self.assertEqual([tabs.tabText(i) for i in range(tabs.count())], ["General", "Compatibility", "Benchmarks"])
+        tabs.setCurrentIndex(2); self.settle()
+        self.assertEqual(dialog.benchmark_text.text(), "Nothing recorded yet."); self.assertFalse(dialog.benchmark_copy.isVisible())
+        write(folder, "1", version="2.3.0"); write(folder, "2", fps=55.0, started="2026-12-24 08:00:00")
+        tabs.setCurrentIndex(0); tabs.setCurrentIndex(2); self.settle()
+        self.assertEqual(dialog.benchmark.count(), 3); self.assertIn("Average 55.0 FPS", dialog.benchmark_text.text())      # the newest first
+        dialog.benchmark_copy.click(); self.assertIn("Average 55.0 FPS", self.qt.clipboard().text())
+        self.assertEqual(dialog.benchmark_copy.text(), "Copied")
+        dialog.benchmark.setCurrentIndex(2); self.assertEqual(dialog.benchmark.currentText(), "Compare 2.3.0 with 2.4.0")
+        self.assertIn("Average: 50.0 to 55.0 FPS", dialog.benchmark_text.text()); self.assertFalse(dialog.benchmark_delete.isVisible())
+        dialog.benchmark_copy.click(); self.assertIn("Bifrost 2.3.0 against 2.4.0", self.qt.clipboard().text())
+        dialog.benchmark.setCurrentIndex(0)
+        with patch.object(self.launcher.android_benchmark.Path, "unlink") as unlink, patch.object(window, "delete_benchmark", return_value=False) as ask:
+            dialog.benchmark_delete.click()
+        self.assertEqual(ask.call_args.args[2], str(folder / "benchmarks/2.json")); unlink.assert_not_called()
+        self.assertNotIn("benchmark", " ".join(dialog.result_settings())); dialog.reject(); self.settle()
+        # The gamepad layout: a row of its page, and sheets over it that end where they began.
+        window = self.pad_window(layout="big"); dialog = self.settings_dialog(window)
+        row = next(row for row in dialog.pad_rows if row.name.text() == "Benchmarks…")
+        row.setFocus(); row.act(); self.settle(lambda: window.sheet)
+        self.assertIn("55.0 FPS", window.sheet.rows[1].name.text())
+        window.sheet.rows[1].step(1); self.settle(lambda: window.sheet and window.sheet.rows[0].name.text() == "Back")
+        window.sheet.close_sheet(); self.settle(lambda: window.sheet is None)
+        self.assertIs(window.sheet_widget, dialog); self.assertIs(self.qt.focusWidget(), row)
 
     def test_a_crash_says_what_was_missing_and_copies_a_report(self):
         from test_android_crash import PICKER, ended

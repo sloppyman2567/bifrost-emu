@@ -357,6 +357,8 @@ The launcher and the CLI edit the same per-app settings. In the desktop launcher
   Window stats and remembered size apply to the main app, not helper windows such as microG.
 - **Compatibility** has ETC2 texture decoding, JIT disk cache and Carry, Time conversion, the Android
   emulator flag (Runtime default / Off / On) and an editable property list.
+- **Benchmarks** has the app's [recordings](#benchmarks-2026-12-24): one's figures, or the two latest versions compared, to copy, show in the
+  file manager or delete. The gamepad layout has a **Benchmarks…** row under the window stats, and a game's menu has the same pages.
 
 For the emulator flag, **Off** stores `property.ro.kernel.qemu=0`; arbitrary saved values
 are preserved as a Custom choice. Native-only apps show the device controls

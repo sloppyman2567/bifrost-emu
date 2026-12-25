@@ -639,11 +639,17 @@ def page_class():
     return Page
 
 
+def benchmark_help(window):
+    how = "Press F9 in the game's window to start a recording, and F9 again to end it."
+    if getattr(window, "steamos", False): how += " On a Steam Deck, give a back button the F9 key in Steam's controller settings."
+    return how
+
+
 def settings_dialog(window, app, settings):
     """Edit one persistent app profile; changes are staged until Save."""
     from qt_binding.QtCore import QSize, Qt, QTimer, QUrl
     from qt_binding.QtGui import QDesktopServices, QIcon, QPalette
-    from qt_binding.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame,
+    from qt_binding.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame,
                                  QFormLayout, QHeaderView, QHBoxLayout, QLabel, QMenu, QPushButton, QScrollArea, QSizePolicy,
                                  QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
     import android_settings
@@ -910,6 +916,9 @@ def settings_dialog(window, app, settings):
             report = QLabel(text); report.setWordWrap(True)
             report.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse); compat.addWidget(report)
             tabs.addTab(Page(compatibility), "Compatibility")
+            tabs.addTab(Page(self.benchmark_page(dim)), "Benchmarks")
+            # Read when it is first looked at: every file holds all of its frames.
+            tabs.currentChanged.connect(lambda index: self.load_benchmarks() if index == 2 and not self.benchmark.count() else None)
             self.choices = {"window_stats_mode": self.stats_mode, "back_key": self.back, "enter_key": self.enter,
                             "jit_disk_cache": self.disk_cache, "jit_disk_cache_mb": self.disk_cache_mb, "jit_carry": self.carry, "jit_regions": self.regions, "network": self.network,
                             "window_mode": self.window_mode, "resolution": self.resolution,
@@ -938,6 +947,49 @@ def settings_dialog(window, app, settings):
             # The gamepad page's rows draw their own focus; the desktop widgets get a ring.
             if getattr(window, "big", False): self.pad_page(intro, tabs, buttons, managed)
             else: android_gamepad.focus_ring(self)
+
+        def benchmark_page(self, dim):
+            """The app's recordings (android_benchmark): one chosen from a list, with its figures and what can be done with it."""
+            page = QWidget(); column = QVBoxLayout(page); column.setContentsMargins(14, 14, 14, 14); column.setSpacing(12)
+            how = dim(QLabel(benchmark_help(window))); how.setWordWrap(True); column.addWidget(how)
+            self.benchmark = Choice(); self.benchmark.setAccessibleName("Recording"); column.addWidget(self.benchmark)
+            self.benchmark.currentIndexChanged.connect(self.show_benchmark)
+            self.benchmark_text = QLabel(); self.benchmark_text.setWordWrap(True); column.addWidget(self.benchmark_text)
+            self.benchmark_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            row = QHBoxLayout(); column.addLayout(row); column.addStretch()
+            self.benchmark_copy = QPushButton("Copy results"); self.benchmark_copy.clicked.connect(self.copy_benchmark)
+            self.benchmark_file = QPushButton("Show file"); self.benchmark_delete = QPushButton("Delete…")
+            self.benchmark_file.clicked.connect(lambda: window.open_path(window.state / app["package"] / android_benchmark.FOLDER))
+            self.benchmark_delete.clicked.connect(self.delete_benchmark)
+            for button in (self.benchmark_copy, self.benchmark_file, self.benchmark_delete): row.addWidget(button)
+            row.addStretch()
+            return page
+
+        def load_benchmarks(self):
+            """Fill the list, the newest first, and last a comparison of the two latest versions. Each entry holds (its text, the text
+            to copy, its file or None)."""
+            found = android_benchmark.recordings(window.state / app["package"]); names = android_benchmark.versions(found)
+            self.benchmark.clear()
+            for r in reversed(found):
+                self.benchmark.addItem(android_benchmark.title(r), ("\n".join(android_benchmark.brief(r)), android_benchmark.shareable(r), r["file"]))
+            if len(names) > 1:
+                sides = [[r for r in found if r["bifrost"] == name] for name in names[-2:]]
+                text = "\n".join(android_benchmark.brief_comparison(*sides)); title = "Compare {} with {}".format(*names[-2:])
+                self.benchmark.addItem(title, (text, f"{app['label']}, Bifrost {names[-2]} against {names[-1]}\n{text}", None))
+            self.benchmark.setVisible(bool(found)); self.show_benchmark()
+
+        def show_benchmark(self, *_):
+            text, _, file = self.benchmark.currentData() or ("Nothing recorded yet.", "", None)
+            self.benchmark_text.setText(text); self.benchmark_copy.setText("Copy results")
+            self.benchmark_copy.setVisible(self.benchmark.count() > 0); self.benchmark_delete.setVisible(file is not None)
+            self.benchmark_file.setVisible(self.benchmark.count() > 0 and not android_gamepad.in_game_mode())     # no file manager there
+
+        def copy_benchmark(self):
+            QApplication.clipboard().setText(self.benchmark.currentData()[1]); self.benchmark_copy.setText("Copied")
+
+        def delete_benchmark(self):
+            file = self.benchmark.currentData()[2]
+            if window.delete_benchmark(self, self.benchmark.currentText(), file): self.load_benchmarks()
 
         def pad_page(self, intro, tabs, buttons, managed):
             """The gamepad layout of this dialog: one large row per setting over the same widgets, changed with the d-pad or a
@@ -975,6 +1027,7 @@ def settings_dialog(window, app, settings):
                     choice("Resolution", self.resolution), choice("Rotation", self.rotation), choice("Controller", self.controller),
                     choice("Back key", self.back), choice("Enter key", self.enter),
                     toggle("Show FPS, load and temperatures", self.stats), choice("Stats layout", self.stats_mode),
+                    action("Benchmarks…", lambda: window.show_benchmarks(app)),
                     choice("Network", self.network), toggle("Share the clipboard with the desktop", self.clipboard),
                     choice("Notifications", self.notifications)]
             if managed: rows.append(toggle("Let this app use your Google account", self.google))
@@ -2990,8 +3043,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
         def show_benchmarks(self, app):
             """The app's recorded benchmarks (android_benchmark), the newest first."""
             found = android_benchmark.recordings(self.state / app["package"]); names = android_benchmark.versions(found)
-            how = "Press F9 in the game's window to start a recording, and F9 again to end it."
-            if self.steamos: how += " On a Steam Deck, give a back button the F9 key in Steam's controller settings."
+            how = benchmark_help(self)
             entries = [(android_benchmark.title(r), lambda r=r: self.show_benchmark(app, r), True, "") for r in reversed(found)]
             if len(names) > 1:
                 old, new = names[-2:]
@@ -2999,19 +3051,24 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.show_sheet(f"{app['label']}: benchmarks", entries + [("Close", None, True, "")],
                             how if found else "Nothing recorded yet. " + how)
 
-        def show_benchmark(self, app, recording):
+        def delete_benchmark(self, parent, title, file):
+            """Ask, then delete a recording's file; True once it is gone."""
+            if not confirm(parent, "Delete this benchmark?", title, "Delete"): return False
+            Path(file).unlink(missing_ok=True)
+            return True
+
+        def show_benchmark(self, app, recording, copied=False):
             def remove():
-                if not confirm(self, "Delete this benchmark?", android_benchmark.title(recording), "Delete"): return
-                Path(recording["file"]).unlink(missing_ok=True); self.show_benchmarks(app)
+                if self.delete_benchmark(self, android_benchmark.title(recording), recording["file"]): self.show_benchmarks(app)
             def copy():
                 application.clipboard().setText(android_benchmark.shareable(recording))
-                self.show_notice("Results copied. You can paste them anywhere now.")
+                self.show_benchmark(app, recording, copied=True)      # said here: the settings page may cover a notice
             self.show_sheet(android_benchmark.title(recording), [
                 ("Back", lambda: self.show_benchmarks(app), True, ""), ("Copy results", copy, True, ""),
                 *([] if android_gamepad.in_game_mode() else      # Game Mode shows no file manager
                   [("Show file", lambda: self.open_path(Path(recording["file"]).parent), True, "")]),
                 ("Delete…", remove, True, "danger")],
-                            "\n".join(android_benchmark.brief(recording)))
+                            "\n".join(["Results copied. You can paste them anywhere now.\n"] * copied + android_benchmark.brief(recording)))
 
         def compare_benchmarks(self, app, old, new):
             found = android_benchmark.recordings(self.state / app["package"])
