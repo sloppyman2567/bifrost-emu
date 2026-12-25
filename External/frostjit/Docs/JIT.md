@@ -15,6 +15,17 @@ The [older guide](archive/JIT-guide-2.0.0-beta.3.md) is a historical reference, 
 
 ## Overview
 
+### Tiers
+
+| Tier | Gets | Switch |
+|---|---|---|
+| [Quick start](#quick-start-experimental-off-by-default) | new blocks it covers | `BIFROST_QUICK_START=1`, off by default |
+| [Lean](#lean-first-carry-when-hot) | new blocks, and those quick start doesn't cover | always there |
+| [Carry](#lean-first-carry-when-hot) | blocks that have run often | `BIFROST_CARRY`, on by default |
+| [Regions](#regions-experimental-off-by-default) | hot paths of Carry blocks | `BIFROST_REGIONS=1`, off by default |
+
+A block starts in quick start or in Lean, so it passes through three tiers at most.
+
 ### Translation path
 
 The [block compiler](../Source/FrostJIT/Compiler/BlockCompiler.cpp) fetches guest instructions,

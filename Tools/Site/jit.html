@@ -36,6 +36,8 @@
     <div><h3>Warm helper processes</h3><p>Android starts an app's helper processes by forking a prepared process. Each
     child keeps the parent's translations, so it starts out running native code.</p></div>
   </div>
+  <p class="small">The JIT has four tiers. New code gets the Lean tier, or quick start if you turn it on. Code that runs often gets
+  Carry, and the busiest paths can get regions, which are off by default too.</p>
   <p class="small">Off by default: a disk cache that reuses translations from a
   previous launch. A background thread saves the code while the program runs. Code loaded from the cache is compiled again, with more
   optimization, once it runs often.</p>

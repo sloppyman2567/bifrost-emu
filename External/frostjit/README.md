@@ -1,6 +1,6 @@
 # FrostJIT
 
-FrostJIT 1.2.0 is a fast ARM64 CPU library for x86-64 Linux. It's the CPU core of
+FrostJIT 1.3.0 is an ARM64 CPU library for x86-64 Linux, and one of the fastest we've tested. It's the CPU core of
 [Bifrost](https://github.com/sloppyman2567/bifrost-emu): a JIT that translates guest code to x86-64 as it runs, a
 reference interpreter, guest memory, and the `frost::CPU` API that puts them together as a library.
 
@@ -9,6 +9,19 @@ It has no guest loader, Linux syscalls or graphics. Your program maps memory, lo
 built on the API alone.
 
 The host CPU needs SSE4.1 and FMA3, with AVX enabled by the OS.
+
+## Four tiers
+
+The JIT can translate code in four ways, from quick to thorough:
+
+| Tier | What it's for | On by default |
+|---|---|---|
+| Quick start | New code, running as soon as possible | No |
+| Lean | New code, with the usual optimizations | Yes |
+| Carry | Code that runs often: values stay in registers between blocks | Yes |
+| Regions | The busiest paths, through calls and returns as one piece | No |
+
+New code starts in quick start or Lean, so a piece of code goes through three of them at most.
 
 ## Build and test
 
