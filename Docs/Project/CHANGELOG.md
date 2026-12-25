@@ -14,6 +14,8 @@ Games feel much smoother than on 2.3.0. Bifrost needs 23% less processor time in
 app compiler. You can now also record how a game runs, feel your controller vibrate, use its triggers in more games, and download the
 libraries a Linux program is missing with one command.
 
+**Found a game or app that works?** Tell us in [the pinned issue on GitHub](https://github.com/sloppyman2567/bifrost-emu/issues/9), if you can with a picture or a video of it.
+
 ### Smoother games
 
 - **Zenless Zone Zero is far smoother in its city.** In a session of 23 minutes with city, puzzles and battles, no frame in the city took

@@ -10,6 +10,9 @@ The app library and `asgard compat` read the Android statuses from
 
 "Maintainer-confirmed" and "maintainer-reported" mean Bifrost's maintainer played it. How well a game runs depends on your PC: "good performance" is what the maintainer saw on their own desktop PC.
 
+**Found a game or app that works?** Comment on [the pinned issue on GitHub](https://github.com/sloppyman2567/bifrost-emu/issues/9), if you can with a picture or a video of it
+running. Its version and your graphics card help too. Hide your name, player ID and email address before you post.
+
 | Program | Kind | Status |
 |---|---|---|
 | [SpongeBob – Krusty Cook-Off 5.12.0](../Apps/spongebob.md) | Android, Unity/IL2CPP | Maintainer-confirmed play to level 16 with good performance; both age choices reach the lobby. |
