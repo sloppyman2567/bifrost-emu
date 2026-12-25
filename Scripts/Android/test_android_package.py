@@ -2066,7 +2066,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.press(window, pads.NORTH)                              # Y
         self.assertIsNotNone(window.sheet)
         self.assertEqual([row.name.text() for row in window.sheet.rows],
-                         ["Play", "App settings…", "Last session", "Clear data…", "Uninstall…"])
+                         ["Play", "App settings…", "Last session", "Benchmarks…", "Clear data…", "Uninstall…"])
         self.assertIsNone(self.qt.activePopupWidget())
         self.assertEqual(self.visible_windows(), [window])          # nothing opened as a window of its own
         self.assertFalse(window.pages.isEnabled())                  # the cards underneath cannot take the focus
@@ -2749,7 +2749,7 @@ class LauncherLibraryTests(unittest.TestCase):
         def items(app):
             return {a.text(): a.isEnabled() for a in self.window.build_menu(app).actions() if a.text()}
         self.assertEqual(items(self.app(1)), {"Play": True, "App settings…": True, "Last session": False,
-                                              "Clear data…": True, "Uninstall…": True})
+                                              "Benchmarks…": True, "Clear data…": True, "Uninstall…": True})
         running = items(self.app(1, state="running", session_id="s"))
         self.assertEqual((running["Stop"], running["Last session"], running["Clear data…"], running["Uninstall…"]),
                          (True, True, False, False))
@@ -2812,6 +2812,18 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertEqual(rows()[0], "Compare 2.3.0 with 2.4.0"); self.assertIn("55.0 FPS", rows()[1])       # the newest first
         press(0); self.assertIn("Average: 50.0 to 55.0 FPS", self.window.sheet.note.text())
         press(0); press(1); self.assertIn("Average 55.0 FPS", self.window.sheet.note.text())
+        self.assertEqual(rows(), ["Back", "Copy results", "Show file", "Delete…"])
+        self.window.sheet.rows[1].step(1); self.settle(lambda: self.window.sheet is None and self.qt.clipboard().text())
+        copied = self.qt.clipboard().text()
+        self.assertIn("Average 55.0 FPS", copied); self.assertIn("Bifrost 2.4.0", copied); self.assertNotIn(str(self.root), copied)
+        self.assertIn("Results copied", self.window.notice_text.text())
+        entry(); self.settle(); press(1)
+        with patch.object(self.window, "open_path") as opened:
+            self.window.sheet.rows[2].step(1); self.settle(lambda: opened.called)
+        opened.assert_called_once_with(folder / "benchmarks")
+        with patch.object(self.launcher.android_gamepad, "in_game_mode", return_value=True):
+            entry(); self.settle(); press(1); self.assertEqual(rows(), ["Back", "Copy results", "Delete…"])
+        press(0); press(1)
         # The question is a sheet in the gamepad layout. It waits in an event loop of its own, so a timer answers it.
         from qt_binding.QtCore import QTimer
         asked = []
@@ -2820,7 +2832,7 @@ class LauncherLibraryTests(unittest.TestCase):
             if sheet is None or sheet.loop is None: QTimer.singleShot(10, answer); return
             asked.append(rows()); sheet.rows[1].step(1)
         with patch.object(self.window, "big", True):
-            QTimer.singleShot(0, answer); self.window.sheet.rows[1].step(1); self.settle(lambda: asked)
+            QTimer.singleShot(0, answer); self.window.sheet.rows[3].step(1); self.settle(lambda: asked)
         self.assertEqual(asked, [["Cancel", "Delete"]])
         self.settle(lambda: self.window.sheet and "Close" in rows())
         self.assertEqual(rows(), rows()[:1] + ["Close"]); self.assertFalse((folder / "benchmarks/2.json").exists())

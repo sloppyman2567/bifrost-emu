@@ -36,8 +36,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - Press **F9** in an Android game to record how it runs, and **F9** again to stop. You see the average frame rate, the 1% and
   0.1% lows as MangoHud counts them, the longest frame and how much processor time a frame takes. You also see how busy your
   processor and graphics card were, and the most memory and graphics memory Bifrost used. A small timer shows while it records.
-- Every recording is kept. Choose **Benchmarks…** in a game's menu to look at them, or to compare two versions of Bifrost.
-  `asgard benchmark` does the same in a terminal. Record the same route about three times, because no two runs are alike.
+- Every recording is kept. Choose **Benchmarks…** in a game's menu to look at them, copy the results or
+  compare two versions of Bifrost. `asgard benchmark` shows and compares them in a terminal. Record the same route about three
+  times, because no two runs are alike.
 
 ### Speed
 

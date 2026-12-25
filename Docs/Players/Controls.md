@@ -59,7 +59,8 @@ You don't need to clear game data.
 
 1. Press **F9** in the game. A small timer shows that it's recording.
 2. Play for a minute or two, then press **F9** again. The result stays on screen for 20 seconds.
-3. Later, open the game's menu in Asgard and choose **Benchmarks…** to see it again.
+3. Later, open the game's menu in Asgard and choose **Benchmarks…** to see it again. **Copy results** puts the figures on the clipboard, and
+   **Show file** opens the folder with the recording.
 
 To find out whether a change helped, record the same route about three times before and three times after it.
 If the game already runs at its limit, such as 60 FPS, look at the processor time per frame instead of the frame rate.

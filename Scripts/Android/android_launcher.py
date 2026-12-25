@@ -3003,7 +3003,14 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             def remove():
                 if not confirm(self, "Delete this benchmark?", android_benchmark.title(recording), "Delete"): return
                 Path(recording["file"]).unlink(missing_ok=True); self.show_benchmarks(app)
-            self.show_sheet(android_benchmark.title(recording), [("Back", lambda: self.show_benchmarks(app), True, ""), ("Delete…", remove, True, "danger")],
+            def copy():
+                application.clipboard().setText(android_benchmark.shareable(recording))
+                self.show_notice("Results copied. You can paste them anywhere now.")
+            self.show_sheet(android_benchmark.title(recording), [
+                ("Back", lambda: self.show_benchmarks(app), True, ""), ("Copy results", copy, True, ""),
+                *([] if android_gamepad.in_game_mode() else      # Game Mode shows no file manager
+                  [("Show file", lambda: self.open_path(Path(recording["file"]).parent), True, "")]),
+                ("Delete…", remove, True, "danger")],
                             "\n".join(android_benchmark.brief(recording)))
 
         def compare_benchmarks(self, app, old, new):

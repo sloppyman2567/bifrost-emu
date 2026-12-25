@@ -181,6 +181,13 @@ def brief(r):
     return lines
 
 
+def shareable(r):
+    """A recording as text to paste elsewhere. Without the file's path, which holds the user's name."""
+    lines = [f"{r['app'] or 'App'}, {r['started'][:16]}, Bifrost {r['bifrost']}", *brief(r)]
+    if parts := [r[key] for key in ("cpu", "gpu") if r.get(key)]: lines.append("Computer: " + ", ".join(parts))
+    return "\n".join(lines)
+
+
 def brief_comparison(before, after):
     lines = [f"Runs: {len(before)} against {len(after)}"]
     for name, unit, digits, old, new, change, word in compare(before, after):
