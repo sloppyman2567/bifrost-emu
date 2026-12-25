@@ -185,7 +185,7 @@ Open **Updates…** in Asgard (or **Check for updates…** in the gamepad menu).
 release tags, not unreleased commits. Stable installs skip previews. An AppImage preview install also sees
 newer previews and stable releases.
 
-The library also looks by itself, once a day, and tells you when a new version is out. It only reads the list of
+The library also looks by itself, every two hours while it's open, and tells you when a new version is out. It only reads the list of
 releases from GitHub, and it never downloads or installs anything until you choose to. To switch this off, open
 **Library menu → About Bifrost…** and choose **Tell me about new versions**. The same page shows which version you have.
 

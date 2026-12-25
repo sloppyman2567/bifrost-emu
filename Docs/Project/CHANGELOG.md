@@ -61,8 +61,8 @@ These are results of test programs, compared with 2.3.0. How much a game gains d
 
 ### App library
 
-- Asgard tells you when a new version of Bifrost is out. It never downloads one by itself, and you can switch the notice off in
-  **Library menu → About Bifrost…**.
+- Asgard tells you when a new version of Bifrost is out. It looks every two hours while it's open. It never downloads one by itself, and
+  you can switch the notice off in **Library menu → About Bifrost…**.
 - You can set how much disk space the saved code of all apps may use: **Library menu → Disk cache limit…**. The default is now 8 GiB
   instead of 4, and the maximum is 64 GiB.
 - **Copy report** now says which phone, chip and graphics card the game saw, and what it was spoofed as.

@@ -2843,7 +2843,7 @@ echo "$2" | tr -d , > {limit}; echo "saved"; echo "Note: something overrides thi
             window.sheet.close_sheet(); window.set_disk_cache_limit("lots")
             self.assertIn("from 1,073 to 68,719 MB", window.notice_text.text()); self.assertTrue(saved("68719 MB")())
 
-    def test_a_newer_release_is_announced_once_a_day(self):
+    def test_a_newer_release_is_looked_for_and_announced_once(self):
         import android_updates
         window, asked, answer = self.window, [], ["9.9.0"]
         def check(root):
@@ -2863,7 +2863,7 @@ echo "$2" | tr -d , > {limit}; echo "saved"; echo "Note: something overrides thi
             window.update_retry = 0; answer[0] = "9.9.0"; look(window)
             self.assertEqual(window.notice_text.text(), "Bifrost 9.9.0 is out. You have 9.8.7.")
             self.assertEqual((window.updates_button.text(), menu(window)[0]), ("Update to 9.9.0", "Update to 9.9.0…"))
-            look(window); self.assertEqual(len(asked), 2)                   # once a day
+            look(window); self.assertEqual(len(asked), 2)                   # not again so soon
             window.go_back(); self.assertFalse(window.notice.isVisible())
             again = self.open_window(); again.watching_updates = True; look(again)
             self.assertEqual((len(asked), again.notice.isVisible(), again.updates_button.text()), (2, False, "Update to 9.9.0"))

@@ -527,7 +527,8 @@ def quit_reason(log_path):
     return f"{ending[0]}. {ending[1]}" if ending else None
 
 
-UPDATE_INTERVAL, UPDATE_RETRY = 24 * 3600, 3600    # seconds between looks for a new release, and after one that failed
+UPDATE_INTERVAL, UPDATE_RETRY = 2 * 3600, 3600    # seconds between looks for a new release, and after one that failed
+UPDATE_RECENT = 24 * 3600    # how long a look can say that there is no newer release
 ENDINGS = {}  # (session, state, log size) -> explain_ending's result: a log is scanned once per ended run.
 
 
@@ -2137,7 +2138,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.jobs, self.pending, self.cards = set(), {}, {}
             self.refreshing, self.outdated, self.apps, self.columns = False, False, [], 0
             self.checking_updates = False
-            # The daily look for a new release (watch_updates): the thread's Future, the version installed, and the newer one if any.
+            # The look for a new release every UPDATE_INTERVAL (watch_updates): the thread's Future, the version installed, and the newer one if any.
             self.watching_updates, self.update_look, self.update_retry = False, None, 0.0
             self.installed, self.update = "", None
             self.icons_scanned = None
@@ -2693,8 +2694,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             return 0 <= time.time() - checked < within
 
         def watch_updates(self):
-            """Once a day, unless it's switched off, ask GitHub on a thread whether a newer release is out, and say so. The answer
-            is kept, so a library opened again the same day says it without asking."""
+            """Every two hours, unless it's switched off, ask GitHub on a thread whether a newer release is out, and say so. The answer
+            is kept, so a library opened again sooner says it without asking."""
             if not self.watching_updates: return
             if self.update_look is None:
                 due = self.updates_automatic() and not self.updates_checked(UPDATE_INTERVAL) and time.monotonic() >= self.update_retry
@@ -3444,7 +3445,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 *([("Open licenses", lambda: self.open_path(folder), True, "")] if folder and not android_gamepad.in_game_mode() else []),
                 ("Tell me about new versions: " + ("on" if automatic else "off"), switch, True, ""),
                 ("Close", None, True, "")],
-                about_text(version.replace("bifrost-emu", "Bifrost"), release_status(version.split()[-1], newest, self.updates_checked(2 * UPDATE_INTERVAL)),
+                about_text(version.replace("bifrost-emu", "Bifrost"), release_status(version.split()[-1], newest, self.updates_checked(UPDATE_RECENT)),
                            theme()["text"].name(), qt_binding.NAME, qVersion(), folder is not None and folder.name == "licenses"))
 
         def copy_crash_report(self):

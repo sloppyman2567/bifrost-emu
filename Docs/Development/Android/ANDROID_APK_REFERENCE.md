@@ -83,7 +83,7 @@ Two installs, for example `/usr/local` and `~/.local`, are separate copies: whic
 (see [package and runtime ownership](#package-and-runtime-ownership)). To update an install, use its own prefix;
 the steps are in [Install and update](../../Players/INSTALL.md).
 
-**Check for updates** in the library checks published GitHub releases, not checkout commits. The library that `asgard` opens also looks once a day
+**Check for updates** in the library checks published GitHub releases, not checkout commits. The library that `asgard` opens also looks every two hours
 (`watch_updates`, off with `updates/automatic=false` in its settings) and only says that a newer release is out.
 It can download a checksum-verified installer for a recognized per-user AppImage installation. Opening that installer
 is a separate action, checked again against the current installation and blocked while app sessions or conflicting work
