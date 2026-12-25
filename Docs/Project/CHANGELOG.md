@@ -48,7 +48,7 @@ These are results of test programs, compared with 2.3.0 unless a line says other
   runs often. Android's own app compiler finishes 19% to 34% sooner with it. Subway Surfers loads about 13% sooner, which
   is a bit more than a second. Once a game has loaded, it plays the same. It's new and only one game has run with it, so it's
   experimental and off by default.
-- The **JIT disk cache** is on by default for Subway Surfers. It saves translated code for the next start and uses up to 1 GB of disk
+- The **JIT disk cache** is no longer experimental, and it's on by default for Subway Surfers. It saves translated code for the next start and uses up to 1 GB of disk
   space. You can turn it off under **Settings → Performance**.
 
 ### Controllers

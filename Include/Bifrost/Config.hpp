@@ -82,7 +82,7 @@ struct Config {
     bool     jit_no_selfloop   = false;    // BIFROST_NO_SELFLOOP
     bool     jit_no_wex        = false;    // BIFROST_NO_WEX
     bool     jit_no_fma3       = false;    // BIFROST_NO_FMA3
-    std::string jit_disk_cache;           // BIFROST_JIT_DISK_CACHE: "", "1" or "verify" (experimental)
+    std::string jit_disk_cache;           // BIFROST_JIT_DISK_CACHE: "", "1" or "verify"
     uint64_t jit_disk_cache_mb = 0;       // BIFROST_JIT_DISK_CACHE_MB (0: the default 1024)
     // The most all applications' stored code may take together, as a size with its unit ("20 GiB", "68719 MB"); empty is the
     // default. Every process that opens the cache cleans up for all of them, so they must agree: it belongs in a config

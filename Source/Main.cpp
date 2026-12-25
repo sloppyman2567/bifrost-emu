@@ -220,7 +220,7 @@ static void print_help(bool all) {
            "    --no-jit                use the interpreter only (the JIT is on by default)\n"
            "    --jit                   use the JIT (the default)\n"
            "    --jit-threshold N       interpret for N instructions, then switch to the JIT\n"
-           "    --jit-disk-cache[=verify]  experimental: reuse JIT translations across launches\n"
+           "    --jit-disk-cache[=verify]  reuse JIT translations across launches\n"
            "    --no-jit-disk-cache     do not use that cache\n"
            "    --jit-disk-cache-limit SIZE  save its limit for all apps together, then exit\n"
            "                            (such as \"20 GiB\"; default 8 GiB, from 1 to 64 GiB)\n"

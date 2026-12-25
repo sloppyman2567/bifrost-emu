@@ -13,8 +13,8 @@ BACK_KEYS = (("escape", "Esc"), ("backspace", "Backspace"), ("delete", "Delete")
 # Names accepted by [android] enter_key / BIFROST_ANDROID_ENTER_KEY: what Enter sends outside a text field, for games
 # that draw their own cursor.
 ENTER_KEYS = (("enter", "Enter"), ("dpad_center", "D-pad centre"), ("button_a", "Gamepad A"))
-# Experimental reuse of JIT translations across launches (BIFROST_JIT_DISK_CACHE); default follows [jit] disk_cache.
-JIT_DISK_CACHES = (("default", "Default (off)"), ("on", "On (experimental)"), ("off", "Off"),
+# Reuse of JIT translations across launches (BIFROST_JIT_DISK_CACHE); default follows [jit] disk_cache.
+JIT_DISK_CACHES = (("default", "Default (off)"), ("on", "On"), ("off", "Off"),
                    ("verify", "Verify against fresh compiles (slow)"))
 JIT_DISK_CACHE_VALUES = {"on": "1", "off": "0", "verify": "verify"}
 # On-disk budget per app in MB (BIFROST_JIT_DISK_CACHE_MB); default follows [jit] disk_cache_mb, normally 1024.

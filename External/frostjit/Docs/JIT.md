@@ -382,7 +382,7 @@ loads and stores keep their existing paths.
 
 ### Persistent translation cache
 
-The separate disk cache is experimental and off by default (`--jit-disk-cache` opts in).
+The separate disk cache is off by default (`--jit-disk-cache` opts in).
 It saves file-backed **Lean** translations, not Carry code, and no block that loops to itself.
 
 A thread that finds no record compiles the block as if there were no cache and leaves its address for the recorder.
