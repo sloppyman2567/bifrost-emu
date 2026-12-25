@@ -28,11 +28,19 @@ def a_minute(recording, key):
     return recording[key] * 60 / recording["seconds"] if recording["seconds"] else None
 
 
+def low_rate(frame_ms, one_in):
+    """The same as in Benchmark.cpp: the frame rate that one in `one_in` frames falls to or below."""
+    ms = sorted(frame_ms, reverse=True)[max(1, len(frame_ms) // one_in) - 1]
+    return 1000 / ms if ms > 0 else 0.0
+
+
 def load(path):
     """One recording, or None for a file that isn't one."""
     try:
         data = json.loads(Path(path).read_text())
-        if data["format"] != 1 or not data["frame_ms"]: return None
+        if data["format"] not in (1, 2) or not data["frame_ms"]: return None
+        # Format 1 averaged all of the slowest 1%, where a few freezes hid the rest of the run.
+        if data["format"] == 1: data.update(low_1=low_rate(data["frame_ms"], 100), low_01=low_rate(data["frame_ms"], 1000))
         for key in ("fps", "low_1", "low_01", "longest_ms", "seconds", "over_25", "over_50", "over_100"): float(data[key])
         str(data["bifrost"]), str(data["started"]), data["window"][1]
     except (OSError, ValueError, KeyError, IndexError, TypeError): return None

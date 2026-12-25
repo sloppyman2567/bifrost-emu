@@ -49,12 +49,11 @@ std::string number(double value, int digits = 2) {
   snprintf(text, sizeof(text), "%.*f", digits, std::isfinite(value) ? value : 0);
   return text;
 }
-// The frame rate of the slowest `share` of the frames, at least one. `slowest` is sorted, the longest first.
-double low_rate(const std::vector<float> &slowest, double share) {
-  const size_t count = std::max<size_t>(1, static_cast<size_t>(std::ceil(slowest.size() * share)));
-  double sum = 0;
-  for (size_t i = 0; i < count; ++i) sum += slowest[i];
-  return sum > 0 ? 1000.0 * count / sum : 0;
+// The frame rate that one in `one_in` frames falls to or below, as MangoHud has it (fps_metrics.h). `slowest` is sorted, the longest
+// first; with fewer frames than that it is the longest one's.
+double low_rate(const std::vector<float> &slowest, size_t one_in) {
+  const double ms = slowest[std::max<size_t>(1, slowest.size() / one_in) - 1];
+  return ms > 0 ? 1000 / ms : 0;
 }
 }  // namespace
 
@@ -69,8 +68,8 @@ void summarize(BenchmarkResult &r) {
   };
   r.seconds = sum / 1000;
   r.fps = sum > 0 ? 1000 * slowest.size() / sum : 0;
-  r.low_1 = low_rate(slowest, 0.01);
-  r.low_01 = low_rate(slowest, 0.001);
+  r.low_1 = low_rate(slowest, 100);
+  r.low_01 = low_rate(slowest, 1000);
   r.longest_ms = slowest.front();
   r.over_25 = over(25); r.over_50 = over(50); r.over_100 = over(100);
 }
@@ -125,7 +124,7 @@ BenchmarkResult Benchmark::finish() {
 }
 
 std::string benchmark_json(const BenchmarkResult &r, const std::string &launch) {
-  std::string out = "{\n  \"format\": 1,\n  \"bifrost\": " + quoted(VERSION);
+  std::string out = "{\n  \"format\": 2,\n  \"bifrost\": " + quoted(VERSION);
   const auto text = [&](const char *key, const std::string &value) { out += std::string(",\n  \"") + key + "\": " + quoted(value); };
   const auto figure = [&](const char *key, const std::string &value) { out += std::string(",\n  \"") + key + "\": " + value; };
   const auto known = [&](const char *key, double value, int digits) { figure(key, value < 0 ? "null" : number(value, digits)); };

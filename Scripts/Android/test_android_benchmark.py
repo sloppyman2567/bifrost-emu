@@ -20,7 +20,7 @@ PACKAGE = "org.example.game"
 def write(app, name, *, version="2.4.0", started="2026-12-24 07:00:00", fps=50.0, launch=None, **changes):
     """A recording as the emulator writes it."""
     folder = app / benchmark.FOLDER; folder.mkdir(parents=True, exist_ok=True)
-    data = {"format": 1, "bifrost": version, "started": started, "app": "Game", "backend": "Android Vulkan", "cpu": "CPU", "gpu": "Card",
+    data = {"format": 2, "bifrost": version, "started": started, "app": "Game", "backend": "Android Vulkan", "cpu": "CPU", "gpu": "Card",
             "spoofed_gpu": "", "window": [1920, 1080], "seconds": 60.0, "frames": 3000, "fps": fps, "low_1": fps / 2, "low_01": fps / 3,
             "longest_ms": 80.0, "over_25": 12, "over_50": 2, "over_100": 0, "pauses": 0, "busiest_thread": "Main", "busiest_ms": 900 / fps,
             "process_ms": 40.0, "cpu_percent": 30.0, "gpu_percent": None, "ram": 1, "vram": None,
@@ -36,7 +36,7 @@ class BenchmarkTests(unittest.TestCase):
     def test_recordings_are_listed_in_order_and_other_files_are_left_out(self):
         self.assertEqual(benchmark.recordings(self.app), [])
         write(self.app, "b", started="2026-12-24 08:00:00"); write(self.app, "a", started="2026-12-24 09:00:00")
-        write(self.app, "newer", format=2); write(self.app, "empty", frame_ms=[]); write(self.app, "odd", window=[1])
+        write(self.app, "newer", format=3); write(self.app, "empty", frame_ms=[]); write(self.app, "odd", window=[1])
         (self.app / benchmark.FOLDER / "half.json").write_text('{"format": 1')
         write(self.app, "note", started="2026-12-24 10:00:00", launch=["not", "a", "launch"])
         found = benchmark.recordings(self.app)
@@ -72,6 +72,14 @@ class BenchmarkTests(unittest.TestCase):
         self.assertNotIn("busiest thread, ms", other)                                       # not measured on one side
         self.assertIn("at their 60 FPS limit", benchmark.comparison(runs("2.3.0", 59.8, 60), runs("2.4.0", 59.9, 60)))
         self.assertIn("Average: 50.0 to 55.0 FPS (+10.0%, better)", benchmark.brief_comparison(old, new))
+
+    def test_the_lows_of_older_recordings_are_worked_out_again(self):
+        frames = [10.0] * 990 + [40.0] * 9 + [110.0]
+        old = self.recording("2.4.0", 50, format=1, low_1=21.3, low_01=9.1, frame_ms=frames)
+        self.assertAlmostEqual(old["low_1"], 25); self.assertAlmostEqual(old["low_01"], 1000 / 110)
+        self.assertEqual(self.recording("2.4.0", 50, low_1=30.0, frame_ms=frames)["low_1"], 30.0)
+        self.assertAlmostEqual(self.recording("2.4.0", 50, format=1, frame_ms=[20.0, 25.0])["low_1"], 40)
+        self.assertIsNone(self.recording("2.4.0", 50, format=1, frame_ms=["x", 1.0]))
 
     def test_a_recording_shows_what_was_in_use(self):
         one = self.recording("2.4.0", 50, cpu_percent=18.8, gpu_percent=47.7, ram=2984624128, vram=647430144)

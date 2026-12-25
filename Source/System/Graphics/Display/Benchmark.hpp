@@ -14,7 +14,7 @@ struct BenchmarkResult {
   int width = 0, height = 0;
   double seconds = 0;  // the frames' times added up
   double fps = 0;
-  double low_1 = 0, low_01 = 0;  // the frame rate of the slowest 1% and 0.1% of the frames
+  double low_1 = 0, low_01 = 0;  // the frame rate that 1% and 0.1% of the frames fall to or below
   double longest_ms = 0;
   // 25 ms: a frame that missed its turn on a 60 Hz screen, where frames take 16.7 or 33.3 ms.
   unsigned over_25 = 0, over_50 = 0, over_100 = 0;

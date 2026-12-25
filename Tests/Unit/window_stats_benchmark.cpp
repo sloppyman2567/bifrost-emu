@@ -30,13 +30,13 @@ int main(int argc, char **argv) {
   setenv("BIFROST_BENCHMARK_DIR", folder.c_str(), 1);
   setenv("BIFROST_BENCHMARK_LAUNCH", "{\"package\": \"a.b\"}", 1);
   {
-    // 990 frames of 10 ms, nine of 40 and one of 110: the slowest ten are 1%, the slowest one 0.1%.
+    // 990 frames of 10 ms, nine of 40 and one of 110: the tenth slowest is the 1% low, the slowest the 0.1% low.
     BenchmarkResult r;
     r.frame_ms.assign(990, 10);
     r.frame_ms.insert(r.frame_ms.begin() + 500, 9, 40);
     r.frame_ms.insert(r.frame_ms.begin() + 100, 110);
     summarize(r);
-    assert(near(r.seconds, 10.37) && near(r.fps, 1000 / 10.37) && near(r.low_1, 10000.0 / 470) && near(r.low_01, 1000.0 / 110));
+    assert(near(r.seconds, 10.37) && near(r.fps, 1000 / 10.37) && near(r.low_1, 25) && near(r.low_01, 1000.0 / 110));
     assert(r.longest_ms == 110 && r.over_25 == 10 && r.over_50 == 1 && r.over_100 == 1);
     BenchmarkResult few;
     few.frame_ms = {20, 25};

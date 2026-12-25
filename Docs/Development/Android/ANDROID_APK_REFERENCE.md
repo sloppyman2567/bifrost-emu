@@ -466,7 +466,9 @@ asgard benchmark APP --json                    # the files' contents, every fram
 
 - Frame times are the gaps between presents (`Source/System/Graphics/Display/Benchmark.cpp`). A freeze in a visible window counts. Time while the
   window is minimised or covered does not, and `pauses` says how often that happened.
-- "1% low" and "0.1% low" are the frame rate of the slowest 1% and 0.1% of the frames, taken together.
+- "1% low" and "0.1% low" are the frame rate that 1% and 0.1% of the frames fall to or below, worked out as in MangoHud. A few freezes in a
+  long run barely move the 1% low; the longest frame and the frames over 25, 50 and 100 ms show those. Recordings in the older `format` 1 averaged
+  all of those slowest frames, so their lows are worked out again when they are read; the files stay as they are.
 - "CPU a frame" is processor time, from the threads' own clocks: the busiest thread's and the whole emulator's. It still shows a difference
   when both runs sit at the game's frame limit.
 - A comparison calls something better or worse only with two or more runs on each side that don't overlap. It names what else was
