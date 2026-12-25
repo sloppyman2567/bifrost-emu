@@ -40,5 +40,5 @@ Start with [current performance results](../Development/PERFORMANCE.md). These r
 - [Matched `-O2` Linux CoreMark](perf/coremark-2026-12-14.md) and [the December 15 rerun with `-O2` and `-O3` builds](perf/linux-coremark-2026-12-15.md)
 - [CoreMark and small programs on December 18](perf/coremark-and-small-programs-2026-12-18.md), with an A/B against the December 15 build
 - [Floating-point, NEON and mixed workloads](perf/fp-mixed-2026-12-14.md)
-- [Waydroid libndk and native Android CoreMark](perf/waydroid-2026-12-14.md) and [the December 15 rerun](perf/android-frostjit-waydroid-2026-12-15.md)
+- [Waydroid libndk and native Android CoreMark](perf/waydroid-2026-12-14.md), [the December 15 rerun](perf/android-frostjit-waydroid-2026-12-15.md) and [Bifrost 2.4.0](perf/android-waydroid-2026-12-25.md)
 - [Android CoreMark: cache off, recording and replay](perf/android-coremark-cache-2026-12-15.md)

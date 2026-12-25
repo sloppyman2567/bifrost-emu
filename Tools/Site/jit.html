@@ -57,9 +57,10 @@ $coremark_rows
     </table>
   </figure>
   <h3 class="table-title">Against Waydroid</h3>
-  <p>In a <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid">December 15 comparison</a>,
-  FrostJIT scored about 3% above Waydroid's ARM translator on Android CoreMark. It was faster on three smaller loops,
-  and Waydroid was still well ahead on two floating-point ones. The two use different loaders, so this isn't a pure JIT comparison.</p>
+  <p>In a <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid">December 25 comparison</a>,
+  FrostJIT 2.4.0 scored 19% above Waydroid's ARM translator on Android CoreMark, and 24% above it with JIT regions on. It was also faster
+  at function calls, dictionaries, sorting, physics, locks and compression. Waydroid is still ahead on brand-new code, vector and matrix
+  arithmetic, and allocating memory. The two use different loaders, so this isn't a pure JIT comparison.</p>
   <h3 class="table-title">Loading and decoding</h3>
   <p>In <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#melon-sandbox-startup">offline Melon Sandbox tests</a>,
   the first frame took about 17 seconds with an empty disk cache and 13 with a populated one.
