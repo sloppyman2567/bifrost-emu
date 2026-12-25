@@ -1849,7 +1849,8 @@ window removes the pads it had.
 For an app that only takes touch, `Window/PadCursor.hpp` (SDL-free, tested by `make test-android-pad-cursor`) turns a pad into a
 pointer. The per-app `controller` setting (`[android] controller`, `BIFROST_ANDROID_CONTROLLER`) picks `auto` (the default: the
 pad stays a pad, and Start and Select pressed within 350 ms of each other turn the cursor on and off), `gamepad` (never; Start
-and Select are the game's) or `cursor` (on from the start). While it is on, the left stick moves the pointer (a dead zone of
+and Select are the game's) or `cursor` (on from the start). In `auto` and `cursor`, a click of the right stick while Select is held starts and ends a
+[benchmark](ANDROID_APK_REFERENCE.md#benchmarks-2026-12-24). While the cursor is on, the left stick moves the pointer (a dead zone of
 0.15 and a squared curve, about 1.1 panel heights per second at full deflection; the left trigger slows it to a quarter and the
 right doubles it), A is the primary finger and X a second one that stays where it went down, and the pointer is kept inside the
 app's panel (a fixed-size app's panel, else the window's pixels). The events are the ones a mouse makes (`kMouseFinger` and

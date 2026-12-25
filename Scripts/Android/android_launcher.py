@@ -639,10 +639,8 @@ def page_class():
     return Page
 
 
-def benchmark_help(window):
-    how = "Press F9 in the game's window to start a recording, and F9 again to end it."
-    if getattr(window, "steamos", False): how += " On a Steam Deck, give a back button the F9 key in Steam's controller settings."
-    return how
+BENCHMARK_HELP = ("Press F9 in the game's window to start a recording, and again to end it. On a controller, hold Select and click the "
+                  "right stick.")
 
 
 def settings_dialog(window, app, settings):
@@ -724,7 +722,7 @@ def settings_dialog(window, app, settings):
             self.controller.setCurrentIndex(max(0, self.controller.findData(settings.get("controller", "auto"))))
             self.controller.setToolTip("For an app that only takes touch. Auto: the pad stays a pad, and Start and Select held "
                                        "together turn a touch cursor on or off (left stick moves, A touches, X is a second "
-                                       "finger). Gamepad only: never a cursor, and the game gets Start and Select. Touch cursor "
+                                       "finger). Gamepad only: never a cursor, and the game gets Start and Select, so a controller can't start a benchmark. Touch cursor "
                                        "always on: the cursor is there from the start")
             form.addRow("Controller", self.controller)
             self.back = Choice()
@@ -951,7 +949,7 @@ def settings_dialog(window, app, settings):
         def benchmark_page(self, dim):
             """The app's recordings (android_benchmark): one chosen from a list, with its figures and what can be done with it."""
             page = QWidget(); column = QVBoxLayout(page); column.setContentsMargins(14, 14, 14, 14); column.setSpacing(12)
-            how = dim(QLabel(benchmark_help(window))); how.setWordWrap(True); column.addWidget(how)
+            how = dim(QLabel(BENCHMARK_HELP)); how.setWordWrap(True); column.addWidget(how)
             self.benchmark = Choice(); self.benchmark.setAccessibleName("Recording"); column.addWidget(self.benchmark)
             self.benchmark.currentIndexChanged.connect(self.show_benchmark)
             self.benchmark_text = QLabel(); self.benchmark_text.setWordWrap(True); column.addWidget(self.benchmark_text)
@@ -3043,7 +3041,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
         def show_benchmarks(self, app):
             """The app's recorded benchmarks (android_benchmark), the newest first."""
             found = android_benchmark.recordings(self.state / app["package"]); names = android_benchmark.versions(found)
-            how = benchmark_help(self)
+            how = BENCHMARK_HELP
             entries = [(android_benchmark.title(r), lambda r=r: self.show_benchmark(app, r), True, "") for r in reversed(found)]
             if len(names) > 1:
                 old, new = names[-2:]

@@ -378,6 +378,7 @@ int main() {
     auto must = [](bool ok, const char *what) {   // CHECK returns from main; a lambda that returns events cannot use it
       if (!ok) { std::fprintf(stderr, "SDL3 pad cursor check failed: %s\n", what); std::exit(1); }
     };
+    bool benchmark = false;
     auto play = [&](const char *script, int mode) {
       frost::set_pad_cursor_mode(mode);
       setenv("BIFROST_TEST_SDL_BINDING_FAIL", "1", 1);
@@ -398,6 +399,7 @@ int main() {
       }
       unsetenv("BIFROST_TEST_SDL_EVENT");
       unsetenv("BIFROST_TEST_SDL_BINDING_FAIL");
+      benchmark = pads->take_benchmark_key();
       pads.reset();
       frost::set_pad_cursor_mode(-1);
       return seen;
@@ -420,6 +422,13 @@ int main() {
     seen = play("pad:added,start-down,select-down,a-down,a-up", 1);
     CHECK(seen.size() == 5 && pad_key(seen[1], kKeyStart, 0) && pad_key(seen[2], kKeySelect, 0) && pad_key(seen[3], kKeyA, 0));
     for (const Seen &s : seen) CHECK(s.type != BIFROST_WINDOW_POINTER);
+    CHECK(!benchmark);
+    // Select and the right stick are F9: the game sees Select come and go, and nothing of the stick. In gamepad mode it sees both.
+    constexpr int kKeyRightStick = 107;
+    seen = play("pad:added,select-down,r3-down,r3-up,select-up", 0);
+    CHECK(benchmark && seen.size() == 3 && pad_key(seen[1], kKeySelect, 0) && pad_key(seen[2], kKeySelect, 1));
+    seen = play("pad:added,select-down,r3-down,r3-up,select-up", 1);
+    CHECK(!benchmark && seen.size() == 5 && pad_key(seen[2], kKeyRightStick, 0) && pad_key(seen[3], kKeyRightStick, 1));
     // Cursor mode: on from the start, so A is a touch straight away; X is a second finger.
     seen = play("pad:added,a-down,a-up,x-down,x-up", 2);
     CHECK(seen.size() == 5);

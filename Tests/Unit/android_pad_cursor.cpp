@@ -87,6 +87,23 @@ int main() {
     assert(!c.active() && out.empty());
     assert(!c.button(pb::kSouth, true, 100, out) && !c.axis(pa::kLeftX, 30000));
   }
+  // Select held, however long, and the right stick clicked: one benchmark press each time, and the game gets its Select back.
+  {
+    PadCursor c; Outputs out;
+    assert(!c.button(pb::kRightStick, true, 0, out) && !c.button(pb::kRightStick, false, 10, out));      // alone it is the game's
+    assert(!c.button(pb::kBack, true, 100, out) && out.empty());
+    assert(c.button(pb::kRightStick, true, 5000, out));
+    assert(count(out, PadCursor::Output::Benchmark) == 1 && first(out, PadCursor::Output::ReleaseToGame)->button == pb::kBack);
+    out.clear();
+    assert(c.button(pb::kRightStick, false, 5100, out) && c.button(pb::kRightStick, true, 5200, out));   // again, Select still held
+    assert(count(out, PadCursor::Output::Benchmark) == 1 && !first(out, PadCursor::Output::ReleaseToGame));
+    out.clear();
+    assert(c.button(pb::kBack, false, 5300, out) && c.button(pb::kRightStick, false, 5400, out) && out.empty() && !c.active());
+    assert(!c.button(pb::kBack, true, 6000, out) && !c.button(pb::kBack, false, 6100, out));             // the next Select is the game's
+    assert(!c.button(pb::kRightStick, true, 6200, out) && out.empty());
+    PadCursor g(PadCursorMode::Gamepad);
+    assert(!g.button(pb::kBack, true, 0, out) && !g.button(pb::kRightStick, true, 100, out) && out.empty());
+  }
   // Cursor mode starts on and the chord still switches it off.
   {
     PadCursor c(PadCursorMode::Cursor); Outputs out;

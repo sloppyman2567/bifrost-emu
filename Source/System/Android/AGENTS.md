@@ -399,7 +399,7 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   ask about a new pad. Stopping on lost focus or a closing window is the backend's job. Its check is `MANAGED_VIBRATION_OK`.
 - The pad cursor (`Window/PadCursor.hpp`, SDL-free) takes the left stick, triggers, A and X while it is on, and Start+Select
   switch it. Whatever it takes it must give back: a chord sends the game the release of the Start or Select it already saw,
-  and turning it on releases A and X and centres the stick and triggers for the game. Its events are a mouse's
+  and Select held with a click of the right stick is the benchmark key (`take_benchmark_key`, as F9). Turning the cursor on releases A and X and centres the stick and triggers for the game. Its events are a mouse's
   (`kMouseFinger`, `kMouseSecondFinger`) in app pixels, and they hide the desktop pointer like any pad use
   (`pad_hides_pointer`). Run `make test-android-pad-cursor` and `make test-android-sdl-backend`.
 - Wheel, trackpad pinch and middle-drag input become synthetic two-finger gestures in `Window/WheelGestures`

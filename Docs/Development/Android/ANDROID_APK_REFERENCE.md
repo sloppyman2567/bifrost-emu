@@ -454,7 +454,8 @@ to the shared realm broker.
 
 ### Benchmarks (2026-12-24)
 
-**F9** in an Android app's window starts a recording and ends it; the app never sees the key. Closing the window ends one too, and after
+**F9** in an Android app's window starts a recording and ends it; the app never sees the key. On a controller, hold **Select** and click the
+**right stick**: the app sees Select pressed and released, but not the click. With `controller gamepad` both buttons are the app's. Closing the window ends one too, and after
 30 minutes it ends by itself. The figures show in the window for 20 seconds, whatever `window_stats` says, and the recording goes to
 `benchmarks/DATE_TIME.json` in the app's state folder. Without a launcher, `BIFROST_BENCHMARK_DIR` names the folder.
 

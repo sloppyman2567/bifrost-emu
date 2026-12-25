@@ -1043,10 +1043,10 @@ def benchmarks(args):
         counted = [(app, len(android_benchmark.recordings(args.state_root / app["package"])))
                    for app in installed_apps(args.state_root, sessions=False)]
         lines = [f"{app['label']}  {app['package']}  {count} recorded" for app, count in counted if count]
-        print("\n".join(lines) or "No benchmark recorded yet. Press F9 in a game's window to start one, and again to end it.")
+        print("\n".join(lines) or "No benchmark recorded yet. Press F9 in a game's window to start one, and again to end it. On a controller, hold Select and click the right stick.")
         return 0
     found = android_benchmark.recordings(args.state_root / args.package)
-    if not found: raise ValueError("No benchmark recorded for this app. Press F9 in its window to start one, and again to end it.")
+    if not found: raise ValueError("No benchmark recorded for this app. Press F9 in its window to start one, and again to end it. On a controller, hold Select and click the right stick.")
     if args.compare:
         print(android_benchmark.comparison(*(android_benchmark.select(found, text) for text in args.compare)))
         return 0

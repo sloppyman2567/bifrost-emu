@@ -31,7 +31,7 @@ Still no cursor? Check the game's **Settings → Controller** in Asgard, save an
 
 - **Auto** lets you switch between the two modes with the shortcut.
 - **Touch cursor always on** starts with the cursor.
-- **Gamepad only** gives Start and Select to the game. The cursor shortcut won't work.
+- **Gamepad only** gives Start and Select to the game. The cursor and recording shortcuts won't work.
 
 ## Vibration
 
@@ -57,13 +57,13 @@ You don't need to clear game data.
 
 ## See how a game runs
 
-1. Press **F9** in the game. A small timer shows that it's recording.
-2. Play for a minute or two, then press **F9** again. The result stays on screen for 20 seconds.
+1. Press **F9** in the game. On a controller, hold **Select** and click the **right stick**. A small timer shows that it's recording.
+2. Play for a minute or two, then do the same again. The result stays on screen for 20 seconds.
 3. Later, open the game's settings in Asgard and choose **Benchmarks** to see it again. It's a tab on the desktop and a row in the
    gamepad layout. **Copy results** puts the figures on the clipboard, and **Show file** opens the folder with the recording.
 
 To find out whether a change helped, record the same route about three times before and three times after it.
 If the game already runs at its limit, such as 60 FPS, look at the processor time per frame instead of the frame rate.
-On a Steam Deck, give a back button the F9 key in Steam's controller settings.
+The controller shortcut is off if the game's **Controller** setting is **Gamepad only**. On a Steam Deck, Select is the **View** button.
 
 [Full gamepad reference](../Development/Android/ANDROID_APK_REFERENCE.md#gamepad) · [All settings](../Development/Android/ANDROID_APK_REFERENCE.md#per-app-settings)

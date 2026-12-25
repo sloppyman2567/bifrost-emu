@@ -286,7 +286,7 @@
   `reserve` and `reserve_unit` hold room for the widest figure and unit, and notes are cut to the table's width.
   The frame-time graph reads `Clock`'s ring of presentation gaps (`kFrameHistory`), sent in the `Packet`. The 5x7
   bitmap font in `StatsOverlay.cpp` is only for the separate stats window.
-- A benchmark (`Display/Benchmark.cpp`, F9 in an Android window through `take_benchmark_key`) is a `State` member in `WindowStats.cpp`, and the
+- A benchmark (`Display/Benchmark.cpp`, F9 or a controller's Select and right stick in an Android window, through `take_benchmark_key`) is a `State` member in `WindowStats.cpp`, and the
   statistics it samples run for it while they are off. Nothing that costs time may run in a recording and not in the next: it begins once
   the session's memory was read in full (two seconds at most), and `recordings` stops the page-table walk while the estimate goes on. The session sampler rests when `update` has not asked for three seconds, so a recording
   leaves nothing running behind it. F9 exists only in the SDL3 backend; the headless build has to compile without it. The file's `format` is 2. `Scripts/Android/android_benchmark.py` reads it and

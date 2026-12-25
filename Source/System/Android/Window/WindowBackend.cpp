@@ -1824,6 +1824,9 @@ private:
       case PadCursor::Output::ReleaseToGame:
         release_game_button(o.button, time_ms);
         break;
+      case PadCursor::Output::Benchmark:
+        benchmark_key_ = !benchmark_key_;
+        break;
       case PadCursor::Output::Toggled:
         std::fprintf(stderr, "[android-window] controller cursor %s\n", o.on ? "on" : "off");
         if (o.on) {
@@ -2163,7 +2166,7 @@ private:
   static constexpr int32_t kMouseFinger = 0, kMouseSecondFinger = 1, kFirstTouchFinger = 2;
   uint32_t mouse_fingers_ = 0; // bit per mouse finger reported down
   bool visible_ = true;        // the last BIFROST_WINDOW_VISIBILITY state reported
-  bool benchmark_key_ = false;  // F9 since the last take_benchmark_key
+  bool benchmark_key_ = false;  // F9, or Select and the right stick, since the last take_benchmark_key
   bool dark_ = false;          // the colour scheme last reported (BIFROST_WINDOW_THEME), or at open
   bool clipboard_stale_ = false;  // the desktop clipboard may have changed since poll_clipboard last read it
   static constexpr const char *kClipboardImage = "image/png";

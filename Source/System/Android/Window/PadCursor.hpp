@@ -3,7 +3,8 @@
 // The window backend feeds it SDL's gamepad buttons and axes and the clock; it says what to do in return: pointer events at
 // app pixels (the same events a mouse makes, so the app sees ordinary touch) and which buttons the game must not see. Start
 // and Select pressed together switch it on and off (mode Auto); mode Gamepad never has a cursor, mode Cursor starts with it
-// on. While it is on the left stick moves the pointer (the left trigger slows it, the right trigger speeds it up), A is the
+// on. Select held and the right stick clicked starts or ends a benchmark, cursor or not (never in mode Gamepad).
+// While it is on the left stick moves the pointer (the left trigger slows it, the right trigger speeds it up), A is the
 // primary finger and X a second one that stays where it went down; the other buttons and the right stick still reach the game.
 //
 // No SDL here: buttons and axes use SDL_GamepadButton and SDL_GamepadAxis numbers, so the logic is tested on its own.
@@ -12,19 +13,20 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace frost {
 
 enum class PadCursorMode { Auto = 0, Gamepad = 1, Cursor = 2 };
 
-namespace padbtn { constexpr int kSouth = 0, kWest = 2, kBack = 4, kStart = 6; }
+namespace padbtn { constexpr int kSouth = 0, kWest = 2, kBack = 4, kStart = 6, kRightStick = 8; }
 namespace padaxis { constexpr int kLeftX = 0, kLeftY = 1, kLeftTrigger = 4, kRightTrigger = 5; }
 
 class PadCursor {
 public:
   struct Output {
-    enum Kind { Move, Down, Up, ReleaseToGame, Toggled } kind = Move;
+    enum Kind { Move, Down, Up, ReleaseToGame, Toggled, Benchmark } kind = Move;
     int finger = 0;       // 0 the primary finger, 1 the second
     float x = 0, y = 0;   // app pixels
     bool held = false;    // Move: the primary finger is down, so this is a drag and not a hover
@@ -60,6 +62,7 @@ public:
   bool button(int button, bool down, int64_t ms, std::vector<Output> &out) {
     if (mode_ == PadCursorMode::Gamepad) return false;
     if (button == padbtn::kStart || button == padbtn::kBack) return chord(button, down, ms, out);
+    if (button == padbtn::kRightStick) return benchmark(down, out);
     if (!active_) return false;
     if (button == padbtn::kSouth || button == padbtn::kWest) {
       const int finger = button == padbtn::kSouth ? 0 : 1;
@@ -108,6 +111,18 @@ public:
   }
 
 private:
+  // The right stick's click while Select is held, however long. The Select the game already saw is taken back.
+  bool benchmark(bool down, std::vector<Output> &out) {
+    if (!down) return std::exchange(swallow_stick_, false);
+    if (!back_down_) return false;
+    Output record; record.kind = Output::Benchmark; out.push_back(record);
+    if (!swallow_back_) {
+      Output release; release.kind = Output::ReleaseToGame; release.button = padbtn::kBack;
+      out.push_back(release);
+    }
+    swallow_back_ = swallow_stick_ = true;
+    return true;
+  }
   bool chord(int button, bool down, int64_t ms, std::vector<Output> &out) {
     const bool start = button == padbtn::kStart;
     bool &mine = start ? start_down_ : back_down_;
@@ -149,7 +164,7 @@ private:
   float stick_x_ = 0, stick_y_ = 0;
   bool slow_ = false, fast_ = false;
   bool fingers_[2] = {false, false};
-  bool start_down_ = false, back_down_ = false, swallow_start_ = false, swallow_back_ = false;
+  bool start_down_ = false, back_down_ = false, swallow_start_ = false, swallow_back_ = false, swallow_stick_ = false;
   int64_t start_ms_ = 0, back_ms_ = 0;
   int64_t last_ms_ = INT64_MIN;
 };

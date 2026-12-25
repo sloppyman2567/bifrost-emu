@@ -107,7 +107,7 @@ queue and software renderer. It does not drain game events or change guest GPU
 state. Closing a stats window leaves the game running. Game-window destruction
 closes that window's stats UI. No font files or SDL_ttf are required.
 
-The panel also shows a [benchmark](Android/ANDROID_APK_REFERENCE.md#benchmarks-2026-12-24) (**F9** in an Android window): a timer while it
+The panel also shows a [benchmark](Android/ANDROID_APK_REFERENCE.md#benchmarks-2026-12-24) (**F9**, or Select and a click of the right stick, in an Android window): a timer while it
 records and the result for 20 seconds, above the statistics or alone while they are off.
 
 ## In-window overlay
