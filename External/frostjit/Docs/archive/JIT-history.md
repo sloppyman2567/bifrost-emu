@@ -2,6 +2,19 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## 2.4.0 against the released 2.3.0 (2026-12-25)
+
+Both built the same way on one PC (Ryzen 7 5800X3D), default settings, paired alternating runs, user cycles of the whole run. Standard errors in brackets.
+
+| Program | Cycles | Instructions |
+|---|---|---|
+| dex2oat64, service-art.jar | -15.1% (0.4) | -0.8% |
+| dex2oat64, core-icu4j.jar | -21.7% (0.3) | -2.8% |
+| Box2D stand-in, 200 steps | -22.6% (0.5) | -23.5% |
+| Menu stand-in, Android mode | -3.1% (0.7) | -3.7% |
+
+A pair of lock and unlock on a free Bionic mutex: 22.5 to 7.0 ns. Bionic's `sincosf`: 19 to 10.5 ns. No game was compared.
+
 ## x29 and x30 within a one-byte offset (2026-12-25)
 
 What fills the 64-byte lines of code that really run, in the menu stand-in in Android mode (95% of samples in 175 KB): the lines hold 69% code that runs, 23%
