@@ -8,7 +8,7 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
-## [2.4.0] — shorter freezes in big games (2026-12-24)
+## [2.4.0] — shorter freezes in big games (2026-12-25)
 
 ### Android games
 
@@ -58,8 +58,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   cache.
 - **JIT regions** is a new switch under **Settings → Compatibility**, off by default. It translates busy code in longer pieces,
   which can shorten the pauses when a big game opens a menu. In our imitation of such a menu it saves about a seventh of the
-  time. It's experimental, and only an earlier version has run in a game, for a few minutes. Turn it off again if a game crashes
-  or gets slower.
+  time. The maintainer plays Melon Sandbox, Solar Smash and Hungry Shark World with it on, but hasn't measured yet what it gains there.
+  It's experimental: turn it off again if a game crashes or gets slower.
 - On systems that hand out large memory pages only on request, programs run about 3% to 8% faster.
 
 ### App library

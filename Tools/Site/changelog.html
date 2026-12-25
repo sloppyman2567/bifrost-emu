@@ -8,7 +8,7 @@
   <details class="release" id="v2-4-0" open>
     <summary>
       <h2 id="version-2-4-0-title">Bifrost 2.4.0</h2>
-      <time datetime="2026-12-24">Dec 24, 2026</time>
+      <time datetime="2026-12-25">Dec 25, 2026</time>
     </summary>
     <h3>Android games</h3>
     <ul>
@@ -17,16 +17,41 @@
       <li>Writing into graphics memory is hundreds of times faster in some places. Bifrost used to read that memory first, which is very slow. Fights in Zenless Zone Zero do this a lot.</li>
       <li>Closing a file always takes the same short time. It used to take longer the more files a game had open, so big games slowed down the longer you played.</li>
       <li>A game no longer stops while Bifrost makes room for new translated code.</li>
+      <li>Games and programs that check how much memory they use get a sensible answer. Bifrost used to add its own graphics libraries, and in one place it counted memory that was only reserved.</li>
+      <li>Controller triggers work in games that use Unity’s newer input system. Those games look for them under an older name, which Bifrost didn’t send. On most controllers the triggers now count as buttons too, as on a phone. Xbox controllers don’t do that on Android either. The triggers work in Zenless Zone Zero now.</li>
+      <li>Controllers vibrate. A game can shake the controller itself, and when it would make a phone vibrate, your controller does that instead. It stops when you switch to another window. Linux games that use SDL2 can do it too. We haven’t felt it in a game yet.</li>
+    </ul>
+    <h3>Benchmarks</h3>
+    <ul>
+      <li>Press <strong>F9</strong> in an Android game to record how it runs, and again to stop. On a controller, hold <strong>Select</strong> and click the <strong>right stick</strong>. You see the average frame rate, the 1% and 0.1% lows as MangoHud counts them, the longest frame and how much processor time a frame takes. You also see how busy your processor and graphics card were, and the most memory and graphics memory Bifrost used. A small timer shows while it records.</li>
+      <li>Every recording is kept. Open a game’s settings and choose <strong>Benchmarks</strong> to look at them, copy the results or compare two versions of Bifrost. It’s in the gamepad layout too. <code>asgard benchmark</code> shows and compares them in a terminal. Record the same route about three times, because no two runs are alike.</li>
     </ul>
     <h3>Speed</h3>
     <ul>
+      <li>Games that lock and unlock a lot spend much less time on it. When nobody else holds the lock, a pair takes about 9 nanoseconds instead of 38. A busy fight in Zenless Zone Zero does that about 750,000 times a second. We haven’t measured the gain in the game yet.</li>
+      <li>Short loops that run for a long time are faster in apps with several threads, by about a fifth in our small tests. In Zenless Zone Zero, the thread that feeds the graphics card spends about a quarter of its time in loops like that. We haven’t measured the gain in the game yet.</li>
+      <li>Android games work out sines and cosines about twice as fast, with exactly the same results. 2D physics does this all the time. In Melon Sandbox it was about an eighth of the work when a nuke sets a pile of melons on fire. We haven’t measured the gain in the game yet.</li>
+      <li>Plain decimal math, the kind 2D physics is made of, takes much less translated code. A test with the Box2D physics engine and a pile of colliding shapes runs 18% faster, with exactly the same result. This one isn’t measured in a game yet either.</li>
       <li>Programs that call many small functions run faster. Android’s app compiler needs 14% to 21% less processor time.</li>
       <li>The translated code is smaller, about a quarter in the busiest parts of Unity. That leaves more room in your processor’s cache.</li>
+      <li><strong>JIT regions</strong> is a new switch under <strong>Settings → Compatibility</strong>, off by default. It translates busy code in longer pieces, which can shorten the pauses when a big game opens a menu. In our imitation of such a menu it saves about a seventh of the time. The maintainer plays Melon Sandbox, Solar Smash and Hungry Shark World with it on, but hasn’t measured yet what it gains there. It’s experimental: turn it off again if a game crashes or gets slower.</li>
       <li>On systems that hand out large memory pages only on request, programs run about 3% to 8% faster.</li>
     </ul>
     <h3>App library</h3>
     <ul>
+      <li>Asgard tells you when a new version of Bifrost is out. It looks once a day, and it doesn’t download anything until you choose to. You can switch this off in <strong>Library menu → About Bifrost…</strong>, which also shows your version at the top now.</li>
       <li><strong>Copy report</strong> now says what the game was spoofed as, and which phone, chip and graphics card it saw. Without spoofing it names Bifrost’s own device. A run from before this update doesn’t have these lines.</li>
+    </ul>
+    <h3>Linux programs</h3>
+    <ul>
+      <li>When a program can’t start because libraries are missing, Bifrost lists them all and shows the command that downloads them: <code>bifrost-emu --setup-rootfs --for ./program</code>. <a href="$repo/blob/main/Docs/Development/ROOTFS.md#libraries-for-one-program">The guide</a> says what it can’t add.</li>
+      <li>Programs that use PulseAudio’s simple library (<code>libpulse-simple</code>) no longer fail to start because it’s missing.</li>
+      <li><code>--setup-rootfs</code> works a second time when Bifrost’s own files are read-only.</li>
+    </ul>
+    <h3>Fixes</h3>
+    <ul>
+      <li>A program that waits for another one it started now reacts right away when it gets a signal, for example a request to stop. Before, it only noticed once the wait was over.</li>
+      <li>Signals no longer get lost when many arrive at once.</li>
     </ul>
     <p>Update games in place to <a href="$repo/blob/main/Docs/Players/Saves.md">keep your saves</a>.</p>
   </details>

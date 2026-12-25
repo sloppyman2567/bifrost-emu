@@ -5,8 +5,14 @@ bifrost-emu (2.4.0) UNRELEASED; urgency=medium
   * Write to graphics memory without reading it first.
   * Pair guest calls and returns with the host's return predictor.
   * Say in a crash report which device the app saw.
+  * Record benchmarks of Android games with F9, and compare them in Asgard.
+  * Send controller triggers as Android does, and let games use rumble.
+  * Take free locks of Android apps without running Android's own code.
+  * Say in Asgard when a new version is out.
+  * Name the missing libraries of a Linux program, and download them.
+  * Don't lose signals that arrive in quick succession.
 
- -- sloppyman2567 <sloppyman2567@users.noreply.github.com>  Thu, 24 Dec 2026 06:10:00 -0500
+ -- sloppyman2567 <sloppyman2567@users.noreply.github.com>  Fri, 25 Dec 2026 16:30:00 -0500
 
 bifrost-emu (2.3.0) UNRELEASED; urgency=medium
 

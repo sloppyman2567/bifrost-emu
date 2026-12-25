@@ -272,7 +272,7 @@ namespace arm64emu {
 // 2.2.5 (2026-12-23): Add to Steam works on a Steam Deck.
 // 2.3.0 (2026-12-23): Vulkan commands from the registry, with ray tracing and much less time per call, zlib unpacking on the host,
 //   and fixes for interrupted system calls and programs that would not exit; see CHANGELOG.md.
-// 2.4.0 (2026-12-24): textures converted together without holding up the game, closing files at a constant cost, guest calls through
+// 2.4.0 (2026-12-25): textures converted together without holding up the game, closing files at a constant cost, guest calls through
 //   the host's return predictor and about a quarter less generated code in Unity; see CHANGELOG.md.
 constexpr const char* VERSION  = "2.4.0";
 constexpr const char* CODENAME = "bifrost-emu";
