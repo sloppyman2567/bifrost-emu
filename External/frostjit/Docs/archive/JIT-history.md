@@ -25,7 +25,11 @@ from about 6,600 to 2,514. The test of 24,000 integer functions and the Box2D st
 
 Checked with the switch on: the 140 `jit_*` fixtures that need no arguments, again in three modes; against QEMU 4,000 vector and float sequences, 2,400 more with random FPCR,
 600 programs with vector and float instructions and 600 integer programs, without a difference; 129 signal, fork, exec, syscall, thread and JIT tests, of which the three
-named below still fail by what they expect. `jit_mt_publication` now gets past the signal trampoline. With the switch off, `make verify`. Not tested: a game.
+named below still fail by what they expect. `jit_mt_publication` now gets past the signal trampoline. With the switch off, `make verify`.
+
+One game, Subway Surfers, run by the user for 5:25 with it, regions and the disk cache on: 154 FPS, no frame over 71 ms. Two shorter recordings from the start of the game,
+on and then off (regions on, disk cache off), show no gain: the first five seconds lost 2.2 s and 2.0 s to slow frames. One run each, and the second one started with warm
+file caches.
 
 ## Quick start (2026-12-25)
 

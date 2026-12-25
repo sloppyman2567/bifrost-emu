@@ -870,8 +870,8 @@ def settings_dialog(window, app, settings):
             self.quick_start = Choice()
             for name, text in JIT_QUICK_STARTS: self.quick_start.addItem(text, name)
             self.quick_start.setCurrentIndex(max(0, self.quick_start.findData(settings.get("jit_quick_start", "default"))))
-            self.quick_start.setToolTip("Get new code running sooner, and improve it once it runs often. This can shorten the pauses while a "
-                                        "game starts or shows something for the first time. It's new and has run in no game yet: turn it off "
+            self.quick_start.setToolTip("Get new code running sooner, and improve it once it runs often. This may shorten the pauses while a "
+                                        "game starts or shows something for the first time. It's new and has run in few games: turn it off "
                                         "if a game crashes or gets slower. Needs JIT Carry. Default is off")
             speed.addRow("JIT quick start", self.quick_start)
             self.bionic_time = Choice()

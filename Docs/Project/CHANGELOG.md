@@ -45,8 +45,8 @@ These are results of test programs, compared with 2.3.0 unless a line says other
   the time in our imitation of a big game's menu. It's experimental and off by default, so turn it off again if a game crashes or gets
   slower.
 - **JIT quick start** is a new option in the same place. It gets new code running about three times sooner and improves it once it
-  runs often. Android's own app compiler finishes 19% to 34% sooner with it. It should shorten the pauses while a game starts, but no
-  game has been tried with it yet, so it's experimental and off by default.
+  runs often. Android's own app compiler finishes 19% to 34% sooner with it. It may shorten the pauses while a game starts, but we
+  haven't measured that yet. So far only Subway Surfers has run with it, so it's experimental and off by default.
 - The **JIT disk cache** is on by default for Subway Surfers. It saves translated code for the next start and uses up to 1 GB of disk
   space. You can turn it off under **Settings → Performance**.
 
