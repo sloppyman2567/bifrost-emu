@@ -2,6 +2,19 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Whole loops as one region, tried again (2026-12-25)
+
+In a Melon Sandbox recording with a burning pile, and in the Box2D stand-in, about 45% of the main thread is in loops made of several blocks. A region was allowed
+to repeat when its path comes back to its start, pieces of loops could become regions, and the conditional branch that ends a block was counted
+while the block counts towards a region. Without that count nothing knows the side a loop's back edge takes, and most of these regions ended there.
+
+Loops held whole went from almost none to 15% of the time, with the same simulation result in every run. Against plain regions, 500 steps, paired: -2.6% cycles
+(standard error 0.6) and -1.1% (1.0) on two cores; with 200 steps, where compiling weighs more, -0.5% (0.75). x86 code grew by 26%. Not kept.
+
+The loops are long, but few passes run: `b2Distance` makes 2.8 passes a call, `b2TimeOfImpact` 1.0. State held across the back edge then saves little. The hottest
+whole loop, SolveTOI's scan of a linked list of contacts, has most of its samples right after its loads. So the share of time in loops says nothing about this
+idea without passes per entry.
+
 ## Guest accesses inside runs of float math (2026-12-25)
 
 After the runs below, NaN tests were still 7.8% of the x86 instructions in the hot code of the Box2D stand-in and the copies for a repeat
