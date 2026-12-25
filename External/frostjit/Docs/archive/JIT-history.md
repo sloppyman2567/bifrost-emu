@@ -6,8 +6,9 @@ Dated optimization checkpoints, measurements and fixes moved out of [the JIT gui
 
 After the runs below, NaN tests were still 7.8% of the x86 instructions in the hot code of the Box2D stand-in and the copies for a repeat
 4.6%, with 1.9 operations to a test. A run ended at every guest access. Now it goes on, and the access's fault exit repeats the
-operations before it. That gives 2.2 operations a test: 1.1% fewer instructions and 1 to 2% fewer cycles (14 alternating runs with another
-game open). Expected were 5 to 9%, from a profile that counted what follows an access as the test's cost.
+operations before it. That gives 2.2 operations a test: 1.1% fewer instructions. Cycles: 0.7 to 1.9% fewer with
+`BIFROST_REGIONS=1` (14 alternating runs), and no clear change with regions off, the default (8 runs: +0.2% for the calmest three, -1.6%
+for the middle one); another game was open. The profile was taken with regions on. Expected were 5 to 9%, from a profile that counted what follows an access as the test's cost.
 
 What ends the runs in the hot code now: a load into a register the run used 24%, no third place for an old value 19%, a compare 11%,
 a third untested result 11%, a conversion between single and double 8%. None of these was tried.
