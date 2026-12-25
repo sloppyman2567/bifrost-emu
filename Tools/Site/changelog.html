@@ -33,7 +33,7 @@
       <li>On systems that hand out large memory pages only on request, programs run 3% to 8% faster.</li>
       <li><strong>JIT regions</strong> is a new option under <strong>Settings → Performance</strong>. It translates busy code in longer pieces, which took a seventh off the time in our imitation of a big game’s menu. It’s experimental and off by default, so turn it off again if a game crashes or gets slower.</li>
       <li><strong>JIT quick start</strong> is a new option in the same place. It gets new code running about three times sooner and improves it once it runs often. Android’s own app compiler finishes 19% to 34% sooner with it. Subway Surfers loads about 13% sooner, which is a bit more than a second. Once a game has loaded, it plays the same. It’s new and only one game has run with it, so it’s experimental and off by default.</li>
-      <li>The <strong>JIT disk cache</strong> is no longer experimental, and it’s on by default for Subway Surfers. It saves translated code for the next start and uses up to 1 GB of disk space. You can turn it off under <strong>Settings → Performance</strong>.</li>
+      <li>The <strong>JIT disk cache</strong> is no longer experimental, and it’s on by default for Subway Surfers. It saves translated code for the next start and uses up to 1 GB of disk space. With a filled cache, Umamusume’s main thread spent about 1.4 seconds less on translating code while loading (one run each). It’s off by default for other apps to save space. You can change it for each app under <strong>Settings → Performance</strong>.</li>
     </ul>
     <h3>Controllers</h3>
     <ul>
