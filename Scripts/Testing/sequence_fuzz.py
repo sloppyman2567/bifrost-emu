@@ -19,7 +19,7 @@ QEMU executes are listed as missing, not as mismatches).
 A case is a sequence of 1..--max-length pool words plus a random machine state: x0..x30, SP, NZCV, FPSR, FPCR (with
 --fpcr: rounding mode, flush-to-zero, default NaN) and v0..v31 (integer patterns, FP16/32/64 special values).
 A batch of cases is one static guest ELF (each case: load the state, run the sequence, store the state). It runs
-under QEMU, the Bifrost JIT and the Bifrost interpreter, and every register is compared. A mismatch is classified
+under QEMU, the Bifrost JIT (with and without quick start) and the Bifrost interpreter, and every register is compared. A mismatch is classified
   jit       the JIT differs from QEMU (or between two runs of a program), the interpreter agrees with QEMU
   shared    both engines agree with each other and differ from QEMU
   split     JIT, interpreter and QEMU all differ
@@ -543,7 +543,9 @@ def engines(emu, repeat):
     """{name: (command, runner arguments after the case)}. Only the JIT gains from repeating a case."""
     # Pointer authentication off: QEMU picks random keys per process, so its results would never repeat.
     found = {"qemu": (["qemu-aarch64", "-cpu", "max,pauth=off"], ["1", "0"]), "jit": ([str(emu)], [str(repeat), "0"]),
-             "interp": ([str(emu), "--no-jit"], ["1", "0"])}
+             "interp": ([str(emu), "--no-jit"], ["1", "0"]),
+             # Without quick start new code goes through the IR and its passes, which a case run once wouldn't reach.
+             "jit-lean": (["env", "BIFROST_QUICK_START=0", str(emu)], [str(repeat), "0"])}
     if repeat > 1:
         found["jit-mt"] = ([str(emu)], [str(repeat), "1"])
     return found

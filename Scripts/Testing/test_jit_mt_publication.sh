@@ -8,9 +8,10 @@ source Scripts/Testing/host_library.sh
 build_host_library "$task_tmp/build.log"
 "${CXX:-g++}" -O2 -std=c++20 -pthread -IInclude -ISource -IExternal/frostjit/Include -IExternal/frostjit/Source Tests/Unit/jit_mt_publication.cpp \
     "$HOST_LIB_DIR"/libbifrost.a $(sed -n "s/^LDFLAGS=//p" "$HOST_LIB_DIR"/.build-config) -o "$task_tmp/test"
-for layout in default ordinary; do
+for layout in default lean ordinary; do
     args=()
     [[ "$layout" == ordinary ]] && args+=(BIFROST_NO_CHAIN_SKIP=1)
+    [[ "$layout" == lean ]] && args+=(BIFROST_QUICK_START=0)
     for large in 0 1; do
         env -u BIFROST_ROOT -u BIFROST_NO_CHAIN -u BIFROST_CHAIN_SKIP -u BIFROST_NO_CHAIN_SKIP \
             "${args[@]}" BIFROST_JIT_LARGE_RETIRE_RING="$large" timeout -s KILL 30 "$task_tmp/test"

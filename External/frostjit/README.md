@@ -16,8 +16,8 @@ The JIT can translate code in four ways, from quick to thorough:
 
 | Tier | What it's for | On by default |
 |---|---|---|
-| Quick start | New code, running as soon as possible | No |
-| Lean | New code, with the usual optimizations | Yes |
+| Quick start | New code, running as soon as possible | Yes |
+| Lean | New code that quick start doesn't cover, with the usual optimizations | Yes |
 | Carry | Code that runs often: values stay in registers between blocks | Yes |
 | Regions | The busiest paths, through calls and returns as one piece | No |
 

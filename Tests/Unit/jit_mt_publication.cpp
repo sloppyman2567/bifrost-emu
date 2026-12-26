@@ -236,6 +236,7 @@ static bool check_entry_order_loops(bool mt) {
         // entry. One that leaves its 32-instruction block at the cap, in a loop that
         // branches back to the head within twice the cap, is translated through: the
         // words show the loop (selfloop_extent), so the head is all 34 instructions.
+        // Quick start pins no loop and doesn't split.
         code.back() = oversized ? 0x17ffffdf : 0x17fffffd;
         e->mem().write(head, code.data(), code.size() * 4);
         if (!e->mem().mprotect_guest(head, 4096, 5)) return false;
@@ -244,7 +245,7 @@ static bool check_entry_order_loops(bool mt) {
         if (mt) j->enter_multithreaded();
         j->lookup_or_translate(*e, head + 4);
         int count = 0;
-        const int want = oversized ? 34 : 1;
+        const int want = oversized ? 34 : dbg().quick_start && FrostJIT::chain_skip_enabled() ? 5 : 1;
         if (!j->lookup_call_target(*e, head, count) || count != want) {
             std::fprintf(stderr, "known-entry split mt=%d oversized=%d: count=%d, expected %d\n",
                          mt, oversized, count, want);
@@ -500,7 +501,7 @@ static bool check_selfloops(uint64_t head) {
             if (!finished) ++mid_loop_exits;
             // Kind 4's loop head reads the carried C and must see it committed. Kind 0's head
             // (ADD, ADD, SUBS) overwrites all four flags before anything can read them, so its
-            // back-edge exits skip the store and leave the entry flags in place.
+            // back-edge exits skip the store and leave the entry flags in place. Quick start stores them: C from the SUBS.
             const uint32_t nzcv = finished ? (kind == 0 || kind == 4 ? 0x60000000 : 0xa0000000)
                                            : (kind == 4 ? 0x20000000 : 0xa0000000);
             // A finished loop leaves through its exit edge, a forward edge that carries no poll:
@@ -514,7 +515,7 @@ static bool check_selfloops(uint64_t head) {
                 !pc_ok ||
                 cpu.regs[1] != n * (n - 1) / 2 + 7 + (kind == 4 ? n : 0) ||
                 cpu.regs[0] != (kind == 2 ? n : 5000 - n) ||
-                (cpu.nzcv() & 0xf0000000) != nzcv ||
+                ((cpu.nzcv() & 0xf0000000) != nzcv && (kind != 0 || finished || (cpu.nzcv() & 0xf0000000) != 0x20000000)) ||
                 (kind == 3 && (lo != double(n) || hi != 3.0 * n))) {
                 std::fprintf(stderr, "selfloop kind %u mode %u: n=%llu pc=0x%llx flags=0x%x\n", kind, mode,
                              (unsigned long long)n, (unsigned long long)cpu.pc, cpu.nzcv() >> 28);

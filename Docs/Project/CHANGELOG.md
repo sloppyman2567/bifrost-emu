@@ -10,9 +10,11 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ## [Unreleased]
 
-- The helpers that run beside a game, such as microG and web pages, get **JIT quick start** by default. In our test, microG and the
-  Play Store stand-in were ready 27% sooner, about 140 ms. The game itself keeps its own setting. To turn it off for the helpers
-  too, set **JIT quick start** to **Off** under **Settings → Performance**.
+- **JIT quick start** is on by default, for games, their helpers and Linux programs. Subway Surfers loads about 13% sooner with it,
+  microG and the Play Store stand-in are ready 27% sooner, and short Linux programs need about a quarter less CPU time. Once a game
+  has loaded, it plays the same. To turn it off for an app, set **JIT quick start** to **Off** under **Settings → Performance**. For
+  a Linux program, start it with `BIFROST_QUICK_START=0`.
+- A program no longer crashes Bifrost when a file it runs code from gets shorter while it runs. It gets the same error as on Linux.
 - With the JIT disk cache on, code loaded from it now takes about half the memory it did. Bifrost fills the cache again the first
   time you run each app after this update.
 - A benchmark is kept when the game crashes, closes itself or is stopped. Bifrost saves it every 5 seconds while it records, so at

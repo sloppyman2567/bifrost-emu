@@ -545,8 +545,4 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   initializers stay constants and reflection handles; `ManagedLauncher` is initialized only in children. A fork child dies with its Zygote, so the Zygote must survive signals
   (EINTR) and request errors; any failure retires it and children start as their own emulators again.
   `test_managed_play_services_available` checks that microG's process was forked (no runtime start in its log).
-- The Zygote and service children get quick start (`BIFROST_QUICK_START=1`) by default, the app doesn't
-  (`ProcessHost.child_environment`). The app's setting wins, and with its disk cache on they keep its JIT settings: the
-  switch is part of the cache's fingerprint, so a second value would fill a second cache within one budget. A cache turned
-  on only in `bifrost.toml` isn't seen there and does get both.
 - Managed HOME activates Asgard through ProcessHost, then changes task visibility on the guest main thread. Preserve Activity instances and pause/stop/restart/resume order; old window plugins must return ENOTSUP for missing visibility callbacks.

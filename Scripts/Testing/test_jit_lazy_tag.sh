@@ -15,11 +15,11 @@ done
 logs=$(mktemp -d /tmp/bifrost-lazy-tag-test.XXXXXX)
 trap 'rm -rf -- "$logs"' EXIT
 
-# run NAME EXPECT_LATE(yes|no) FIXTURE [ENV...]
+# run NAME EXPECT_LATE(yes|no|any) FIXTURE [ENV...]. The count is of Lean's accesses, so quick start is off unless ENV sets it.
 run() {
     local name=$1 expect=$2 fixture=$3; shift 3
     local rc=0 late
-    env -u BIFROST_ROOT -u BIFROST_LAZY_TAG "$@" timeout -s KILL 40 "$emu" --verbose "$fixture" > "$logs/$name.log" 2>&1 || rc=$?
+    env -u BIFROST_ROOT -u BIFROST_LAZY_TAG BIFROST_QUICK_START=0 "$@" timeout -s KILL 40 "$emu" --verbose "$fixture" > "$logs/$name.log" 2>&1 || rc=$?
     if ((rc != 0)) || ! grep -Eiq 'all pass|all .*passed' "$logs/$name.log"; then
         echo "FAIL: $name (exit $rc)"; tail -20 "$logs/$name.log"; exit 1
     fi
@@ -35,4 +35,6 @@ run guards-late yes "$guards" BIFROST_LAZY_TAG=1
 run guards-late-no-bmi2 yes "$guards" BIFROST_LAZY_TAG=1 BIFROST_NO_BZHI=1
 run guards-late-carry yes "$guards" BIFROST_LAZY_TAG=1 BIFROST_CARRY_AFTER=0
 run prctl-late yes "$prctl" BIFROST_LAZY_TAG=1
+run guards-late-quick any "$guards" BIFROST_LAZY_TAG=1 BIFROST_QUICK_START=1
+run prctl-late-quick any "$prctl" BIFROST_LAZY_TAG=1 BIFROST_QUICK_START=1
 echo "jit_lazy_tag: ALL PASS"

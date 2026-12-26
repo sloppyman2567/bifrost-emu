@@ -2,6 +2,23 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Quick start on by default (2026-12-26)
+
+`BIFROST_QUICK_START=0` now turns it off. User and system time on one pinned core of a Ryzen 7 5800X3D, 60 alternating rounds, off against on: a short BusyBox
+script 77.4 to 58.0 ms, `jit_mt_compile` with one thread and 1,200 functions 57.2 to 43.9 ms.
+
+`test-frost-cpu` then crashed. `read_code` copied words straight from the window after a look at the page flags, which stay as they are when a file behind the page gets
+shorter. Quick start read every block that way since `0c6e7aa7`, so code on such a page raised SIGBUS in the JIT. `exit_flags_dead` had the same fault for a
+jump to such a page, with quick start off too. `Memory::read_mapped_code` probes each page first; the callers already took false for an answer. No cost was
+measured (ratio 0.996 and 0.997). `test_truncated_file` has both cases, and `test-frost-cpu` also runs without quick start.
+
+Most blocks of a fixture run a few times, so with the new default the suite would have stopped testing Lean's code. `test_jit_quick_start.sh` runs every `jit_*` fixture
+without quick start too, `test_jit_mt_publication.sh` has such a leg, and `sequence_fuzz.py` runs each case both ways. `jit_lazy_tag` and `jit_profiler` check Lean's
+output and turn it off. `jit_mt_publication` now takes the flags that quick start stores at a loop's head.
+
+Checked: `make verify`, the full suite with the JIT (492 tests), 2,400 random programs and 3,200 random sequences against QEMU without a difference, a microG launch.
+Not run: the suite without the JIT, a game.
+
 ## Smaller disk cache records (2026-12-26)
 
 A block loaded from the disk cache was two to three times as large as the same block compiled in place. A recording couldn't call code outside itself, so each

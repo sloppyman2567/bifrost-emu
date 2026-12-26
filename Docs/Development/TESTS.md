@@ -220,13 +220,15 @@ signals other than its own faults, code-cache recycling and renewal (`jit_genera
 
 ### Quick start (2026-12-25)
 
-`Scripts/Testing/test_jit_quick_start.sh` (`run_tests.sh` entry `jit_quick_start`, about 1 s) runs 18 fixtures (integer instructions, NZCV, memory faults, calls and
-returns, code that is rewritten, threads) with `BIFROST_QUICK_START=1`: as new code only, promoted after 32 entries and as usual. `-v` must report
-such blocks there, and none without the switch, with `BIFROST_QUICK_START=0` or without Carry. To compare with QEMU, or to put every JIT test under it:
+Quick start is on by default, so the suite's other tests run with it. `Scripts/Testing/test_jit_quick_start.sh` (`run_tests.sh` entry
+`jit_quick_start`, a few seconds) runs 18 fixtures (integer instructions, NZCV, memory faults, calls and returns, code that is rewritten, threads) as new
+code only, promoted after 32 entries and as usual, and every `jit_*` fixture that needs no arguments with `BIFROST_QUICK_START=0`: most blocks of a fixture
+run a few times, so the rest of the suite reaches little of Lean's code. `-v` must report quick blocks by default, and none with the switch at 0 or without
+Carry. `make verify` compares Lean and Carry with the interpreter; quick start is off in its replay. `sequence_fuzz.py` runs each case with quick start and
+without. To put more tests under Lean:
 
 ```sh
-BIFROST_QUICK_START=1 python3 Scripts/Testing/sequence_fuzz.py --programs --groups imm,reg --seed 1 --batches 5
-BIFROST_QUICK_START=1 bash Scripts/Testing/run_tests.sh --unit --filter 'jit|thread|signal'
+BIFROST_QUICK_START=0 bash Scripts/Testing/run_tests.sh --unit --filter 'jit|thread|signal'
 ```
 
 ### Regions (2026-12-24)

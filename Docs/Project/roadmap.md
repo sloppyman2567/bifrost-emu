@@ -26,9 +26,8 @@ a mouse, a keyboard, a touchscreen or a gamepad. Linux games run too; you start 
 
 - **Pauses while something loads.** Umamusume stopped for about 2 seconds while it built its home screen. Files unpack faster since 2.3.0, so
   measure it again, then look at what's left. [Frame tracing](../Development/PROFILING.md) shows which frames were late.
-- **JIT quick start.** It gets new code running sooner, and Subway Surfers loads about 13% sooner with it. Finish the same comparison in Umamusume, try
-  more games, and see how much it still adds with the JIT disk cache on. Then decide whether it can be on by
-  default for games, as it is for the helpers that run beside them.
+- **JIT quick start.** It's on by default now. Play more games with it, time more launches in Umamusume, and see how much it still adds
+  with the JIT disk cache on.
 - **JIT regions.** They help code made of many small functions. Play more games with them on before deciding on a default.
 - **Memory and vector math.** Waydroid is still about twice as fast at allocating memory and 1.4 to 2 times as fast at some vector and matrix math
   ([results](../Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid)).

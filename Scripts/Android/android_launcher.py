@@ -871,9 +871,8 @@ def settings_dialog(window, app, settings):
             for name, text in JIT_QUICK_STARTS: self.quick_start.addItem(text, name)
             self.quick_start.setCurrentIndex(max(0, self.quick_start.findData(settings.get("jit_quick_start", "default"))))
             self.quick_start.setToolTip("Get new code running sooner, and improve it once it runs often. This can make a game load "
-                                        "sooner. It doesn't change how it plays after that. It's new and has run in few games: turn it off "
-                                        "if a game crashes or gets slower. Needs JIT Carry. By default only the helpers that run beside a game use it, "
-                                        "such as microG and web pages. Off turns it off for them, too")
+                                        "sooner. It doesn't change how it plays after that. Turn it off if a game crashes or gets slower. "
+                                        "Needs JIT Carry. Default is on")
             speed.addRow("JIT quick start", self.quick_start)
             self.bionic_time = Choice()
             default = "Fast" if defaults.get("bionic_time") == "inverse-v1" else "Stock"

@@ -129,7 +129,8 @@ On [December 25](../archive/perf/android-waydroid-2026-12-25.md#second-race-with
 With JIT regions on, which is an option, it reached **24,385 (72%)**, 26% ahead. With four threads the lead was 13%.
 The two translators use different loaders and Bionic libraries, so this doesn't isolate the JIT.
 
-Smaller programs from the same session, in milliseconds (lower is better). The last column has two options on, JIT regions and JIT quick start:
+Smaller programs from the same session, in milliseconds (lower is better). The last column has two options on, JIT regions and JIT quick start.
+Quick start was still off by default then:
 
 | Part | Waydroid | Bifrost | Bifrost, both options on |
 |---|---:|---:|---:|

@@ -374,10 +374,6 @@ class ProcessHost:
         environment['BIFROST_GUEST_ENV'] = ';'.join(
             item for item in environment.get('BIFROST_GUEST_ENV', '').split(';')
             if item and not item.startswith(('ASGARD_PROCESS_TOKEN=', 'ASGARD_DOCUMENT_EXPORT=')))
-        # Helpers mostly run new code: they get quick start unless the app's setting or the user's environment decides.
-        # With the disk cache on they keep the app's JIT settings, because code saved with others can't be shared.
-        if environment.get('BIFROST_JIT_DISK_CACHE', '') in ('', '0', 'off', 'false'):
-            environment.setdefault('BIFROST_QUICK_START', '1')
         return environment
 
     def start_zygote(self):

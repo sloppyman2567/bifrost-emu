@@ -84,7 +84,7 @@ State shared between them goes in `MemoryInternal.hpp`.
 - A file can get shorter while mapped, and the host then raises SIGBUS for the lost pages. `PAGE_FILE` (0x08) marks every
   page in `file_pages_`: `map_file` sets it, `detach_file_locked` clears it and `set_mapping_locked` keeps it. `check_access`
   returns whether it saw one, and a C++ access to guest memory must then call `check_file_pages` (one instruction, up to 64
-  bytes) or `copy_file_pages` (longer) first. Both recover through `host_access_recovery`, called by the JIT's SIGBUS handler
+  bytes) or `copy_file_pages` (longer) first; the JIT's direct reads of code go through `read_mapped_code`. All recover through `host_access_recovery`, called by the JIT's SIGBUS handler
   and, without the JIT, by the host's own (`file_page_fault_handler` in Bifrost; an embedder without one has no protection). Probing every page instead cost the interpreter 45%. A file cut by another
   process between `check_file_pages` and the access still raises SIGBUS; mremap's private copies are not covered either.
 - `data_address` strips a tag only under data TBI (accesses); `untagged_address`

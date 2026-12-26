@@ -19,7 +19,7 @@ The [older guide](archive/JIT-guide-2.0.0-beta.3.md) is a historical reference, 
 
 | Tier | Gets | Switch |
 |---|---|---|
-| [Quick start](#quick-start-experimental-off-by-default) | new blocks it covers | `BIFROST_QUICK_START=1`, off by default |
+| [Quick start](#quick-start) | new blocks it covers | `BIFROST_QUICK_START`, on by default |
 | [Lean](#lean-first-carry-when-hot) | new blocks, and those quick start doesn't cover | always there |
 | [Carry](#lean-first-carry-when-hot) | blocks that have run often | `BIFROST_CARRY`, on by default |
 | [Regions](#regions-experimental-off-by-default) | hot paths of Carry blocks | `BIFROST_REGIONS=1`, off by default |
@@ -38,7 +38,7 @@ the source directory and the files to start with.
 |---|---|
 | Shared decode and reference execution | `Interpreter/Decoder/`, `Interpreter/Core/`, `Interpreter/FloatSIMD/` |
 | Build and optimize IR | `FrostJIT/IR/`: `Ops.def` (every op and what the passes may assume about it), `Translate/`, `IR.hpp`, `Factories.hpp`, `Passes/` |
-| Plan a block and its exits | `FrostJIT/Compiler/`: `BlockCompiler.cpp` (the order of the stages), `BlockFormation.cpp`, `BlockFrame.cpp`, `BlockPrologue.cpp`, `LeanPrescan.cpp`, `BlockEpilogue.cpp`, `SideExit.cpp`, `BlockAnalysis.cpp`; `QuickStart.cpp` does all of it for new blocks when it is on |
+| Plan a block and its exits | `FrostJIT/Compiler/`: `BlockCompiler.cpp` (the order of the stages), `BlockFormation.cpp`, `BlockFrame.cpp`, `BlockPrologue.cpp`, `LeanPrescan.cpp`, `BlockEpilogue.cpp`, `SideExit.cpp`, `BlockAnalysis.cpp`; `QuickStart.cpp` does all of it for the new blocks quick start takes |
 | Allocate registers and emit x86-64 | `FrostJIT/RegisterAlloc/`, `FrostJIT/CodeGen/`, `FrostJIT/Backend/X86Emitter.cpp` |
 | Profile and promote hot blocks | `FrostJIT/Carry/`: `HotSide.cpp`; `LoopReport.cpp` only reports |
 | Find and run the next block | `FrostJIT/Runtime/Dispatch/`: `Dispatch.cpp`, `DispatchCaches.hpp`, `Preemption.hpp`, `PollPage.hpp` |
@@ -72,9 +72,9 @@ from the [disk cache](#persistent-translation-cache) are promoted the same way, 
 
 Every block ends at an `ISB`, because the program may expect code there that another thread has just written.
 
-### Quick start (experimental, off by default)
+### Quick start
 
-`BIFROST_QUICK_START=1` adds a step in front of Lean. A new block goes from the decoded instructions straight to x86, without IR,
+Quick start is a step in front of Lean, on by default; `BIFROST_QUICK_START=0` turns it off. A new block goes from the decoded instructions straight to x86, without IR,
 optimizer or register allocator (`Compiler/QuickStart.cpp`). It holds up to 64 guest instructions and
 keeps registers only to save loads: the guest state is complete wherever the block can be left. A result or flags that are
 overwritten before that aren't stored. An operand that is in no register is read from memory by the instruction that uses it. After 2,048 entries (`BIFROST_CARRY_AFTER`) the block is translated

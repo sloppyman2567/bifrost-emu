@@ -1005,11 +1005,10 @@ private:
     bool wide_guest_pc(uint64_t value) const;
     // Every compile-time read of guest code goes through these two, at the address the words really are at.
     uint64_t fetch_address(uint64_t guest_pc) const { return guest_pc - compile_pc_bias_; }
-    // The caller checked the pages. False: gone meanwhile (recording only).
+    // The caller checked the page flags. False: the words are gone, because a file got shorter or, while recording, was unmapped.
     bool read_code(uint64_t at, void* out, size_t bytes) const {
         if (__builtin_expect(code_snapshot_ != nullptr, 0)) return read_code_snapshot(at, out, bytes);
-        std::memcpy(out, window_base_ + at, bytes);
-        return true;
+        return guest_memory_->read_mapped_code(at, out, bytes);
     }
     bool read_code_snapshot(uint64_t at, void* out, size_t bytes) const;
     uint32_t fetch_code(uint64_t guest_pc) const;  // one instruction word; throws UnmappedMemory
