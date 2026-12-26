@@ -15,6 +15,7 @@
       <li><strong>JIT quick start is on by default.</strong> Subway Surfers loads about 13% sooner with it, and short Linux programs need about a quarter less processor time. Once a game has loaded, it plays the same. To turn it off for an app, set <strong>JIT quick start</strong> to <strong>Off</strong> under <strong>Settings → Performance</strong>.</li>
       <li><strong>Busy code is translated once, not two or three times.</strong> Android’s app compiler needs 10% to 14% less processor time.</li>
       <li><strong>JIT regions</strong> pick the code they join better, and no longer slow down some programs with several threads. They’re still off by default.</li>
+      <li><strong>Vector math is faster.</strong> Moving points with a 4x4 matrix, as 3D games do, takes 14% to 26% less processor time in a test loop.</li>
       <li>Code loaded from the JIT disk cache takes about half the memory it did. Bifrost fills the cache again the first time you run each app after this update.</li>
       <li>A benchmark is kept when the game crashes, closes itself or is stopped.</li>
       <li>A program no longer crashes Bifrost when a file it runs code from gets shorter while it runs.</li>

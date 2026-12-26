@@ -51,6 +51,14 @@ bool FrostJIT::guards_scalar_access(const IRInst& inst) const {
     const int64_t offset = static_cast<int64_t>(mp.offset);
     return (mp.width == 1 || mp.width == 2 || mp.width == 4 || mp.width == 8) && offset >= INT32_MIN && offset <= INT32_MAX;
 }
+// The same for compile_guarded_vector and a SIMD_LD16 or SIMD_ST16 of one register.
+bool FrostJIT::guards_vector_access(const IRInst& inst) const {
+    if (!fault_sites_ || !guest_memory_ || !window_base_ || !inst.arm_pc) return false;
+    const bool load = inst.op == IROp::SIMD_LD16;
+    const unsigned count = load ? inst.ld16_params().count : inst.st16_params().count;
+    const int64_t offset = static_cast<int64_t>(load ? inst.ld16_params().offset : inst.st16_params().offset);
+    return count <= 1 && offset >= INT32_MIN && offset <= INT32_MAX;
+}
 bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
     if (inst.op == IROp::SIMD_LD16 || inst.op == IROp::SIMD_ST16 || inst.op == IROp::SIMD_STRUCT_LANE)
         return compile_guarded_vector(inst);
@@ -574,6 +582,7 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
                         0, checked, 0, false, gated, std::move(cold), capture_guard_state()};
     guard.covered = covered;
     guard.lazy_tag = lazy_tag;
+    guard.run = open_fp_run();
     guard.access = code_buf_used_;
     memory_fault_stub_ = 1;  // placeholder; flush_deferred_guards patches the site
     const uint64_t sites_before = fault_sites_added_;

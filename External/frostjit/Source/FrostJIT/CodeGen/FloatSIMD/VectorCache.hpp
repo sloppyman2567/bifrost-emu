@@ -19,12 +19,13 @@ struct InstructionEffects {
     uint16_t gpr_clobbers = 0;
     bool clobbers_flags = false;
 };
-// One operation's part in a run of scalar float arithmetic (ScalarRuns.cpp).
+// One operation's part in a run of float arithmetic (FloatRuns.cpp).
 struct FpRunOp {
     bool member = false, first = false, last = false;
     uint8_t save = 0;         // XMM1 or XMM2 keeps the destination's value from before the run
     uint32_t zero_above = 0;  // the registers with zeros above a value of this operation's width
     uint32_t untested = 0;    // of the last: the results to test for a NaN
+    bool is_double = false;   // of the last: how to test them
     bool repeats = false;     // of the first: the run ends in such a test
 };
 struct VectorCacheState {

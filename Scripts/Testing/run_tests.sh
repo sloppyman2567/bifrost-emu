@@ -658,6 +658,7 @@ UNIT_TESTS=(
     "jit_flags_exit_dead|External/frostjit/Tests/Unit/jit_flags_exit_dead.elf||30|ALL PASS"
     "jit_fp_ldst_cache|External/frostjit/Tests/Unit/jit_fp_ldst_cache.elf||30|ALL PASS"
     "jit_fp_runs|External/frostjit/Tests/Unit/jit_fp_runs.elf||60|jit_fp_runs: ALL PASS"
+    "jit_simd_fp_runs|External/frostjit/Tests/Unit/jit_simd_fp_runs.elf||60|jit_simd_fp_runs: ALL PASS"
     "jit_fp_accumulator|External/frostjit/Tests/Unit/jit_fp_accumulator.elf||60|ALL PASS"
     "jit_fp_accumulator_leftovers|External/frostjit/Tests/Unit/jit_fp_accumulator.elf|leftovers|60|ALL PASS"
     "jit_llsc_native|External/frostjit/Tests/Unit/jit_llsc_native.elf||120|ALL PASS"

@@ -139,9 +139,9 @@ int main() {
         // x9 crosses MUL's fixed RAX/RDX writes with free alternatives.
         constexpr uint64_t mul = head + 64, pair = head + 128;
         const uint32_t live[] = {0x91001c09, 0x9bc37c4a, 0x8b0a0120, 0xd65f03c0};
-        // CMP xzr,xzr; FMLA v30.4s,v16.4s,v16.4s; FMLA v31.4s,v31.4s,v16.4s; RET.
-        // Profiling should see one range for the two resident operations.
-        const uint32_t fma[] = {0xeb1f03ff, 0x4e30ce1e, 0x4e30cfff, 0xd65f03c0};
+        // FMLA v28-v31.4s,v16.4s,v16.4s; SUBS x0,x0,#1; B.NE back to the start; RET.
+        // Profiling should see one range for the whole loop, which is compiled as one (compile_fma_loop).
+        const uint32_t fma[] = {0x4e30ce1c, 0x4e30ce1d, 0x4e30ce1e, 0x4e30ce1f, 0xf1000400, 0x54ffff61, 0xd65f03c0};
         emu->mem().write(mul, live, sizeof(live));
         emu->mem().write(pair, fma, sizeof(fma));
         auto multiply = emu->jit()->lookup_or_translate(*emu, mul);
@@ -169,7 +169,7 @@ int main() {
                 if (op == unsigned(IROp::UMULH)) ++products;
                 check(spills == 0 && reloads == 0);
             } else if (start == pair && kind == "lean-group") {
-                check(std::stoull(pc, nullptr, 0) == pair + 4);
+                check(std::stoull(pc, nullptr, 0) == pair);
                 ++groups;
             } else if (start == head && kind == "lean-ir") {
                 const auto guest = std::stoull(pc, nullptr, 0);

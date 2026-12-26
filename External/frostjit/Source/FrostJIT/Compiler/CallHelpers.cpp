@@ -411,7 +411,10 @@ void FrostJIT::flush_deferred_fp_steps() {
             defer_guards_ = true;
             back = emit_jmp_rel32_placeholder();
         } else if (step.run) {
-            back = emit_fp_run_replay(step.run);
+            defer_guards_ = false;
+            const bool repeated = repeat_packed_run(step.run);
+            defer_guards_ = true;
+            back = repeated ? emit_jmp_rel32_placeholder() : emit_fp_run_replay(step.run);
         } else {
             if (step.nan_fix.a >= 0) {
                 const size_t fixed = emit_packed_nan_fix(step.nan_fix);

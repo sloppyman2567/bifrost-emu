@@ -3,6 +3,7 @@ bifrost-emu (2.5.0) UNRELEASED; urgency=medium
   * Turn JIT quick start on by default, for games, their helpers and Linux programs.
   * Translate busy code once, with branch counts from quick start.
   * Choose the code of JIT regions better, and keep the host's return predictor in step.
+  * Share one NaN test between several vector float operations.
   * Keep running when a file that code runs from gets shorter.
   * Store the JIT disk cache in about half the memory.
   * Keep a benchmark when the game ends suddenly.

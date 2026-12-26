@@ -22,6 +22,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   separate count. In programs with several threads, regions no longer spoil the CPU's guesses about returns: a text parser that took 14%
   longer with them is now 4% faster. Regions are still off by default: turn
   them on for an app under **Settings → Performance → JIT regions**.
+- **Vector math is faster.** Several operations in a row now share one check for invalid results. Moving points with a 4x4 matrix, as 3D
+  games do, takes 14% to 26% less CPU time in a test loop. Programs that mostly calculate one number at a time stay the same.
 - A program no longer crashes Bifrost when a file it runs code from gets shorter while it runs. It gets the same error as on Linux.
 - With the JIT disk cache on, code loaded from it now takes about half the memory it did. Bifrost fills the cache again the first
   time you run each app after this update.

@@ -1,6 +1,6 @@
 /* jit_fp_runs.c — scalar float operations that share one NaN test, compares that feed selects, and LDP of S registers.
  *
- * FrostJIT tests only the last results of a run of operations for a NaN and repeats the whole run when it finds one (ScalarRuns.cpp).
+ * FrostJIT tests only the last results of a run of operations for a NaN and repeats the whole run when it finds one (FloatRuns.cpp).
  * Here each run executes once as a whole and once with every operation in a block of its own; all 128 bits of every register must
  * agree, for numbers, zeros, infinities and quiet and signalling NaNs, with bits left above the inputs, and with FPCR.DN.
  * The selects are checked against the condition worked out in C, with NZCV read afterwards and with NZCV overwritten.

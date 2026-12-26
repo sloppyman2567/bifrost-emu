@@ -98,6 +98,7 @@ unsigned FrostJIT::compile_fma_loop() {
     return end;
 }
 
+// The multiply-adds of compile_fma_loop's guarded trip; every other block has runs instead (FloatRuns.cpp).
 // Keep all original operands in their pins until the whole group passes.
 // A NaN accumulator stays NaN through later fused adds/subtracts in the
 // same lane. Independent destinations instead need one unordered compare
@@ -110,46 +111,6 @@ unsigned FrostJIT::compile_packed_fp_group() {
     const IRInst& a = ops[i];
     const IRInst& b = ops[i + 1];
     const auto resident = [&](unsigned v) { return vec_xmm(v) >= VEC_XMM_START && vec_valid_[v]; };
-    if (a.op == IROp::SIMD_FP_ARITH && b.op == IROp::SIMD_FP_ARITH) {
-        // Same-width packed products with independent destinations use the
-        // existing two-result NaN guard. Until it succeeds, both results
-        // live in scratch and an exceptional result can replay either op
-        // in original order with wholly original inputs.
-        const auto x = a.fp_arith_params(), y = b.fp_arith_params();
-        if (rp_mirrors_ || b.arm_pc != a.arm_pc + 4 || a.dest == b.dest ||
-            b.src1 == a.dest || b.src2 == a.dest ||
-            x.subop != 2 || y.subop != 2 || x.lane >= 0 || y.lane >= 0 ||
-            !x.q || !y.q || x.esize != y.esize || (x.esize != 4 && x.esize != 8))
-            return 0;
-        const uint32_t operands = (1u << a.dest) | (1u << a.src1) | (1u << a.src2) |
-                                  (1u << b.dest) | (1u << b.src1) | (1u << b.src2);
-        unsigned demand = 0, missing = 0;
-        for (uint32_t pending = operands; pending; pending &= pending - 1) {
-            const int v = __builtin_ctz(pending);
-            const int slot = vec_xmm(v);
-            demand += slot < 0 || slot >= VEC_XMM_START + vec_fixed_count_;
-            missing += !resident(v);
-        }
-        // At most one missing operand. Reserve both operations' sources
-        // and original destinations before a reload or eviction.
-        if (missing > 1 || demand > static_cast<unsigned>(VEC_XMM_END - VEC_XMM_START + 1 - vec_fixed_count_))
-            return 0;
-        if (missing) vec_prepare_operands(operands, 0);
-        clobber_flags();
-        const bool dbl = x.esize == 8;
-        emit_vex_fp_binop(0, vec_xmm(a.src1), vec_xmm(a.src2), 0x59, dbl);
-        emit_vex_fp_binop(2, vec_xmm(b.src1), vec_xmm(b.src2), 0x59, dbl);
-        emit_vex_fp_binop(1, 0, 2, 0xC2, dbl);
-        emit_byte(3); // vcmpunordps/pd
-        const auto guard = emit_simd_fp_nan_guard(a, x.esize, true, true);
-        deferred_fp_steps_[guard.site].replay_count = 2;
-        emit_vex3(1, false, 0, 0, vec_xmm(a.dest), 0, true, 0x28);
-        emit_vex3(1, false, 0, 0, vec_xmm(b.dest), 2, true, 0x28);
-        vec_cache_mark_dirty(a.dest);
-        vec_cache_mark_dirty(b.dest);
-        finish_simd_fp_guard(guard);
-        return 2;
-    }
     if (a.op != IROp::SIMD_FP_FMA || b.op != IROp::SIMD_FP_FMA) return 0;
     const bool pair = a.dest != b.dest;
     const int width = a.fp_fma_params().esize;
@@ -165,15 +126,6 @@ unsigned FrostJIT::compile_packed_fp_group() {
         if (n && (op.src1 == a.dest || op.src2 == a.dest)) break;
     }
     if (n < 2) return 0;
-    // A group skips the main loop's per-op mirror release and takes
-    // one GPR snapshot for every replayed FMA. Only do so when the
-    // whole span leaves the same GPR ownership and recovery contract.
-    if (rp_mirrors_) {
-        for (size_t k = i; k < i + n; ++k)
-            if (!kills_per_op_[k].empty()) return 0;
-        for (const CarryWrite& w : carry_writes_)
-            if (w.store < static_cast<int>(i + n) && w.through >= static_cast<int>(i)) return 0;
-    }
     clobber_flags();
     const bool dbl = width == 8;
     if (!pair || a.fp_fma_params().lane < 0) emit_vex3(1, false, 0, 0, 0, vec_xmm(a.dest), true, 0x28);

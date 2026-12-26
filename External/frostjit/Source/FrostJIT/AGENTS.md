@@ -511,7 +511,7 @@ A new history section can make an older "not measured" or "next section" line wr
   old pinned accumulator as a source. The guard still sees the scratch result, and the
   original operands survive a cold replay. `jit_simd_fp_indexed` covers active lowering.
 - With the demand allocator, scalar FADD, FSUB, FMUL, FDIV, FNMUL, FABD, FSQRT, FNEG, FABS, FMOV and the FMADD family (not by element)
-  compile through runs (`plan_fp_runs`, `emit_fp_run_op`, `CodeGen/FloatSIMD/ScalarRuns.cpp`), not the per-op emitters. While a
+  compile through runs (`plan_fp_runs`, `emit_fp_run_op`, `CodeGen/FloatSIMD/FloatRuns.cpp`), not the per-op emitters. While a
   run is open its registers can hold a NaN with x86's sign, and XMM1-2 its saved values. What may stand inside it is in
   `stays_in_fp_run`: pure integer ops, `LOAD_REG`/`STORE_REG` and guest accesses that `guards_scalar_access` accepts, but nothing that
   leaves, calls (CRC32 is pure but calls), uses XMM1-2, reads a register the run wrote or loads one it used. Every other way an
@@ -520,6 +520,13 @@ A new history section can make an older "not measured" or "next section" line wr
   The cold half repeats the run by instruction word (`StateRecord::Run`, `jit_fp_word_step`) and can't fail, so these ops need no
   `recovery_reads`. `jit_fp_runs` compares each run with its operations done alone,
   and what a signal handler sees when an access inside one faults.
+- Packed FADD, FSUB, FMUL, FDIV, FMLA and FMLS on Q registers and `MOV Vd.16B, Vn.16B` form runs of their own in the same code (`RunOp::packed`), apart
+  from scalar ones. `RunOp::passes` leaves out a register that is read only by lane: a NaN in its other lanes doesn't reach the
+  result, so it still needs its test. SIMD_LD16 and SIMD_ST16 of one register may stand inside (`guards_vector_access`). One FADD, FSUB, FMUL or
+  FDIV alone keeps its own emitter and its repair. When the test finds a NaN, `repeat_packed_run` restores XMM1-2 and compiles the
+  operations again without runs, in the cold path; the record and the interpreter are for a value that has left its XMM, and for faults. Don't send every packed NaN
+  to the interpreter: Umamusume's vectors carry one in an unused lane all the time. `compile_packed_fp_group` is left for `compile_fma_loop` only.
+  `jit_simd_fp_runs` covers this.
 - `scalar_write_bytes` says which bits a scalar write leaves zero; a wrong answer there puts stale bits above a result.
 - A scalar accumulator (`scalar_accumulator`: FMADD and its variants, FADD, FSUB, FMUL, FDIV) is updated in place only with
   the demand allocator and a proof that the bits above the result are zero (`forward_acc`). `vec_cache_may_enable` drops that

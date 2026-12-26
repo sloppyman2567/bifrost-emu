@@ -36,7 +36,7 @@ struct DeferredExits {
         int vec_count;
         bool vec_active;
     };
-    // A run of scalar operations (ScalarRuns.cpp), or its beginning: the first and last op, and the guest registers whose values from
+    // A run of float operations (FloatRuns.cpp), or its beginning: the first and last op, and the guest registers whose values from
     // before it are in XMM1 and XMM2.
     struct FpRunPart {
         size_t first = SIZE_MAX, last = 0;

@@ -1346,7 +1346,7 @@ private:
         bool boundary, grouped;
     };
     template<class Emit> auto profile_ir(const IRInst& inst, bool grouped, Emit emit);
-    unsigned compile_fp_group(const IRInst& inst, bool try_loop);
+    unsigned compile_fp_group(const IRInst& inst);
     std::vector<AllocationEvent> allocation_events_;
     bool allocation_profile_active_ = false;
     void write_allocation_profile(size_t begin, size_t hot_end, size_t cold_begin);
@@ -1929,16 +1929,18 @@ private:
     void emit_state_record(const IRInst& inst);
     void emit_vector_record(struct StateRecord& record);    // adds where the vectors are to `record` and writes it out
     void reload_pinned_vectors();
-    // Runs of scalar float operations that share a NaN test (ScalarRuns.cpp).
+    // Runs of float operations that share a NaN test (FloatRuns.cpp).
     static bool fp_run_eligible(const IRInst& inst);
     bool stays_in_fp_run(const IRInst& inst, uint32_t used, uint32_t written) const;
     bool guards_scalar_access(const IRInst& inst) const;
+    bool guards_vector_access(const IRInst& inst) const;
     static int scalar_write_bytes(const std::vector<IRInst>& insts, size_t at);
     void plan_fp_runs(const std::vector<IRInst>& insts);
     bool emit_fp_run_op(const IRInst& inst);  // false: not part of a run
     void finish_fp_run(const IRInst& inst, uint32_t untested, bool is_double);
     FpRunPart open_fp_run() const;            // what a fault here has to repeat
     size_t emit_fp_run_replay(const FpRunPart& run);
+    bool repeat_packed_run(const FpRunPart& run);
     // FP-cache-aware operand load/store helpers. When the fp cache is
     // active and the FP reg is pinned, they use reg-reg moves (no memory);
     // otherwise they load/store cpu.v[vreg].lo exactly as the non-cached

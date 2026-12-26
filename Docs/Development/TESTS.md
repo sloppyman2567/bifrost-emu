@@ -376,6 +376,9 @@ infinities and NaNs, and compares every bit. The same goes for a run with a load
 address: the signal handler must find the same registers. It also checks `fcmp` with `fcsel` and `csel` for all conditions, and a pair load that
 faults halfway. QEMU fails that last check, because it writes the first register; Arm allows both.
 
+`jit_simd_fp_runs` (also in both) does the same for vector operations: runs with more old values than two registers keep, results of which only one
+lane is read again, more vectors than the host has registers, and Q loads and stores in the middle. Most cases have the NaN in one lane only.
+
 ### Bionic's sincosf (2026-12-25)
 
 `Scripts/Android/test_android_native_sincosf.sh` (by hand; needs clang, lld and the pinned runtime; a few seconds) runs

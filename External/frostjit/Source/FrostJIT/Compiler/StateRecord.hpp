@@ -13,7 +13,7 @@ struct StateRecord {
     enum Flag : uint8_t {
         LowHalves = 1,   // the XMMs hold only the low half of their guest registers
         Reciprocal = 2,  // the Reciprocal helper replaces the interpreter's step
-        Run = 4,         // a run of scalar float operations is done again (ScalarRuns.cpp)
+        Run = 4,         // a run of float operations is done again (FloatRuns.cpp)
     };
     uint64_t pc = 0;              // the guest instruction
     uint8_t flags = 0;
