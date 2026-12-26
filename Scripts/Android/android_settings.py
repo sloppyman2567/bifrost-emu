@@ -30,7 +30,8 @@ JIT_CARRY_VALUES = {"on": "1", "off": "0"}
 JIT_REGIONS = (("default", "Default (off)"), ("on", "On (experimental)"), ("off", "Off"))
 JIT_REGION_VALUES = {"on": "1", "off": "0"}
 # Quick start (BIFROST_QUICK_START, experimental, off unless it is set): new code gets a simple translation first, and Carry once it runs often.
-JIT_QUICK_STARTS = (("default", "Default (off)"), ("on", "On (experimental)"), ("off", "Off"))
+# By default only an app's helper processes have it (ProcessHost.child_environment).
+JIT_QUICK_STARTS = (("default", "Default (helpers only)"), ("on", "On (experimental)"), ("off", "Off"))
 JIT_QUICK_START_VALUES = {"on": "1", "off": "0"}
 # What a gamepad does for an app that only takes touch: auto (the default) leaves the pad a pad and lets Start and Select
 # together turn on a touch cursor (BIFROST_ANDROID_CONTROLLER), gamepad never has a cursor and leaves Start and Select to the

@@ -92,6 +92,17 @@ class ServiceChildTests(unittest.TestCase):
             finally:
                 host.close()
 
+    def test_helpers_get_quick_start_unless_the_app_decides(self):
+        # The helpers' value for the app's (quick start, disk cache): theirs by default, else the app's.
+        cases = {(None, None): "1", (None, "0"): "1", ("0", None): "0", ("1", None): "1", (None, "1"): None, ("1", "1"): "1"}
+        for (quick, cache), expected in cases.items():
+            host = object.__new__(android_processes.ProcessHost)
+            host.environment = {name: value for name, value in
+                                (("BIFROST_QUICK_START", quick), ("BIFROST_JIT_DISK_CACHE", cache)) if value is not None}
+            before = dict(host.environment)
+            self.assertEqual(host.child_environment().get("BIFROST_QUICK_START"), expected, (quick, cache))
+            self.assertEqual(host.environment, before)      # the app itself keeps its own setting
+
     def test_child_output_rolls_and_only_latest_completed_logs_remain(self):
         with tempfile.TemporaryDirectory(prefix="asgard-child-logs-") as directory:
             root = Path(directory)

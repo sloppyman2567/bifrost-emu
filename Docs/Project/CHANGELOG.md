@@ -10,6 +10,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ## [Unreleased]
 
+- The helpers that run beside a game, such as microG and web pages, get **JIT quick start** by default. In our test, microG and the
+  Play Store stand-in were ready 27% sooner, about 140 ms. The game itself keeps its own setting. To turn it off for the helpers
+  too, set **JIT quick start** to **Off** under **Settings → Performance**.
 - With the JIT disk cache on, code loaded from it now takes about half the memory it did. Bifrost fills the cache again the first
   time you run each app after this update.
 - A benchmark is kept when the game crashes, closes itself or is stopped. Bifrost saves it every 5 seconds while it records, so at
