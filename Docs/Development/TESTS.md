@@ -237,7 +237,9 @@ BIFROST_QUICK_START=0 bash Scripts/Testing/run_tests.sh --unit --filter 'jit|thr
 `jit_carry_follow` and `jit_region_vote` with `BIFROST_REGIONS=1` and thresholds low enough for regions to form: as they are, with IR validation, without register passing and
 without the return ring. `-v` must report regions there, and none without the switch or with `BIFROST_REGIONS=0`. `jit_late_registers` faults between two writes of a
 constant to the same registers, in a leaf and with x30 among them, and its handler must see the first one. `jit_region_vote` has a hot loop whose indirect branch
-is reached by 12 of 20 passes, mostly with one target, and must become a region; with `rarely` 8 of 20 reach it and no region may follow it. To put every JIT test under regions, set the same three variables
+is reached by 12 of 20 passes, mostly with one target, and must become a region; with `rarely` 8 of 20 reach it and no region may follow it. With `even` half of the
+passes leave a block at its first branch, and it must not become a region; with `back` two handlers return to a loop, and their regions must end at the branch that
+closes it (at most 32 instructions each). To put every JIT test under regions, set the same three variables
 for the runner:
 
 ```sh

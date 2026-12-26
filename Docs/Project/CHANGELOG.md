@@ -14,6 +14,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   microG and the Play Store stand-in are ready 27% sooner, and short Linux programs need about a quarter less CPU time. Once a game
   has loaded, it plays the same. To turn it off for an app, set **JIT quick start** to **Off** under **Settings → Performance**. For
   a Linux program, start it with `BIFROST_QUICK_START=0`.
+- **JIT regions** pick the code they join better. A small script engine, which regions used to slow down by 5%, now runs about 15% faster with
+  them, and a test that imitates a game menu gains 9% instead of 1%. They also make less extra code. Regions are still off by default: turn
+  them on for an app under **Settings → Performance → JIT regions**.
 - A program no longer crashes Bifrost when a file it runs code from gets shorter while it runs. It gets the same error as on Linux.
 - With the JIT disk cache on, code loaded from it now takes about half the memory it did. Bifrost fills the cache again the first
   time you run each app after this update.

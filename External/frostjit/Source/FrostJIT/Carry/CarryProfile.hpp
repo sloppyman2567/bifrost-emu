@@ -8,8 +8,11 @@ inline constexpr int kCarryMaxExits = 6;               // forward conditional ex
 inline constexpr int kRegionMaxExits = 16;             // exits and followed indirect branches of a region
 inline constexpr size_t kRegionMaxDepth = 8;           // calls a region is inside of at once
 inline constexpr float kRegionMinReach = 0.5f;        // a region ends at the branch past which fewer of its passes would still be on it
+// A block that fewer of its passes run to the end doesn't count towards a region. One branch that goes either way leaves it about half, and
+// the next branch would end the region before it holds anything new.
+inline constexpr float kRegionMinArrival = 0.55f;
 inline constexpr uint64_t kNoUsualTarget = 0;          // carry_targets_: an indirect branch without a usual target
-inline constexpr uint8_t kCarryNoRegion = 0x40;        // carry_rounds_: the block counted towards a region and is better without one
+inline constexpr uint8_t kCarryNoRegion = 0x40;        // carry_rounds_: its counts say the block is better without a region
 inline constexpr int32_t kCarryProfileBudget = 1024;  // passes a profiled block runs before its decision (entries and back edges)
 inline constexpr int kCarryJumpTail = 16;             // longest tail a Carry block copies in through an unconditional jump
 struct CarryExit {
