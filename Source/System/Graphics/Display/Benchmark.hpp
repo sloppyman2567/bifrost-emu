@@ -30,7 +30,10 @@ struct BenchmarkResult {
 void summarize(BenchmarkResult &result);
 // The file's text. `launch` is what the launcher said about the run (BIFROST_BENCHMARK_LAUNCH), kept as one string.
 std::string benchmark_json(const BenchmarkResult &result, const std::string &launch);
-// Writes it to a new file in `folder` and sets `result.file`; false when that failed.
+// A name in `folder` that no recording has yet, for one that started at `started`; empty without a folder.
+std::string benchmark_path(const std::string &folder, const std::string &started);
+// Writes it to `result.file`, or to a new file in `folder` when that is empty, and sets `result.file`; false when that failed. The
+// file is replaced in one step, so it is always a whole recording.
 bool save_benchmark(BenchmarkResult &result, const std::string &folder, const std::string &launch);
 
 // A recording. It is armed first and begins once the figures around it have been read, so that work is not in it.
@@ -39,8 +42,9 @@ class Benchmark {
   // After this long it ends by itself: a forgotten recording must not grow without end.
   static constexpr uint64_t kLongestNs = 30ull * 60 * 1000000000;
   bool recording() const { return begin_ns_ != 0; }
+  bool has_frames() const { return !result_.frame_ms.empty(); }
   uint64_t elapsed(uint64_t now) const { return begin_ns_ ? now - begin_ns_ : 0; }
-  void begin(uint64_t now);
+  void begin(uint64_t now, const std::string &folder = {});  // chooses the file in `folder`
   void frame(uint64_t now);
   void hidden();  // the window is out of sight: the game may stop drawing
   void sample(const OverlayStats &stats);

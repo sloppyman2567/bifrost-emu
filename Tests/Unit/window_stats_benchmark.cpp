@@ -4,6 +4,7 @@
 #include "System/Graphics/Display/WindowStats.hpp"
 #include <algorithm>
 #include <cassert>
+#include <csignal>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -12,6 +13,8 @@
 #include <fstream>
 #include <iterator>
 #include <pthread.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <thread>
 #include <vector>
 using namespace arm64emu::window_stats;
@@ -22,6 +25,16 @@ static double figure(const std::string &json, const char *key) {
   return std::atof(json.c_str() + at + std::string(key).size() + 4);
 }
 static void sleep_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+// A game that records and is then killed: nothing in it can save the recording at the end.
+static void record_until_killed() {
+  int key = 0;
+  WindowInfo info;
+  info.title = "Killed"; info.w = 640; info.h = 480; info.visible = true;
+  note_present(&key, "Test");
+  update_native(&key, info);
+  toggle_benchmark(&key);
+  for (;;) { sleep_ms(10); note_present(&key, "Test"); update_native(&key, info); }
+}
 int main(int argc, char **argv) {
   assert(argc == 2);
   const std::string folder = std::string(argv[1]) + "/runs";
@@ -29,6 +42,12 @@ int main(int argc, char **argv) {
     setenv(name, "0", 1);
   setenv("BIFROST_BENCHMARK_DIR", folder.c_str(), 1);
   setenv("BIFROST_BENCHMARK_LAUNCH", "{\"package\": \"a.b\"}", 1);
+  const std::string killed = std::string(argv[1]) + "/killed";
+  const pid_t game = fork();  // beside the rest, since it takes a while
+  if (!game) {
+    setenv("BIFROST_BENCHMARK_DIR", killed.c_str(), 1);
+    record_until_killed();
+  }
   {
     // 990 frames of 10 ms, nine of 40 and one of 110: the tenth slowest is the 1% low, the slowest the 0.1% low.
     BenchmarkResult r;
@@ -119,5 +138,19 @@ int main(int argc, char **argv) {
   files = 0;
   for (const auto &entry : std::filesystem::directory_iterator(folder)) { (void)entry; ++files; }
   assert(files == 2);
+  // The killed game's recording: one whole file, a few seconds long.
+  const auto saved = [&] { return std::filesystem::exists(killed) && !std::filesystem::is_empty(killed); };
+  for (int i = 0; i < 120 && !saved(); ++i) sleep_ms(100);
+  sleep_ms(5500);  // and saved again since, in the same file
+  int status = 0;
+  assert(waitpid(game, &status, WNOHANG) == 0 && !kill(game, SIGKILL) && waitpid(game, &status, 0) == game && WIFSIGNALED(status));
+  files = 0;
+  for (const auto &entry : std::filesystem::directory_iterator(killed)) {
+    if (entry.path().extension() != ".json") continue;  // killed while it was writing the next one
+    std::ifstream file(entry.path());
+    text.assign(std::istreambuf_iterator<char>(file), {});
+    ++files;
+  }
+  assert(files == 1 && figure(text, "seconds") > 4 && figure(text, "frames") > 300 && text.ends_with("]\n}\n"));
   puts("window_stats benchmark: PASS");
 }

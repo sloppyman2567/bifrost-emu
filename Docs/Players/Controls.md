@@ -59,6 +59,7 @@ You don't need to clear game data.
 
 1. Press **F9** in the game. On a controller, hold **Select** and click the **right stick**. A small timer shows that it's recording.
 2. Play for a minute or two, then do the same again. The result stays on screen for 20 seconds.
+   If the game closes or crashes first, the recording is kept, up to its last few seconds.
 3. Later, open the game's settings in Asgard and choose **Benchmarks** to see it again. It's a tab on the desktop and a row in the
    gamepad layout. **Copy results** puts the figures on the clipboard, and **Show file** opens the folder with the recording.
 

@@ -74,12 +74,13 @@ void summarize(BenchmarkResult &r) {
   r.over_25 = over(25); r.over_50 = over(50); r.over_100 = over(100);
 }
 
-void Benchmark::begin(uint64_t now) {
+void Benchmark::begin(uint64_t now, const std::string &folder) {
   const std::time_t time = std::time(nullptr);
   std::tm local{};
   char text[32] = {};
   if (localtime_r(&time, &local)) std::strftime(text, sizeof(text), "%Y-%m-%d %H:%M:%S", &local);
   result_.started = text;
+  result_.file = benchmark_path(folder, result_.started);
   threads_ = thread_times();
   process_ns_ = cpu_time(CLOCK_PROCESS_CPUTIME_ID);
   begin_ns_ = std::max<uint64_t>(now, 1);
@@ -145,16 +146,22 @@ std::string benchmark_json(const BenchmarkResult &r, const std::string &launch) 
   for (size_t i = 0; i < r.frame_ms.size(); ++i) out += (i ? "," : "") + number(r.frame_ms[i]);
   return out + "]\n}\n";
 }
-bool save_benchmark(BenchmarkResult &r, const std::string &folder, const std::string &launch) {
-  if (folder.empty()) return false;
+std::string benchmark_path(const std::string &folder, const std::string &started) {
+  if (folder.empty()) return {};
   std::error_code error;
-  std::filesystem::create_directories(folder, error);
-  std::string name = r.started;
+  std::string name = started;
   std::replace(name.begin(), name.end(), ' ', '_');
   std::replace(name.begin(), name.end(), ':', '-');
-  // Under another name until it is complete, so a listing never sees half a file.
   std::string path = folder + "/" + name + ".json";
   for (int n = 2; std::filesystem::exists(path, error); ++n) path = folder + "/" + name + "_" + std::to_string(n) + ".json";
+  return path;
+}
+bool save_benchmark(BenchmarkResult &r, const std::string &folder, const std::string &launch) {
+  const std::string path = r.file.empty() ? benchmark_path(folder, r.started) : r.file;
+  if (path.empty()) return false;
+  std::error_code error;
+  std::filesystem::create_directories(std::filesystem::path(path).parent_path(), error);
+  // Under another name until it is complete, so a listing never sees half a file.
   const std::string partial = path + ".part";
   std::ofstream file(partial, std::ios::trunc);
   file << benchmark_json(r, launch);

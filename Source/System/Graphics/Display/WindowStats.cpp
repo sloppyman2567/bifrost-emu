@@ -606,6 +606,8 @@ static std::atomic<const std::string *> session_gpu{nullptr};  // the rendering 
 static std::atomic<pid_t> session_sampler_pid{0};
 static std::atomic<int> recordings{0};  // benchmarks running: no reading of page tables meanwhile
 static std::atomic<uint64_t> session_used_ns{0};  // when update() last took these figures
+static std::mutex saving;  // held while a recording's file is written; taken after `mu`, or together with it
+static void save_recordings();
 static void start_session_sampler() {
   const pid_t pid = getpid();
   if (session_sampler_pid.exchange(pid) == pid) return;
@@ -620,6 +622,7 @@ static void start_session_sampler() {
       MemoryOffsets offsets;
       detail::EngineLoad engines;
       for (unsigned second = 0;; ++second) {
+        if (recordings && second % 5 == 4) save_recordings();
         if (now_ns() - session_used_ns > 3000000000ULL) {
           members.clear();
           offsets.clear();
@@ -647,7 +650,23 @@ static void start_session_sampler() {
   pthread_sigmask(SIG_SETMASK, &previous, nullptr);
 }
 
+// The recordings so far, so that a game which crashes, is stopped or ends its own process leaves one. Runs on the sampler's
+// thread; the threads that draw wait only while the frame times are copied.
+static void save_recordings() {
+  std::vector<Benchmark> running;
+  std::unique_lock<std::mutex> state_lock(mu, std::defer_lock), file_lock(saving, std::defer_lock);
+  std::lock(state_lock, file_lock);
+  for (const auto &[key, state] : windows)
+    if (state.benchmark && state.benchmark->recording() && state.benchmark->has_frames()) running.push_back(*state.benchmark);
+  state_lock.unlock();
+  for (Benchmark &benchmark : running) {
+    BenchmarkResult result = benchmark.finish();
+    if (!result.file.empty()) save_benchmark(result, {}, sys_dbg().benchmark_launch);
+  }
+}
+
 static void finish_benchmark(State &state, uint64_t now) {
+  std::lock_guard<std::mutex> lock(saving);  // an older copy must not replace this one
   state.result = state.benchmark->finish();
   if (state.benchmark->recording()) --recordings;
   state.benchmark.reset();
@@ -760,7 +779,7 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
   // It begins once the session's memory has been read in full, so that reading is not in it; two seconds is long enough to wait.
   if (state.benchmark && (state.benchmark->recording() || session_ram || now - state.armed_ns >= 2000000000ULL)) {
     state.benchmark->sample(stats);
-    if (!state.benchmark->recording()) { state.benchmark->begin(now_ns()); ++recordings; }
+    if (!state.benchmark->recording()) { state.benchmark->begin(now_ns(), sys_dbg().benchmark_dir); ++recordings; }
   }
   if (state.native && (sys_dbg().window_stats_overlay || state.showing_benchmark())) {
     std::vector<OverlayRow> rows;
@@ -840,6 +859,10 @@ void toggle_benchmark(void *key) {
   if (state.benchmark) finish_benchmark(state, now_ns());
   else { state.benchmark = std::make_unique<Benchmark>(); state.armed_ns = now_ns(); state.result_until = 0; }
   state.update_ns = 0;  // show it with the next update
+}
+void end_benchmark(void *key) {
+  std::lock_guard<std::mutex> lock(mu);
+  if (auto it = windows.find(key); it != windows.end() && it->second.benchmark) finish_benchmark(it->second, now_ns());
 }
 
 #if defined(BIFROST_USE_SDL2)
@@ -921,7 +944,7 @@ void sdl_present(void *window, const char *backend) {
 }
 void forget(void *window) {
   std::lock_guard<std::mutex> lock(mu);
-  // Closing the game ends a recording like the key does.
+  // Closing the window ends a recording like the key does.
   if (auto it = windows.find(window); it != windows.end() && it->second.benchmark) finish_benchmark(it->second, now_ns());
   windows.erase(window);
   for (auto it = surfaces.begin(); it != surfaces.end();) {

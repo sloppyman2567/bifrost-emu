@@ -72,6 +72,8 @@ std::string update_native(void *key, const WindowInfo &info);
 bool overlay_native(void *key, OverlayImage &image);
 // Starts recording a native window's frame times, or ends the recording, shows what it says and saves it (Benchmark.hpp).
 void toggle_benchmark(void *key);
+// Ends and saves the recording of a window that is about to close, if there is one.
+void end_benchmark(void *key);
 void forget(void *window);
 void api(const std::string &name, const uint64_t *args, uint64_t result);
 void vk_present(uint64_t swapchain);

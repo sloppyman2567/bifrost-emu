@@ -1341,7 +1341,12 @@ int android_keycode_for_name(const std::string& name) {
 }
 
 void AndroidSurfaceManager::translate_window_event_(const AndroidWindowEvent& e) {
-    if (e.type == BIFROST_WINDOW_CLOSE) { request_quit(); return; }
+    if (e.type == BIFROST_WINDOW_CLOSE) {
+        // Now: some games end their own process while they close.
+        arm64emu::window_stats::end_benchmark(window_backend_.get());
+        request_quit();
+        return;
+    }
     if (e.type == BIFROST_WINDOW_RESIZE) {
         if (int error = handle_host_resize(e.width, e.height))
             std::fprintf(stderr, "[android] window backend %s resize failed (%d)\n",
