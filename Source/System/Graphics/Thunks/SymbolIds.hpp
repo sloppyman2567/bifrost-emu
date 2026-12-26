@@ -27,7 +27,7 @@ namespace arm64emu {
  X(SDL_GetWindowGammaRamp) X(glDrawPixels) X(glBitmap) X(glReadPixels) X(glReadnPixels) X(glDeleteProgram) \
  X(glDeleteVertexArrays) \
  X(glDrawRangeElements) X(glDrawRangeElementsBaseVertex) X(glDrawElementsIndirect) \
- X(eglSwapBuffers) X(eglDestroySurface) X(eglMakeCurrent) X(eglGetError) X(eglTerminate) X(eglDestroyContext) \
+ X(eglSwapBuffers) X(eglSwapBuffersWithDamageKHR) X(eglDestroySurface) X(eglMakeCurrent) X(eglGetError) X(eglTerminate) X(eglDestroyContext) \
  X(SDL_GL_SwapWindow) X(SDL_PumpEvents) X(SDL_PeepEvents) X(SDL_ResetKeyboard) X(SDL_CreateSemaphore) \
  X(SDL_DestroySemaphore) X(SDL_CreateCond) X(SDL_DestroyCond) X(SDL_SetRelativeMouseMode) X(SDL_SetWindowGrab) \
  X(glGetError) X(SDL_CalculateGammaRamp) X(SDL_RenderSetScale) X(SDL_RenderCopyEx) X(glSampleCoverage) \

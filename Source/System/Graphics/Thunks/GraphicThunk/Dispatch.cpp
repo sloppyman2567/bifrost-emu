@@ -1688,12 +1688,13 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
             while (::clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &at, nullptr) == EINTR) {}
             if (dbgf.frame_trace) pacing_us = present_now_us() - start;
         }
-        // Every time: the app's own eglSwapInterval reaches the host too.
-        if (frost::AndroidSurfaceManager::instance().paces_without_host(args[1])) {
-            using SwapInterval = unsigned (*)(uint64_t, int);
-            static const auto host_interval = reinterpret_cast<SwapInterval>(dlsym(RTLD_DEFAULT, "eglSwapInterval"));
-            if (host_interval) host_interval(args[0], 0);
-        }
+    }
+    // Every time: the app's own eglSwapInterval reaches the host too. HWUI, which draws an app's Views, swaps with damage.
+    if ((entry.sym == Sym::eglSwapBuffers || entry.sym == Sym::eglSwapBuffersWithDamageKHR) &&
+        frost::AndroidSurfaceManager::instance().paces_without_host(args[1])) {
+        using SwapInterval = unsigned (*)(uint64_t, int);
+        static const auto host_interval = reinterpret_cast<SwapInterval>(dlsym(RTLD_DEFAULT, "eglSwapInterval"));
+        if (host_interval) host_interval(args[0], 0);
     }
     // Bracket EGL calls to distinguish blocked calls from failed swaps.
     // Never query eglGetError here: that would consume the guest's error.
