@@ -403,9 +403,9 @@ int main() {
     independent->events = {pointer, connection};
     uint64_t taken = 0, queued = 0;
     CHECK(local.take_gamepad_connection(&taken));
-    int32_t vendor = 0, product = 0, controller = 0;
+    frost::AndroidSurfaceManager::GamepadInfo info;
     char name[BIFROST_WINDOW_TEXT_MAX + 1];
-    CHECK(local.event_device(taken, vendor, product, controller, name) == 3 && controller == 1);
+    CHECK(local.event_device(taken, info, name) == 3 && info.controller == 1);
     local.queue_finish_event(local.input_queue_handle(), taken);
     CHECK(!local.take_gamepad_connection(&taken));
     CHECK(local.queue_get_event(local.input_queue_handle(), &queued, true) == 0);
