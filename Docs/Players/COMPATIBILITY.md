@@ -1,6 +1,6 @@
 # What has been run
 
-**22 Android games recorded (2026-12-23): 19 playable** on bifrost-emu. Animal Revolt Battle Simulator **starts**, and
+**23 Android games recorded (2026-12-25): 20 playable** on bifrost-emu. Animal Revolt Battle Simulator **starts**, and
 **2 are blocked** (Roblox, TrickCal).
 Of the Linux games, **4 of 5 are playable**; Teeworlds only reaches its menu. Umamusume counts once, through its Global
 client; its JP client is blocked. Apps such as YouTube and Firefox are not counted.
@@ -26,6 +26,7 @@ and a picture or a video if you can. Its version and your graphics card help too
 | Melon Sandbox 38.666.2 | Android, Unity/IL2CPP | Maintainer-reported playable and stable, with good performance. Startup can be slow. In offline tests, the first frame took about 17 seconds with an empty JIT disk cache and 13 seconds with a populated one. |
 | Zenless Zone Zero 3.4.0 | Android, Unity/IL2CPP, Vulkan | Maintainer-reported playable and stable. Performance can be good, but it depends on your PC, and we've only run it on an AMD card. The city, puzzles and battles work. Use 2.4.0 or newer and turn on the JIT disk cache: there are few hitches once it has filled up. The game needs Vulkan, so don't set **Graphics** to OpenGL only. The picture is blurry on graphics cards the game doesn't know; it's notably sharper with [**Graphics card name**](ANDROID_APK.md#per-app-settings) set to `Adreno (TM) 750`. |
 | Honkai: Star Rail 4.8.0 | Android, Unity/IL2CPP, OpenGL ES | Maintainer-reported playable: battles work, with good performance. That depends on your PC, and we've only run it on an AMD card. Tested with 2.3.0. |
+| Fate/Grand Order (English) 2.96.1 | Android, Unity, OpenGL ES | Maintainer-reported playable: it downloads its data, and a battle with a training golem works. Tested with 2.4.0 on an AMD card. |
 | Doki Doki Literature Club 1.3.11.1 | Android, Ren'Py (SDL2, GLES) | Maintainer-confirmed play into the story, with clean sound. It keeps the shape it opened at, because resizing turns images black (the game's own resize code). |
 | Hungry Shark Evolution 14.5.0, Hungry Shark World 8.2.6 | Android | Maintainer-reported stable gameplay in both. Hungry Shark World has good performance, signs in to Google Play Games, keeps its progress and mostly gets through ads without trouble. |
 | Firefox 159.0 | Android | Web pages open and scroll in short sessions. Downloads, picking a picture to upload, and copying and pasting pictures work. One restored tab stayed black once. Videos and signing in haven’t been tried. |

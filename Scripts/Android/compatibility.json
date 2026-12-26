@@ -208,6 +208,13 @@
         "Tested with Bifrost 2.3.0."
       ]
     },
+    "com.aniplex.fategrandorder.en": {
+      "name": "Fate/Grand Order (English)",
+      "tested_version": "2.96.1",
+      "status": "playable",
+      "checked": "2026-12-25",
+      "evidence": "Playable: it downloads its data, and a battle with a training golem works. Tested with 2.4.0 on an AMD card."
+    },
     "com.serenityforge.dokidokiliteratureclub": {
       "name": "Doki Doki Literature Club",
       "tested_version": "1.3.11.1",
