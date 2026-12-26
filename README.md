@@ -57,9 +57,7 @@ For Linux programs, say yes when it offers the Linux rootfs (about 4 MB), then r
 
 ## Does my game run?
 
-**20 of 23 Android games** and **4 of 5 Linux games** are playable, as tested by the maintainer.
-Solar Smash can still freeze if you maximize the window while pressing Play.
-Roblox and TrickCal are blocked.
+**20 of 23 Android games** and **4 of 5 Linux games** we've tried are playable. Roblox and TrickCal are blocked.
 [Check the tested versions and known issues](Docs/Players/COMPATIBILITY.md) before downloading a game.
 
 **Found a game or app that works?** Tell us in [the pinned issue on GitHub](https://github.com/sloppyman2567/bifrost-emu/issues/9) with a short description of how it
@@ -69,7 +67,7 @@ runs, and a picture or a video if you can.
 
 | | |
 |---|---|
-| Some Android parts are missing | Google Play services come from microG. Google sign-in works in Zenless Zone Zero, Arknights and Azur Lane (maintainer-reported), and Hungry Shark World connects through Play Games; other games' Play Games sign-in may still fail. Media decoding and many system services are partial or missing. |
+| Some Android parts are missing | Google sign-in works in several games, such as Zenless Zone Zero and Arknights, but can fail in others. Some video, sound and system features are missing too. |
 | ARM64 only | An app that ships only 32-bit ARM or x86 code cannot start. |
 | x86_64 Linux only | Other distributions should work, but only Ubuntu 24.04 is tested in CI; see the [support matrix](Docs/Players/SUPPORT.md). |
 
