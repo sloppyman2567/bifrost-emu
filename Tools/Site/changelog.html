@@ -23,7 +23,7 @@
     <h3>Faster code</h3>
     <p>These are results of test programs, compared with 2.3.0 unless a line says otherwise. How much a game gains depends on what it does.</p>
     <ul>
-      <li><strong>Against Waydroid:</strong> Bifrost is now 19% faster in the CoreMark test, up from 3% ten days ago, and 24% faster with <strong>JIT regions</strong> on. <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid">All the results</a></li>
+      <li><strong>Against Waydroid:</strong> Bifrost is now 19% faster in the CoreMark test, up from 3% ten days ago, and 26% faster with <strong>JIT regions</strong> on. With JIT quick start on as well, it’s faster in 17 of 27 smaller tests. <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid">All the results</a></li>
       <li><strong>Physics:</strong> a pile of colliding shapes in the Box2D engine needs 23% less processor time, with exactly the same result.</li>
       <li><strong>Small functions:</strong> programs that call many of them, like Android’s app compiler, need 15% to 22% less.</li>
       <li><strong>Locks:</strong> taking a free lock is more than three times as fast. A busy fight in Zenless Zone Zero does that about 750,000 times a second.</li>

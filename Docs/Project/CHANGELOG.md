@@ -32,7 +32,8 @@ description of how it runs, and a picture or a video if you can.
 
 These are results of test programs, compared with 2.3.0 unless a line says otherwise. How much a game gains depends on what it does.
 
-- **Against Waydroid:** Bifrost is now 19% faster in the CoreMark test, up from 3% ten days ago, and 24% faster with **JIT regions** on.
+- **Against Waydroid:** Bifrost is now 19% faster in the CoreMark test, up from 3% ten days ago, and 26% faster with **JIT regions** on.
+  With JIT quick start on as well, it's faster in 17 of 27 smaller tests.
   [All the results](../Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid)
 - **Physics:** a pile of colliding shapes in the Box2D engine needs 23% less processor time, with exactly the same result.
 - **Small functions:** programs that call many of them, like Android's app compiler, need 15% to 22% less.

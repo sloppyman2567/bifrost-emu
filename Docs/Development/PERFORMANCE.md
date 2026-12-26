@@ -124,31 +124,34 @@ for where the results changed and where ARMeilleure led.
 
 ## Android binaries on Bifrost and Waydroid
 
-On [December 25](../archive/perf/android-waydroid-2026-12-25.md), the same ARM64 build of Android CoreMark reached
-**22,655 iterations/s (68% of native)** on Bifrost 2.4.0 and **19,058 (57%)** on Waydroid's `libndk_translation`: Bifrost was 19% ahead.
-With JIT regions on, which is an option, it reached **23,587 (71%)**, 24% ahead. With four threads the lead was 11%, or 15% with regions.
+On [December 25](../archive/perf/android-waydroid-2026-12-25.md#second-race-with-quick-start-the-same-evening), the same ARM64 build of Android CoreMark reached
+**22,934 iterations/s (68% of native)** on Bifrost 2.4.0 and **19,327 (57%)** on Waydroid's `libndk_translation`: Bifrost was 19% ahead.
+With JIT regions on, which is an option, it reached **24,385 (72%)**, 26% ahead. With four threads the lead was 13%.
 The two translators use different loaders and Bionic libraries, so this doesn't isolate the JIT.
 
-Smaller programs from the same session, in milliseconds (lower is better):
+Smaller programs from the same session, in milliseconds (lower is better). The last column has two options on, JIT regions and JIT quick start:
 
-| Part | Waydroid | Bifrost | Bifrost, regions on |
+| Part | Waydroid | Bifrost | Bifrost, both options on |
 |---|---:|---:|---:|
-| Small function calls | 2.956 | 2.320 | 1.450 |
-| Dictionary lookups | 3.114 | 2.723 | 1.642 |
-| Sorting | 4.859 | 3.571 | 3.228 |
-| Box2D pile, one step | 10.72 | 8.481 | 8.650 |
-| Game menu imitation, warm | 1.432 | 1.072 | 0.942 |
-| SHA-256 | 14.00 | 10.70 | 10.69 |
-| Compressing | 3.159 | 2.711 | 2.619 |
-| Taking a free lock | 10.48 | 1.822 | 1.747 |
-| Atomic adds | 8.380 | 1.963 | 1.220 |
-| 128×128 FP32 product | 1.195 | 1.690 | 1.691 |
-| Vector multiply, then add | 0.541 | 1.085 | 1.097 |
-| 3,000 new functions, first run | 8.857 | 27.75 | 28.27 |
-| Allocating and freeing memory | 5.715 | 14.10 | 11.47 |
+| Small function calls | 2.839 | 2.315 | 1.452 |
+| Dictionary lookups | 3.144 | 2.703 | 1.652 |
+| Sorting | 4.906 | 3.521 | 3.226 |
+| Box2D pile, one step | 10.79 | 8.457 | 8.492 |
+| Game menu imitation, warm | 1.458 | 1.099 | 0.959 |
+| Game menu imitation, first opening | 10.24 | 16.57 | 7.947 |
+| SHA-256 | 13.96 | 10.7 | 10.7 |
+| Compressing | 3.156 | 2.748 | 2.679 |
+| Taking a free lock | 10.46 | 1.807 | 1.746 |
+| Atomic adds | 8.362 | 1.830 | 1.219 |
+| 3,000 new functions, first run | 8.880 | 28.1 | 10.54 |
+| 3,000 new functions, fourth run | 0.682 | 0.967 | 0.535 |
+| 128×128 FP32 product | 1.203 | 1.679 | 1.646 |
+| Vector multiply, then add | 0.541 | 1.085 | 1.085 |
+| Allocating and freeing memory | 5.582 | 13.89 | 11.49 |
 
-Bifrost is ahead in calls, lookups, sorting, physics, hashing and locks. Waydroid is still ahead on code that runs for the first time, on vector and
-matrix arithmetic, and on allocating memory, where it uses its own native allocator. The report has all 27 rows.
+With both options on, Bifrost is faster in 17 of all 27 programs. It's ahead in calls, lookups, sorting, physics, hashing, locks and opening a menu for the
+first time. Waydroid is still ahead on vector and matrix arithmetic, on allocating memory, where it uses its own native allocator, and by a little on
+the very first run of new code. The report has all 27 rows.
 
 Older reports, with other loops: [December 15](../archive/perf/android-frostjit-waydroid-2026-12-15.md) and
 [December 14](../archive/perf/waydroid-2026-12-14.md).
