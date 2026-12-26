@@ -65,6 +65,24 @@ def control(path, stop=False, version=VERSION, operation=None, body=b""):
         return bytes(data[16:])
 
 
+def use_runtime_tools():
+    """Put the readelf and debugfs the AppImage carries on PATH for Asgard's helpers.
+
+    A desktop usually has binutils and e2fsprogs; a Flatpak or bubblewrap sandbox may not.
+    The installed tree keeps its own copies under runtime/tools/bin (patchelf'd to carry
+    their libraries), so installing and preflight work without the host's tools.
+    """
+    runtime = android_paths.runtime()
+    if runtime is None:
+        return
+    tools = runtime / "tools" / "bin"
+    if not tools.is_dir():
+        return
+    parts = os.environ.get("PATH", "").split(os.pathsep)
+    if str(tools) not in parts:
+        os.environ["PATH"] = os.pathsep.join([str(tools), *parts])
+
+
 def media_status(path):
     return json.loads(control(path, operation=7))
 
@@ -569,6 +587,7 @@ def main():
         parser.error(f"unknown command {args.command!r}" + (f" (did you mean {close[0]!r}?)" if close else "")
                      + "; asgard --help lists the commands")
     state = args.state_root.resolve()
+    use_runtime_tools()
     if args.command != "setup":  # setup builds a checkout; nothing runs the emulator
         android_pairing.warn(args.emu.resolve())
     try:
