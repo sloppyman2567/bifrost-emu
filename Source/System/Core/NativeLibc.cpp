@@ -21,6 +21,7 @@ NativeLibcKind NativeLibcRoutines::kind_of(const std::string& name) {
 void NativeLibcRoutines::add(uint64_t pc, NativeLibcKind kind) {
     if (kind == NativeLibcKind::None || pc == 0) return;
     std::unique_lock<std::shared_mutex> lock(mu_);
+    remember(pc);
     const auto [it, inserted] = by_pc_.try_emplace(pc, Routine{kind, {}});
     // Bionic's memcpy and memmove are one function under two names; its overlap handling is the memmove one.
     if (!inserted && kind == NativeLibcKind::Memmove) it->second.kind = kind;
@@ -29,12 +30,13 @@ void NativeLibcRoutines::add(uint64_t pc, NativeLibcKind kind) {
 
 void NativeLibcRoutines::add(uint64_t pc, NativeLibcKind kind, const Code& code) {
     std::unique_lock<std::shared_mutex> lock(mu_);
+    remember(pc);
     by_pc_[pc] = {kind, code};
     count_.store(by_pc_.size(), std::memory_order_relaxed);
 }
 
 NativeLibcKind NativeLibcRoutines::find(uint64_t pc, const Memory& mem) const {
-    if (empty()) return NativeLibcKind::None;
+    if (!may_contain(pc)) return NativeLibcKind::None;
     std::shared_lock<std::shared_mutex> lock(mu_);
     const auto it = by_pc_.find(pc);
     if (it == by_pc_.end()) return NativeLibcKind::None;
@@ -48,6 +50,7 @@ NativeLibcKind NativeLibcRoutines::find(uint64_t pc, const Memory& mem) const {
 void NativeLibcRoutines::clear() {
     std::unique_lock<std::shared_mutex> lock(mu_);
     by_pc_.clear();
+    for (auto& word : filter_) word.store(0, std::memory_order_relaxed);
     count_.store(0, std::memory_order_relaxed);
 }
 
