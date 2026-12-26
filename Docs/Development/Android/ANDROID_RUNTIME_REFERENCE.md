@@ -847,7 +847,10 @@ Metadata, including delegate selection/revocation, is stored below each app's
 data directory in `.asgard-notifications/channels`. Atomic replacement and a
 file lock serialize writers across processes; a JVM lock handles overlapping
 local instances. The format contains Android 15 Parcel data and is tied to
-that provisioned framework version. Limits are 5,000 channels, 6,000 groups
+that provisioned framework version. A store the framework cannot read is moved
+to `channels.unreadable` and the app starts with no channels, groups or
+delegate, as after an install (`unreadableNotificationStore` in
+`ManagedServiceBatch`). Limits are 5,000 channels, 6,000 groups
 and 8 MiB. Package/user checks apply, channel creation requires no
 `POST_NOTIFICATIONS` grant, and an uninstalled delegate is ignored, as in
 NotificationManagerService. Runtime notification permission is not invented.

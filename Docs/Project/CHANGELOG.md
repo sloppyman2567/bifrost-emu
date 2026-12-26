@@ -8,6 +8,13 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
+## [Unreleased]
+
+- Plants vs. Zombies FREE no longer crashes at every start after an update from before 2.0.0-rc.3
+  ([#20](https://github.com/sloppyman2567/bifrost-emu/issues/20)). Asgard couldn't read the notification channels it had saved on
+  the older Android image. It now puts such a file aside, and the app makes its channels again. Other apps with a vibrating
+  notification could crash the same way.
+
 ## [2.4.0] — faster code and much smoother big games (2026-12-25)
 
 Games feel much smoother than on 2.3.0. Test programs run faster too: a physics test needs 23% less processor time, and Android's own

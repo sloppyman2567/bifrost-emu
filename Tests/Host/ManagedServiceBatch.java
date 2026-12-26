@@ -961,6 +961,35 @@ public final class ManagedServiceBatch {
         manager.deleteNotificationChannelGroup("games");
         check(manager.getNotificationChannelGroup("games") == null && manager.getNotificationChannel("rewards") == null,
                 "group deletion did not delete its channels");
+        unreadableNotificationStore(context, manager);
+    }
+
+    // A store saved on an image from before LineageOS 22.2 has no type number in front of a channel's VibrationEffect, so this
+    // image cannot read it. The app must start with no channels instead of ending, and the old file must stay beside the new one.
+    private static void unreadableNotificationStore(Context context, NotificationManager manager) throws Exception {
+        final long last = 0x1122334455667788L;
+        NotificationChannel channel = new NotificationChannel("buzz", "Buzz", 3);
+        channel.setVibrationPattern(new long[] {0, 250, last});
+        manager.createNotificationChannel(channel);
+        check(manager.getNotificationChannel("buzz") != null, "channel with a vibration pattern not stored");
+        File store = new File(context.getDataDir(), ".asgard-notifications/channels"), aside = new File(store + ".unreadable");
+        byte[] saved = java.nio.file.Files.readAllBytes(store.toPath());
+        java.nio.ByteBuffer ints = java.nio.ByteBuffer.wrap(saved).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        int type = -1;  // after the pattern: 1 for "has an effect", then the effect's type (1, composed)
+        for (int at = 0; at + 16 <= saved.length && type < 0; at += 4)
+            if (ints.getLong(at) == last && ints.getInt(at + 8) == 1 && ints.getInt(at + 12) == 1) type = at + 12;
+        check(type > 0, "no vibration effect in the notification store");
+        byte[] old = new byte[saved.length - 4];
+        System.arraycopy(saved, 0, old, 0, type);
+        System.arraycopy(saved, type + 4, old, type, old.length - type);
+        java.nio.file.Files.write(store.toPath(), old);
+        check(manager.getNotificationChannels().isEmpty(), "an unreadable notification store left channels behind");
+        check(!store.exists() && Arrays.equals(java.nio.file.Files.readAllBytes(aside.toPath()), old),
+                "the unreadable notification store was not set aside");
+        manager.createNotificationChannel(new NotificationChannel("fresh", "Fresh", 3));
+        check(manager.getNotificationChannel("fresh") != null && store.exists(), "no new notification store");
+        manager.deleteNotificationChannel("fresh");
+        check(aside.delete(), "could not remove the set-aside notification store");
     }
 
     // The Notifications setting (FrameworkNotificationConsent): ask keeps POST_NOTIFICATIONS denied, an answer of allow

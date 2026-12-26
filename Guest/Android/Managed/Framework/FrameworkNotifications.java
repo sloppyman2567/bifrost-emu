@@ -118,8 +118,23 @@ final class FrameworkNotifications implements FrameworkServices.Call {
         return (List<?>) slice.getClass().getMethod("getList").invoke(slice);
     }
 
+    // The store holds the image's own Parcel layout, which another Android image can change (LineageOS 22.2 put a type number in
+    // front of a channel's VibrationEffect). One this image cannot read is set aside and the app starts with no channels, as
+    // after an install: apps create theirs again when they start, and an error here would end the app at every start.
     private void read(AtomicFile file) throws Exception {
-        channels.clear(); groups.clear(); delegate = null; delegateUid = -1;
+        try { load(file); }
+        catch (RuntimeException unreadable) {
+            clear();
+            File store = file.getBaseFile(), aside = new File(store + ".unreadable");
+            Log.w("FrameworkNotifications", "Cannot read " + store + "; moved to " + aside.getName(), unreadable);
+            if (!store.renameTo(aside)) throw new java.io.IOException("Cannot set aside " + store, unreadable);
+        }
+    }
+
+    private void clear() { channels.clear(); groups.clear(); delegate = null; delegateUid = -1; }
+
+    private void load(AtomicFile file) throws Exception {
+        clear();
         if (!file.getBaseFile().exists() && !new File(file.getBaseFile() + ".bak").exists()) return;
         byte[] bytes;
         try (java.io.FileInputStream input = file.openRead()) {
