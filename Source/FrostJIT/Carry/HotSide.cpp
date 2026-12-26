@@ -215,41 +215,75 @@ void FrostJIT::decide_loop_copy(const CarryProfile& p) {
 
 // The branches ahead of a block that is given Carry, along the side taken more often, as far as quick start's blocks go. The counts are
 // from every pass through such a block, not only those that came along this path, and other threads race for them: they are hints.
+// With regions on it goes further, through calls, their returns and the usual targets of indirect branches, as a region would.
 void FrostJIT::learn_quick_branches_locked(uint64_t pc) {
     if (!quick_taken_ || dbg().no_carry_follow) return;
-    constexpr int kMostBlocks = 10;
+    constexpr int kCarryBlocks = 10, kRegionBlocks = 32;
     const int64_t full = static_cast<int64_t>(dbg().carry_after);
     const uint64_t start = pc;
-    for (int i = 0; i < kMostBlocks && (i == 0 || pc != start); ++i) {
+    uint64_t returns[kRegionMaxDepth];  // of the calls the path is inside of
+    size_t depth = 0;
+    float reach = 1;
+    for (int i = 0; i < (quick_votes_ ? kRegionBlocks : kCarryBlocks) && (i == 0 || pc != start); ++i) {
         const auto found = blocks_.find(pc);
         if (found == blocks_.end() || !found->second.quick || !found->second.fn) return;
         const BlockEntry& block = found->second;
-        if (!block.has_taken_chain_slot) {  // a jump, a call, or the length limit
-            if (!block.chain_target_pc) return;
+        const uint64_t branch = pc + static_cast<uint64_t>(block.instr_count - 1) * 4;
+        DecodedInst d;
+        if (quick_votes_ && !block.has_taken_chain_slot) {
+            try { if (!decode(d, fetch_code(branch))) return; } catch (...) { return; }
+        }
+        if (!block.has_taken_chain_slot && block.chain_target_pc) {  // a jump, a call, or the length limit
+            if (quick_votes_ && d.cls == InstClass::BL) {
+                if (depth == kRegionMaxDepth) return;
+                returns[depth++] = branch + 4;
+            }
             pc = block.chain_target_pc;
             continue;
         }
-        const uint64_t branch = pc + static_cast<uint64_t>(block.instr_count - 1) * 4, target = block.taken_chain_target_pc;
-        if (target <= branch) return;  // closes a loop, where a Carry block ends
+        if (!block.has_taken_chain_slot) {
+            const bool ret = quick_votes_ && d.cls == InstClass::RET, call = quick_votes_ && d.cls == InstClass::BLR;
+            if (!ret && !call && !(quick_votes_ && d.cls == InstClass::BR)) return;
+            if (ret && depth) { pc = returns[--depth]; continue; }
+        }
         const size_t word = static_cast<size_t>(reinterpret_cast<const uint8_t*>(block.fn) - code_buf_) / kQuickGranule;
         // carry_promote took the first block's budget. One that ran less than an eighth of its own says too little.
         const int64_t left = pc == start ? 0 : __atomic_load_n(&quick_budgets_[word], __ATOMIC_RELAXED);
         const int64_t passes = full - std::max<int64_t>(left, 0);
         if (passes <= 0 || passes * 8 < full) return;
+        if (!block.has_taken_chain_slot) {
+            const uint64_t target = __atomic_load_n(&quick_votes_[word].target, __ATOMIC_RELAXED);
+            const int64_t lead = __atomic_load_n(&quick_votes_[word].lead, __ATOMIC_RELAXED);
+            const bool usual = lead * 2 >= passes && target != kNoUsualTarget && !(target & 3);  // as in carry_trip
+            carry_tripped_.add(branch);
+            carry_targets_.try_emplace(branch, usual ? target : kNoUsualTarget);
+            if (!usual) return;
+            if (d.cls == InstClass::BLR) {
+                if (depth == kRegionMaxDepth) return;
+                returns[depth++] = branch + 4;
+            }
+            pc = target;
+            continue;
+        }
+        const uint64_t target = block.taken_chain_target_pc;
+        const bool closes_loop = target <= branch;  // where Carry blocks and regions end
+        if (closes_loop && !quick_votes_) return;
         const int64_t taken = std::clamp<int64_t>(__atomic_load_n(&quick_taken_[word], __ATOMIC_RELAXED), 0, passes);
-        const bool follow = taken * 2 > passes;
         carry_tripped_.add(branch);
         carry_bias_[branch] = static_cast<uint8_t>(taken * 255 / passes);
+        if (closes_loop) return;
+        const bool follow = taken * 2 > passes;
         if (follow && !carry_toggles_.count(branch)) carry_follow_taken_.insert(branch);  // a profile's decision stays
+        reach *= static_cast<float>(follow ? taken : passes - taken) / static_cast<float>(passes);
+        if (i >= kCarryBlocks && reach < kRegionMinReach) return;
         pc = follow ? target : branch + 4;
     }
 }
 
-// Whether the block's exits need no profile, because quick start counted all of their branches.
-bool FrostJIT::exits_foreseen(BlockBuild& b) {
-    if (!core_->quick_taken_) return false;
-    float arrive = 1;
-    const bool known = with_table([&](const FrostJIT& t) {
+// Whether every exit's branch has counts, and the share of the passes that stay on the path past all of them.
+bool FrostJIT::exits_known(float& arrive) const {
+    return with_table([&](const FrostJIT& t) {
+        arrive = 1;
         for (const CarryExit& e : carry_exits_) {
             if (!e.eligible) continue;
             const auto seen = t.carry_bias_.find(e.pc);
@@ -259,10 +293,21 @@ bool FrostJIT::exits_foreseen(BlockBuild& b) {
         }
         return true;
     });
-    if (!known) return false;
+}
+
+// Whether the block's exits need no profile, because quick start counted all of their branches.
+bool FrostJIT::exits_foreseen(BlockBuild& b) {
+    float arrive = 1;
+    if (!core_->quick_taken_ || !exits_known(arrive)) return false;
     if (arrive < kRegionMinArrival) b.wants_region = false;  // as carry_trip decides
     core_->carry_foreseen.fetch_add(1, std::memory_order_relaxed);
     return true;
+}
+
+// Whether a block that would count towards a region can be one right away: quick start knows its exits and the branch at its end.
+bool FrostJIT::region_foreseen(const BlockBuild& b) const {
+    float arrive = 1;
+    return core_->quick_votes_ && b.wants_region && !b.region && !b.tail_pc && exits_known(arrive) && arrive >= kRegionMinArrival;
 }
 
 void FrostJIT::carry_promote(int32_t* budget, uint64_t pc) {

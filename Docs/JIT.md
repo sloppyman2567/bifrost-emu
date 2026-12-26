@@ -100,25 +100,27 @@ exits are known, it doesn't count them again. `-v` shows those blocks as `known 
 
 ### Regions (experimental, off by default)
 
-`BIFROST_REGIONS=1` adds a third step. A promoted block that a longer path would go on from counts 1,024 more
-entries and is then translated once more, as a path of up to 128 guest instructions. It goes on through
-calls (up to 8 deep), their returns, jumps and the usual target of an indirect branch. That target is found by a
-majority vote of the passes that reach the branch while the block counts; if fewer than half reach it, the block stays as it is. At a conditional branch it follows the more common side, and it ends where fewer than half of its
-passes would still be on it. A function called twice is in it twice.
+With `BIFROST_REGIONS=1` a promoted block that a longer path would go on from becomes a path of up to 128 guest instructions.
+It goes on through calls (up to 8 deep), their returns, jumps and the usual target of an indirect branch. At a conditional
+branch it follows the more common side. It ends where fewer than half of its passes would still be on it, and at a backward
+branch, which closes a loop. A function called twice is in it twice.
 
-The count costs time too, so blocks that would gain nothing skip it: those that fewer than 55% of their passes run to the end, and those whose
-last indirect branch already showed no usual target while the block's exits were counted. A path also ends at a backward branch without counts: it
-closes a loop, and the code behind it is the rare side.
+Quick start gathers what this needs: with regions on, its blocks also vote on the target of the indirect branch at their end. If the counts
+cover the block's exits and that branch, its first Carry translation is the region. Otherwise the block is translated with Carry, counts
+1,024 more entries, and is translated once more. The passes that reach the indirect branch vote on its target; if fewer than half reach it, the
+block stays as it is. The count costs time, so blocks that would gain nothing skip it: those that fewer than 55% of their passes run to
+the end, and those whose last indirect branch already showed no usual target.
 
 - **Indirect branches** become one compare with the expected target (`BR_EXPECT`). Any other target leaves
   through a side exit and the usual lookup. A return whose address is a known constant needs no compare.
 - **The host return stack** follows the path: a call that stays open puts its pair on, and a return to the block's own caller
-  takes one off.
+  takes one off. That leaves an entry too many in the CPU's return predictor, and later returns go wrong. So in multithreaded code, where
+  returns are host returns, a region follows such a return only into a loop that runs long, where the caller hardly ever returns.
 - **Constants** that the path writes to guest registers and overwrites later are written only by the exits in between.
 - **Load forwarding** also runs in blocks with an atomic instruction, which it otherwise skips.
 
 A region is a copy, so it costs translation time and code cache. `BIFROST_REGION_AFTER=N` changes the
-entries it waits for and `BIFROST_REGION_INSTS=N` its length; `-v` counts the regions. The code is in
+entries a block counts and `BIFROST_REGION_INSTS=N` its length; `-v` counts the regions. The code is in
 `Compiler/BlockFormation.cpp`, `Carry/HotSide.cpp` and `Compiler/SideExit.cpp`. The
 [history](archive/JIT-history.md#regions-as-an-option-2026-12-24) has the measurements.
 

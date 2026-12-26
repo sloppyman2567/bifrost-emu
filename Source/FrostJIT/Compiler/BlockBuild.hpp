@@ -33,7 +33,7 @@ struct BlockBuild {
     bool has_inlined_leaf = false;  // not one contiguous guest range: no interpreter step counts, and the next pc is cur_pc
     bool has_brcond_skip = false;   // blocks with BRCOND_SKIP skip optimize_ir (op-count stability)
     bool profile_done = false;      // the exit profile had its rounds (Carry/HotSide.cpp)
-    bool region = false;            // a promoted block that kept running: it follows calls and indirect branches (BlockFormation.cpp)
+    bool region = false;            // a promoted block that follows calls and indirect branches (BlockFormation.cpp)
     bool wants_region = false;      // a promoted block that a region would go on from: it counts its entries towards one
     bool no_region = false;         // its counts say it is better without one (kCarryNoRegion)
     uint64_t tail_pc = 0;           // the indirect branch that ends it, if its usual target is not known yet

@@ -719,7 +719,10 @@ public:
     std::atomic<uint64_t> carry_foreseen{0};  // blocks with exits that needed no profile
 private:
     void learn_quick_branches_locked(uint64_t pc);
+    bool exits_known(float& arrive) const;
     bool exits_foreseen(BlockBuild& b);
+    bool region_foreseen(const BlockBuild& b) const;
+    uint64_t region_now_ = 0;  // this block is translated once more right away, as a region
     std::deque<CarryProfile> carry_profiles_;  // addressed by generated code: never freed before the JIT
     CarryProfile* carry_profile_ = nullptr;    // this compile
     std::atomic<uint64_t> carry_profiled{0};   // profiles made, on the core
@@ -748,6 +751,10 @@ private:
     static constexpr size_t kQuickGranule = 64;  // bytes of code to one entry of quick_budgets_; no such block is shorter
     int32_t* quick_budgets_ = nullptr;           // behind the code buffer and the poll page, in reach of RIP
     int32_t* quick_taken_ = nullptr;             // behind quick_budgets_: how often the forward branch that ends the block was taken
+    // With regions: behind quick_taken_, the usual target of the indirect branch that ends the block, by majority vote (quick_vote_).
+    struct QuickVote { uint64_t target; int32_t lead; uint32_t unused; };
+    QuickVote* quick_votes_ = nullptr;
+    uint32_t quick_vote_ = 0;  // the shared stub: RAX = a target, RDX = the block's vote
     uint32_t quick_leave_ = 0, quick_tail_ = 0, quick_probe_[2] = {};  // quick_probe_[mt]
     std::atomic<uint64_t> quick_blocks{0}, quick_insts{0}, quick_bytes{0};
     bool compile_quick(BlockBuild& b);
