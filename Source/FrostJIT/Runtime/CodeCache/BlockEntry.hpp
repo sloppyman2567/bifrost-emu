@@ -187,6 +187,7 @@ struct BlockEntry {
     bool ends_with_branch = false;
     bool    chained = false;       // true once the slot has been patched to a jmp
     bool    taken_chained = false;       // true once patched to a jmp
+    bool    quick = false;  // quick start's: quick_budgets_ and quick_taken_ hold its counts
     bool    interp_only = false;  // true if block is too CALL_INTERP-heavy to JIT — run via interpreter
     // True if the block contains an SVC (syscall / thunk) instruction.
     // The verify re-run must NOT re-execute such blocks (the syscall has

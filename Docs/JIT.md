@@ -61,8 +61,9 @@ loop back to its own start can grow to twice that limit. Lean already optimizes 
 **Carry** uses the same compiler, with more freedom to follow hot control flow. With Carry
 on (the default), eligible Lean blocks are recompiled after 2,048 entries. A promoted path can
 span up to 64 guest instructions and have up to six forward conditional exits; it can also
-follow a proven short jump or one direct call with a proven return. Profiling can make the
-retranslation follow the more common side of a branch. A branch that leaves early uses a side exit
+follow a proven short jump or one direct call with a proven return. It follows the more
+common side of a branch if [quick start](#quick-start) counted it. Otherwise the block counts its exits for 1,024 passes and is then
+translated again. A branch that leaves early uses a side exit
 that restores the guest values as they stood at that branch, not at the end of the block.
 
 `BIFROST_CARRY=0` disables Carry. `BIFROST_CARRY_AFTER=0` asks for it at the first
@@ -90,7 +91,11 @@ cache and the tracing switches also stay with Lean.
 Exits that aren't chained, faults, system calls and the promotion share one tail at the end of the block. It calls a shared stub, with the block's pc
 behind the call as data, and EAX says which of them it is.
 
-The count is a word behind the code buffer that belongs to a fixed 64 bytes of code. `-v` shows how many such blocks were made. The
+The count is a word behind the code buffer that belongs to a fixed 64 bytes of code. `-v` shows how many such blocks were made.
+
+A second word counts how often the forward conditional branch at the end of the block was taken. When a block is given Carry, `carry_promote` goes ahead along the
+likely side of up to ten quick start blocks and notes what they counted. The Carry block then follows the right side in its first translation, and if all of its
+exits are known, it doesn't count them again. `-v` shows those blocks as `known from quick start`. The
 [history](archive/JIT-history.md#quick-start-2026-12-25) has the measurements.
 
 ### Regions (experimental, off by default)

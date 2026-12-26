@@ -72,6 +72,12 @@ A new history section can make an older "not measured" or "next section" line wr
   `inlined_ranges_`, so nothing may assume `start_pc + count * 4` for it, and a loop exit that leaves the block early (the two-call limit) must first move `cur_pc` to the
   first untranslated instruction, because a non-contiguous block takes its next pc from it. The profile structs live until the JIT is released, because retired code still
   addresses them. `jit_carry_follow` covers it; its `loop` and `loop-mt` modes fail with a second flip if either the pass count or the set decision is undone.
+- Quick start's branch counts (`quick_taken_`, `learn_quick_branches_locked`, `exits_foreseen` in `Carry/HotSide.cpp`): `carry_promote` fills
+  `carry_bias_` and `carry_follow_taken_` before the block's first Carry translation. `BlockEntry::quick` says that a block has such counts; their word is the
+  one of `fn`'s granule, so read it only under the table lock, while the entry stands. A block's own budget is already spent there. The counts take every pass through a block,
+  not only those along the path, and other threads race for them, so they stay hints; a decision a profile made (`carry_toggles_`) is kept. The taken tail may
+  change RFLAGS because NZCV is in `CPU` at every edge. A block with one exit nobody counted, and a repeat candidate, still get a profile.
+  `jit_carry_follow` covers it (`Lean first`, `quick start off`).
 - Carry through an unconditional jump (`BlockFormer::follow_jump`, `jump_tail_length` in `Compiler/Flags.cpp`, `-v` line `carry jumps followed`): a Carry
   block goes on at a `b`'s target when the path there ends (return, call, indirect branch, trap, backward conditional branch) within
   `kCarryJumpTail` (16) instructions and the block's room, holds no forward conditional branch, and branches back to neither the target (a loop

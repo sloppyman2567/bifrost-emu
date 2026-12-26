@@ -2,6 +2,41 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Quick start counts branches for Carry (2026-12-26)
+
+With a clock in `translate_block`, quick start took 1.3 us a block (246 ns per guest instruction), Lean 5.2 us (982 ns) and Carry 19.8 us (1,180 ns). In `dex2oat64` Carry was
+326 of the 466 ms of translating, and 43 to 47% of Carry's time in four programs went to blocks that had a Carry translation before: a block with exits was
+translated with a profile, again without it, and once or twice more if a branch was turned round.
+
+A quick start block ends at its first branch and counts its entries already, so one more `add` in the taken tail gives the branch's direction. Taking only the
+direction from it gave a third to a half of the gain; leaving out the profile gave the rest.
+
+User cycles on a Ryzen 7 5800X3D, disk cache off, regions off, against `c6880dc0`, medians:
+
+| Program | Runs | Cycles | Instructions |
+|---|---:|---:|---:|
+| `dex2oat64`, `bouncycastle.jar` (0.3 s) | 12 | -14.2% | -10.5% |
+| `dex2oat64`, `service-art.jar` (1.5 s) | 8 | -14.3% | -10.4% |
+| `dex2oat64`, `telephony-common.jar` (6 s) | 4 | -10.2% | -4.5% |
+| 1,024 small functions | 12 | -20.7% | -27.5% |
+| Containers | 12 | -6.7% | -2.7% |
+| Menu stand-in | 12 | -5.2% | -3.2% |
+| Objects | 12 | -2.1% | -0.1% |
+| Box2D pile | 8 | -1.3% | -0.3% |
+| Parser | 12 | -1.2% | -0.5% |
+| Call and list kernels (`menu.c`) | 12 | -1.0% | +0.2% |
+| CoreMark | 8 | -0.9% | +0.7% |
+| Script interpreter | 12 | +2.3% | 0.0% |
+
+The interpreter's standard error is 1.0%; with the same instructions it had 80% more mispredicts, and the prototype read -1.1% to -0.2% there. The output of `dex2oat64` is
+the same byte for byte. In the menu stand-in 185 blocks were profiled instead of 1,129, and translating took 35 instead of 55 ms. The prototype kept its gain in runs six to
+eight times as long (menu stand-in -3.3%, small functions -16.8%), and beside a second thread was between -22.6% and +2.7%.
+
+Regions now cost `dex2oat64` more in comparison, since they still count: 10%, 7% and 2% over the same build with regions off.
+
+Checked: `make verify`; the JIT, thread and signal tests; 1,200 random programs against QEMU, and 1,200 more with regions forced early. Not run: the full suite, the suite
+without the JIT, a game.
+
 ## Regions: which blocks and paths are worth it (2026-12-26)
 
 A bytecode interpreter with six handlers behind a table ran 5% slower with regions, and 1,024 small functions with random branches 7 to 9%. Two causes:

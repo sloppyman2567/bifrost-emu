@@ -54,8 +54,10 @@ FrostJIT::FrostJIT() {
         code_buf_ = static_cast<uint8_t*>(p);
         host_pages_huge(code_buf_, code_buf_limit_);
         if (uint8_t* const budgets = code_buf_ + code_buf_limit_ + PollPage::kBytes;
-            quick_budget_bytes() && mprotect(budgets, quick_budget_bytes(), PROT_READ | PROT_WRITE) == 0)
+            quick_budget_bytes() && mprotect(budgets, quick_budget_bytes(), PROT_READ | PROT_WRITE) == 0) {
             quick_budgets_ = reinterpret_cast<int32_t*>(budgets);
+            quick_taken_ = quick_budgets_ + code_buf_limit_ / kQuickGranule;
+        }
     }
     // Initialize W^X state. If we started RW (no EXEC), enable W^X and
     // mark the buffer as currently writable (since we just allocated it

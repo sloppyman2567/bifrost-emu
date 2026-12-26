@@ -716,7 +716,10 @@ public:
     // translation copies (VectorCache.cpp).
     void unclean_accumulator(uint64_t pc);
     std::atomic<uint64_t> carry_promotions{0};
+    std::atomic<uint64_t> carry_foreseen{0};  // blocks with exits that needed no profile
 private:
+    void learn_quick_branches_locked(uint64_t pc);
+    bool exits_foreseen(BlockBuild& b);
     std::deque<CarryProfile> carry_profiles_;  // addressed by generated code: never freed before the JIT
     CarryProfile* carry_profile_ = nullptr;    // this compile
     std::atomic<uint64_t> carry_profiled{0};   // profiles made, on the core
@@ -729,7 +732,7 @@ private:
     std::atomic<bool> has_code_stops_{false};
     void keep_stop_apart(uint64_t pc);
     std::unordered_set<uint64_t> carry_regions_;  // under blocks_mutex_: promoted blocks that kept running and are regions from now on
-    // Under blocks_mutex_: how often a conditional branch on a profiled path was taken, in 1/255, by its pc.
+    // Under blocks_mutex_: how often a conditional branch was taken, in 1/255, by its pc: as quick start counted it, or a profile for regions.
     std::unordered_map<uint64_t, uint8_t> carry_bias_;
     std::unordered_map<uint64_t, uint8_t> loop_lengths_;  // a short loop's pc -> what its profiles found (Carry/HotLoop.hpp)
     // The blocks in carry_rounds_ (and so carry_done_), loop_lengths_ and carry_regions_, and the branches in carry_follow_taken_,
@@ -744,6 +747,7 @@ private:
     class QuickCompiler;
     static constexpr size_t kQuickGranule = 64;  // bytes of code to one entry of quick_budgets_; no such block is shorter
     int32_t* quick_budgets_ = nullptr;           // behind the code buffer and the poll page, in reach of RIP
+    int32_t* quick_taken_ = nullptr;             // behind quick_budgets_: how often the forward branch that ends the block was taken
     uint32_t quick_leave_ = 0, quick_tail_ = 0, quick_probe_[2] = {};  // quick_probe_[mt]
     std::atomic<uint64_t> quick_blocks{0}, quick_insts{0}, quick_bytes{0};
     bool compile_quick(BlockBuild& b);

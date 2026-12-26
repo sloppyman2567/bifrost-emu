@@ -319,8 +319,9 @@ void FrostJIT::dump_code_cache_stats() {
         fprintf(stderr, "[JIT] quick start: blocks=%llu, guest instructions %llu, bytes %llu\n", (unsigned long long)quick_blocks.load(std::memory_order_relaxed),
                 (unsigned long long)quick_insts.load(std::memory_order_relaxed), (unsigned long long)quick_bytes.load(std::memory_order_relaxed));
     if (dbg().carry && !dbg().no_carry_follow)
-        fprintf(stderr, "[JIT] carry follow: blocks profiled=%zu, trips=%llu, branches flipped=%llu\n", static_cast<size_t>(carry_profiled.load(std::memory_order_relaxed)),
-                (unsigned long long)carry_trips.load(), (unsigned long long)carry_flips.load());
+        fprintf(stderr, "[JIT] carry follow: blocks profiled=%zu, trips=%llu, branches flipped=%llu, known from quick start=%llu\n", static_cast<size_t>(carry_profiled.load(std::memory_order_relaxed)),
+                (unsigned long long)carry_trips.load(), (unsigned long long)carry_flips.load(),
+                (unsigned long long)carry_foreseen.load(std::memory_order_relaxed));
     if (dbg().carry) {
         fprintf(stderr, "[JIT] carry calls followed: %llu, returns followed: %llu\n",
                 (unsigned long long)carry_calls_followed.load(std::memory_order_relaxed),
