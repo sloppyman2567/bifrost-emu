@@ -1763,6 +1763,16 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             last = self.page.widget().focusWidget() or self.first
             if last: last.setFocus()
 
+        def focusNextPrevChild(self, forward):
+            """Up, Down and Tab go round the menu's own fields and rows. The window's order leads on to the buttons above the
+            cards, which the desktop layout shows and the menu doesn't disable."""
+            stops = [widget for widget in (*self.fields, *self.rows) if widget.isEnabled()]
+            if not stops: return False
+            step, now = 1 if forward else -1, application.focusWidget()
+            target = stops[(stops.index(now) + step) % len(stops)] if now in stops else stops[0 if forward else -1]
+            target.setFocus(Qt.FocusReason.TabFocusReason if forward else Qt.FocusReason.BacktabFocusReason)
+            return True
+
         def next_field(self):
             """Return in a field: on to the next one, and from the last one the first entry."""
             later = self.fields[self.fields.index(self.sender()) + 1:]

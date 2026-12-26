@@ -79,6 +79,7 @@ These are results of test programs, compared with 2.3.0 unless a line says other
   Pick **Dedicated** for speed or **Integrated** to save battery. For Linux programs, use `--graphics-card dedicated`.
 - A game's settings have a **Performance** tab. In the gamepad layout they're on tabs now too, instead of in one long list: switch
   with **LB** and **RB**.
+- With a controller in the desktop layout, going up past the first entry of a menu no longer lands on the buttons at the top of the window.
 - The row of games in the gamepad layout no longer moves when you close a menu after scrolling with a mouse.
 - **Copy report** now says which phone, chip and graphics card the game saw, and what it was spoofed as.
 

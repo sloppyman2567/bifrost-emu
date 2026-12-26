@@ -2265,6 +2265,20 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertEqual(chosen, ["google"])
         self.assertIsNone(window.sheet)
 
+    def test_the_pad_goes_round_the_library_menu_and_never_leaves_it(self):
+        import android_gamepad as pads
+        for layout in ("desktop", "big"):
+            with self.subTest(layout=layout):
+                window = self.pad_window(layout=layout)
+                self.press(window, pads.DPAD_DOWN); self.press(window, pads.START)
+                rows = [row for row in window.sheet.rows if row.isEnabled()]
+                self.assertIs(self.qt.focusWidget(), rows[0])
+                for row in (*reversed(rows), rows[-1]):             # up past the first row: not to the buttons above the cards
+                    self.press(window, pads.DPAD_UP)
+                    self.assertIs(self.qt.focusWidget(), row)
+                self.press(window, pads.DPAD_DOWN)
+                self.assertIs(self.qt.focusWidget(), rows[0])
+
     def test_a_pad_press_does_nothing_while_no_library_window_is_active(self):
         import android_gamepad as pads
         window = self.pad_window()
