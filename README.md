@@ -67,7 +67,8 @@ runs, and a picture or a video if you can.
 
 | | |
 |---|---|
-| Some Android parts are missing | Google sign-in works in several games, such as Zenless Zone Zero and Arknights, but can fail in others. Some video, sound and system features are missing too. |
+| Some phone features are missing | Sound and video work, but there's no camera, GPS or motion sensor, so you can't steer a game by tilting. |
+| Google sign-in | It works in several games, such as Zenless Zone Zero and Arknights, but can fail in others. |
 | ARM64 only | An app that ships only 32-bit ARM or x86 code cannot start. |
 | x86_64 Linux only | Other distributions should work, but only Ubuntu 24.04 is tested in CI; see the [support matrix](Docs/Players/SUPPORT.md). |
 

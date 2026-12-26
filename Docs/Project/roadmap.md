@@ -13,7 +13,7 @@ a mouse, a keyboard, a touchscreen or a gamepad. Linux games run too; you start 
 
 ### What's missing
 
-- Parts of Android are missing or incomplete, mostly in media and system services. Google services come from microG, so a game that asks Google to
+- Some phone features are missing, such as the camera, GPS, motion sensors and sound effects like equalizers. Google services come from microG, so a game that asks Google to
   vouch for the device can refuse to run.
 - Almost all play testing has been on one PC with an AMD card. We need reports from NVIDIA and Intel cards. Updating Bifrost works
   in the Steam Deck's Game Mode, but Subway Surfers is the only game recorded there.
