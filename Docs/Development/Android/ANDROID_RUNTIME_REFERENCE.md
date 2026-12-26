@@ -3044,6 +3044,14 @@ taskbar, and the library's own hide and show come back as the same state and cha
 supervisor (`task_state`) only when there is one, so an app run directly (`bifrost-emu app.apk`) also stops and resumes.
 While the task is in the background the launcher drops input events and keeps reading device and visibility events.
 
+When the app or the library sends the task to the background, the Activities stop first and the window is hidden after them, as on
+Android. A swap must also never wait for a hidden window. With a swap interval, Mesa's Wayland `eglSwapBuffers` waits without a limit
+for the frame callback of the frame before (`dri2_wl_swap_buffers_with_damage` and `throttle`, `platform_wayland.c`, Mesa 26.2.5), and
+a hidden surface gets none. A `GLSurfaceView`'s `onPause` waits for the thread that swaps, so the app's main thread hung with it. The
+host's swap interval is therefore 0 for an Android surface on Wayland (`paces_without_host`), and `present_deadline` alone paces it.
+Observed on KWin with Plants vs. Zombies FREE: hidden and shown twice, it stopped in 0.3 s each time; before, it hung. Its frame
+times did not change. Not checked: other compositors, NVIDIA's driver, and X11, where the interval stays the app's.
+
 Latency: KWin sets a window suspended only once it is no longer visible to the compositor, and a minimising window stays
 visible while an effect animates it (`WindowItem::computeVisibility` counts `m_forceVisibleByMinimizeCount`, which the minimise
 effects raise through `EffectWindowVisibleRef`; `WindowItem::updateVisibility` then calls `setSuspended`; KWin master of

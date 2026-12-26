@@ -701,6 +701,7 @@ public:
   }
   AndroidWindowBinding binding() override { return {reinterpret_cast<uint64_t>(window_), display_}; }
   AndroidVulkanTarget vulkan_target() override { return window_ ? pixels_->vulkan_target() : AndroidVulkanTarget{}; }
+  bool swap_waits_for_desktop() override { return true; }
   int poll(AndroidWindowEvent& event) override { event = {}; return 0; }
   void set_visible(bool shown) override { if (pixels_ && !shown) pixels_->hide(); }
   int present_pixels(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t* pixels) override {
@@ -1201,6 +1202,13 @@ public:
 #endif
     return 0;
   }
+  bool swap_waits_for_desktop() override {
+#if defined(BIFROST_USE_SDL3)
+    return wl_window_ != nullptr;  // made by binding(), before EGL can have a surface
+#else
+    return false;
+#endif
+  }
   AndroidWindowBinding binding() override {
 #if defined(BIFROST_USE_SDL3)
     if (!window_) return {};
@@ -1444,6 +1452,7 @@ private:
                      static_cast<long long>(out.time_ms), id, name,
                      static_cast<unsigned>(e.type), e.window.data1, e.window.data2);
       }
+      if (sys_dbg().input_trace) trace_press(e, out.time_ms);
       if (e.type >= SDL_EVENT_WINDOW_FIRST && e.type <= SDL_EVENT_WINDOW_LAST && e.window.windowID == id)
         commit_window_state();
       if (e.type == SDL_EVENT_QUIT) { out.type = BIFROST_WINDOW_CLOSE; return 1; }
@@ -1607,17 +1616,37 @@ private:
         out.pointer_id = kFirstTouchFinger + static_cast<int32_t>(
             e.tfinger.fingerID % static_cast<SDL_FingerID>(INT32_MAX - kFirstTouchFinger));
         out.action = e.type == SDL_EVENT_FINGER_DOWN ? 0 : e.type == SDL_EVENT_FINGER_UP ? 1 : 2;
+        if (sys_dbg().input_trace) trace_pointer(out);
         return 1;
       }
       if (pointer) {
         out.type = BIFROST_WINDOW_POINTER;
         out.x = (out.x * static_cast<float>(pixel_w) / logical_w - g_fit.x.load()) / g_fit.scale.load();
         out.y = (out.y * static_cast<float>(pixel_h) / logical_h - g_fit.y.load()) / g_fit.scale.load();
+        if (sys_dbg().input_trace) trace_pointer(out);
         return 1;
       }
     }
     out = {};
     return 0;
+  }
+  // BIFROST_INPUT_TRACE: a press or release as SDL reports it, for any of our windows, and below what the app is sent for it.
+  // A press with no "pointer" line after it was used up or dropped on the way. Movement is left out.
+  static void trace_press(const SDL_Event &e, int64_t time_ms) {
+    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP)
+      std::fprintf(stderr, "[android-window] mouse sdl_ms=%lld window=%u button=%u %s at=%.1f,%.1f%s\n",
+                   static_cast<long long>(time_ms), e.button.windowID, static_cast<unsigned>(e.button.button),
+                   e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? "down" : "up", e.button.x, e.button.y,
+                   e.button.which == SDL_TOUCH_MOUSEID ? " from-touch" : "");
+    else if (e.type == SDL_EVENT_FINGER_DOWN || e.type == SDL_EVENT_FINGER_UP)
+      std::fprintf(stderr, "[android-window] finger sdl_ms=%lld window=%u %s at=%.4f,%.4f\n",
+                   static_cast<long long>(time_ms), e.tfinger.windowID,
+                   e.type == SDL_EVENT_FINGER_DOWN ? "down" : "up", e.tfinger.x, e.tfinger.y);
+  }
+  static void trace_pointer(const AndroidWindowEvent &out) {
+    if (out.action > 1) return;
+    std::fprintf(stderr, "[android-window] pointer sdl_ms=%lld id=%d %s at=%.1f,%.1f\n",
+                 static_cast<long long>(out.time_ms), out.pointer_id, out.action ? "up" : "down", out.x, out.y);
   }
   // The cursor in app pixels, as the pointer events report it.
   bool app_point(float x, float y, float &app_x, float &app_y, int &pixel_w, int &pixel_h) {

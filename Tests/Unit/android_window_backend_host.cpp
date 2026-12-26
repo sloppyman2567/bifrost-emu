@@ -27,6 +27,7 @@ struct State {
   bool hidden = false;
   double pixel_density = 0;  // nonzero: open() reports a scaled pixel buffer
   double refresh_hz = 0;     // the host display's refresh rate, 0 unknown
+  bool swap_waits = false;   // swap_waits_for_desktop
   int open_width = 0, open_height = 0;
   std::vector<std::shared_ptr<State>> children;
   std::vector<frost::AndroidWindowEvent> events;  // returned by poll, in order
@@ -53,6 +54,7 @@ public:
       : state_(std::move(state)) {}
   ~TestBackend() override { close(); }
   const char *name() const noexcept override { return "test-window"; }
+  bool swap_waits_for_desktop() override { return state_->swap_waits; }
   int open(const char *, int32_t w, int32_t h) override {
     if (state_->fail_open) return -EIO;
     state_->opened = true;
@@ -301,6 +303,11 @@ int main() {
     CHECK(period == std::llround(1e9 / 60.0) && period == frost::AndroidSurfaceManager::kDefaultVsyncPeriodNs);
     CHECK(manager.present_deadline(901, 1) == 0);
     CHECK(manager.present_deadline(900, 0) == 0);
+    // Only a surface whose swap would wait for the desktop (Wayland) has the host's own interval turned off.
+    CHECK(!manager.paces_without_host(900) && !manager.paces_without_host(901));
+    for (auto &child : state->children) child->swap_waits = true;
+    CHECK(manager.paces_without_host(900) && !manager.paces_without_host(901));
+    for (auto &child : state->children) child->swap_waits = false;
     (void)manager.present_deadline(900, 1);  // takes the current or next boundary
     const int64_t first = manager.present_deadline(900, 1), second = manager.present_deadline(900, 1);
     CHECK(first > 0 && first % period == 0 && second == first + period);

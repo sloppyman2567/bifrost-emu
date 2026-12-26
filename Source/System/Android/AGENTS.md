@@ -46,6 +46,7 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   more latency than presenting at once. A frame that missed its boundary by more than `kPresentSlackNs` goes at
   once and takes the next one; never hold it a period, since queueBuffer does not block and timer-paced games
   (Battle Cats sleeps to 1/30 s after each frame starts) lose that time on every late frame.
+  On Wayland the host's own swap interval stays 0 (`paces_without_host`): with one, a swap to a hidden window never returns.
   `test-android-window-backend` covers the deadlines and `android_looper` the shared period.
 - Framework service stubs are strict: add the exact observed method contract,
   not a blanket default. Preserve package query filtering/copy isolation and

@@ -346,6 +346,14 @@ int64_t AndroidSurfaceManager::present_deadline(uint64_t egl_surface, int swap_i
     const int64_t slot = present_slot(now, vsync_period_ns(), swap_interval, egl_present_slots_[egl_surface]);
     return slot > now ? slot : 0;
 }
+bool AndroidSurfaceManager::paces_without_host(uint64_t egl_surface) {
+    std::lock_guard<std::mutex> lock(surface_mu_);
+    auto egl = egl_surfaces_.find(egl_surface);
+    if (!window_open_ || egl == egl_surfaces_.end()) return false;
+    auto found = surfaces_.find(egl->second);
+    if (found == surfaces_.end() || found->second.offscreen) return false;
+    return (found->second.backend ? found->second.backend : window_backend_)->swap_waits_for_desktop();
+}
 int64_t AndroidSurfaceManager::vulkan_deadline(uint64_t handle) {
     const int64_t now = monotonic_ns();
     std::lock_guard<std::mutex> lock(surface_mu_);

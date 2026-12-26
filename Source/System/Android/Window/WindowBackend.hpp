@@ -61,6 +61,9 @@ public:
   // The layer for a Vulkan swapchain, which from now on commits its buffers: earlier pixels are no longer held for a
   // resize. present_pixels works again once the swapchain and its VkSurfaceKHR are gone.
   virtual AndroidVulkanTarget vulkan_target() { return {}; }
+  // Whether eglSwapBuffers with a swap interval waits for the desktop to ask for this surface's next frame. Wayland never asks
+  // for a hidden window's, so the wait would only end once it is shown again.
+  virtual bool swap_waits_for_desktop() { return false; }
   // Whether the host ignores this surface's alpha (SurfaceControl.OPAQUE). Set before its first binding().
   virtual void set_opaque(bool) {}
   // Restack this surface directly below another surface of the same window

@@ -14,6 +14,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   ([#20](https://github.com/sloppyman2567/bifrost-emu/issues/20)). Asgard couldn't read the notification channels it had saved on
   the older Android image. It now puts such a file aside, and the app makes its channels again. Other apps with a vibrating
   notification could crash the same way.
+- A game that goes to the background when you press Back no longer freezes on Wayland. Plants vs. Zombies FREE did, every time.
+- `asgard --debug input` now shows mouse clicks and touches in Android games, and what the game was sent for each.
 
 ## [2.4.0] — faster code and much smoother big games (2026-12-25)
 

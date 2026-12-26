@@ -132,15 +132,15 @@ final class FrameworkActivities {
 
     private void taskVisible(boolean visible, boolean changeWindow) throws Exception {
         if (background == !visible) return;
-        if (changeWindow) {
-            int error = ManagedLauncher.setTaskVisible(visible);
-            if (error != 0) throw new IllegalStateException("host task visibility: " + error);
-        }
+        if (changeWindow && visible) showWindow(true);
         background = !visible;
         if (background) {
             List<Record> records;
             synchronized (this) { records = new ArrayList<>(stack); }
             for (int i = records.size() - 1; i >= 0; --i) stop(records.get(i).activity);
+            // The window goes last, as on Android. eglSwapBuffers on a hidden Wayland window can wait until it is shown again, and a
+            // GLSurfaceView's onPause waits for the thread that swaps.
+            if (changeWindow) showWindow(false);
         } else {
             List<Record> revealed = ensureVisibility();
             Record record = top();
@@ -154,6 +154,11 @@ final class FrameworkActivities {
             FrameworkProcessRuntime.host(new org.json.JSONObject().put("operation", "task_state")
                     .put("background", background));
         System.out.println(background ? "APP_TASK_BACKGROUND" : "APP_TASK_FOREGROUND");
+    }
+
+    private static void showWindow(boolean visible) {
+        int error = ManagedLauncher.setTaskVisible(visible);
+        if (error != 0) throw new IllegalStateException("host task visibility: " + error);
     }
 
     void pollTask() throws Exception {

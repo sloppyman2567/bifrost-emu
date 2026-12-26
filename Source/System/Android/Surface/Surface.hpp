@@ -189,6 +189,9 @@ public:
     // When this EGL surface's frame may reach the host (CLOCK_MONOTONIC ns),
     // or 0 for now (present_slot; swap interval 0 is unpaced).
     int64_t present_deadline(uint64_t egl_surface, int swap_interval);
+    // Whether the host's own swap interval must be 0 for this EGL surface: present_deadline paces it, and the host's wait could
+    // hold the app's render thread for as long as the window is hidden (AndroidWindowBackend::swap_waits_for_desktop).
+    bool paces_without_host(uint64_t egl_surface);
     // The pacing rule behind present_deadline, given the time and the boundary
     // `last` the surface's previous frame took (0 for none; updated). A frame
     // in time for its boundary (last + swap_interval periods, kPresentSlackNs
