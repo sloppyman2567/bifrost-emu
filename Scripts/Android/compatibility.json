@@ -208,6 +208,16 @@
         "Tested with Bifrost 2.3.0."
       ]
     },
+    "com.ea.game.pvzfree_row": {
+      "name": "Plants vs. Zombies FREE",
+      "tested_version": "3.19.0",
+      "status": "playable",
+      "checked": "2026-12-25",
+      "evidence": "Playable, and works fine.",
+      "notes": [
+        "Needs a version newer than 2.4.0: up to 2.4.0 the game ignores clicks and touches."
+      ]
+    },
     "com.aniplex.fategrandorder.en": {
       "name": "Fate/Grand Order (English)",
       "tested_version": "2.96.1",

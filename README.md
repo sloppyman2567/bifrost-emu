@@ -10,7 +10,7 @@ Play Android games and run ARM64 Linux programs on an ordinary x86_64 Linux PC.
 
 [![CI](https://github.com/sloppyman2567/bifrost-emu/actions/workflows/ci.yml/badge.svg)](https://github.com/sloppyman2567/bifrost-emu/actions/workflows/ci.yml)
 [![Source version: 2.4.0](https://img.shields.io/badge/version-2.4.0-green.svg)](Docs/Project/CHANGELOG.md)
-[![Android games: 20 of 23 playable](https://img.shields.io/badge/Android%20games-20%20of%2023%20playable-brightgreen.svg)](Docs/Players/COMPATIBILITY.md)
+[![Android games: 21 of 24 playable](https://img.shields.io/badge/Android%20games-21%20of%2024%20playable-brightgreen.svg)](Docs/Players/COMPATIBILITY.md)
 [![License: Unlicense](https://img.shields.io/badge/license-Unlicense-blue.svg)](http://unlicense.org/)
 
 <img src="Docs/Images/SubwaySurfers-2026-12-22/gameplay-tv.webp" alt="Subway Surfers at over 160 FPS on a desktop PC (Android)" width="800">
@@ -57,7 +57,7 @@ For Linux programs, say yes when it offers the Linux rootfs (about 4 MB), then r
 
 ## Does my game run?
 
-**20 of 23 Android games** and **4 of 5 Linux games** we've tried are playable. Roblox and TrickCal are blocked.
+**21 of 24 Android games** and **4 of 5 Linux games** we've tried are playable. Roblox and TrickCal are blocked.
 [Check the tested versions and known issues](Docs/Players/COMPATIBILITY.md) before downloading a game.
 
 **Found a game or app that works?** Tell us in [the pinned issue on GitHub](https://github.com/sloppyman2567/bifrost-emu/issues/9) with a short description of how it
