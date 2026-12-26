@@ -75,8 +75,9 @@ Every block ends at an `ISB`, because the program may expect code there that ano
 ### Quick start (experimental, off by default)
 
 `BIFROST_QUICK_START=1` adds a step in front of Lean. A new block goes from the decoded instructions straight to x86, without IR,
-optimizer or register allocator (`Compiler/QuickStart.cpp`). It holds up to 64 guest instructions, writes every result to the
-guest state at once and keeps registers only to save loads. After 2,048 entries (`BIFROST_CARRY_AFTER`) the block is translated
+optimizer or register allocator (`Compiler/QuickStart.cpp`). It holds up to 64 guest instructions and
+keeps registers only to save loads: the guest state is complete wherever the block can be left. A result or flags that are
+overwritten before that aren't stored. An operand that is in no register is read from memory by the instruction that uses it. After 2,048 entries (`BIFROST_CARRY_AFTER`) the block is translated
 again with Carry, so there is no such code without Carry.
 
 It covers the common integer instructions, loads and stores (also of vector registers, and `LDAR`), branches, system calls, the thread
@@ -85,6 +86,9 @@ block, and a block that starts with one is a Lean block. Floating point leaves a
 range to the interpreter, through the same exit as a memory fault. Not covered: exclusives and other atomics, `STLR` (all share the
 exclusive monitor), fused multiply-add and the rest of the vector instructions. A block that calls a native library routine, a recording for the disk
 cache and the tracing switches also stay with Lean.
+
+Exits that aren't chained, faults, system calls and the promotion share one tail at the end of the block. It calls a shared stub, with the block's pc
+behind the call as data, and EAX says which of them it is.
 
 The count is a word behind the code buffer that belongs to a fixed 64 bytes of code. `-v` shows how many such blocks were made. The
 [history](archive/JIT-history.md#quick-start-2026-12-25) has the measurements.

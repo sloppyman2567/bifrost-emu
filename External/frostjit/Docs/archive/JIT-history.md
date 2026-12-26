@@ -2,6 +2,32 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Quick start: smaller code (2026-12-26)
+
+What fills a quick block is mostly what each block has once: the 10-byte pc constants and jumps of its exits, its faults and its promotion. They now share one
+tail (`QuickCompiler::tail`), and the exits only say in EAX which way out they are. Results and flags that are overwritten before the block can be left aren't stored,
+and an operand in no register is read from memory by the instruction that uses it.
+
+Ryzen 5 9600X, one pinned core, a desktop and another build running (load 12 to 17), 48 alternating rounds with `BIFROST_QUICK_START=1`. The program has 12,000 generated
+functions that call nothing. Medians, and the median of the paired ratios:
+
+| | Before | After | Ratio |
+|---|---|---|---|
+| Code, 30,000 blocks | 6,099 KB | 5,246 KB | 0.86 |
+| First pass | 33.6 ms | 35.1 ms | 1.02 |
+| Best later pass | 0.65 ms | 0.53 ms | 0.82 |
+| Whole run, user cycles | 405 M | 396 M | 0.98 |
+| CoreMark, 4,000 iterations, user cycles | 789 M | 771 M | 1.00 |
+
+An earlier run of 24 rounds read 1.01 for the first pass and 0.83 for the later ones. So translation did not get faster.
+
+Tried and dropped: leaving out the flags that the code behind the exits overwrites (`exit_flags_dead`, as Lean does). It has to decode that code and record it for
+invalidation, and made the first pass 10% slower for 0.3% less code.
+
+Checked: `make verify`; with the switch on, `test_jit_quick_start.sh`, 1,600 random programs and 1,000 random sequences (200 of them vector) against QEMU without a
+difference, and the runner's JIT, thread, signal, fork and exec tests. `jit_lazy_tag`, `jit_profiler`, `jit_mt_publication` and `fork_stuck_report` fail there, before the change too.
+No game was run.
+
 ## CoreMark on frost-run (2026-12-25)
 
 The table in the README. CoreMark 1.0, GCC 16.2 at `-O2` for both architectures, static; the ARM64 file's own code is from `aarch64-linux-gnu-gcc`, linked
