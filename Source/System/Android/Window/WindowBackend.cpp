@@ -1631,7 +1631,7 @@ private:
     return 0;
   }
   // BIFROST_INPUT_TRACE: a press or release as SDL reports it, for any of our windows, and below what the app is sent for it.
-  // A press with no "pointer" line after it was used up or dropped on the way. Movement is left out.
+  // A press with no "pointer" line after it was used up or dropped on the way.
   static void trace_press(const SDL_Event &e, int64_t time_ms) {
     if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_UP)
       std::fprintf(stderr, "[android-window] mouse sdl_ms=%lld window=%u button=%u %s at=%.1f,%.1f%s\n",
@@ -1643,10 +1643,18 @@ private:
                    static_cast<long long>(time_ms), e.tfinger.windowID,
                    e.type == SDL_EVENT_FINGER_DOWN ? "down" : "up", e.tfinger.x, e.tfinger.y);
   }
-  static void trace_pointer(const AndroidWindowEvent &out) {
-    if (out.action > 1) return;
-    std::fprintf(stderr, "[android-window] pointer sdl_ms=%lld id=%d %s at=%.1f,%.1f\n",
-                 static_cast<long long>(out.time_ms), out.pointer_id, out.action ? "up" : "down", out.x, out.y);
+  // A drag's moves are counted, and shown at most every 100 ms.
+  void trace_pointer(const AndroidWindowEvent &out) {
+    if (out.action > 2) return;
+    if (out.action == 0) traced_moves_ = 0;
+    if (out.action == 2) {
+      ++traced_moves_;
+      if (out.time_ms - traced_move_ms_ < 100) return;
+      traced_move_ms_ = out.time_ms;
+    }
+    static constexpr const char *kActions[] = {"down", "up", "move"};
+    std::fprintf(stderr, "[android-window] pointer sdl_ms=%lld id=%d %s at=%.1f,%.1f moves=%u\n",
+                 static_cast<long long>(out.time_ms), out.pointer_id, kActions[out.action], out.x, out.y, traced_moves_);
   }
   // The cursor in app pixels, as the pointer events report it.
   bool app_point(float x, float y, float &app_x, float &app_y, int &pixel_w, int &pixel_h) {
@@ -2194,6 +2202,8 @@ private:
   // AndroidSurfaceManager assigns the Android pointer ids.
   static constexpr int32_t kMouseFinger = 0, kMouseSecondFinger = 1, kFirstTouchFinger = 2;
   uint32_t mouse_fingers_ = 0; // bit per mouse finger reported down
+  unsigned traced_moves_ = 0;  // trace_pointer: moves since the last press,
+  int64_t traced_move_ms_ = 0;  // and when one was last shown
   bool visible_ = true;        // the last BIFROST_WINDOW_VISIBILITY state reported
   bool benchmark_key_ = false;  // F9, or Select and the right stick, since the last take_benchmark_key
   bool dark_ = false;          // the colour scheme last reported (BIFROST_WINDOW_THEME), or at open

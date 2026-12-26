@@ -121,7 +121,7 @@ terminal replies used for line buffering.
 | `BIFROST_TRACE_PC / BIFROST_TRACE_PC_MAX=N` | Trace executed guest pcs, at most N instructions (default 10000). |
 | `BIFROST_WATCH=addr[:size]` | Log every store to that address (hex); `BIFROST_WATCH_TRAP` raises a host SIGTRAP on a hit; `BIFROST_WATCH_VAL=v` reports only stores of that value; `BIFROST_WATCH_BADEXT` flags 2-byte stores whose value exceeds 4096 in magnitude. |
 | `BIFROST_WRITE_TRACE=path / BIFROST_WRITE_TRACE_RANGE=lo:hi` | A complete guest store log (address, size, thread, guest pc, value), optionally limited to a hex address range. |
-| `BIFROST_INPUT_TRACE / BIFROST_INPUT_WATCH` | A bounded log of SDL mouse and input-mode events. For an Android window: its window events, each mouse button or finger press and release (`mouse`, `finger`), and what the app is sent for it (`pointer`, in app pixels). Comma-separated guest `u32` addresses to watch. |
+| `BIFROST_INPUT_TRACE / BIFROST_INPUT_WATCH` | A bounded log of SDL mouse and input-mode events. For an Android window: its window events, each mouse button or finger press and release (`mouse`, `finger`), and what the app is sent for it (`pointer`, in app pixels, with a drag's moves counted and shown every 100 ms). Comma-separated guest `u32` addresses to watch. |
 | `BIFROST_FRAME_TRACE` | A per-present frame counter. |
 | `BIFROST_IFUNC_TRACE / BIFROST_SCRATCH_TRACE / BIFROST_LD2_DBG` | Log an `ifunc` resolver that threw during load; print the callback scratch-stack ranges per CPU; second-run dynamic-linker diagnostics. |
 | `BIFROST_NAN_TRACE / BIFROST_SIMD_TRACE / BIFROST_SIMD_COLLECT` | NaN writes in floating-point helpers; a log of unhandled SIMD instructions; enumerate-and-nop mode for them. |
