@@ -26,9 +26,11 @@ a mouse, a keyboard, a touchscreen or a gamepad. Linux games run too; you start 
 
 - **Pauses while something loads.** Umamusume stopped for about 2 seconds while it built its home screen. Files unpack faster since 2.3.0, so
   measure it again, then look at what's left. [Frame tracing](../Development/PROFILING.md) shows which frames were late.
-- **The JIT disk cache.** It keeps translated code for the next launch, and it helps: Melon Sandbox showed its
-  [first picture](../Development/PERFORMANCE.md#melon-sandbox-startup) after 13 seconds instead of 17, and Umamusume spent a quarter of the time
-  translating while it loaded. It's still off by default, except in Subway Surfers. Compare more games with it on and off, then decide whether to turn it on for everyone.
+- **JIT quick start.** It gets new code running sooner, and Subway Surfers loads about 13% sooner with it. Finish the same comparison in Umamusume, try
+  more games, and see how much it still adds with the JIT disk cache on. Then decide whether it can be on by default.
+- **JIT regions.** They help code made of many small functions. Play more games with them on before deciding on a default.
+- **Memory and vector math.** Waydroid is still about twice as fast at allocating memory and 1.4 to 2 times as fast at some vector and matrix math
+  ([results](../Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid)).
 - **Vulkan games.** They draw straight on their window since 2.3.0. Play longer sessions that way, also on the Steam Deck and on NVIDIA and Intel
   cards, and try ray tracing in a real game.
 - **Fast monitors.** A phone switches its screen to a rate that fits the game. Bifrost doesn't, so a 60 FPS game can look uneven at 144 or 165 Hz.
@@ -51,6 +53,7 @@ a mouse, a keyboard, a touchscreen or a gamepad. Linux games run too; you start 
 
 - Go through the whole setup on fresh machines: Debian 13, Fedora, openSUSE and Alpine have had little or no testing
   ([support](../Players/SUPPORT.md)).
+- Try the **Graphics card** setting on a PC that has two. We've only been able to test it with one.
 - Try more games in Steam Deck Game Mode, and the library's gamepad layout on a real Deck.
 - Run several apps at once for a long time.
 
@@ -75,7 +78,7 @@ a mouse, a keyboard, a touchscreen or a gamepad. Linux games run too; you start 
 
 ### Controllers and keyboards
 
-- Feel the new rumble in more games and on more controllers.
+- Try the new rumble in more games and on more controllers. It works in Subway Surfers.
 - Back paddles, button remapping, and scrolling with the right stick in cursor mode.
 - Try the triggers in more Unity games (they work in Zenless Zone Zero), and test with a plain Xbox-style pad.
 - Gamepads in Linux games, keyboard layouts and held keys.
@@ -97,6 +100,7 @@ a mouse, a keyboard, a touchscreen or a gamepad. Linux games run too; you start 
 
 ### The JIT and testing
 
+- FrostJIT's own runner is about 8% slower than Bifrost on the same CoreMark file. Find out why.
 - Keeping values in registers across more calls. We built and measured a first version, and it gained too little to keep, so it's set aside.
 - Linux programs, and Android apps since 2.2.0, no longer check most memory accesses, so a game that follows a wild pointer can corrupt the emulator's
   memory instead of crashing cleanly. When a game crashes strangely, rule that out first.
@@ -107,6 +111,7 @@ a mouse, a keyboard, a touchscreen or a gamepad. Linux games run too; you start 
 
 - Linux games in the desktop library.
 - Exporting or importing saves from the library.
+- Turning the JIT disk cache on for every app. It helps games start, but takes up to 1 GB for each one, so you choose.
 - Getting around anti-cheat or device integrity checks.
 - Every APK, or every Android version.
 - 32-bit ARM or x86 programs.
