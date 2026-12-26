@@ -10,6 +10,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ## [Unreleased]
 
+- With the JIT disk cache on, code loaded from it now takes about half the memory it did. Bifrost fills the cache again the first
+  time you run each app after this update.
 - A benchmark is kept when the game crashes, closes itself or is stopped. Bifrost saves it every 5 seconds while it records, so at
   most the last few seconds are missing.
 - In an app's **Benchmarks** settings, the outline around **Copy results** fits the button again once it says **Copied**.

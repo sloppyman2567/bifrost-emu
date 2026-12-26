@@ -258,8 +258,7 @@ void FrostJIT::emit_memory_fault_exit(const IRInst& inst, bool recoverable) {
     vec_cache_writeback_all_pinned(false);
     if (recoverable && use_cold_stubs()) {
         emit_mov_imm_to_rax(inst.arm_pc);
-        const size_t exit = emit_jmp_rel32_placeholder();
-        patch_jmp_rel32(exit, static_cast<int32_t>(fault_exit_stub_ - (exit + 5)));
+        emit_stub(0xE9, fault_exit_stub_);
         return;
     }
     emit_mov_imm64(RAX, inst.arm_pc);
@@ -345,10 +344,8 @@ size_t FrostJIT::emit_packed_nan_fix(const PackedNanFix& fix) {
     };
     operand(1, fix.a);
     operand(2, fix.b);  // can be XMM2 itself (an element of Vm); fix.a is always a cached register
-    if (cold_stubs_ready_ && !recording_) {
-        const size_t call = code_buf_used_;
-        emit_byte(0xE8); emit_u32(0);  // call rel32
-        patch_call_rel32(call, code_buf_ + nan_fix_stub_[fix.is_double]);
+    if (cold_stubs_ready_) {
+        emit_stub(0xE8, nan_fix_stub_[fix.is_double]);
     } else {
         emit_packed_nan_fix_body(fix.is_double);
     }
@@ -480,6 +477,7 @@ void FrostJIT::emit_vector_record(StateRecord& record) {
     }
     uint8_t bytes[StateRecord::kMaxBytes];
     const size_t size = record.write(bytes);
+    if (recording_) record_fields_.push_back({static_cast<uint32_t>(code_buf_used_), record.pc, HostReloc::RecordPc, 0});
     for (size_t i = 0; i < size; ++i) emit_byte(bytes[i]);
 }
 // Behind the frame exit in emit_cold_stubs. Pushes every GPR and stores every XMM so that jit_fp_record_step finds them by number,
@@ -520,13 +518,11 @@ void FrostJIT::emit_fp_step_stub() {
 }
 // Commit GPRs and pinned vectors, step the interpreter over inst (or call its helper), then
 // reload pinned vectors and restore the saved GPRs. Compile-time mappings
-// and dirty flags are left untouched. With the shared stub that is a call and a StateRecord; a recording, whose code runs in
-// other processes, and a JIT without cold stubs carry the whole sequence.
+// and dirty flags are left untouched. With the shared stub that is a call and a StateRecord; a JIT without
+// cold stubs carries the whole sequence.
 size_t FrostJIT::emit_fp_interp_step(const IRInst& inst) {
-    if (cold_stubs_ready_ && !recording_ && !(inst.arm_pc & ~StateRecord::kPcMask)) {
-        const size_t call = code_buf_used_;
-        emit_byte(0xE8); emit_u32(0);  // call rel32
-        patch_call_rel32(call, code_buf_ + fp_step_stub_);
+    if (cold_stubs_ready_ && !(inst.arm_pc & ~StateRecord::kPcMask)) {
+        emit_stub(0xE8, fp_step_stub_);
         const size_t done = emit_jmp_rel32_placeholder();  // ahead of the record: the CPU predicts a return to behind the call
         emit_state_record(inst);
         return done;

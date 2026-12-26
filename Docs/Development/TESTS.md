@@ -404,7 +404,9 @@ correct), a 512 KiB budget (file bytes on disk stay within it), two concurrent w
 switch (separate fingerprint), `External/frostjit/Tests/Unit/jit_disk_cache_relocated.elf` mapping one code page from a file at
 0x10000000 and then 0x7000000000 (verify finds the record equal to a fresh compile, the high mapping reuses it;
 the previous distance-based immediate rule failed this). It also runs that fixture with a parked thread:
-the code around its loop must pass verification and replay at the second address (loops themselves are not recorded). The script checks a fourth build whose budget holds about two of the three existing directories
+the code around its loop must pass verification and replay at the second address (loops themselves are not recorded). With
+`BIFROST_CARRY=0`, reused code may take at most 1.2 times the bytes per instruction of compiled code. `test_userfaultfd.elf` records with the host's
+userfaultfd and runs again with it refused, where no record without page checks may be used. The script checks a fourth build whose budget holds about two of the three existing directories
 (older ones pruned, nothing it records dropped), the cleanup for all applications (another build's code goes after a week, the
 longest unused go at the total limit, a running program's cache and directories with unknown files stay) and a group-writable cache directory (cache off, program
 unaffected). It sets `BIFROST_JIT_DISK_CACHE_DRAIN=1`, so every run records all it queued. It does not cover Android apps, code-cache renewals in a game or

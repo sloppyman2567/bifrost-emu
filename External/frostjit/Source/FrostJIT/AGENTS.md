@@ -269,7 +269,7 @@ A new history section can make an older "not measured" or "next section" line wr
   0 when the access wrote `effective`): its cold paths keep `effective` or strip its tag in place, so code emitted in between (a flag pack, a reload) must
   end the reuse. `jit_guard_stubs` (tagged pairs, `reverse_list`) covers it; a wrong reused address crashes the fixture.
 - Unguarded mode (`access_unguarded`, `CodeGen/Integer/Memory.cpp`): in the shared JIT every plain scalar, pair, Q and lane access is compiled as
-  covered, outside recording, verification and store tracing. It needs a guest without data TBI or with `lazy_tags`, and either no userfaultfd yet or
+  covered, outside verification and store tracing. It needs a guest without data TBI or with `lazy_tags`, and either no userfaultfd yet or
   `Memory::host_covers_missing()`. It relies on three things: guest pages fault through host protection, registered missing pages through the host's
   userfaultfd, and `redirect_memory_fault` takes a SIGSEGV at a registered site whatever its address (the interpreter replays the
   access; SIGBUS keeps the window test, as it trusts the address). A SIGBUS on anonymous memory is replayed as well, never raised directly: the
@@ -469,7 +469,7 @@ A new history section can make an older "not measured" or "next section" line wr
   which a tag puts past every bound. Its tail (`DeferredGuard::lazy_tag` in `flush_deferred_guards`) strips `effective` in place, tests the gate
   again and returns to the access, or goes on to the page checks. `effective` must be the access's own scratch, never a mapped guest register,
   and the tail's jump and call offsets move with a relocated self-loop tail. Covered accesses that cannot reuse the scratch, LD1/ST1 lists,
-  atomics, inline guards and recordings strip first. The host sets the policy before it turns data TBI on, because existing code keeps its order:
+  atomics and inline guards strip first. The host sets the policy before it turns data TBI on, because existing code keeps its order:
   Bifrost's `Emulator::set_data_top_byte_ignore` picks it for the Android runtime, whose apps have no heap tags, and not for a Linux guest
   that enables the tagged-address ABI, where every heap access would take the tail (CoreMark +27% cycles). The default is off.
   `jit_lazy_tag` runs `jit_guard_stubs` and `prctl` through it and checks the `-v` count.
@@ -499,7 +499,7 @@ A new history section can make an older "not measured" or "next section" line wr
   access can leave or fault must repeat the run first, as its fault exit does (`DeferredGuard::run`, `open_fp_run`). A
   new kind of member must pass a NaN operand on into its result; FMAX, FMIN, compares and selects don't, so they end a run.
   The cold half repeats the run by instruction word (`StateRecord::Run`, `jit_fp_word_step`) and can't fail, so these ops need no
-  `recovery_reads`. A recording emits the same steps inline. `jit_fp_runs` compares each run with its operations done alone,
+  `recovery_reads`. `jit_fp_runs` compares each run with its operations done alone,
   and what a signal handler sees when an access inside one faults.
 - `scalar_write_bytes` says which bits a scalar write leaves zero; a wrong answer there puts stale bits above a result.
 - A scalar accumulator (`scalar_accumulator`: FMADD and its variants, FADD, FSUB, FMUL, FDIV) is updated in place only with
@@ -609,8 +609,8 @@ A new history section can make an older "not measured" or "next section" line wr
   with the layout captured at `emit_fp_cold_tail` (as for vector guards), so the hot
   path falls through; at most two branch sites share one step.
   The step is a call to `fp_step_stub_` and a `StateRecord` (host register to guest register, vectors that can be newer than memory);
-  `jit_fp_record_step` does the rest in C++. A register the step must publish goes into `emit_state_record`, and into the long form that recordings
-  and a JIT without cold stubs keep. The jump behind the step stays between the call and the record: with the record first, the
+  `jit_fp_record_step` does the rest in C++. A register the step must publish goes into `emit_state_record`, and into the long form that
+  a JIT without cold stubs keeps. The jump behind the step stays between the call and the record: with the record first, the
   CPU mispredicts every return (+8 ns).
   Cached packed FADD/FSUB/FMUL/FDIV try `emit_packed_nan_fix` first (operands in XMM1 and XMM2, then `nan_fix_stub_`). It relies on x86 returning
   the first NaN operand, so the operands it gets must be in the order of the instruction it follows. When it gives up, XMM0 and every
@@ -744,8 +744,9 @@ A new history section can make an older "not measured" or "next section" line wr
 - Lean cold tails (widths up to 8; a 16-byte access keeps its checks in its tail) call one
   copy per JIT of the page checks and jump to one fault exit
   (`emit_cold_stubs`, `use_cold_stubs`); FP steps and NaN repairs are shared the same way. A page-check stub preserves every register and answers
-  in ZF, and its failing path must clear ZF. A persistent-cache recording keeps full tails: a
-  reference out of the block cannot be reused in another process.
+  in ZF, and its failing path must clear ZF. Call or jump to a stub only through
+  `emit_stub`: a persistent-cache recording then notes which one (`stub_id`), and `install_cached` points it at its own JIT's copy.
+  They are emitted before a JIT's first block, compiled or cached, or its blocks each carry an entry setup.
 - `emit_call_aligned` with `preserve_flags` pads an odd push count with `lea rsp, [rsp-8]`, never `sub`/`add`: those
   write RFLAGS before `pushfq` saves them. The slow paths of `emit_load_mem`/`emit_store_mem` take any source register
   but R8/R9 (the store reloads its value from its own stack copy, since RDX and RCX are argument registers) and
@@ -854,7 +855,10 @@ A new history section can make an older "not measured" or "next section" line wr
   each native call's stack.
 - The persistent cache (`Runtime/DiskCache/CacheRecording.cpp`) reuses Lean bytes in later processes. An emitter
   that embeds a host address emits it as imm64 and calls `note_host_reloc` right after; a guest PC goes
-  through the imm64 form when `wide_guest_pc` says so. Every relocated field is eight bytes; self-loop blocks are not recorded.
+  through the imm64 form when `wide_guest_pc` says so. A relocated field is eight bytes, except a stub's rel32 and the 48-bit PC of a
+  `StateRecord` (`reloc_bytes`); self-loop blocks are not recorded.
+  A record compiled without gates has `kUnguarded`. `install_cached` takes it only where `access_unguarded` holds for each of its
+  instructions, and otherwise compiles the block without asking the recorder for another record.
   Replay may substitute only the block's own low PC bits. Compile-time guest reads use
   `fetch_address` (the proof compile shifts PCs). Undeclared host addresses make blocks unrecordable (they are caught,
   not reused), so a missing declaration shows as `host-address` in `[JIT] disk cache unrecordable:`.

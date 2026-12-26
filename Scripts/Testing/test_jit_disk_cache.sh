@@ -7,8 +7,9 @@
 # same file-backed code mapped below and above 4 GiB records the same bytes
 # (verify finds no mismatch, the other address reuses it), a
 # codegen switch selects another fingerprint, a new build prunes older ones
-# without dropping what it records, and a cache directory that others can
-# write to keeps the cache off.
+# without dropping what it records, a cache directory that others can
+# write to keeps the cache off, reused code is about as small as compiled
+# code, and records without page checks stay out where they are needed.
 set -Eeuo pipefail  # E: the ERR trap below holds in functions too
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 emu=${BIFROST_EMU:-$repo/bifrost-emu}
@@ -16,7 +17,8 @@ fixture="$repo/External/frostjit/Tests/Unit/jit_dispatch_cache_growth.elf"
 if [[ "$emu" != /* ]]; then emu="$PWD/$emu"; fi
 relocated="$repo/External/frostjit/Tests/Unit/jit_disk_cache_relocated.elf"
 countdown="$repo/External/frostjit/Tests/Unit/jit_countdown.elf"
-for f in "$fixture" "$relocated" "$countdown"; do
+userfault="$repo/Tests/Unit/test_userfaultfd.elf"
+for f in "$fixture" "$relocated" "$countdown" "$userfault"; do
     if [[ ! -f "$f" ]]; then echo "Missing $(basename "$f"); build with make setup-tests" >&2; exit 1; fi
     if [[ "${f%.elf}.c" -nt "$f" ]]; then echo "Stale $(basename "$f"); rebuild with make setup-tests" >&2; exit 1; fi
 done
@@ -42,6 +44,25 @@ run counters BIFROST_JIT_DISK_CACHE_DIR="$work/counters" BIFROST_JIT_DISK_CACHE=
 run record
 run reuse
 run verify BIFROST_JIT_DISK_CACHE=verify
+# The same blocks compiled and reused, without Carry translations of the hot ones in between.
+run size_compiled BIFROST_JIT_DISK_CACHE_DIR="$work/size" BIFROST_CARRY=0
+run size_reused BIFROST_JIT_DISK_CACHE_DIR="$work/size" BIFROST_CARRY=0
+# Records made where the host covers missing pages have no page checks. A host that refuses userfaultfd (here through a
+# seccomp filter) needs them, so those records must not be used.
+refused=(python3 -c '
+import ctypes,os,struct,sys
+libc=ctypes.CDLL(None,use_errno=True)
+code=[(0x20,0,0,0),(0x15,0,1,323),(0x06,0,0,0x00050001),(0x06,0,0,0x7fff0000)]  # x86-64 userfaultfd: EPERM
+raw=ctypes.create_string_buffer(b"".join(struct.pack("HBBI",*i) for i in code))
+class Prog(ctypes.Structure): _fields_=[("n",ctypes.c_ushort),("p",ctypes.c_void_p)]
+prog=Prog(len(code),ctypes.addressof(raw))
+assert libc.prctl(38,1,0,0,0)==0 and libc.prctl(22,2,ctypes.byref(prog),0,0)==0
+os.execv(sys.argv[1],sys.argv[1:])')
+for phase in covered refused; do
+    launcher=(); [[ $phase == covered ]] || launcher=("${refused[@]}")
+    env -u BIFROST_ROOT -u BIFROST_JIT_CACHE_APP BIFROST_JIT_DISK_CACHE=1 BIFROST_JIT_DISK_CACHE_DIR="$work/userfault" \
+        timeout -s KILL 60 "${launcher[@]}" "$emu" --verbose "$userfault" > "$work/userfault-$phase.log" 2>&1
+done
 # Records are read, not mapped: a process using main.bin keeps only (part of) its index resident.
 run resident
 # A stable set near the budget should lose only a small tail on merge,
@@ -59,7 +80,7 @@ import pathlib, struct, sys
 root=pathlib.Path(sys.argv[1])
 main=next((root/'cache').glob('*/*/main.bin'))
 data=bytearray(main.read_bytes())
-assert struct.unpack_from('<I',data,4)[0]==7
+assert struct.unpack_from('<I',data,4)[0]==8
 offset,count=struct.unpack_from('<QQ',data,32)
 assert count>1000 and offset+count*24==len(data)
 _,start,size,_=struct.unpack_from('<QQII',data,offset)
@@ -77,7 +98,7 @@ for name in ('stale','length'):
     path=root/name/main.relative_to(root/'cache')
     path.parent.mkdir(parents=True,mode=0o700)
     changed=data.copy()
-    if name=='stale': struct.pack_into('<I',changed,4,6)
+    if name=='stale': struct.pack_into('<I',changed,4,7)
     else:
         for at in range(offset,len(data),24):
             size=struct.unpack_from('<I',data,at+16)[0]
@@ -306,6 +327,13 @@ first,second,proof=(stats('countdown-'+phase,'jit_countdown: fault frames PASS')
 assert first['recorded']>0 and second['hits']>0 and proof['hits']>0,(first,second,proof)
 assert proof['typed_mismatches']==proof['verify_mismatches']==0,proof
 print('pinned countdown: both load sites, first and later signal frames correct')
+compiled,reused=(float(re.search(r'bytes_per_instr=([0-9.]+)',(work/f'size_{n}.log').read_text())[1]) for n in ('compiled','reused'))
+assert stats('size_reused')['hits']>2000 and reused<compiled*1.2,(compiled,reused)
+print(f'code size: {compiled} bytes per instruction compiled, {reused} reused')
+covered,refused=(stats('userfault-'+phase,'ALL PASS') for phase in ('covered','refused'))
+unguarded=[int(re.findall(r'unguarded accesses: (\d+)',(work/f'userfault-{phase}.log').read_text())[-1]) for phase in ('covered','refused')]
+assert covered['recorded']>0 and refused['hits']>0 and unguarded[1]==0,(covered,refused,unguarded)
+print(f'userfaultfd refused: {refused["hits"]} records reused, none of those without page checks')
 shared=(work/'shared.log').read_text()
 assert 'jit_dispatch_cache_growth: ALL PASS' in shared and 'disk cache: off' in shared,shared[-2000:]
 assert not list((work/'shared').rglob('*.bin')),'cache written to a group-writable directory'

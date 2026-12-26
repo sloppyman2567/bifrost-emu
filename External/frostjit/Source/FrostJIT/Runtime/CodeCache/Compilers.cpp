@@ -79,6 +79,9 @@ FrostJIT::FrostJIT(const FrostJIT& core, RecorderTag) {
     vdso_base_ = core.vdso_base_;
     vdso_size_ = core.vdso_size_;
     guest_svc_exits_ = core.guest_svc_exits_;
+    // access_unguarded asks for both. No access here has met a tagged address; install_cached asks the core about its own.
+    renewable_ = core.renewable_;
+    tagged_accesses_.reserve();
     cpu_features_ = core.cpu_features_;
     no_fma3_ = core.no_fma3_;
     no_avx2_ = core.no_avx2_;

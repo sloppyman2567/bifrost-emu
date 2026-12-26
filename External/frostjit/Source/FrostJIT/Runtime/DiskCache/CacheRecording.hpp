@@ -11,9 +11,11 @@ namespace arm64emu {
 class CodeSnapshot;
 class PersistentCache;
 struct CacheRecordingState {
-    enum class HostReloc : uint8_t { None, Image, JitObject, Window, PageFlags, Edge, GuestPc };
-    struct Imm64Field {
-        uint32_t offset;   // code-buffer offset of the immediate
+    // Stub is the rel32 of a call or jump to one of the shared stubs (emit_stub), RecordPc the 48-bit PC in a StateRecord; the
+    // others are 64-bit immediates.
+    enum class HostReloc : uint8_t { None, Image, JitObject, Window, PageFlags, Edge, GuestPc, Stub, RecordPc };
+    struct RecordField {
+        uint32_t offset;   // code-buffer offset of the field
         uint64_t value;
         HostReloc kind;
         uint32_t edge;     // index among this compile's edges (HostReloc::Edge)
@@ -24,15 +26,16 @@ struct CacheRecordingState {
     uint64_t record_bias_ = 0;       // the recorded block's proof-compile bias
     CodeSnapshot* code_snapshot_ = nullptr;  // where a recording compile reads guest code
     size_t record_edge_mark_ = 0;    // mt_edges_ size when the compile began
-    std::vector<Imm64Field> imm64_fields_;
+    std::vector<RecordField> record_fields_;
     // What one recording compile produced, relative to its block start.
     struct CompileCapture {
         struct Edge { uint32_t slot_off, cold_off; uint64_t target_pc; bool cold_entry; };
         bool ok = false;
+        bool unguarded = false;
         uint64_t start_pc = 0;
         size_t block_start = 0;
         std::vector<uint8_t> code;
-        std::vector<Imm64Field> fields;
+        std::vector<RecordField> fields;
         std::vector<Edge> edges;
         std::vector<std::pair<uint32_t, uint32_t>> faults;  // site, recovery stub
         std::vector<uint32_t> words;
@@ -46,6 +49,7 @@ struct CacheRecordingState {
     size_t record_call_end_ = 0;
     bool record_needs_proof_ = false;  // a PC whose emitter is not eligible for typed recording
     bool record_unrecordable_ = false;
+    bool record_unguarded_ = false;  // an access was compiled without its gate (access_unguarded)
     CompileCapture* record_out_ = nullptr;
 };
 } // namespace arm64emu

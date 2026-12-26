@@ -1,6 +1,9 @@
 // CacheRecording.cpp — Lean translations that later processes reuse
 // (BIFROST_JIT_DISK_CACHE; storage in PersistentCache.cpp).
 //
+// A record calls the shared stubs (emit_cold_stubs) like any other block: it names each by number, and every process has its own
+// copy to point the call at.
+//
 // A thread that misses compiles the block as usual; the recorder's thread (CacheRecorder.cpp) then calls
 // record_block. A recording compile (recording_) is a Lean compile that publishes
 // nothing. Its 64-bit immediates are logged, the sites that
@@ -50,7 +53,8 @@ enum RecordFailure : int {
     kRecordOk = -1, kFailCapture = 0, kFailSpan, kFailBias, kFailShape, kFailField, kFailHostAddress,
     kFailBytes, kFailEdges, kFailFaults, kFailDeps, kFailEntry, kFailOther,
 };
-enum class Reloc : uint8_t { GuestPc = 1, CodeAbs, Image, JitObject, Window, PageFlags, Edge };
+enum class Reloc : uint8_t { GuestPc = 1, CodeAbs, Image, JitObject, Window, PageFlags, Edge, Stub, RecordPc };
+constexpr unsigned kRelocKindBits = 4;
 
 // A record's body, as build_record and install_cached hold it. On disk every number is a variable-length integer
 // (Packer), offsets are distances from the previous one, and the words and the code follow as they are.
@@ -67,7 +71,10 @@ struct NativeBody {
     std::vector<FaultRecord> faults;
     std::vector<DepRecord> deps;
 };
-constexpr size_t kRelocBytes = 8;  // every relocated field is an imm64
+constexpr size_t kRelocBytes = 8, kStubBytes = 4, kRecordPcBytes = 6;  // an imm64, and the two narrower fields
+constexpr size_t reloc_bytes(Reloc kind) {
+    return kind == Reloc::Stub ? kStubBytes : kind == Reloc::RecordPc ? kRecordPcBytes : kRelocBytes;
+}
 struct Packer {
     std::vector<uint8_t>& out;
     void u(uint64_t v) { for (; v >= 0x80; v >>= 7) out.push_back(uint8_t(v | 0x80)); out.push_back(uint8_t(v)); }
@@ -106,7 +113,7 @@ void pack_body(const NativeBody& b, Packer& out) {
     out.u(b.relocs.size()); out.u(b.edges.size()); out.u(b.faults.size()); out.u(b.deps.size());
     uint32_t at = 0;
     for (const RelocRecord& r : b.relocs) {
-        out.u(uint64_t(r.offset - at) << 3 | uint64_t(r.kind));
+        out.u(uint64_t(r.offset - at) << kRelocKindBits | uint64_t(r.kind));
         if (r.kind == Reloc::Edge) out.u(r.edge); else out.i(r.value);
         at = r.offset;
     }
@@ -125,8 +132,8 @@ bool unpack_body(NativeBody& b, Unpacker& in) {
     uint64_t at = 0;
     for (uint32_t i = 0; in.ok && i < relocs; ++i) {
         const uint64_t v = in.u();
-        RelocRecord r{0, Reloc(v & 7), 0, 0};
-        at += v >> 3;
+        RelocRecord r{0, Reloc(v & ((1u << kRelocKindBits) - 1)), 0, 0};
+        at += v >> kRelocKindBits;
         if (at > UINT32_MAX) return false;
         r.offset = uint32_t(at);
         if (r.kind == Reloc::Edge) r.edge = in.u32(); else r.value = in.i();
@@ -159,7 +166,7 @@ bool unpack_body(NativeBody& b, Unpacker& in) {
     return in.ok;
 }
 constexpr uint32_t kEndsWithBranch = 1, kHasSvc = 2, kHasCall = 4, kHasTakenSlot = 16,
-    kVerifiedOnce = 32, kReadsPstate = 64, kSkipsFlagStore = 128, kHasChainTarget = 256, kHasTakenTarget = 512;
+    kVerifiedOnce = 32, kReadsPstate = 64, kSkipsFlagStore = 128, kHasChainTarget = 256, kHasTakenTarget = 512, kUnguarded = 1024;
 
 // The object holding the JIT: base, extent and GNU build-id.
 struct Image { uintptr_t base = 0, lo = 0, hi = 0; std::string build_id; };
@@ -254,12 +261,12 @@ uint32_t FrostJIT::fetch_code(uint64_t guest_pc) const {
 // ── Emitter hooks ──────────────────────────────────────────────────────
 void FrostJIT::note_host_reloc(HostReloc kind, uint32_t edge) {
     if (!recording_) return;
-    if (imm64_fields_.empty() || imm64_fields_.back().offset + 8 != code_buf_used_) {
+    if (record_fields_.empty() || record_fields_.back().offset + 8 != code_buf_used_) {
         record_unrecordable_ = true;  // not the field just emitted (overflow, misuse)
         return;
     }
-    imm64_fields_.back().kind = kind;
-    imm64_fields_.back().edge = edge;
+    record_fields_.back().kind = kind;
+    record_fields_.back().edge = edge;
 }
 bool FrostJIT::wide_guest_pc(uint64_t value) const {
     // Every value a 32-bit form could hold may be a guest PC of a block mapped
@@ -300,7 +307,8 @@ bool FrostJIT::disk_cache_ready(ExecutionContext& emu) {
     h.bytes(&cpu_features_, sizeof cpu_features_);
     h.u64(guest_memory_->window_size());
     h.u64((chain_skip_enabled() ? 1 : 0) | (direct_call_enabled() ? 2 : 0) | (wex_enabled_ ? 4 : 0) |
-          (no_fma3_ ? 8 : 0) | (no_avx2_ ? 16 : 0) | (data_tbi() ? 32 : 0) | (block_stats_ ? 64 : 0));
+          (no_fma3_ ? 8 : 0) | (no_avx2_ ? 16 : 0) | (data_tbi() ? 32 : 0) | (block_stats_ ? 64 : 0) |
+          (guest_memory_->late_tag_strip() ? 128 : 0));
     h.u64(CODE_BUF_SIZE);
     for (const char* name : kCodegenSwitches) {
         const char* v = getenv(name);
@@ -312,11 +320,12 @@ bool FrostJIT::disk_cache_ready(ExecutionContext& emu) {
 
 // ── Recording ──────────────────────────────────────────────────────────
 void FrostJIT::start_record_compile() {
-    imm64_fields_.clear();
+    record_fields_.clear();
     record_edge_mark_ = mt_edges_.size();
     record_call_end_ = call_site_end_;
     record_needs_proof_ = false;
     record_unrecordable_ = false;
+    record_unguarded_ = false;
 }
 
 // The proof compile's guest PC shift; 0 when the shifted block would leave the window.
@@ -329,13 +338,15 @@ void FrostJIT::capture_compile(CompileCapture& c, uint64_t start_pc, size_t bloc
                                const BlockEntry& entry, bool inlined_leaf) {
     c.ok = !record_unrecordable_ && !inlined_leaf && !block_has_side_exit_ && !code_buf_overflow_ && call_site_end_ == record_call_end_ &&
            entry.fn && !entry.interp_only && !entry.has_selfloop_slot && entry.inlined_ranges_.empty();
+    c.unguarded = record_unguarded_;
     c.start_pc = start_pc;
     c.block_start = block_start;
     c.code.assign(code_buf_ + block_start, code_buf_ + code_buf_used_);
     c.fields.clear();
-    c.fields.reserve(imm64_fields_.size());
-    for (const Imm64Field& f : imm64_fields_) {
-        if (f.offset < block_start || f.offset + kRelocBytes > code_buf_used_) continue;
+    c.fields.reserve(record_fields_.size());
+    for (const RecordField& f : record_fields_) {
+        const size_t width = f.kind == HostReloc::Stub ? kStubBytes : f.kind == HostReloc::RecordPc ? kRecordPcBytes : kRelocBytes;
+        if (f.offset < block_start || f.offset + width > code_buf_used_) continue;
         // An edge field must hold the cell of the edge it names.
         if (f.kind == HostReloc::Edge && (record_edge_mark_ + f.edge >= mt_edges_.size() ||
             f.value != reinterpret_cast<uint64_t>(mt_edges_[record_edge_mark_ + f.edge]->target.word.get())))
@@ -473,7 +484,7 @@ int FrostJIT::build_record(const CompileCapture& a, const CompileCapture* proof,
         const auto& fa = a.fields[i];
         const auto* other = proof ? &proof->fields[i] : nullptr;
         if (other && (fa.offset != other->offset || fa.kind != other->kind)) return kFailField;
-        if (!other) {
+        if (!other && fa.kind != HostReloc::Stub && fa.kind != HostReloc::RecordPc) {
             uint64_t encoded;
             if (size_t(fa.offset) + sizeof encoded > a.code.size()) return kFailField;
             memcpy(&encoded, a.code.data() + fa.offset, sizeof encoded);
@@ -509,6 +520,21 @@ int FrostJIT::build_record(const CompileCapture& a, const CompileCapture* proof,
                 } else return kFailField;
                 break;
             }
+            case HostReloc::Stub: {
+                // The jump must really go to the stub it names.
+                uint32_t rel;
+                if ((other && fa.value != other->value) || size_t(fa.offset) + sizeof rel > a.code.size()) return kFailField;
+                memcpy(&rel, a.code.data() + fa.offset, sizeof rel);
+                if (fa.value >= kStubs || uint32_t(a.block_start + fa.offset + kStubBytes + rel) != stub_offset(uint32_t(fa.value)))
+                    return kFailField;
+                r.kind = Reloc::Stub; r.value = int64_t(fa.value);
+                break;
+            }
+            case HostReloc::RecordPc:
+                // Only blocks with vector work have one, and those always get the proof compile.
+                if (!other || other->value - fa.value != bias) return kFailField;
+                r.kind = Reloc::RecordPc; r.value = int64_t(fa.value - a.start_pc);
+                break;
             case HostReloc::Edge:
                 if ((other && fa.edge != other->edge) || fa.edge >= a.edges.size()) return kFailEdges;
                 r.kind = Reloc::Edge; r.edge = fa.edge;
@@ -543,7 +569,7 @@ int FrostJIT::build_record(const CompileCapture& a, const CompileCapture* proof,
     size_t cursor = 0;
     for (const auto& r : relocs) {
         const size_t at = r.offset;
-        const size_t width = kRelocBytes;
+        const size_t width = reloc_bytes(r.kind);
         if (at < cursor || at + width > a.code.size()) return kFailField;
         if (proof && at > cursor && memcmp(a.code.data() + cursor, proof->code.data() + cursor, at - cursor)) return kFailBytes;
         cursor = at + width;
@@ -571,6 +597,7 @@ int FrostJIT::build_record(const CompileCapture& a, const CompileCapture* proof,
         for (size_t i = 0; i < a.deps.size(); ++i)
             if (b.deps[i].first - a.deps[i].first != bias || a.deps[i].second != b.deps[i].second) return kFailDeps;
         const BlockEntry& eb = b.entry;
+        if (a.unguarded != b.unguarded) return kFailEntry;
         const uint64_t bb = code + b.block_start;
         if (rel(reinterpret_cast<const void*>(ea.chain_entry), ba) != rel(reinterpret_cast<const void*>(eb.chain_entry), bb) ||
             ea.chain_patch_off - a.block_start != eb.chain_patch_off - b.block_start ||
@@ -598,7 +625,7 @@ int FrostJIT::build_record(const CompileCapture& a, const CompileCapture* proof,
                  (ea.has_taken_chain_slot ? kHasTakenSlot : 0) |
                  (ea.verified_once ? kVerifiedOnce : 0) | (ea.reads_pstate_before_set ? kReadsPstate : 0) |
                  (ea.skips_dead_flag_store ? kSkipsFlagStore : 0) | (ea.chain_target_pc ? kHasChainTarget : 0) |
-                 (ea.taken_chain_target_pc ? kHasTakenTarget : 0);
+                 (ea.taken_chain_target_pc ? kHasTakenTarget : 0) | (a.unguarded ? kUnguarded : 0);
     body.chain_target_rel = ea.chain_target_pc ? int64_t(ea.chain_target_pc - a.start_pc) : 0;
     body.taken_target_rel = ea.taken_chain_target_pc ? int64_t(ea.taken_chain_target_pc - a.start_pc) : 0;
     CacheRecordHeader h{};
@@ -615,7 +642,7 @@ int FrostJIT::build_record(const CompileCapture& a, const CompileCapture* proof,
     pack.bytes(a.code.data(), a.code.size());
     // Canonical code: relocated fields hold no process-specific value.
     uint8_t* code_out = out.data() + out.size() - a.code.size();
-    for (const auto& r : relocs) memset(code_out + r.offset, 0, kRelocBytes);
+    for (const auto& r : relocs) memset(code_out + r.offset, 0, reloc_bytes(r.kind));
     out.resize((out.size() + 7) & ~size_t{7});
     return kRecordOk;
 }
@@ -630,6 +657,8 @@ bool FrostJIT::record_block(ExecutionContext& emu, PersistentCache& cache, CodeS
     record_origin_.file_offset = file_offset;
     record_bias_ = oracle_bias(start_pc, guest_memory_->window_size());
     mt_active_.store(mt, std::memory_order_relaxed);
+    // Stubs of the recorder's own, only for the calls to them: a record names a stub by number (stub_id).
+    if (!cold_stubs_ready_ && fault_sites_ && window_base_ && !dbg().fault_trace) emit_cold_stubs();
     const size_t code_mark = code_buf_used_;
     recording_ = true;
     int why;
@@ -640,7 +669,7 @@ bool FrostJIT::record_block(ExecutionContext& emu, PersistentCache& cache, CodeS
     rewind_codegen(code_mark);
     code_buf_overflow_ = false;
     code_budget_exhausted_ = false;
-    imm64_fields_.clear();
+    record_fields_.clear();
     mt_edges_.clear();
     code_words_.clear();
     flag_dep_table_.clear();
@@ -703,8 +732,9 @@ bool FrostJIT::verify_against_store(uint64_t start_pc, const std::vector<uint8_t
     }
     // A block ends at the first already-known entry, so translations of the
     // same address can cover different instruction runs (compile order); both
-    // are valid. Only translations of the same run must be identical.
-    if (a.word_count != b.word_count) {
+    // are valid. Only translations of the same run must be identical. Whether accesses keep their gate depends on the
+    // process (access_unguarded).
+    if (a.word_count != b.word_count || ((a.flags ^ b.flags) & kUnguarded)) {
         disk_cache_->verify_other_shape.fetch_add(1, std::memory_order_relaxed);
         return true;
     }
@@ -774,6 +804,17 @@ uint64_t (*FrostJIT::install_cached(ExecutionContext& emu, uint64_t start_pc))(C
         dw += size_t(body.deps[i].count) * 4;
     }
     if (!ok) return miss(disk_cache_->rejected);
+    // Recorded without gates: only where a compile would leave them out too. Another process may have none of this one's
+    // tagged addresses or uncovered missing pages, so the record stays as it is.
+    if (body.flags & kUnguarded) {
+        for (uint32_t i = 0; i < body.word_count; ++i)
+            if (!access_unguarded(start_pc + uint64_t(i) * 4)) {
+                disk_cache_->misses.fetch_add(1, std::memory_order_relaxed);
+                return nullptr;
+            }
+        // As a compile does: a host that needs the gates back asks for this count first (unguarded_access_count).
+        core_->unguarded_accesses.fetch_add(1, std::memory_order_relaxed);
+    }
     // A recorded block is a stand-in until it is hot: it counts its entries like a Lean block and is then compiled
     // again, with everything a recording has to leave out. The first relocation must end the recorded entry setup
     // (the window load in emit_entry_setup); a deferred PC stub at the end of the block is not a common entry
@@ -846,8 +887,10 @@ uint64_t (*FrostJIT::install_cached(ExecutionContext& emu, uint64_t start_pc))(C
     const Image& image = own_image();
     for (size_t i = 0; i < body.relocs.size(); ++i) {
         const RelocRecord& r = body.relocs[i];
+        const size_t width = reloc_bytes(r.kind);
         uint64_t v = 0;
         switch (r.kind) {
+            case Reloc::RecordPc:
             case Reloc::GuestPc: v = start_pc + uint64_t(r.value); break;
             case Reloc::CodeAbs:
                 if (r.value < int64_t(prefix)) { ok = false; break; }
@@ -857,6 +900,10 @@ uint64_t (*FrostJIT::install_cached(ExecutionContext& emu, uint64_t start_pc))(C
             case Reloc::JitObject: v = reinterpret_cast<uint64_t>(core_) + uint64_t(r.value); break;
             case Reloc::Window: v = reinterpret_cast<uint64_t>(window_base_) + uint64_t(r.value); break;
             case Reloc::PageFlags: v = reinterpret_cast<uint64_t>(guest_memory_->direct_page_flags()) + uint64_t(r.value); break;
+            case Reloc::Stub:
+                if (uint64_t(r.value) >= kStubs || !has_stub(uint32_t(r.value))) { ok = false; break; }
+                v = uint32_t(stub_offset(uint32_t(r.value)) - (block_start + r.offset + kStubBytes));
+                break;
             case Reloc::Edge: {
                 if (r.edge >= body.edges.size() || r.offset < prefix || size_t(r.offset) + kRelocBytes > body.code_bytes) { ok = false; break; }
                 MtEdge& edge = *mt_edges_[edge_base + r.edge];
@@ -868,9 +915,9 @@ uint64_t (*FrostJIT::install_cached(ExecutionContext& emu, uint64_t start_pc))(C
             }
             default: ok = false;
         }
-        if (!ok || size_t(r.offset) + kRelocBytes > body.code_bytes || (i && r.offset < prefix)) { ok = false; break; }
-        if (r.offset >= prefix) memcpy(dst + r.offset, &v, kRelocBytes);
-        else if (!bare) memcpy(code_buf_ + entry_start + r.offset, &v, kRelocBytes);
+        if (!ok || size_t(r.offset) + width > body.code_bytes || (i && r.offset < prefix)) { ok = false; break; }
+        if (r.offset >= prefix) memcpy(dst + r.offset, &v, width);
+        else if (!bare) memcpy(code_buf_ + entry_start + r.offset, &v, width);
     }
     for (const FaultRecord& f : body.faults) {
         if (!ok || f.site_off >= body.code_bytes || f.stub_off >= body.code_bytes) { ok = false; break; }
