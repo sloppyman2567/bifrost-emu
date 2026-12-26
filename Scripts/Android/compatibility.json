@@ -215,7 +215,7 @@
       "checked": "2026-12-25",
       "evidence": "Playable, and works fine.",
       "notes": [
-        "Needs a version newer than 2.4.0: up to 2.4.0 the game ignores clicks and touches."
+        "Use Bifrost 2.4.1 or newer. Older versions ignore clicks and touches in this game."
       ]
     },
     "com.aniplex.fategrandorder.en": {

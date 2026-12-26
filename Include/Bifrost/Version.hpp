@@ -274,6 +274,7 @@ namespace arm64emu {
 //   and fixes for interrupted system calls and programs that would not exit; see CHANGELOG.md.
 // 2.4.0 (2026-12-25): textures converted together without holding up the game, closing files at a constant cost, guest calls through
 //   the host's return predictor and about a quarter less generated code in Unity; see CHANGELOG.md.
-constexpr const char* VERSION  = "2.4.0";
+// 2.4.1 (2026-12-25): Plants vs. Zombies FREE starts, takes touches and goes to the background without freezing.
+constexpr const char* VERSION  = "2.4.1";
 constexpr const char* CODENAME = "bifrost-emu";
 } // namespace arm64emu

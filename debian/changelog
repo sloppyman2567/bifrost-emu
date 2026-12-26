@@ -1,3 +1,12 @@
+bifrost-emu (2.4.1) UNRELEASED; urgency=medium
+
+  * Start an app whose saved notification channels can't be read (#20).
+  * Pause an app before its window is hidden, and never wait for a hidden Wayland window.
+  * List a touchscreen among Android's input devices.
+  * Show clicks, touches and drags of Android windows in the input trace.
+
+ -- sloppyman2567 <sloppyman2567@users.noreply.github.com>  Fri, 25 Dec 2026 22:26:00 -0500
+
 bifrost-emu (2.4.0) UNRELEASED; urgency=medium
 
   * Convert textures together on the graphics card without holding up the game.

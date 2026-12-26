@@ -8,15 +8,16 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
-## [Unreleased]
+## [2.4.1] — Plants vs. Zombies FREE is playable (2026-12-25)
 
 - Plants vs. Zombies FREE no longer crashes at every start after an update from before 2.0.0-rc.3
   ([#20](https://github.com/sloppyman2567/bifrost-emu/issues/20)). Asgard couldn't read the notification channels it had saved on
   the older Android image. It now puts such a file aside, and the app makes its channels again. Other apps with a vibrating
   notification could crash the same way.
-- A game that goes to the background when you press Back no longer freezes on Wayland. Plants vs. Zombies FREE did, every time.
+- On Wayland, a game no longer freezes when Back sends it to the background, or when you return to it. Plants vs. Zombies FREE did
+  both.
 - Plants vs. Zombies FREE takes clicks and touches. It looks for a touchscreen among Android's input devices, and Asgard didn't list one.
-- `asgard --debug input` now shows mouse clicks and touches in Android games, and what the game was sent for each.
+- `asgard --debug input` now shows mouse clicks and touches in Android games, and what the game was sent for them.
 
 ## [2.4.0] — faster code and much smoother big games (2026-12-25)
 
