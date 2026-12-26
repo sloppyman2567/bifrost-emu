@@ -308,12 +308,15 @@ static void test_truncated_file() {
               end[0].nzcv == end[1].nzcv);
         CHECK(cpu.protect(0x18000, 4096, ReadWrite));
     }
-    // Code on a lost page.
-    CHECK(cpu.protect(0x21000, 4096, ReadExec));
-    for (uint64_t budget : {0u, 20u}) {
-        cpu.set_pc(0x21000);
-        CHECK(cpu.run(budget) == ExitReason::MemoryFault);
-    }
+    // Code on a lost page, and code that jumps there: the JIT reads past the jump to see whether the flags are still needed.
+    const uint32_t jump[] = {0xf100045f, 0x140023ff};  // cmp x2, #1; b 0x21000
+    CHECK(cpu.write(0x18000, jump, sizeof(jump)) && cpu.protect(0x18000, 4096, ReadExec) && cpu.protect(0x21000, 4096, ReadExec));
+    for (uint64_t from : {0x21000u, 0x18000u})
+        for (uint64_t budget : {0u, 20u}) {
+            cpu.set_pc(from);
+            CHECK(cpu.run(budget) == ExitReason::MemoryFault);
+            CHECK(cpu.get_pc() == 0x21000 && cpu.fault_address() == 0x21000);
+        }
     CHECK(cpu.protect(0x21000, 4096, ReadWrite));
     // Fresh memory in the place of the file no longer depends on it.
     CHECK(cpu.unmap(0x22000, 4096) && cpu.map(0x22000, 4096));

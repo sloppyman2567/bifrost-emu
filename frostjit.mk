@@ -61,6 +61,7 @@ test-frost-cpu: $(FROST_LIB) $(FROST_TEST_OBJECTS)
 	$(OBJDIR)/frost_cpu_api
 	BIFROST_NO_CHAIN_SKIP=1 $(OBJDIR)/frost_cpu_api
 	BIFROST_NO_POLL_PAGE=1 $(OBJDIR)/frost_cpu_api
+	BIFROST_QUICK_START=0 $(OBJDIR)/frost_cpu_api
 
 # The core's sources compile with only the core's include folders (a host header fails here, though the host's
 # build finds it).

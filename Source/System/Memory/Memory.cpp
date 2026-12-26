@@ -648,6 +648,12 @@ void Memory::check_file_pages(uint64_t addr, size_t size, bool write) const {
     for (uint64_t at = addr; at < end; at = (at | PAGE_MASK) + 1)
         if (!frost_host_probe(direct_window_ + at)) throw lost_page(at, write);
 }
+bool Memory::read_mapped_code(uint64_t addr, void* dst, size_t n) const {
+    for (uint64_t at = addr; at < addr + n; at = (at | PAGE_MASK) + 1)
+        if (!frost_host_probe(direct_window_ + at)) return false;
+    std::memcpy(dst, direct_window_ + addr, n);
+    return true;
+}
 void Memory::copy_file_pages(uint64_t addr, void* dst, const void* src, size_t n, bool write) const {
     if (frost_host_copy(dst, src, n)) return;
     check_file_pages(addr, n, write);  // names the page

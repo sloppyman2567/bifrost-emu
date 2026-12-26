@@ -1,6 +1,6 @@
 // BlockCompiler.cpp — FrostJIT block translation.
 //
-// translate_block() translates the ARM64 block at a guest pc to x86-64 code and publishes it. With BIFROST_QUICK_START=1 a new block that
+// translate_block() translates the ARM64 block at a guest pc to x86-64 code and publishes it. A new block that
 // compile_quick (QuickStart.cpp) can take skips stages 1 to 6. The stages, in order; BlockBuild.hpp holds what they hand on:
 //   1. form_block (BlockFormation.cpp): decode and translate to IR, and decide where the block ends.
 //   2. optimize_block: the IR passes (IR/Passes/).

@@ -182,6 +182,8 @@ public:
     // The SIGBUS handler's hook for check_file_pages and copy_file_pages: an access that hit a page past the end of a
     // mapped file resumes at the returned address and reports it. 0 when `rip` is neither's access.
     static uintptr_t host_access_recovery(uintptr_t rip);
+    // The JIT's direct read of code whose page flags the caller checked. False when a file behind it got shorter.
+    bool read_mapped_code(uint64_t addr, void* dst, size_t n) const;
     void read(uint64_t addr, void* dst, size_t n) const;
     // BIFROST_WATCH support: interpreter snapshots its pc here so the
     // watch check in write() can attribute host+guest stores.

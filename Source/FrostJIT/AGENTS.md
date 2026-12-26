@@ -91,7 +91,7 @@ A new history section can make an older "not measured" or "next section" line wr
   `BL_CALL` is off), and no path goes through a `jit_stop_pc`. One below `CPU::kStopPcLimit` names no code; one above is learned at the native
   entry (`keep_stop_apart`), which retires the blocks that hold it and keeps later paths off it. `jit_mt_publication`
   (`check_carry_call`, `check_stop_in_code`) covers stop PCs, changed return targets and invalidation. `jit_reg_pass` checks the PC and LR at a callee fault.
-- Quick start (`BIFROST_QUICK_START=1`, off by default; `dbg().quick_start`, `Compiler/QuickStart.cpp`) must change nothing while it is off:
+- Quick start (on by default, `BIFROST_QUICK_START=0` turns it off; `dbg().quick_start`, `Compiler/QuickStart.cpp`) must change nothing while it is off:
   no stubs, no budget table, no longer mapping. Every result is in `CPU` wherever the block can be left, because a fault exit carries only the
   instruction's index. `find_dead_stores` leaves out a store only when the register is overwritten first; `claim` stores such a value if it needs its host register; a load or an `LDP` writes no register before all of its accesses are done. NZCV stays out of memory only where a later instruction
   sets it with no access or exit in between (`find_dead_stores`). A reader then takes it from RFLAGS, so

@@ -43,7 +43,7 @@ struct CoreDebugFlags {
     bool no_reg_pass = false;  // BIFROST_NO_REG_PASS: with Carry, chain edges enter the successor through its normal entry (no guest registers passed in host registers)
     bool reg_pass_through = false;  // BIFROST_REG_PASS_THROUGH=1: with Carry, a block also loads registers it does not touch when every predecessor holds them, to hand them on (a loss on CoreMark and the small benchmarks)
     bool no_carry_follow = false;  // BIFROST_NO_CARRY_FOLLOW: with Carry, a block never profiles its exits or follows the taken side of one
-    bool quick_start = false;  // BIFROST_QUICK_START=1 (experimental): with Carry, a new block is translated without IR first (Compiler/QuickStart.cpp)
+    bool quick_start = true;  // BIFROST_QUICK_START=0 turns it off: with Carry, a new block is translated without IR first (Compiler/QuickStart.cpp)
     bool regions = false;  // BIFROST_REGIONS=1 (experimental): with Carry, a promoted block that keeps running goes on through several calls and the usual target of an indirect branch
     int region_after = 4096;  // BIFROST_REGION_AFTER=N: entries of a promoted block before it becomes a region
     int region_insts = 128;  // BIFROST_REGION_INSTS=N: how many guest instructions a region gets (32..512)

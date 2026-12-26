@@ -1,4 +1,4 @@
-// QuickStart.cpp — a new block's first translation without IR or optimizer (BIFROST_QUICK_START=1, off by default).
+// QuickStart.cpp — a new block's first translation without IR or optimizer (on by default, BIFROST_QUICK_START=0 turns it off).
 //
 // Most code of a starting program runs a few times, and then translating it costs more than running it. This goes from the decoded
 // instructions straight to x86. The block counts its entries like a Lean block, and after BIFROST_CARRY_AFTER of them the usual stages
