@@ -5,6 +5,7 @@
 # the switch and none without it or with BIFROST_REGIONS=0. jit_late_registers and jit_return_ring are about what only a region does: constants
 # that the exits write, and host return addresses that follow the path.
 # jit_region_vote has one hot loop that must become a region, and with `rarely` or `even` one that must not. With `back` its regions must be short.
+# With `out` regions follow a return out of the block, and with `out-mt`, beside a second thread, none does.
 set -euo pipefail
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 EMU=${BIFROST_EMU:-"$REPO_ROOT/bifrost-emu"}
@@ -37,8 +38,10 @@ start() { run "$@" & jobs+=($!); }
 start off jit_return_ring none
 start zero jit_return_ring none BIFROST_REGIONS=0
 start vote-rarely jit_region_vote:rarely none BIFROST_REGIONS=1
-start vote-even jit_region_vote:even none BIFROST_REGIONS=1
+start vote-even jit_region_vote:even none BIFROST_REGIONS=1 BIFROST_QUICK_START=0  # its counts find the code behind the branch, which may be one
 start vote-back jit_region_vote:back short BIFROST_REGIONS=1
+start vote-out jit_region_vote:out some BIFROST_REGIONS=1
+start vote-out-mt jit_region_vote:out-mt none BIFROST_REGIONS=1
 for fixture in jit_return_ring jit_return_ring:single jit_late_registers jit_late_registers:single jit_nzcv_fault jit_carry_follow jit_region_vote; do
     name=${fixture/:/-}
     start "$name" "$fixture" some BIFROST_REGIONS=1

@@ -18,7 +18,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   so its better version is right the first time. Android's app compiler needs 10% to 14% less CPU time, and a test that imitates a game
   menu 5% less.
 - **JIT regions** pick the code they join better. A small script engine, which regions used to slow down by 5%, now runs about 15% faster with
-  them, and a test that imitates a game menu gains 9% instead of 1%. They also make less extra code. Regions are still off by default: turn
+  them, and a test that imitates a game menu gains 9% instead of 1%. They also make less extra code, and most are ready without a
+  separate count. In programs with several threads, regions no longer spoil the CPU's guesses about returns: a text parser that took 14%
+  longer with them is now 4% faster. Regions are still off by default: turn
   them on for an app under **Settings → Performance → JIT regions**.
 - A program no longer crashes Bifrost when a file it runs code from gets shorter while it runs. It gets the same error as on Linux.
 - With the JIT disk cache on, code loaded from it now takes about half the memory it did. Bifrost fills the cache again the first

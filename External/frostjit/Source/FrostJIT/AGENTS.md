@@ -114,8 +114,15 @@ A new history section can make an older "not measured" or "next section" line wr
     `carry_targets_` and `carry_bias_` are hints that other threads race for; formation must stay correct with any value in them.
   - Counting is the dear part (a vote at each pass, and a translation to end it), so `carry_trip` turns blocks away before it, when the last round of their
     exit profile ends: `kCarryNoRegion` if fewer than `kRegionMinArrival` of the passes ran to the end, and no usual target for `tail_pc` if the vote of
-    that round is clear. It never records a usual target there. `stays_likely` ends a region at a backward branch without counts, which is every one, since
-    such a branch ends all other blocks: the fall-through is a loop's way out. `jit_region_vote` (`even`, `back`) covers the first and the last.
+    that round is clear. It never records a usual target there. `stays_likely` ends a region at every backward branch, since the fall-through is a loop's
+    way out. `jit_region_vote` (`even`, `back`) covers the first and the last.
+  - Most regions need no count: quick start's blocks vote too (`quick_votes_`, only mapped with regions on), `learn_quick_branches_locked` follows the path through calls and returns, and
+    `region_foreseen` makes `translate_block` start again as a region (`region_now_`) right after formation, while nothing is emitted. `carry_bias_` then also holds
+    backward branches.
+  - A followed `ReturnOut` drops its pair (`emit_ring_drop`) without a host `ret`, so the CPU's return predictor stays one entry ahead for good and later host
+    returns miss: a threaded parser had 19 million misses for 0.1 million and lost 12% where it now gains 4%. With the ring in use, `expected_target` follows one only if
+    `returns_into_loop` walks back to the return address with 99% of the passes. "The path has a backward branch" is not enough: shared tails are
+    reached by one too. Look at `ex_ret_near_ret_mispred` after a change to calls or returns. `jit_region_vote` (`out`, `out-mt`) covers it.
   - `followed_calls_open_` and `carry_exits_` are read back in the order they were formed (`take_open_call`, `take_carry_exit`), because a region can hold a
     branch twice: nothing may reorder or drop a followed edge or an exit between formation and emission.
   - `ir_block.return_pc` and `ends_in_ret` describe the block's end: clear both where a BLR or RET is followed, or the epilogue pushes a wrong pair.

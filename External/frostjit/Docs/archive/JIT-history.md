@@ -2,6 +2,47 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Regions from quick start's counts, and host returns (2026-12-26)
+
+**Counting.** With regions on, `dex2oat64` on `service-art.jar` spent 554 ms translating instead of 397 ms: 3,429 blocks were translated only to count, half of them then once more as they had been.
+Quick start's blocks now vote on their indirect branch as well, and a block whose path is known becomes a region in its first Carry translation. In the prototype 88
+blocks were left that count.
+
+**Host returns.** Beside a second thread the parser ran 12 to 15% slower with regions, on 7% fewer instructions: 19.4 million mispredicted host returns for 0.1 million. In
+multithreaded code guest calls and returns are host calls and returns (`ReturnRing.cpp`). A region that followed a return out of its block took the pair off
+without a host `ret`, so the CPU's return predictor stayed one entry ahead for good. Without the ring the same program was 16% faster than without regions. Tried, against regions off:
+
+| Beside a second thread | As before | Never followed | No ring | Followed into long loops |
+|---|---:|---:|---:|---:|
+| Script interpreter | -12.3% | +0.3% | -19.6% | -18.5% |
+| Parser | +9.9% | -2.9% | -8.0% | -4.6% |
+| 1,024 small functions | +1.5% | +1.5% | +14.4% | +3.7% |
+| Containers | +2.7% | +0.5% | +1.9% | -1.6% |
+| Objects | -24.9% | -24.9% | -26.3% | -25.8% |
+
+The last column is from another run. Asking only for a backward branch behind the return was not enough: Scudo reaches a shared tail through one, and that single place caused
+half of the misses. `returns_into_loop` walks the likely path until it is back at the return address.
+
+User cycles of the final build with regions on against off, before and now, Ryzen 7 5800X3D with other programs running, 8 to 16 runs each:
+
+| Program | Before | Now |
+|---|---:|---:|
+| Parser, beside a second thread | +13.7% | -3.7% |
+| Containers, beside a second thread | -0.1% | -7.2% |
+| Script interpreter, beside a second thread | -19.5% | -19.5% |
+| Objects, beside a second thread | -25.1% | -23.0% |
+| 1,024 small functions, beside a second thread | +4.0% | +2.2% |
+| `dex2oat64`, 0.3 s | +9.1% | +5.1% |
+| `dex2oat64`, 1.5 s | +8.3% | +5.3% |
+| `dex2oat64`, 6 s (4 runs) | -1.2% | -1.5% |
+
+With one thread, where the ring is not in use, nine programs stay within the noise of the build before (menu stand-in -2.3%, script -22.3%, objects -30.4%, parser -12.1%, small
+functions +3.0%, Box2D pile -0.6%).
+
+Checked: `make verify`; the JIT, thread and signal tests with regions forced early, all 97; 1,600 random programs against QEMU forced early and 800 with regions at the usual
+thresholds (the fuzzer has no indirect branches); with regions off, the same `code-shape` in 122 of 142 fixtures, the others vary between runs of one build. Not run: the full suite, the suite without the
+JIT, a game.
+
 ## Quick start counts branches for Carry (2026-12-26)
 
 With a clock in `translate_block`, quick start took 1.3 us a block (246 ns per guest instruction), Lean 5.2 us (982 ns) and Carry 19.8 us (1,180 ns). In `dex2oat64` Carry was
@@ -32,7 +73,7 @@ The interpreter's standard error is 1.0%; with the same instructions it had 80% 
 the same byte for byte. In the menu stand-in 185 blocks were profiled instead of 1,129, and translating took 35 instead of 55 ms. The prototype kept its gain in runs six to
 eight times as long (menu stand-in -3.3%, small functions -16.8%), and beside a second thread was between -22.6% and +2.7%.
 
-Regions now cost `dex2oat64` more in comparison, since they still count: 10%, 7% and 2% over the same build with regions off.
+Regions now cost `dex2oat64` more in comparison, since they still count: 10%, 7% and 2% over the same build with regions off. The next section up changes that.
 
 Checked: `make verify`; the JIT, thread and signal tests; 1,200 random programs against QEMU, and 1,200 more with regions forced early. Not run: the full suite, the suite
 without the JIT, a game.

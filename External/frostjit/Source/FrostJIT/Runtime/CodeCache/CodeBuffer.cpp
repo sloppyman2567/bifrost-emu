@@ -57,6 +57,7 @@ FrostJIT::FrostJIT() {
             quick_budget_bytes() && mprotect(budgets, quick_budget_bytes(), PROT_READ | PROT_WRITE) == 0) {
             quick_budgets_ = reinterpret_cast<int32_t*>(budgets);
             quick_taken_ = quick_budgets_ + code_buf_limit_ / kQuickGranule;
+            if (dbg().regions) quick_votes_ = reinterpret_cast<QuickVote*>(quick_taken_ + code_buf_limit_ / kQuickGranule);
         }
     }
     // Initialize W^X state. If we started RW (no EXEC), enable W^X and

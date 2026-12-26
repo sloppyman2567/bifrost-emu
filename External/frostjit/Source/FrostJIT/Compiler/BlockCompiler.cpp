@@ -550,14 +550,20 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
     b.side_exits_allowed = !dbg().no_side_exit && !dbg().no_selfloop && !dbg().jit_verify && !dbg().enable_leaf_inline &&
                            !(mt_active() && dbg().no_chain) && !recording_;
     b.carry_formation = b.carry_now && b.side_exits_allowed;
-    b.region = carry_hot && b.carry_formation && core_->carry_tripped_.may_contain(start_pc) &&
-               with_table([&](const FrostJIT& t) { return t.carry_regions_.count(start_pc) != 0; });
+    b.region = carry_hot && b.carry_formation && (region_now_ == start_pc || (core_->carry_tripped_.may_contain(start_pc) &&
+               with_table([&](const FrostJIT& t) { return t.carry_regions_.count(start_pc) != 0; })));
+    region_now_ = 0;
     const bool quick = compile_quick(b);
     if (!quick) {
         form_block(b);
         if (b.instr_count == 0) {
             make_executable();  // W^X: balance the make_writable() above
             return nullptr;
+        }
+        if (region_foreseen(b)) {  // nothing is emitted yet
+            region_now_ = start_pc;
+            make_executable();
+            return translate_block(emu, start_pc);
         }
         if (runs_interpreted(b)) {
             publish_interpreted(b);

@@ -239,14 +239,15 @@ without the return ring. `-v` must report regions there, and none without the sw
 constant to the same registers, in a leaf and with x30 among them, and its handler must see the first one. `jit_region_vote` has a hot loop whose indirect branch
 is reached by 12 of 20 passes, mostly with one target, and must become a region; with `rarely` 8 of 20 reach it and no region may follow it. With `even` half of the
 passes leave a block at its first branch, and it must not become a region; with `back` two handlers return to a loop, and their regions must end at the branch that
-closes it (at most 32 instructions each). To put every JIT test under regions, set the same three variables
+closes it (at most 32 instructions each). With `out` two handlers return to a function that returns at once: a region may follow those returns, but none may beside a second
+thread (`out-mt`). `even` runs without quick start, whose counts rightly find a region behind the branch. To put every JIT test under regions, set the same three variables
 for the runner:
 
 ```sh
 BIFROST_REGIONS=1 BIFROST_CARRY_AFTER=32 BIFROST_REGION_AFTER=128 bash Scripts/Testing/run_tests.sh --unit --filter 'jit|thread|signal'
 ```
 
-`jit_cache` and `jit_disk_cache` fail that way: they check what a cache keeps with the ordinary thresholds. Not covered: a game.
+All of them pass that way. Not covered: a game.
 
 ### Carry follows the hot side of an exit (2026-11-24)
 

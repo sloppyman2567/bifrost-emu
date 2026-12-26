@@ -101,6 +101,7 @@ private:
     bool go_taken = false;      // the side of the conditional branch at cur_pc that a region goes on along
     bool stays_likely(const DecodedInst& d);
     uint64_t expected_target(const DecodedInst& d) const;
+    bool returns_into_loop(uint64_t pc) const;
     // The ordinary case: one instruction, and the branch it may follow. False: the block stops after it.
     bool translate_one(const DecodedInst& d, uint32_t inst);
 };
@@ -427,18 +428,15 @@ bool FrostJIT::BlockFormer::fuse_exclusive_or(const DecodedInst& d, uint32_t ins
 }
 // A region goes on past a conditional branch along the side the profiles saw more often, while enough of its passes stay on the path:
 // what comes after a branch that goes either way would be a copy that few passes run. A branch no profile saw counts as one of those.
-// Nothing counts a backward branch, since it ends every other block. It closes a loop, so the code behind it is the rare side: end there.
+// A backward branch ends every other block, and a region too: it closes a loop, so the code behind it is the rare side.
 bool FrostJIT::BlockFormer::stays_likely(const DecodedInst& d) {
+    if (d.imm < 0) return false;
     float taken = 0.5f;
-    bool seen_before = false;
     if (jit.core_->carry_tripped_.may_contain(cur_pc)) jit.with_table([&](const FrostJIT& t) {
         const auto seen = t.carry_bias_.find(cur_pc);
-        seen_before = true;
         if (seen != t.carry_bias_.end()) taken = static_cast<float>(seen->second) / 255;
         else if (t.carry_follow_taken_.count(cur_pc)) taken = 0.51f;
-        else seen_before = false;
     });
-    if (!seen_before && d.imm < 0) return false;
     const uint64_t target = cur_pc + static_cast<uint64_t>(d.imm);
     go_taken = taken > 0.5f;
     if (target == start_pc || (go_taken && !can_follow(target))) return false;
@@ -567,6 +565,35 @@ void FrostJIT::BlockFormer::lose_return_address() {
     if (region) open_calls.back().proven = false;
     else open_calls.clear();
 }
+// Whether the code a block returns to comes back to that place, nearly always. A region that follows a return out of the block takes its
+// pair off the return ring without a host `ret`, so the CPU's return predictor keeps one entry too many, and a later return of the caller
+// goes to the wrong place. That costs more than the region gains, except in a loop that runs long: there the caller hardly ever returns.
+bool FrostJIT::BlockFormer::returns_into_loop(uint64_t pc) const {
+    constexpr int kFarthest = 96;
+    constexpr float kLeast = 0.99f;  // the predictor holds a few dozen entries: a loop has to outlast them
+    const uint64_t back = pc;
+    float stay = 1;
+    for (int n = 0; n < kFarthest && stay >= kLeast; ++n) {
+        if (n && pc == back) return true;
+        DecodedInst d;
+        try { if (!decode(d, jit.fetch_code(pc))) return false; } catch (...) { return false; }
+        switch (d.cls) {
+            case InstClass::RET: case InstClass::BR: return false;
+            case InstClass::B: pc += static_cast<uint64_t>(d.imm); break;
+            case InstClass::Bcond: case InstClass::CBZ: case InstClass::CBNZ: case InstClass::TBZ: case InstClass::TBNZ: {
+                float taken = 0.5f;
+                if (jit.core_->carry_tripped_.may_contain(pc)) jit.with_table([&](const FrostJIT& t) {
+                    if (const auto seen = t.carry_bias_.find(pc); seen != t.carry_bias_.end()) taken = static_cast<float>(seen->second) / 255;
+                });
+                stay *= std::max(taken, 1 - taken);
+                pc += taken > 0.5f ? static_cast<uint64_t>(d.imm) : 4;
+                break;
+            }
+            default: pc += 4;  // a call comes back
+        }
+    }
+    return false;
+}
 // Where a region goes on after the indirect branch at cur_pc: the return of the call the path is inside of, else the branch's usual target.
 // 0: nowhere.
 uint64_t FrostJIT::BlockFormer::expected_target(const DecodedInst& d) const {
@@ -577,6 +604,7 @@ uint64_t FrostJIT::BlockFormer::expected_target(const DecodedInst& d) const {
         if (found != t.carry_targets_.end()) { known = found->second; decided = true; }
     });
     if (d.cls == InstClass::RET && d.rn == 30 && !open_calls.empty()) return open_calls.back().return_pc;
+    if (d.cls == InstClass::RET && known && jit.uses_return_ring() && !returns_into_loop(known)) return kNoUsualTarget;
     // The block ends here, and its profile finds out, if there is room to use the answer.
     if (!decided && (!region || (instr_count + 8 < max_block_insts && carry_exits < max_exits))) build.tail_pc = cur_pc;
     return known;

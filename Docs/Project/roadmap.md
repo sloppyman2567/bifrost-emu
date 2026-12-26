@@ -29,7 +29,7 @@ a mouse, a keyboard, a touchscreen or a gamepad. Linux games run too; you start 
 - **JIT quick start.** It's on by default now. Play more games with it, time more launches in Umamusume, and see how much it still adds
   with the JIT disk cache on.
 - **JIT regions.** They help code made of many small functions, and script engines too now. A program that runs a lot of new code for a second
-  or two still takes up to a tenth longer with them. Look at that, and time loading in a game with them on and off, before deciding on a default.
+  or two still takes about 5% longer with them. Look at that, and time loading in a game with them on and off, before deciding on a default.
 - **Memory and vector math.** Waydroid is still about twice as fast at allocating memory and 1.4 to 2 times as fast at some vector and matrix math
   ([results](../Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid)).
 - **Vulkan games.** They draw straight on their window since 2.3.0. Play longer sessions that way, also on the Steam Deck and on NVIDIA and Intel

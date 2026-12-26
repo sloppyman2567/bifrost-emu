@@ -15,7 +15,8 @@
 //
 // The count is a 32-bit word behind the code buffer, one for every kQuickGranule bytes of code: a block's is the one its first byte
 // belongs to. It is reused with the code, so nothing keeps track of it. A second word counts how often the forward branch that ends the
-// block was taken, so that Carry knows which side to follow before its first translation (learn_quick_branches_locked).
+// block was taken, so that Carry knows which side to follow before its first translation (learn_quick_branches_locked). With regions on it
+// also counts backward branches, and a block that ends in an indirect branch votes on its usual target.
 //
 // Every way out that is not chained goes through the block's tail: a call of a shared stub (emit_quick_stubs) with the block's pc behind
 // it as data. EAX says what is wanted: the low two bits a QuickExit, the rest the distance from the block's pc.
@@ -26,6 +27,7 @@
 #include "Generated/SIMDTable.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <new>
@@ -908,6 +910,12 @@ void FrostJIT::QuickCompiler::exit_to(uint64_t target, bool taken, uint64_t retu
 // RAX = the target.
 void FrostJIT::QuickCompiler::exit_indirect(uint64_t return_pc, bool is_ret) {
     store_cpu(RAX, PC_OFF);
+    if (jit.core_->quick_votes_) {
+        FrostJIT::QuickVote* const vote = jit.core_->quick_votes_ + (taken - jit.core_->quick_taken_);
+        *vote = {};
+        u8(0x48); u8(0x8D); u8(0x15); u32(static_cast<uint32_t>(reinterpret_cast<uint8_t*>(vote) - (c + 4)));  // lea rdx, [rip + vote]
+        u8(0xE8); u32(static_cast<uint32_t>(static_cast<int64_t>(jit.core_->quick_vote_) - static_cast<int64_t>(here() + 4)));
+    }
     sync();
     build.chain_patch_off = jit.code_buf_used_;
     jit.unchainable_end_ = true;
@@ -928,7 +936,7 @@ void FrostJIT::QuickCompiler::conditional(int cc, uint64_t target, uint64_t next
     uint8_t* const jump = jcc8(cc);
     exit_to(next_pc, false, 0, false);
     land8(jump);
-    if (target > next_pc) {  // add dword [rip + taken], 1
+    if (target > next_pc || jit.core_->quick_votes_) {  // add dword [rip + taken], 1
         u8(0x83); u8(0x05); u32(static_cast<uint32_t>(reinterpret_cast<uint8_t*>(taken) - (c + 5))); u8(1);
     }
     exit_to(target, true, 0);
@@ -1234,7 +1242,9 @@ bool FrostJIT::QuickCompiler::run() {
     return true;
 }
 
-size_t FrostJIT::quick_budget_bytes() const { return dbg().quick_start ? code_buf_limit_ / kQuickGranule * 2 * sizeof(int32_t) : 0; }
+size_t FrostJIT::quick_budget_bytes() const {
+    return dbg().quick_start ? code_buf_limit_ / kQuickGranule * (2 * sizeof(int32_t) + (dbg().regions ? sizeof(QuickVote) : 0)) : 0;
+}
 
 // Emits the whole block, or nothing. Only a block that Carry may take over later: this code is slower than a Lean block's.
 bool FrostJIT::compile_quick(BlockBuild& b) {
@@ -1308,6 +1318,14 @@ void FrostJIT::emit_quick_stubs() {
         quick_probe_[mt] = static_cast<uint32_t>(code_buf_used_);
         emit_indirect_branch_probe(0, mt);
         emit_frame_return(true);
+    }
+    if (quick_votes_) {  // as emit_carry_target_sample: the candidate gains on a match, loses otherwise, and is replaced when it has no lead
+        static_assert(offsetof(QuickVote, target) == 0 && offsetof(QuickVote, lead) == 8);
+        quick_vote_ = static_cast<uint32_t>(code_buf_used_);
+        bytes({0x48, 0x3B, 0x02, 0x75, 0x05});                 // cmp rax, [rdx]; jne other
+        bytes({0x83, 0x42, 0x08, 0x01, 0xC3});                 // add dword [rdx+8], 1; ret
+        bytes({0x83, 0x6A, 0x08, 0x01, 0x79, 0x0A});           // other: sub dword [rdx+8], 1; jns done
+        bytes({0x48, 0x89, 0x02, 0xC7, 0x42, 0x08, 1, 0, 0, 0, 0xC3});  // mov [rdx], rax; mov dword [rdx+8], 1; done: ret
     }
     quick_tail_ = static_cast<uint32_t>(tail);
     quick_leave_ = static_cast<uint32_t>(leave);

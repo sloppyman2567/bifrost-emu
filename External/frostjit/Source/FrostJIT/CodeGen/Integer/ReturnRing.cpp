@@ -92,6 +92,7 @@ void FrostJIT::emit_ring_return() {
     emit_ret();
 }
 // A followed RET to the caller of this block: it goes on at `target` (a host register) without a host `ret`, so the pair comes off here.
+// The CPU's return predictor keeps its entry, so this is only for code whose caller hardly ever returns (returns_into_loop).
 void FrostJIT::emit_ring_drop(int target) {
     emit_byte(static_cast<uint8_t>(0x48 | (target >= 8 ? 4 : 0)));                         // cmp [rsp+8], target
     emit_byte(0x39); emit_byte(modrm(1, target & 7, 4)); emit_byte(0x24); emit_byte(0x08);

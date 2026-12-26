@@ -4,10 +4,14 @@
  * get to it. A region would end before the BR, so there is none.
  * `back`: a loop calls two handlers in turn, so its BLR has no usual target, but both return to the loop. Their regions go on there and must
  * end at the branch that closes it, not go on along the long way out. `even`: half of the passes leave a block of two calls at its first
- * branch, so it must not become a region. */
+ * branch, so it must not become a region. `out`: two handlers return to a function that returns at once, in a loop of four passes inside a
+ * longer one. A region may follow those returns, but not beside a second thread (`out-mt`): returns are host returns there, and following one
+ * out of the block puts the CPU's return predictor out of step. */
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 uint64_t walk(const uint8_t *kinds, uint64_t n);
 /* Kinds 0 and 4 leave before the BR; 1 and 2 pick its target. */
 __asm__(".text\n.align 4\n.global walk\n.type walk,%function\nwalk:\n"
@@ -34,6 +38,23 @@ __asm__(".text\n.align 4\n.global split\n.type split,%function\nsplit:\n"
         "4: subs x10, x10, #1\n b.ne 1b\n mov x30, x12\n ret\n"
         "5: add x0, x0, x3\n ret\n"
         "6: add x0, x0, x0, lsl #1\n eor x0, x0, x3\n ret\n");
+uint64_t visit(uint64_t n);
+__asm__(".text\n.align 4\n.global visit\n.type visit,%function\nvisit:\n"
+        " mov x10, x0\n mov x0, #0\n mov x12, x30\n adr x11, 7f\n"
+        "1: mov x9, #4\n"
+        "2: bl 5f\n subs x9, x9, #1\n b.ne 2b\n subs x10, x10, #1\n b.ne 1b\n mov x30, x12\n ret\n"
+        "5: mov x13, x30\n and x4, x9, #1\n add x4, x11, x4, lsl #4\n blr x4\n add x0, x0, #1\n mov x30, x13\n ret\n"
+        ".align 4\n7: add x0, x0, #3\n ret\n.align 4\n eor x0, x0, x10\n ret\n");
+static uint64_t visit_model(uint64_t n) {
+    uint64_t x = 0;
+    for (uint64_t i = n; i; --i)
+        for (unsigned k = 4; k; --k) x = (k & 1 ? x ^ i : x + 3) + 1;
+    return x;
+}
+static void *idle(void *arg) {
+    for (;;) pause();
+    return arg;
+}
 static uint64_t spin_model(uint64_t n) {
     uint64_t x = 0;
     for (uint64_t i = n; i; --i) x = (i & 1 ? x ^ i : x + 3) + 1;
@@ -67,11 +88,14 @@ int main(int argc, char **argv) {
     static uint8_t kinds[20000];
     const char *mode = argc > 1 ? argv[1] : "often";
     const uint8_t *pattern = !strcmp(mode, "rarely") ? rarely : often;
-    const int back = !strcmp(mode, "back"), even = !strcmp(mode, "even");
+    const int back = !strcmp(mode, "back"), even = !strcmp(mode, "even"), out = !strncmp(mode, "out", 3);
+    pthread_t thread;
+    if (!strcmp(mode, "out-mt") && pthread_create(&thread, 0, idle, 0)) return 2;
     for (unsigned i = 0; i < sizeof kinds; ++i) kinds[i] = even ? i & 3 : pattern[i % 20];
     int bad = 0;
     for (int i = 0; i < 20; ++i)
         bad |= back ? spin(sizeof kinds) != spin_model(sizeof kinds)
+             : out ? visit(sizeof kinds) != visit_model(sizeof kinds)
              : even ? split(kinds, sizeof kinds) != split_model(kinds, sizeof kinds)
                     : walk(kinds, sizeof kinds) != model(kinds, sizeof kinds);
     puts(bad ? "region vote: FAIL" : "region vote: ALL PASS");
