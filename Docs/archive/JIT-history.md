@@ -21,6 +21,12 @@ functions that call nothing. Medians, and the median of the paired ratios:
 
 An earlier run of 24 rounds read 1.01 for the first pass and 0.83 for the later ones. So translation did not get faster.
 
+What a first translation spends outside the compiler was then cut. A block's words are read at once after one look at its page's flags, not each through a full access
+check; the array for 64 decoded instructions is no longer cleared for each block; the compile times are taken only when statistics are on; and a small filter answers
+most questions for a native libc routine without its lock. The last two help every tier. The same program in 87 rounds, paired: first pass 0.905 of the version above
+(37.0 to 33.4 ms) and 0.926 of the version before both, whole run 0.933 in user cycles, the same code. What is left is mostly the hash tables of blocks and
+back references and the dispatcher's miss path.
+
 Tried and dropped: leaving out the flags that the code behind the exits overwrites (`exit_flags_dead`, as Lean does). It has to decode that code and record it for
 invalidation, and made the first pass 10% slower for 0.3% less code.
 

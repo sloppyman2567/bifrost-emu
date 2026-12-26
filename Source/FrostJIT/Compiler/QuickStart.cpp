@@ -24,8 +24,11 @@
 #include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "Generated/SIMDTable.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <new>
+#include <type_traits>
 namespace arm64emu {
 extern "C" void jit_carry_promote(FrostJIT* jit, int32_t* budget, uint64_t pc);
 enum QuickExit : uint8_t { kQuickLeave, kQuickFault, kQuickPromote, kQuickSyscall };
@@ -41,7 +44,13 @@ private:
     BlockBuild& build;
     const uint64_t start;
     uint8_t* c = nullptr;
-    DecodedInst insts[kMaxInsts];
+    // Only the first `count` exist: decode_block makes each as it needs it, since clearing them all costs more than most blocks.
+    struct Insts {
+        alignas(DecodedInst) unsigned char bytes[kMaxInsts * sizeof(DecodedInst)];
+        DecodedInst& operator[](int i) { return reinterpret_cast<DecodedInst*>(bytes)[i]; }
+        const DecodedInst& operator[](int i) const { return reinterpret_cast<const DecodedInst*>(bytes)[i]; }
+    } insts;
+    static_assert(std::is_trivially_destructible_v<DecodedInst>);
     bool flags_needed[kMaxInsts];   // NZCV has to be in CPU after it
     bool flags_carried[kMaxInsts];  // ... or only in RFLAGS, for the instructions right behind it
     bool store_needed[kMaxInsts];   // its integer result has to be in CPU
@@ -355,11 +364,21 @@ static bool ends_block(InstClass c) {
 }
 
 bool FrostJIT::QuickCompiler::decode_block() {
+    // The words up to the end of the page at once, if it is plainly mapped and executable (as exit_flags_dead); the others one by one.
+    uint32_t words[kMaxInsts];
+    int n_words = 0;
+    const uint64_t first = jit.fetch_address(start), window = jit.guest_memory_ ? jit.guest_memory_->window_size() : 0;
+    if (jit.window_base_ && !(first & 3) && first < window) {
+        constexpr uint8_t need = Memory::GUEST_PAGE_MAPPED | Memory::GUEST_PROT_EXEC;
+        const uint8_t flags = jit.guest_memory_->direct_page_flags()[first / Memory::PAGE_SIZE].load(std::memory_order_acquire);
+        const uint64_t bytes = std::min({uint64_t(sizeof words), Memory::PAGE_SIZE - first % Memory::PAGE_SIZE, window - first});
+        if ((flags & (need | Memory::GUEST_PAGE_UFFD_MISSING)) == need && jit.read_code(first, words, bytes)) n_words = static_cast<int>(bytes / 4);
+    }
     for (uint64_t pc = start; count < kMaxInsts; pc += 4) {
         uint32_t word;
-        try { word = jit.fetch_code(pc); } catch (...) { break; }
-        DecodedInst& d = insts[count];
-        d = DecodedInst{};
+        if (count < n_words) word = words[count];
+        else try { word = jit.fetch_code(pc); } catch (...) { break; }
+        DecodedInst& d = *new (&insts[count]) DecodedInst;
         if (!decode(d, word) || !covers(d)) break;
         if ((d.cls == InstClass::SVC || d.cls == InstClass::SVC_IMM) && !runs_syscall_here(pc)) break;
         jit.block_words_.push_back(word);

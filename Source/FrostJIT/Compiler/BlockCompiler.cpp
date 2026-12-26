@@ -445,8 +445,8 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
     BIFROST_ZONE("translate block");
     BIFROST_ZONE_CPU_TIME(start_pc);
     struct CompileTimer {
-        FrostJIT* jit;
-        std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+        FrostJIT* jit;  // null: nobody reads the times (dump_compile_stats)
+        std::chrono::steady_clock::time_point start = jit ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         ~CompileTimer() {
             if (!jit) return;
             const uint64_t ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -456,7 +456,7 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
             while (ns > max && !jit->lean_compile_max_ns.compare_exchange_weak(
                        max, ns, std::memory_order_relaxed)) {}
         }
-    } compile_timer{core_};
+    } compile_timer{core_->block_stats_ ? core_ : nullptr};
     block_words_.clear();
     if (!code_buf_) return nullptr;
     // The first lease of a parallel compiler can also arrive while a full cache drains.

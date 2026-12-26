@@ -85,6 +85,11 @@ private:
     };
     std::unordered_map<uint64_t, Routine> by_pc_;
     std::atomic<size_t> count_{0};
+    // One bit for each pc in by_pc_, shared by others: a clear one answers find() without the lock. Every new block asks.
+    std::array<std::atomic<uint64_t>, 16> filter_{};
+    static unsigned filter_bit(uint64_t pc) { return static_cast<unsigned>(((pc >> 2) * 0x9E3779B97F4A7C15ull) >> 54); }
+    void remember(uint64_t pc) { filter_[filter_bit(pc) / 64].fetch_or(uint64_t{1} << filter_bit(pc) % 64, std::memory_order_relaxed); }
+    bool may_contain(uint64_t pc) const { return filter_[filter_bit(pc) / 64].load(std::memory_order_relaxed) >> filter_bit(pc) % 64 & 1; }
     std::atomic<uint64_t> calls_{0}, bytes_{0};
     std::atomic<uint64_t> unknown_lock_{0}, unknown_unlock_{0}, unknown_sincosf_{0};
 };
