@@ -92,10 +92,11 @@ A new history section can make an older "not measured" or "next section" line wr
   entry (`keep_stop_apart`), which retires the blocks that hold it and keeps later paths off it. `jit_mt_publication`
   (`check_carry_call`, `check_stop_in_code`) covers stop PCs, changed return targets and invalidation. `jit_reg_pass` checks the PC and LR at a callee fault.
 - Quick start (`BIFROST_QUICK_START=1`, off by default; `dbg().quick_start`, `Compiler/QuickStart.cpp`) must change nothing while it is off:
-  no stubs, no budget table, no longer mapping. Every result is stored in `CPU` before the next instruction, because a fault exit carries only the
-  instruction's index; a load or an `LDP` writes no register before all of its accesses are done. NZCV stays out of memory only where a later instruction
-  sets it with no access or exit in between (`find_dead_flags`); scalar floating point can exit (`leave_on_nan`), so it counts as an access. A new instruction needs its case in `covers()` and in `emit()`, and one that reads
-  NZCV or touches memory also in `find_dead_flags()`. `run()` reserves 8 KiB for the largest block: raise it with the length limit. No block may be
+  no stubs, no budget table, no longer mapping. Every result is in `CPU` wherever the block can be left, because a fault exit carries only the
+  instruction's index. `find_dead_stores` leaves out a store only when the register is overwritten first; `claim` stores such a value if it needs its host register; a load or an `LDP` writes no register before all of its accesses are done. NZCV stays out of memory only where a later instruction
+  sets it with no access or exit in between (`find_dead_stores`). A reader then takes it from RFLAGS, so
+  the instructions listed there as leaving RFLAGS alone must do so; scalar floating point can exit (`leave_on_nan`), so it counts as an access. A new instruction needs its case in `covers()` and in `emit()`, and one that reads
+  NZCV or touches memory also in `find_dead_stores()`. One that can't leave the block and writes only Rd can go with the ones that leave out a store there. `run()` reserves 8 KiB for the largest block: raise it with the length limit. No block may be
   shorter than `kQuickGranule`, or two would share a budget. `test_jit_quick_start.sh` runs fixtures as new code only, promoted early and as usual;
   after a change here run `sequence_fuzz.py` (with and without `--programs`) with the switch on too.
 - Regions (`BIFROST_REGIONS=1`, off by default; `dbg().regions`) must change nothing while they are off: `regions_allowed()` guards what forms them and what a
