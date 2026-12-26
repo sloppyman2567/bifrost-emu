@@ -2,6 +2,32 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Vector operations share NaN tests (2026-12-26)
+
+One packed FMLA was about eight host instructions: three for its NaN test, the rest copies around it. `compile_packed_fp_group` tested two results together, but
+only of FMLAs that stood side by side, and compilers put a MOV before and after each. Packed arithmetic and moves are now runs like the scalar ones, with Q loads and stores between them.
+
+User cycles, Ryzen 7 5800X3D, one core, medians of 4 runs, regions off, before and now. "Native" is the same C for the host:
+
+| Loop | Change | Against native |
+|---|---:|---:|
+| x = x * m + k on six vectors, FMLA | -22.6% | 2.5x to 1.9x |
+| The same with FMUL and FADD | -17.7% | 1.9x to 1.5x |
+| 4x4 matrix times points, FMLA by element | -14.4% | 1.8x to 1.5x |
+| The same with FMUL and FADD (one build's runs 13% apart) | -26.4% | 2.8x to 2.0x |
+| 128x128 matrix, one FMLA a pass | +0.9% (noise) | 5.5x (the host uses eight lanes) |
+
+No change in the Box2D pile, the menu stand-in and the CoreMark-Pro parts nnet, linear_alg, loops and radix2: their float code is scalar. By a scan of the files, `libunity.so` of
+Zenless Zone Zero, Umamusume and Subway Surfers has 76,000 to 82,000 packed Q operations each, 71 to 78% of them in groups of two or more; the scan doesn't know which of them run often. Mostly DUP and EXT end a
+group there.
+
+**NaNs.** The first version let the interpreter repeat a run. Umamusume's lobby makes vector NaNs all the time (see `b5d0216f`), so the cold path now repeats the operations natively. Cycles a point of the
+matrix loop, before and now: 10.3 and 7.3 without a NaN, 56.2 and 56.3 with one in the matrix, 41.1 and 44.7 with a new one each time. With FMLA it is 7.3 and 5.7, but 1,136 and 970 with a NaN: each
+FMLA steps through the interpreter, before this change too.
+
+Checked: `jit_simd_fp_runs` (passes on QEMU; three deliberate mistakes, in the lanes, the restore and the fault exit, each fail it), `make verify`, the full suite with the JIT, and 2,600 random cases against QEMU, 80% of
+their vector words packed float operations and moves, 1,800 with random FPCR and 800 as programs. Not run: a game.
+
 ## Regions from quick start's counts, and host returns (2026-12-26)
 
 **Counting.** With regions on, `dex2oat64` on `service-art.jar` spent 554 ms translating instead of 397 ms: 3,429 blocks were translated only to count, half of them then once more as they had been.

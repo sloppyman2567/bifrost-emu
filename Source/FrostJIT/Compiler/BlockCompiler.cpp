@@ -299,13 +299,11 @@ void FrostJIT::compile_block_ops(const BlockBuild& b) {
         }
         if (lazy_load_vreg_ >= 0 && inst.op != IROp::SUBS) materialize_lazy_load();
         if (scaled_vreg_ >= 0 && inst.op != IROp::ADD && inst.op != IROp::LOAD_REG) materialize_scaled();
-        // These adjacent vector ops have no GPR inputs, results or side exits.
-        if ((inst.op == IROp::SIMD_FP_FMA || inst.op == IROp::SIMD_FP_ARITH) &&
+        // A loop of multiply-adds and its countdown: they have no GPR inputs, results or side exits.
+        if (inst.op == IROp::SIMD_FP_FMA && !i && b.loop_block && !dbg().no_selfloop && !dbg().no_chain &&
             !dbg().need_store_pc() && !dbg().jit_verify &&
             !dbg().jit_slow_stores && !recording_ && !nzcv_lazy_.active) {
-            const bool try_loop = inst.op == IROp::SIMD_FP_FMA && !i && b.loop_block &&
-                                  !dbg().no_selfloop && !dbg().no_chain;
-            if (unsigned count = compile_fp_group(inst, try_loop)) {
+            if (unsigned count = compile_fp_group(inst)) {
                 i += count - 1;
                 continue;
             }

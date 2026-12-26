@@ -149,13 +149,8 @@ auto FrostJIT::profile_ir(const IRInst& inst, bool grouped, Emit emit) {
     return result;
 }
 
-unsigned FrostJIT::compile_fp_group(const IRInst& inst, bool try_loop) {
-    return profile_ir(inst, true, [&] {
-        if (try_loop) {
-            if (unsigned n = compile_fma_loop()) return n;
-        }
-        return compile_packed_fp_group();
-    });
+unsigned FrostJIT::compile_fp_group(const IRInst& inst) {
+    return profile_ir(inst, true, [&] { return compile_fma_loop(); });
 }
 
 bool FrostJIT::compile_ir_inst(const IRInst& inst) {

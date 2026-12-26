@@ -310,7 +310,8 @@ While guest code runs, the host's MXCSR holds the guest's rounding mode and flus
 Native arithmetic does not set the FPSR exception flags or raise FP traps.
 When a cached packed FADD, FSUB, FMUL or FDIV gives a NaN, a cold path corrects the sign x86 puts on a new NaN
 and carries on. With FPCR.DN set, or two NaN operands of which the second is signalling, the interpreter steps the
-instruction. It also does for a NaN in the other packed operations, such as FMLA.
+instruction. It also does for a NaN in the other packed operations, such as FMLA. Most packed arithmetic shares its test with
+its neighbours, as described below for scalars.
 Both are shared by the whole JIT. A block only carries a call and, for the step, a [record](../Source/FrostJIT/Compiler/StateRecord.hpp) of which
 host register holds which guest register.
 The [source contracts](../Source/FrostJIT/AGENTS.md) cover the differences and tests.
@@ -330,8 +331,10 @@ it, so only the results that nothing in the run used are tested, two at a time. 
 whole run from the values before it; a register the run read and then overwrote is kept in XMM1 or XMM2 for that. Guest loads and
 stores may stand inside a run, unless they store one of its results or load a register it used. If one faults, its exit repeats the
 operations before it, so a signal handler sees Arm's values. Each result goes
-straight into its register when the bits above an operand are known to be zero. See
-[ScalarRuns.cpp](../Source/FrostJIT/CodeGen/FloatSIMD/ScalarRuns.cpp).
+straight into its register when the bits above an operand are known to be zero. Packed FADD, FSUB, FMUL, FDIV, FMLA and FMLS on Q
+registers, and moves between them, form such runs too. If one of those finds a NaN, a cold path puts the old values back and does the operations again
+one by one, each with its own test and repair, since games often leave a NaN in a lane they don't use. See
+[FloatRuns.cpp](../Source/FrostJIT/CodeGen/FloatSIMD/FloatRuns.cpp).
 An FCMP followed by selects keeps the host's own compare flags until the last of them. FCSEL blends with a mask made from
 the compare's operands, CSEL is one conditional move, and NZCV is stored only if something later can see it
 ([CompareSelect.cpp](../Source/FrostJIT/CodeGen/FloatSIMD/CompareSelect.cpp)).

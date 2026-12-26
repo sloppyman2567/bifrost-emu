@@ -96,7 +96,7 @@ extern "C" void jit_interp_step(arm64emu::ExecutionContext* emu, arm64emu::CPU* 
 extern "C" void jit_fp_interp_step(arm64emu::ExecutionContext* emu, arm64emu::CPU* cpu) {
     interp_step(emu, cpu, arm64emu::InterpretedProfileReason::FpSpecial);
 }
-// A scalar float instruction by its word: it touches vector registers and FPSR only, so there is no pc to move and no fault to raise.
+// A float instruction of a run by its word: it touches vector registers and FPSR only, so there is no pc to move and no fault to raise.
 extern "C" void jit_fp_word_step(arm64emu::CPU* cpu, uint32_t word) {
     const arm64emu::HostFloatCall host_float(*cpu);
     const arm64emu::InterpretedProfileScope profile(arm64emu::InterpretedProfileReason::FpSpecial);

@@ -1,9 +1,10 @@
-// ScalarRuns.cpp — scalar float arithmetic with one NaN test for several operations.
+// FloatRuns.cpp — float arithmetic with one NaN test for several operations: scalars, and whole vectors in runs of their own.
 //
 // Arm and x86 give the same result except where it is a NaN (its sign and which operand's payload it takes). A NaN goes on into every
 // result computed from it, so a run of operations needs a test only of the results that nothing in the run used: `(a*b + c*d) - e` is
-// one test, and one ucomis covers two results. When a test finds a NaN the whole run is done again by the interpreter, from the values
-// before it. A register whose old value the run read and then overwrote is kept in XMM1 or XMM2 for that.
+// one test, and one ucomis covers two results. When a test finds a NaN the whole run is done again from the values before it, by the
+// interpreter or, for vectors, by the operations' own emitters. A register whose old value the run read and then overwrote is kept in
+// XMM1 or XMM2 for that.
 //
 // plan_fp_runs chooses the runs once the vector cache has its layout; emit_fp_run_op compiles one operation of a run in place, in its
 // destination's own register. Only blocks with the demand allocator have runs, so every operand is in an XMM.
@@ -13,6 +14,7 @@
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Compiler/StateRecord.hpp"
 #include "FrostJIT/IR/IR.hpp"
+#include <algorithm>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -28,6 +30,8 @@ struct RunOp {
     bool member = false, is_double = false;
     bool computes = false;      // can turn numbers into a NaN; a move, FNEG or FABS only passes one on
     uint32_t reads = 0, writes = 0;
+    bool packed = false;        // on whole Q registers; a move of one has no width of its own
+    uint32_t passes = 0;        // of the reads: a NaN there is certain to be in the result, for a packed operation in the same lane
 };
 RunOp run_op(const IRInst& inst) {
     RunOp op;
@@ -46,7 +50,19 @@ RunOp run_op(const IRInst& inst) {
         op = {true, p.ftype == 1, p.opcode == kSqrt, bit(inst.src1), bit(inst.dest)};
     } else if (inst.op == IROp::FP_MOV) {
         op = {true, inst.fp_mov_params().ftype == 1, false, bit(inst.src1), bit(inst.dest)};
+    } else if (inst.op == IROp::SIMD_FP_FMA || inst.op == IROp::SIMD_FP_ARITH) {
+        const bool fma = inst.op == IROp::SIMD_FP_FMA;
+        const SimdFpArithParams p = fma ? inst.fp_fma_params() : inst.fp_arith_params();
+        if (!p.q || (p.esize != 4 && p.esize != 8) || (!fma && p.subop > 3)) return op;
+        const uint32_t whole = bit(inst.src1) | (fma ? bit(inst.dest) : 0);
+        op = {true, p.esize == 8, true, whole | bit(inst.src2), bit(inst.dest), true};
+        op.passes = p.lane < 0 ? op.reads : whole;  // a NaN beside the lane that is broadcast is lost
+        return op;
+    } else if (inst.op == IROp::SIMD_LOGICAL && inst.src1 == inst.src2) {
+        const SimdLogicParams p = inst.logical_params();
+        if (p.q && p.subop == 1) op = {true, false, false, bit(inst.src1), bit(inst.dest), true};
     }
+    op.passes = op.reads;
     return op;
 }
 // Is the value `insts[at]` reads as src1 known to be below 2^32?
@@ -62,7 +78,10 @@ bool source_fits_32(const std::vector<IRInst>& insts, size_t at) {
 }
 } // namespace
 
-bool FrostJIT::fp_run_eligible(const IRInst& inst) { return run_op(inst).member; }
+bool FrostJIT::fp_run_eligible(const IRInst& inst) {
+    const RunOp op = run_op(inst);
+    return op.member && !op.packed;
+}
 
 // What a scalar write leaves in the bits above its value: they are zero from 4 (single) or 8 bytes on. 0: not a scalar write.
 int FrostJIT::scalar_write_bytes(const std::vector<IRInst>& insts, size_t at) {
@@ -101,7 +120,7 @@ void FrostJIT::plan_fp_runs(const std::vector<IRInst>& insts) {
     }
     for (size_t first = 0; first < insts.size(); ++first) {
         const RunOp start = run_op(insts[first]);
-        if (!start.member) continue;
+        if (!start.member || (start.packed && !start.computes)) continue;
         uint32_t old_reads = 0, written = 0;  // read before the run wrote it; written by the run
         uint32_t untested = 0;                // results that can be a NaN and that nothing in the run has used
         int saves = 0;
@@ -114,8 +133,9 @@ void FrostJIT::plan_fp_runs(const std::vector<IRInst>& insts) {
                 if (stays_in_fp_run(insts[k], old_reads | written, written)) continue;
                 break;
             }
-            if (op.is_double != start.is_double) break;
-            const uint32_t left = untested & ~op.reads;
+            if (op.packed != start.packed) break;
+            if (op.is_double != start.is_double && (op.computes || !op.packed)) break;
+            const uint32_t left = untested & ~op.passes;
             if (left & op.writes) break;      // the run would lose a result that was not tested
             old_reads |= op.reads & ~written;
             const bool saved = (old_reads & op.writes & ~written) != 0;
@@ -133,11 +153,18 @@ void FrostJIT::plan_fp_runs(const std::vector<IRInst>& insts) {
             fp_runs_[members[m]].member = false;
             fp_runs_[members[m]].save = 0;
         }
+        // One packed operation alone keeps its own emitter, which corrects a new NaN in place.
+        const auto computing = [&](size_t k) { return run_op(insts[k]).computes; };
+        if (start.packed && insts[first].op == IROp::SIMD_FP_ARITH && std::count_if(members, members + kept, computing) == 1) {
+            for (unsigned m = 0; m < kept; ++m) fp_runs_[members[m]].member = false, fp_runs_[members[m]].save = 0;
+            continue;
+        }
         const size_t last = members[kept - 1];
         fp_runs_[first].first = true;
         fp_runs_[first].repeats = last_untested != 0;
         fp_runs_[last].last = true;
         fp_runs_[last].untested = last_untested;
+        fp_runs_[last].is_double = start.is_double;
         if (!last_untested)                   // nothing to repeat
             for (unsigned m = 0; m < kept; ++m) fp_runs_[members[m]].save = 0;
         first = last;
@@ -152,6 +179,8 @@ bool FrostJIT::stays_in_fp_run(const IRInst& inst, uint32_t used, uint32_t writt
         case IROp::LOAD_REG: case IROp::STORE_REG: return true;
         case IROp::CRC32: return false;                               // calls out without SSE4.2
         case IROp::LOAD_MEM: case IROp::STORE_MEM: return guards_scalar_access(inst);
+        case IROp::SIMD_LD16: return guards_vector_access(inst) && !among(used, inst.dest);
+        case IROp::SIMD_ST16: return guards_vector_access(inst) && !among(written, inst.src2);
         case IROp::FMOV_G2F: return !among(used, inst.dest);          // a repeat needs what was there; a new input it finds
         case IROp::FMOV_F2G: return !among(written, inst.src1);
         default: return has_trait(inst.op, kPure);
@@ -195,7 +224,21 @@ bool FrostJIT::emit_fp_run_op(const IRInst& inst) {
     // A result takes the bits above it from an operand, so it can go straight to its register when they are zero there.
     bool in_place = true;
     auto to = [&] { return in_place ? xd : 0; };
-    if (is_fused(inst.op)) {
+    if (inst.op == IROp::SIMD_FP_FMA || inst.op == IROp::SIMD_FP_ARITH) {
+        const bool fma = inst.op == IROp::SIMD_FP_FMA;
+        const SimdFpArithParams p = fma ? inst.fp_fma_params() : inst.fp_arith_params();
+        int x2 = vec_xmm(inst.src2);
+        if (p.lane >= 0) {                   // XMM0 = the lane, everywhere
+            emit_vex3(1, false, dbl ? x2 : 0, 1, 0, x2, true, dbl ? (p.lane ? 0x15 : 0x14) : 0x70);
+            if (!dbl) emit_byte(static_cast<uint8_t>(p.lane * 0x55));
+            x2 = 0;
+        }
+        static constexpr uint8_t kOpcodes[] = {0x58, 0x5C, 0x59, 0x5E};
+        if (fma) emit_vex_fma(xd, vec_xmm(inst.src1), x2, dbl, p.subop == 1);
+        else emit_vex_fp_binop(xd, vec_xmm(inst.src1), x2, kOpcodes[p.subop], dbl);
+    } else if (inst.op == IROp::SIMD_LOGICAL) {
+        copy(xd, vec_xmm(inst.src1));
+    } else if (is_fused(inst.op)) {
         const unsigned acc = inst.fp_fused_params().acc;
         const int xa = vec_xmm(acc), x1 = vec_xmm(inst.src1), x2 = vec_xmm(inst.src2);
         const uint8_t opcode = inst.op == IROp::FMADD ? 0xB9 : inst.op == IROp::FMSUB ? 0xBD : inst.op == IROp::FNMADD ? 0xBF : 0xBB;
@@ -234,7 +277,7 @@ bool FrostJIT::emit_fp_run_op(const IRInst& inst) {
         fp_store_operand(0, inst.dest, dbl);
         fp_zero_hi(inst.dest);
     }
-    if (plan.last && plan.untested) finish_fp_run(inst, plan.untested, dbl);
+    if (plan.last && plan.untested) finish_fp_run(inst, plan.untested, plan.is_double);
     if (plan.last) fp_run_last_ = SIZE_MAX;
     return true;
 }
@@ -247,7 +290,19 @@ void FrostJIT::finish_fp_run(const IRInst& inst, uint32_t untested, bool is_doub
     const int second = others ? __builtin_ctz(others) : first;
     auto resident = [&](int v) { return vec_xmm(v) >= 0 && vec_valid_[v]; };
     size_t branch[2] = {0, 0};
-    if (resident(first) && resident(second)) {
+    if (run_op(inst).packed) {
+        auto test = [&](int a, int b) {
+            if (!resident(a)) load_v16(0, a);
+            const int xa = resident(a) ? vec_xmm(a) : 0, xb = resident(b) ? vec_xmm(b) : 0;
+            emit_vex_fp_binop(0, xa, xb, 0xC2, is_double);  // vcmpunordps/pd xmm0, a, b
+            emit_byte(3);
+            emit_byte(0x66); emit_byte(0x0F); emit_byte(0x38); emit_byte(0x17); emit_byte(0xC0);  // ptest xmm0, xmm0
+            return emit_jcc_rel32_placeholder(5);           // JNE
+        };
+        const bool together = resident(first) && resident(second);
+        branch[0] = test(first, together ? second : first);
+        if (!together && second != first) branch[1] = test(second, second);
+    } else if (resident(first) && resident(second)) {
         emit_fp_ucomis(is_double, vec_xmm(first), vec_xmm(second));
         branch[0] = emit_jcc_rel32_placeholder(0xA);  // JP
     } else {
@@ -270,7 +325,29 @@ void FrostJIT::finish_fp_run(const IRInst& inst, uint32_t untested, bool is_doub
     deferred_fp_steps_.push_back(std::move(step));
 }
 
-// The cold half: the interpreter does the run's operations again, from the values the run began with. It gets their instruction words,
+// The cold half of a packed run: its operations again from the values it began with, each with a test and a repair of its own. Game
+// vectors often carry a NaN in a lane that nobody uses, which must not cost the interpreter. False: a value is not in its XMM any more.
+bool FrostJIT::repeat_packed_run(const FpRunPart& run) {
+    const auto& insts = *cur_insts_;
+    if (!run_op(insts[run.first]).packed) return false;
+    for (size_t k = run.first; k <= run.last; ++k) {
+        if (!fp_runs_[k].member) continue;
+        const RunOp op = run_op(insts[k]);
+        for (uint32_t v = op.reads | op.writes; v; v &= v - 1)
+            if (const int at = __builtin_ctz(v); vec_xmm(at) < VEC_XMM_START || !vec_valid_[at]) return false;
+    }
+    for (int s = 0; s < 2; ++s)
+        if (run.saved[s] >= 0) emit_vex3(1, false, 0, 0, vec_xmm(run.saved[s]), 1 + s, true, 0x28);
+    for (size_t k = run.first; k <= run.last; ++k) {
+        if (!fp_runs_[k].member) continue;
+        if (insts[k].op != IROp::SIMD_LOGICAL) compile_simd_floating_point_(insts[k]);
+        else if (vec_xmm(insts[k].dest) != vec_xmm(insts[k].src1))
+            emit_vex3(1, false, 0, 0, vec_xmm(insts[k].dest), vec_xmm(insts[k].src1), true, 0x28);
+    }
+    return true;
+}
+
+// The cold half otherwise, and at a fault: the interpreter does the run's operations again, from the values the run began with. It gets their instruction words,
 // so nothing is fetched and nothing can fault. Returns the jump behind it, for the caller to patch.
 size_t FrostJIT::emit_fp_run_replay(const FpRunPart& run) {
     StateRecord record;
