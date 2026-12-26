@@ -426,9 +426,9 @@ public final class ManagedServiceBatch {
         device[0] = 0x101; device[4] = 1; device[6] = 2; device[7] = 0x045e; device[8] = 0x028e; device[9] = 1;
         device[13] = 3; device[14] = 'P' | 'a' << 8 | 'd' << 16;
         pads.deviceEvent(device, -1);
-        check(changes.size() == 1 && Arrays.equals(changes.get(0), new int[] {-1, 0, 2, 1}),
+        check(changes.size() == 1 && Arrays.equals(changes.get(0), new int[] {-1, 0, 1, 1, 2, 1}),
                 "device change pairs: " + (changes.isEmpty() ? "none" : Arrays.toString(changes.get(0))));
-        check(Arrays.equals(pads.deviceIds(-1), new int[] {-1, 2}), "gamepad missing from the device ids");
+        check(Arrays.equals(pads.deviceIds(-1), new int[] {-1, 1, 2}), "gamepad missing from the device ids");
         android.view.InputDevice pad = pads.device(2);
         check(pad != null && pad.getName().equals("Pad") && pad.getVendorId() == 0x045e && pad.getProductId() == 0x028e
                 && pad.getControllerNumber() == 1 && pad.isExternal() && !pad.isVirtual(), "gamepad identity");
@@ -529,7 +529,7 @@ public final class ManagedServiceBatch {
         left.recycle();
         device[4] = 0;
         pads.deviceEvent(device, -1);
-        check(changes.size() == 2 && Arrays.equals(changes.get(1), new int[] {-1, 0}) && pads.device(2) == null,
+        check(changes.size() == 2 && Arrays.equals(changes.get(1), new int[] {-1, 0, 1, 1}) && pads.device(2) == null,
                 "gamepad removal");
         System.out.println("MANAGED_GAMEPADS_OK");
     }
