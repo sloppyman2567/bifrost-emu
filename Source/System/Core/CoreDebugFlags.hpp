@@ -45,7 +45,7 @@ struct CoreDebugFlags {
     bool no_carry_follow = false;  // BIFROST_NO_CARRY_FOLLOW: with Carry, a block never profiles its exits or follows the taken side of one
     bool quick_start = true;  // BIFROST_QUICK_START=0 turns it off: with Carry, a new block is translated without IR first (Compiler/QuickStart.cpp)
     bool regions = false;  // BIFROST_REGIONS=1 (experimental): with Carry, a promoted block that keeps running goes on through several calls and the usual target of an indirect branch
-    int region_after = 4096;  // BIFROST_REGION_AFTER=N: entries of a promoted block before it becomes a region
+    int region_after = 1024;  // BIFROST_REGION_AFTER=N: entries of a promoted block before it becomes a region
     int region_insts = 128;  // BIFROST_REGION_INSTS=N: how many guest instructions a region gets (32..512)
     uint32_t carry_after = 2048;  // BIFROST_CARRY_AFTER=N: with Carry, a new block is translated the Lean way and again with Carry after N entries (0: with Carry at once)
     bool no_reg_pass_partial = false;  // BIFROST_NO_REG_PASS_PARTIAL: an edge that covers only some entry registers enters the plain entry

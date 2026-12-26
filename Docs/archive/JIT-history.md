@@ -2,6 +2,42 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Regions: which blocks and paths are worth it (2026-12-26)
+
+A bytecode interpreter with six handlers behind a table ran 5% slower with regions, and 1,024 small functions with random branches 7 to 9%. Two causes:
+
+- Every block ends at a backward branch, so none has counts. `stays_likely` took such a branch as even, and even was enough for the first one on a path: a
+  region that came to the end of a loop went on along the way out. The interpreter's handlers became regions of about 3,800 bytes, of which 300 ran, and each pass
+  left through an exit. A region now ends at a backward branch without counts. Following it back was tried too: fewer instructions, more mispredicts, no clear difference.
+- The count towards a region (a vote per pass) and the translations around it cost more than the regions gave. Of 2,198 regions in the small functions 1,718 held
+  nothing the block before didn't: one even branch left half of the passes, and the next branch ended the path. 1,537 more blocks were turned away for want of a
+  usual target. Both are now known from the exit profile, before the count, and the count is 1,024 entries instead of 4,096. Never ending the count
+  (`BIFROST_REGION_AFTER=2000000000`) cost that program 11.8%. Looking at the vote after 1,024 of 4,096 entries did no better than the shorter count.
+
+User cycles on a Ryzen 7 5800X3D, disk cache off, four cores at a time, medians against regions off, 4 to 24 runs each. Standard errors 0.3 to 2%, 4.6% for the threaded row:
+
+| Program | Before | Now |
+|---|---:|---:|
+| Script interpreter | +4.8% | -15.4% |
+| Script interpreter, beside a second thread | +6.0% | -14.5% |
+| Menu stand-in | -0.9% | -8.8% |
+| 1,024 small functions | +8.7% | +2.7% |
+| Objects | -31.8% | -31.1% |
+| Parser | -10.1% | -9.0% |
+| Call and list kernels (`menu.c`) | -12.8% | -11.4% |
+| Containers | -1.6% | -1.6% |
+| CoreMark | -1.7% | -2.5% |
+| Box2D pile | -2.5% | -1.9% |
+
+Regions add 31% to the generated code of the Box2D pile and 23% to the menu stand-in's, before 44% and 43%.
+
+`dex2oat64` gains nothing, before or after: `service-art.jar` (1.5 s) +4.8% and +3.3%, `telephony-common.jar` (6 s) +1.4% and +2.0%, six runs each with a spread of 7 to 9%.
+Its output has the same bytes in all three. Why it costs time there was not looked at.
+
+Checked: `make verify`; the JIT, thread and signal tests with regions forced early (`jit_cache` fails that way by design); 2,000 random programs against QEMU
+with regions forced early; with regions off, the same `code-shape` as before in 122 of 142 fixtures, the other 20 vary between runs of one build. Not run: the full
+suite, the suite without the JIT, a game.
+
 ## Quick start on by default (2026-12-26)
 
 `BIFROST_QUICK_START=0` now turns it off. User and system time on one pinned core of a Ryzen 7 5800X3D, 60 alternating rounds, off against on: a short BusyBox

@@ -256,6 +256,7 @@ void FrostJIT::plan_carry_profile(BlockBuild& b) {
             carry_profile_->block_pc = b.start_pc;
             if (b.repeat_candidate) carry_profile_->flipped = kCarryRepeatProfile;
             carry_profile_->budget = kCarryProfileBudget;
+            if (b.wants_region && !b.repeat_candidate) carry_profile_->tail_pc = b.tail_pc;
             for (const CarryExit& e : carry_exits_) {
                 if (!b.repeat_candidate && !e.eligible) continue;
                 carry_profile_->branch_off[carry_profile_->exits] = static_cast<int32_t>(e.pc - b.start_pc);

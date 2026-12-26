@@ -427,13 +427,18 @@ bool FrostJIT::BlockFormer::fuse_exclusive_or(const DecodedInst& d, uint32_t ins
 }
 // A region goes on past a conditional branch along the side the profiles saw more often, while enough of its passes stay on the path:
 // what comes after a branch that goes either way would be a copy that few passes run. A branch no profile saw counts as one of those.
+// Nothing counts a backward branch, since it ends every other block. It closes a loop, so the code behind it is the rare side: end there.
 bool FrostJIT::BlockFormer::stays_likely(const DecodedInst& d) {
     float taken = 0.5f;
+    bool seen_before = false;
     if (jit.core_->carry_tripped_.may_contain(cur_pc)) jit.with_table([&](const FrostJIT& t) {
         const auto seen = t.carry_bias_.find(cur_pc);
+        seen_before = true;
         if (seen != t.carry_bias_.end()) taken = static_cast<float>(seen->second) / 255;
         else if (t.carry_follow_taken_.count(cur_pc)) taken = 0.51f;
+        else seen_before = false;
     });
+    if (!seen_before && d.imm < 0) return false;
     const uint64_t target = cur_pc + static_cast<uint64_t>(d.imm);
     go_taken = taken > 0.5f;
     if (target == start_pc || (go_taken && !can_follow(target))) return false;

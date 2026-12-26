@@ -106,6 +106,10 @@ A new history section can make an older "not measured" or "next section" line wr
     or at one that fewer than `kRegionMinReach` of the entries reach (`tail_reached`). Such a block is marked `kCarryNoRegion` in `carry_rounds_`, or it would
     count and be retranslated again and again. Only the passes that reach the branch vote on its target, since every block that holds the branch uses the answer.
     `carry_targets_` and `carry_bias_` are hints that other threads race for; formation must stay correct with any value in them.
+  - Counting is the dear part (a vote at each pass, and a translation to end it), so `carry_trip` turns blocks away before it, when the last round of their
+    exit profile ends: `kCarryNoRegion` if fewer than `kRegionMinArrival` of the passes ran to the end, and no usual target for `tail_pc` if the vote of
+    that round is clear. It never records a usual target there. `stays_likely` ends a region at a backward branch without counts, which is every one, since
+    such a branch ends all other blocks: the fall-through is a loop's way out. `jit_region_vote` (`even`, `back`) covers the first and the last.
   - `followed_calls_open_` and `carry_exits_` are read back in the order they were formed (`take_open_call`, `take_carry_exit`), because a region can hold a
     branch twice: nothing may reorder or drop a followed edge or an exit between formation and emission.
   - `ir_block.return_pc` and `ends_in_ret` describe the block's end: clear both where a BLR or RET is followed, or the epilogue pushes a wrong pair.

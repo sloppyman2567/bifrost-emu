@@ -61,7 +61,7 @@ void FrostJIT::emit_carry_trip_stub(uint64_t start_pc) {
     emit_frame_return(false);
 }
 
-// Before the lookup of the indirect branch that ends a profiled region: RAX = the target, RCX is free. A majority vote (Boyer and Moore):
+// Before the lookup of the indirect branch that ends a profiled block: RAX = the target, RCX is free. A majority vote (Boyer and Moore):
 // the candidate gains on a match, loses otherwise, and is replaced when it has no lead. Other threads may race it; it is a hint.
 void FrostJIT::emit_carry_target_sample() {
     if (!carry_profile_ || !carry_profile_->tail_pc) return;
@@ -166,8 +166,19 @@ void FrostJIT::carry_trip(CarryProfile* p) {
             changed = true;  // already decided that way: this translation is out of date, the next one follows the shared choice
         }
     }
+    // Most indirect branches without a usual target show it here already, so their blocks never count towards a region. A close vote is left
+    // to that longer count.
+    if (p->tail_pc && reached >= kCarryProfileBudget / 4 && static_cast<uint64_t>(std::max(p->tail_lead, 0)) * 4 < reached) {
+        carry_tripped_.add(p->tail_pc);
+        carry_targets_.try_emplace(p->tail_pc, kNoUsualTarget);
+    }
     // A block whose last round changed nothing, or that had its rounds, is translated without profile code from now on.
-    if (!changed || rounds >= 3) carry_done_.insert(block_pc);
+    if (!changed || rounds >= 3) {
+        carry_done_.insert(block_pc);
+        // If the last round turned a branch round, no more passes than took it can reach the new end.
+        const uint64_t arrive = changed ? p->taken[pick] : left;
+        if (dbg().regions && static_cast<float>(arrive) < kRegionMinArrival * static_cast<float>(passes)) rounds = kCarryNoRegion;
+    }
     log_invalidation_for_compiles(block_pc, block_pc + 4);
     retire_for_retranslation_locked(block_pc);
 }

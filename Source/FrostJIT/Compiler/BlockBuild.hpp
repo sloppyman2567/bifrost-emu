@@ -35,7 +35,7 @@ struct BlockBuild {
     bool profile_done = false;      // the exit profile had its rounds (Carry/HotSide.cpp)
     bool region = false;            // a promoted block that kept running: it follows calls and indirect branches (BlockFormation.cpp)
     bool wants_region = false;      // a promoted block that a region would go on from: it counts its entries towards one
-    bool no_region = false;         // it counted them, and is better without one (kCarryNoRegion)
+    bool no_region = false;         // its counts say it is better without one (kCarryNoRegion)
     uint64_t tail_pc = 0;           // the indirect branch that ends it, if its usual target is not known yet
     bool counts_loop_length = false;  // a short loop whose profile decides whether the next translation holds the body twice
     int32_t loop_ticks = 0;           // a short loop translated once: the ticks that find it running before its passes are counted, or 0
