@@ -10,92 +10,94 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ## [2.4.0] — faster code and much smoother big games (2026-12-25)
 
-Games feel much smoother than on 2.3.0. Bifrost needs 23% less processor time in a physics test and 15% to 22% less in Android's own
-app compiler. You can now also record how a game runs, feel your controller vibrate, use its triggers in more games, and download the
-libraries a Linux program is missing with one command.
+Games feel much smoother than on 2.3.0. Test programs run faster too: a physics test needs 23% less processor time, and Android's own
+app compiler 15% to 22% less. You can now also record how a game runs, feel your controller vibrate, and get the libraries a Linux
+program is missing with one command.
 
-**Found a game or app that works?** Tell us in [the pinned issue on GitHub](https://github.com/sloppyman2567/bifrost-emu/issues/9) with a short
-description of how it runs, and a picture or a video if you can.
+**Found a game or app that works?** Tell us in [the pinned issue on GitHub](https://github.com/sloppyman2567/bifrost-emu/issues/9). Say
+in a few words how it runs, and add a picture or a video if you can.
 
 ### Smoother games
 
-- **Zenless Zone Zero is far smoother in its city.** In a session of 23 minutes with city, puzzles and battles, no frame in the city took
-  longer than about 60 ms. Before, waiting for new textures alone could stop the game for half a second.
-- Textures are converted for your graphics card without holding up the game, and small ones up to 17 times faster. We've tried this
-  on an AMD card only.
-- Writing into graphics memory is hundreds of times faster in some places. Fights in Zenless Zone Zero do this a lot.
-- Closing a file took 25 times longer after a while in Zenless Zone Zero, which slowed big games down the longer you played. Now it always
-  takes the same short time.
+- **Zenless Zone Zero is far smoother in its city.** In 23 minutes of city, puzzles and battles, no frame in the city took longer than
+  about 60 ms. Before, waiting for new textures alone could stop the game for half a second.
+- Textures no longer hold up the game while they're converted for your graphics card, and small ones convert up to 17 times faster.
+  We've only tried this on an AMD card.
+- Writing to graphics memory is hundreds of times faster in some places. Fights in Zenless Zone Zero do this a lot.
+- One thing that slowed big games down the longer you played is gone: after a while in Zenless Zone Zero, closing a file took 25 times
+  longer.
 - A game no longer stops while Bifrost makes room for new translated code.
 
 ### Faster code
 
-These are results of test programs, compared with 2.3.0 unless a line says otherwise. How much a game gains depends on what it does.
+These are results from test programs, compared with 2.3.0 unless a line says otherwise. How much a game gains depends on the game.
 
-- **Against Waydroid:** Bifrost is now 19% faster in the CoreMark test, up from 3% ten days ago, and 26% faster with **JIT regions** on.
-  With JIT quick start on as well, it's faster in 17 of 27 smaller tests.
-  [All the results](../Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid)
-- **Physics:** a pile of colliding shapes in the Box2D engine needs 23% less processor time, with exactly the same result.
+- **Against Waydroid:** Bifrost is 19% faster in the CoreMark test, up from 3% ten days ago. With **JIT regions** on it's 26% faster.
+  With **JIT quick start** on as well, it also wins 17 of 27 smaller tests. [All
+  results](../Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid).
+- **Physics:** a pile of colliding shapes in the Box2D engine needs 23% less processor time.
 - **Small functions:** programs that call many of them, like Android's app compiler, need 15% to 22% less.
-- **Locks:** taking a free lock is more than three times as fast. A busy fight in Zenless Zone Zero does that about 750,000 times a second.
-- **Sines and cosines:** almost twice as fast in Android games, with exactly the same results.
+- **Locks:** taking a free lock is more than three times as fast. A busy fight in Zenless Zone Zero does that about 750,000 times a
+  second.
+- **Sines and cosines:** almost twice as fast in Android games.
 - **Short loops** that run for a long time take about a fifth less time in apps with several threads.
-- The translated code is about a quarter smaller in the busiest parts of Unity, which leaves more room in your processor's cache.
-- On systems that hand out large memory pages only on request, programs run 3% to 8% faster.
-- **JIT regions** is a new option under **Settings → Performance**. It translates busy code in longer pieces, which took a seventh off
-  the time in our imitation of a big game's menu. It's experimental and off by default, so turn it off again if a game crashes or gets
-  slower.
-- **JIT quick start** is a new option in the same place. It gets new code running about three times sooner and improves it once it
-  runs often. Android's own app compiler finishes 19% to 34% sooner with it. Subway Surfers loads about 13% sooner, which
-  is a bit more than a second. Once a game has loaded, it plays the same. It's new and only two games have run with it, so it's
-  experimental and off by default.
-- The **JIT disk cache** is no longer experimental, and it's on by default for Subway Surfers. It saves
-  translated code for the next start and uses up to 1 GB of disk space. With a filled cache, Umamusume's main thread spent about
-  1.4 seconds less on translating code while loading (one run each). It's off by default for other apps to save space. You can
-  change it for each app under **Settings → Performance**.
-- Updated the CPU core to **FrostJIT 1.3.0**. It's one of the fastest ARM64 translators for PCs, and with JIT quick start and
-  JIT regions on it has four tiers, from quick translation for new code to the most thorough one for the busiest code.
+- Translated code is about a quarter smaller in the busiest parts of Unity, so more of it fits in your processor's cache.
+- Programs run 3% to 8% faster on systems that only hand out large memory pages on request.
+- The CPU core is now **FrostJIT 1.3.0**, one of the fastest ARM64 translators for PCs. With regions and quick start on, it has four
+  tiers: quick translation for new code, and more thorough ones for code that runs a lot.
+
+### New speed settings
+
+You'll find these under **Settings → Performance**, for each app. All three are off by default, except the disk cache in Subway Surfers.
+
+- **JIT quick start** (experimental) gets new code running about three times sooner, then improves it once it runs often. Subway Surfers
+  loads about 13% sooner, a bit more than a second. Once a game has loaded, it plays the same. Only two games have run with it so far.
+- **JIT regions** (experimental) translates busy code in longer pieces. Code made of many small functions gains the most, up to 1.6
+  times the speed. If a game crashes or gets slower, turn it off again.
+- **JIT disk cache** saves translated code for the next start. With a filled cache, Umamusume's main thread spent about 1.4 seconds less
+  on translating while it loaded (one run each). It takes up to 1 GB for each app. It isn't new, but it's no longer experimental.
 
 ### Controllers
 
-- **Vibration works.** A game can shake the controller, and when it would make a phone vibrate, your controller does that instead.
-  Linux games that use SDL2 can do it too.
+- **Vibration works.** Games can shake your controller, and when a game would make a phone vibrate, your controller does that instead.
+  It works in Linux games that use SDL2, too.
 - **Triggers work** in games that use Unity's newer input system, such as Zenless Zone Zero.
 
 ### Benchmarks
 
-- Press **F9** in an Android game to record how it runs, and again to stop. On a controller, hold **Select** and click the
-  **right stick**. You see the frame rate, the 1% and 0.1% lows as MangoHud counts them, the longest frame, and how busy your
-  processor, graphics card and memory were.
-- Every recording is kept. Open a game's settings and choose **Benchmarks** to look at them, copy the results or compare two versions
-  of Bifrost. `asgard benchmark` does the same in a terminal.
+- Press **F9** in an Android game to record how it runs, and again to stop. On a controller, hold **Select** and click the **right
+  stick**. You see the frame rate, the 1% and 0.1% lows as MangoHud counts them, the longest frame, and how busy your processor,
+  graphics card and memory were.
+- Every recording is kept. Open a game's settings and choose **Benchmarks** to look at them, copy the results or compare two versions of
+  Bifrost. In a terminal, use `asgard benchmark`.
 
 ### App library
 
-- Asgard tells you when a new version of Bifrost is out. It looks every two hours while it's open. It never downloads one by itself, and
-  you can switch the notice off in **Library menu → About Bifrost…**.
-- You can set how much disk space the saved code of all apps may use: **Library menu → Disk cache limit…**. The default is now 8 GiB
-  instead of 4, and the maximum is 64 GiB.
+- Asgard tells you when a new version of Bifrost is out. It checks every two hours while it's open, and never downloads one by itself.
+  You can turn the notice off in **Library menu → About Bifrost…**.
+- You can choose how much disk space the saved code of all apps may use: **Library menu → Disk cache limit…**. The default is now 8 GiB
+  instead of 4, and the most is 64 GiB.
 - On a PC with two graphics cards, like many laptops, you can choose which one a game uses: **Settings → Performance → Graphics card**.
   Pick **Dedicated** for speed or **Integrated** to save battery. For Linux programs, use `--graphics-card dedicated`.
-- A game's settings have a **Performance** tab. In the gamepad layout they're on tabs now too, instead of in one long list: switch
+- App settings have a new **Performance** tab. In the gamepad layout, the settings are now on tabs instead of in one long list. Switch
   with **LB** and **RB**.
-- With a controller in the desktop layout, going up past the first entry of a menu no longer lands on the buttons at the top of the window.
-- The row of games in the gamepad layout no longer moves when you close a menu after scrolling with a mouse.
-- **Copy report** now says which phone, chip and graphics card the game saw, and what it was spoofed as.
+- With a controller in the desktop layout, going up past the first entry of a menu no longer jumps to the buttons at the top of the
+  window.
+- In the gamepad layout, the row of games no longer moves when you close a menu after scrolling with a mouse.
+- **Copy report** now says which phone, chip and graphics card the game saw, and what you changed them to.
 
 ### Linux programs
 
-- **Missing libraries are no longer a guessing game.** When a program can't start without them, Bifrost lists them all and shows the
-  command that downloads them: `bifrost-emu --setup-rootfs --for ./program`.
-  [The guide](../Development/ROOTFS.md#libraries-for-one-program) says what it can't add.
+- **Missing a library? Bifrost now helps.** When a program can't start without some libraries, Bifrost lists them all and shows the
+  command that downloads them: `bifrost-emu --setup-rootfs --for ./program`. [The
+  guide](../Development/ROOTFS.md#libraries-for-one-program) says what it can't add.
 - Programs that use PulseAudio's simple library (`libpulse-simple`) no longer fail to start because it's missing.
 - `--setup-rootfs` works a second time when Bifrost's own files are read-only.
 
 ### Fixes
 
-- Games and programs that check how much memory they use get a sensible answer.
-- A program that waits for another one it started reacts right away when it gets a signal, such as a request to stop.
+- Games and programs that check how much memory they use now get a sensible answer.
+- A program that waits for another one it started now reacts right away to a signal, such as a request to stop.
 - Signals no longer get lost when many arrive at once.
 
 ## [2.3.0] — ray tracing, faster Vulkan and shorter freezes (2026-12-23)
