@@ -363,6 +363,7 @@ def focus_ring(dialog):
             widget = application.focusWidget()
             if widget is None or widget is ring or not dialog.isAncestorOf(widget) or not widget.isVisible():
                 ring.hide(); return
+            follow.watch(widget)
             around = lambda inner: QRect(inner.mapTo(dialog, QPoint(0, 0)), inner.size()).adjusted(-4, -3, 4, 3)
             frame = seen = around(widget)
             parent = widget.parentWidget()
@@ -376,8 +377,18 @@ def focus_ring(dialog):
             release()    # the dialog was deleted without finishing: its slot must not outlive it (PyQt aborts on a slot's exception)
 
     class Follow(QObject):
+        """Watches the dialog, and the widget the ring is around: a button changes its size alone when its text changes."""
+        widget = None
+
+        def watch(self, widget):
+            if widget is self.widget: return
+            try:
+                if self.widget is not None: self.widget.removeEventFilter(self)
+            except RuntimeError: pass    # it was deleted
+            self.widget = widget; widget.installEventFilter(self)
+
         def eventFilter(self, watched, event):
-            if event.type() in (QEvent.Type.Resize, QEvent.Type.LayoutRequest, QEvent.Type.Show):
+            if event.type() in (QEvent.Type.Resize, QEvent.Type.Move, QEvent.Type.LayoutRequest, QEvent.Type.Show):
                 QTimer.singleShot(0, place)
             return False
 

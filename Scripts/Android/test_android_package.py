@@ -2992,7 +2992,13 @@ echo "$2" | tr -d , > {limit}; echo "saved"; echo "Note: something overrides thi
         tabs.setCurrentIndex(0); tabs.setCurrentIndex(3); self.settle()
         self.assertEqual(dialog.benchmark.count(), 3); self.assertIn("Average 55.0 FPS", dialog.benchmark_text.text())      # the newest first
         dialog.benchmark_copy.click(); self.assertIn("Average 55.0 FPS", self.qt.clipboard().text())
-        self.assertEqual(dialog.benchmark_copy.text(), "Copied")
+        # The button is narrower now, and the ring around it has to be too.
+        from qt_binding.QtWidgets import QFrame
+        ring, button = dialog.findChild(QFrame, "focusring"), dialog.benchmark_copy
+        fits = lambda: ring.isVisible() and ring.width() == button.width() + 8
+        dialog.benchmark.setCurrentIndex(1); button.setFocus(); self.settle(); self.settle(fits); wide = button.width()
+        dialog.benchmark.setCurrentIndex(0); self.settle(); self.settle(fits)
+        button.click(); self.assertEqual(button.text(), "Copied"); self.settle(lambda: button.width() < wide); self.settle(fits)
         dialog.benchmark.setCurrentIndex(2); self.assertEqual(dialog.benchmark.currentText(), "Compare 2.3.0 with 2.4.0")
         self.assertIn("Average: 50.0 to 55.0 FPS", dialog.benchmark_text.text()); self.assertFalse(dialog.benchmark_delete.isVisible())
         dialog.benchmark_copy.click(); self.assertIn("Bifrost 2.3.0 against 2.4.0", self.qt.clipboard().text())
