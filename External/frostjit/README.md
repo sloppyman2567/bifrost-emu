@@ -23,6 +23,21 @@ The JIT can translate code in four ways, from quick to thorough:
 
 New code starts in quick start or Lean, so a piece of code goes through three of them at most.
 
+## Performance
+
+CoreMark on one core of a Ryzen 7 5800X3D, FrostJIT 1.3.0 on its own runner (`frost-run`), December 25, 2026:
+
+| | Iterations per second | Share of native |
+|---|---:|---:|
+| Native x86-64 | 37,752 | 100% |
+| FrostJIT, regions on | 20,974 | 56% |
+| FrostJIT | 20,430 | 54% |
+| QEMU 11.2.0 | 9,211 | 24% |
+
+That's 2.2 times QEMU. In Bifrost it's also 19% ahead of Waydroid's translator on Android CoreMark. Bifrost's
+[performance page](https://github.com/sloppyman2567/bifrost-emu/blob/main/Docs/Development/PERFORMANCE.md) has more tests, including the ones
+where others are faster, and the [JIT history](Docs/archive/JIT-history.md#coremark-on-frost-run-2026-12-25) says how this one was run.
+
 ## Build and test
 
 ```sh

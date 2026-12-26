@@ -2,6 +2,21 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## CoreMark on frost-run (2026-12-25)
+
+The table in the README. CoreMark 1.0, GCC 16.2 at `-O2` for both architectures, static; the ARM64 file's own code is from `aarch64-linux-gnu-gcc`, linked
+against musl because `frost-run` doesn't provide the system calls glibc's start-up needs. Three rounds, taking turns, CPU 3, governor `performance`, desktop in use
+(load 1.2 to 1.5). Every run took over ten seconds, validated, and gave the same CRCs.
+
+| | Runs, iterations/s |
+|---|---|
+| Native | 37,209 / 37,752 / 38,100 |
+| FrostJIT 1.3.0 | 20,397 / 20,430 / 20,639 |
+| With `BIFROST_REGIONS=1` | 20,968 / 20,974 / 21,715 |
+| QEMU 11.2.0 | 9,205 / 9,211 / 9,307 |
+
+In Bifrost the same file is faster: 22,447 and 22,043 against 21,053 and 20,134 on `frost-run`, in two short alternating pairs. The cause was not looked at.
+
 ## Quick start: more instructions (2026-12-25)
 
 What ended a quick block or refused it, counted over dex2oat64, the menu stand-in and the Box2D stand-in: `MRS TPIDR_EL0` alone was 46% in dex2oat64 (the stack
