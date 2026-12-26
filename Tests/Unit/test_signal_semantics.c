@@ -184,6 +184,7 @@ static int test_sigsuspend_ignored(void) {
 #define XT_N 16
 static volatile sig_atomic_t g_recv = 0;
 static volatile int g_recv_tid = 0;
+static volatile int g_send_done = 0;
 static void h_recv(int sig) { (void)sig; g_recv++; }
 
 // The sender targets the receiver's actual guest TID via tgkill, so this
@@ -194,21 +195,21 @@ static void* recv_loop(void* arg) {
     g_recv_tid = (int)syscall(SYS_gettid);
     // Raw syscalls (no libc cancellation mask) so the receiver crosses the
     // emulator's 4096-instruction pending-drain boundary quickly.
-    unsigned long spins = 0;
-    while (g_recv < XT_N && spins < 100000000UL) {
-        syscall(SYS_getpid);
-        spins++;
-    }
+    while (!g_send_done) syscall(SYS_getpid);
     return NULL;
 }
 static void* send_loop(void* arg) {
     (void)arg;
     int mypid = (int)syscall(SYS_getpid);
     while (g_recv_tid == 0) usleep(1000);
+    // A second SIGUSR2 merges with one still pending, so each waits for the
+    // one before it to be handled. A lost one ends the test after 5 seconds.
     for (int i = 0; i < XT_N; i++) {
-        usleep(2000);
         syscall(SYS_tgkill, mypid, g_recv_tid, SIGUSR2);
+        for (int ms = 0; g_recv <= i && ms < 5000; ms++) usleep(1000);
+        if (g_recv <= i) break;
     }
+    g_send_done = 1;
     return NULL;
 }
 
@@ -221,6 +222,7 @@ static int test_cross_thread(void) {
 
     g_recv = 0;
     g_recv_tid = 0;
+    g_send_done = 0;
     pthread_t rt;
     if (pthread_create(&rt, NULL, recv_loop, NULL) != 0) return -2;
     pthread_t s;
