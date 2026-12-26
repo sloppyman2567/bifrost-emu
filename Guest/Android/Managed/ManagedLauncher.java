@@ -289,6 +289,27 @@ public final class ManagedLauncher {
         return virtualKeyboard;
     }
 
+    // The screen the host's mouse and fingers touch, with TouchInputMapper's ranges (populateDeviceInfo). Apps look for it: EA's
+    // engine counts the devices with SOURCE_TOUCHSCREEN and drops every touch when there are none. The desktop keyboard's keys
+    // carry this id too, so its map is the virtual keyboard's.
+    private static InputDevice touchscreenDevice() throws Exception {
+        Object builder = Class.forName("android.view.InputDevice$Builder").getConstructor().newInstance();
+        call(builder, "setId", new Class<?>[] {int.class}, FrameworkGamepads.TOUCHSCREEN);
+        call(builder, "setGeneration", new Class<?>[] {int.class}, 1);
+        call(builder, "setName", new Class<?>[] {String.class}, "Bifrost Touchscreen");
+        call(builder, "setDescriptor", new Class<?>[] {String.class}, "bifrost-touchscreen");
+        call(builder, "setSources", new Class<?>[] {int.class}, InputDevice.SOURCE_TOUCHSCREEN);
+        call(builder, "setKeyboardType", new Class<?>[] {int.class}, InputDevice.KEYBOARD_TYPE_NONE);
+        call(builder, "setKeyCharacterMap", new Class<?>[] {KeyCharacterMap.class}, FrameworkKeyboard.characterMap());
+        android.graphics.Rect screen = displays.bounds();
+        float[][] ranges = {{MotionEvent.AXIS_X, screen.width() - 1}, {MotionEvent.AXIS_Y, screen.height() - 1},
+                {MotionEvent.AXIS_PRESSURE, 1}, {MotionEvent.AXIS_SIZE, 1}};
+        for (float[] range : ranges)
+            call(builder, "addMotionRange", new Class<?>[] {int.class, int.class, float.class, float.class, float.class,
+                    float.class, float.class}, (int) range[0], InputDevice.SOURCE_TOUCHSCREEN, 0f, range[1], 0f, 0f, 0f);
+        return (InputDevice) call(builder, "build", new Class<?>[0]);
+    }
+
     // Native platform Binder services (audio policy/flinger, sensors and the
     // SurfaceFlinger display-event channel): Framework/FrameworkNativeServices.java.
     private static final Binder audioPolicy = new FrameworkNativeServices.AudioPolicy();
@@ -783,8 +804,8 @@ public final class ManagedLauncher {
             throw unsupported("mount", method);
         });
         displays.install(services, packages);
-        // No physical input devices exist here, so the id list holds only
-        // the virtual keyboard. Host key/touch events do not pass through
+        // The id list holds the virtual keyboard, the touchscreen and the
+        // host's gamepads. Host key/touch events do not pass through
         // this service: the play loop pumps them from the window backend and
         // dispatches them to the Activity directly, bypassing ViewRootImpl's
         // input stages (which are not attached here).
@@ -794,7 +815,7 @@ public final class ManagedLauncher {
                 // DeviceConfig holds no velocity-tracker override, as on a
                 // fresh device; the client falls back to its default strategy.
                 case "getVelocityTrackerStrategy": return null;
-                // Host gamepads come and go; the virtual keyboard always stays.
+                // Host gamepads come and go; the virtual keyboard and the touchscreen always stay.
                 case "registerInputDevicesChangedListener": gamepads.register(a[0]); return null;
                 case "getInputDeviceIds":
                     return gamepads.deviceIds(KeyCharacterMap.VIRTUAL_KEYBOARD);
@@ -825,8 +846,11 @@ public final class ManagedLauncher {
                     sensorListeners.remove(((IInterface) java.util.Objects.requireNonNull(a[0], "listener")).asBinder());
                     return null;
                 case "getInputDevice":
-                    return ((Integer) a[0]) == KeyCharacterMap.VIRTUAL_KEYBOARD
-                            ? virtualKeyboardDevice() : gamepads.device((Integer) a[0]);
+                    switch ((Integer) a[0]) {
+                        case KeyCharacterMap.VIRTUAL_KEYBOARD: return virtualKeyboardDevice();
+                        case FrameworkGamepads.TOUCHSCREEN: return touchscreenDevice();
+                        default: return gamepads.device((Integer) a[0]);
+                    }
                 default: throw unsupported("input", method);
             }
         });

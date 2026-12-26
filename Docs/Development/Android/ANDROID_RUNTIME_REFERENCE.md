@@ -1878,7 +1878,9 @@ and the name (length in 13, bytes from 14).
 focused window through that window's input channel, like every other event (see
 [input channels](#input-reaches-windows-through-their-input-channels-2026-11-12)):
 
-- `IInputManager.getInputDeviceIds`/`getInputDevice` list each pad beside the virtual keyboard, and
+- `IInputManager.getInputDeviceIds`/`getInputDevice` list each pad beside the virtual keyboard and the touchscreen (id 1, which
+  every touch names; its X and Y ranges are the display's size when it is asked for). EA's engine drops touches when no device
+  has `SOURCE_TOUCHSCREEN`.
   `registerInputDevicesChangedListener` keeps `InputManagerGlobal`'s listener, which hears the (id, generation)
   pairs on every connection and removal, even while the task is hidden.
 - Pads already connected when the app starts are taken before any app code runs (host op 33,
@@ -3048,7 +3050,8 @@ When the app or the library sends the task to the background, the Activities sto
 Android. A swap must also never wait for a hidden window. With a swap interval, Mesa's Wayland `eglSwapBuffers` waits without a limit
 for the frame callback of the frame before (`dri2_wl_swap_buffers_with_damage` and `throttle`, `platform_wayland.c`, Mesa 26.2.5), and
 a hidden surface gets none. A `GLSurfaceView`'s `onPause` waits for the thread that swaps, so the app's main thread hung with it. The
-host's swap interval is therefore 0 for an Android surface on Wayland (`paces_without_host`), and `present_deadline` alone paces it.
+host's swap interval is therefore 0 for an Android surface on Wayland (`paces_without_host`), also for HWUI, which draws an app's
+Views and swaps with `eglSwapBuffersWithDamageKHR`, and `present_deadline` alone paces it.
 Observed on KWin with Plants vs. Zombies FREE: hidden and shown twice, it stopped in 0.3 s each time; before, it hung. Its frame
 times did not change. Not checked: other compositors, NVIDIA's driver, and X11, where the interval stays the app's.
 

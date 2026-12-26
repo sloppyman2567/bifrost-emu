@@ -15,6 +15,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   the older Android image. It now puts such a file aside, and the app makes its channels again. Other apps with a vibrating
   notification could crash the same way.
 - A game that goes to the background when you press Back no longer freezes on Wayland. Plants vs. Zombies FREE did, every time.
+- Plants vs. Zombies FREE takes clicks and touches. It looks for a touchscreen among Android's input devices, and Asgard didn't list one.
 - `asgard --debug input` now shows mouse clicks and touches in Android games, and what the game was sent for each.
 
 ## [2.4.0] — faster code and much smoother big games (2026-12-25)

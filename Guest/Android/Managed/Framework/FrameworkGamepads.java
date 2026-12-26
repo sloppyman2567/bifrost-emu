@@ -61,10 +61,14 @@ final class FrameworkGamepads {
 
     FrameworkGamepads(FrameworkGamepadVibrators vibrators) { this.vibrators = vibrators; }
 
+    // The device every touch names (InputEvent::device_id in Surface.hpp); pads come after it.
+    static final int TOUCHSCREEN = 1;
+
     synchronized int[] deviceIds(int virtualKeyboard) {
-        int[] ids = new int[pads.size() + 1];
+        int[] ids = new int[pads.size() + 2];
         ids[0] = virtualKeyboard;
-        int i = 1;
+        ids[1] = TOUCHSCREEN;
+        int i = 2;
         for (int id : pads.keySet()) ids[i++] = id;
         return ids;
     }
@@ -81,6 +85,10 @@ final class FrameworkGamepads {
     // IInputManager.hasKeys: `exists[i]` says whether the device has key `keyCodes[i]`. False for a device that does not exist
     // (nothing is written then), as InputManagerService answers. The virtual keyboard has every key except the gamepad buttons.
     synchronized boolean hasKeys(int id, int[] keyCodes, boolean[] exists, int virtualKeyboard) {
+        if (id == TOUCHSCREEN) {
+            java.util.Arrays.fill(exists, false);
+            return true;
+        }
         final boolean keyboard = id == virtualKeyboard;
         if (!keyboard && !pads.containsKey(id)) return false;
         final boolean triggers = !keyboard && pads.get(id).triggerKeys;

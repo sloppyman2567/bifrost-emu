@@ -2313,6 +2313,17 @@ public final class ManagedServiceBatch {
         device[6] = 40; device[9] = 2; device[10] = 3;
         pads.deviceEvent(device, -1);
         android.hardware.input.InputManager input = context.getSystemService(android.hardware.input.InputManager.class);
+        // An engine that finds no touchscreen here ignores touches (Plants vs. Zombies FREE).
+        android.view.InputDevice screen = null;
+        for (int id : android.view.InputDevice.getDeviceIds()) {
+            android.view.InputDevice each = android.view.InputDevice.getDevice(id);
+            if (each != null && each.supportsSource(android.view.InputDevice.SOURCE_TOUCHSCREEN)) screen = each;
+        }
+        check(screen != null && screen.getId() == 1 && !screen.isVirtual()
+                && screen.getMotionRange(MotionEvent.AXIS_X).getMax() > 1 && screen.getMotionRange(MotionEvent.AXIS_Y).getMax() > 1
+                && screen.getMotionRange(MotionEvent.AXIS_PRESSURE).getMax() == 1
+                && android.view.KeyCharacterMap.load(1).getKeyboardType() == android.view.KeyCharacterMap.FULL,
+                "no touchscreen among the input devices");
         until(() -> input.getInputDevice(40) != null, "the pad never reached InputManager");
         android.view.InputDevice pad = input.getInputDevice(40), still = input.getInputDevice(41);
         android.os.VibratorManager both = pad.getVibratorManager();
