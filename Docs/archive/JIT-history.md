@@ -2,6 +2,23 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Smaller disk cache records (2026-12-26)
+
+A block loaded from the disk cache was two to three times as large as the same block compiled in place. A recording couldn't call code outside itself, so each
+memory access, FP step and NaN repair carried its whole cold path, and each access kept its gate. In 40,000 records of Zenless Zone Zero, 52 to 54 of the 91 to 93
+bytes per guest instruction were exits and cold paths. A JIT whose first block came from the cache also had no shared entry setup, so all of its blocks carried one.
+
+Records now name the shared stub they call, and leave out the gates where a compile does. The cold stubs come before the first block. Bytes per guest instruction with
+`BIFROST_CARRY=0` for CoreMark and the default for zstd, from `code-shape` in `-v`:
+
+| | Compiled | Loaded, before | Loaded, now |
+|---|---|---|---|
+| CoreMark, four threads | 32.1 | 86.3 | 36.3 |
+| zstd 12, four threads | 43.0 | 90.5 | 47.3 |
+
+What is left are the edges, whose recorded form is longer, and register passing, the return ring and `BZHI`, which a recording still leaves out.
+Zenless Zone Zero has not been measured with it.
+
 ## Quick start: smaller code (2026-12-26)
 
 What fills a quick block is mostly what each block has once: the 10-byte pc constants and jumps of its exits, its faults and its promotion. They now share one

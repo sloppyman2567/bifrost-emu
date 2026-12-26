@@ -279,10 +279,8 @@ size_t FrostJIT::emit_fp_run_replay(const FpRunPart& run) {
     for (size_t k = run.first; k <= run.last; ++k)
         if (fp_runs_[k].member) record.run[record.run_count++] = fetch_code((*cur_insts_)[k].arm_pc);
     for (int s = 0; s < 2; ++s) record.run_saved[s] = static_cast<uint8_t>(run.saved[s]);
-    if (cold_stubs_ready_ && !recording_) {
-        const size_t call = code_buf_used_;
-        emit_byte(0xE8); emit_u32(0);  // call rel32
-        patch_call_rel32(call, code_buf_ + fp_step_stub_);
+    if (cold_stubs_ready_) {
+        emit_stub(0xE8, fp_step_stub_);
         const size_t done = emit_jmp_rel32_placeholder();
         emit_vector_record(record);
         return done;

@@ -301,7 +301,7 @@ When a cached packed FADD, FSUB, FMUL or FDIV gives a NaN, a cold path corrects 
 and carries on. With FPCR.DN set, or two NaN operands of which the second is signalling, the interpreter steps the
 instruction. It also does for a NaN in the other packed operations, such as FMLA.
 Both are shared by the whole JIT. A block only carries a call and, for the step, a [record](../Source/FrostJIT/Compiler/StateRecord.hpp) of which
-host register holds which guest register. Blocks recorded for the disk cache carry the full code.
+host register holds which guest register.
 The [source contracts](../Source/FrostJIT/AGENTS.md) cover the differences and tests.
 Scalar lane moves can extract an element in XMM registers and clear all remaining
 bits. Single-register LD1 and ST1 handle either 64-bit lane inline, preserving the
@@ -404,6 +404,10 @@ A thread that finds no record compiles the block as if there were no cache and l
 The [recorder](../Source/FrostJIT/Runtime/DiskCache/CacheRecorder.cpp) is one thread at the lowest priority with a small FrostJIT of
 its own whose code never runs. It compiles the block again in a form that can move, proves that every address field can be
 relocated, and appends the record. What is still queued when the program exits is left for the next run.
+
+A record uses the shared cold code like any other block. It names each piece by number, and the process that loads it points
+the calls at its own copy. A record whose memory accesses have no page checks is only loaded where a compile would leave
+them out too.
 
 A later process checks the file identity, guest instructions and dependencies before it publishes a record, on whichever
 thread needs the block. A loaded block is slower than an ordinary one, so it counts its entries and is compiled again with

@@ -58,7 +58,7 @@ void FrostJIT::emit_u32(uint32_t v) {
 }
 void FrostJIT::emit_u64(uint64_t v) {
     if (recording_)
-        imm64_fields_.push_back({static_cast<uint32_t>(code_buf_used_), v, HostReloc::None, 0});
+        record_fields_.push_back({static_cast<uint32_t>(code_buf_used_), v, HostReloc::None, 0});
     if (ensure_code_space(8))
         memcpy(code_buf_ + code_buf_used_, &v, 8), code_buf_used_ += 8;
     else
@@ -309,8 +309,7 @@ void FrostJIT::emit_call_abs(void* target) {
 void FrostJIT::emit_frame_return(bool cold) {
     // The tail is the same everywhere and only an unchained exit reaches it.
     if (use_cold_stubs() && (!cold || frame_return_off_ == SIZE_MAX)) {
-        const size_t jump = emit_jmp_rel32_placeholder();
-        patch_jmp_rel32(jump, static_cast<int32_t>(static_cast<int64_t>(frame_exit_stub_) - static_cast<int64_t>(jump + 5)));
+        emit_stub(0xE9, frame_exit_stub_);
         return;
     }
     if (cold && frame_return_off_ != SIZE_MAX) {
@@ -361,6 +360,28 @@ void FrostJIT::patch_jmp_rel32(size_t off, int32_t rel) {
 size_t FrostJIT::emit_call_rel32_placeholder() {
     block_calls_out_ = true;  // a native callee: see chain_entry_pc_off_
     size_t off = code_buf_used_; emit_byte(0xE8); emit_u32(0); return off;
+}
+// The numbers of the shared stubs, the same in every process: the page checks, then the others.
+uint32_t FrostJIT::stub_offset(uint32_t id) const {
+    constexpr uint32_t kGuards = sizeof(guard_stub_) / sizeof(uint32_t);
+    if (id < kGuards) return guard_stub_[id / 10][id / 2 % 5][id % 2];
+    const uint32_t others[] = {fault_exit_stub_, frame_exit_stub_, fp_step_stub_, nan_fix_stub_[0], nan_fix_stub_[1]};
+    static_assert(kGuards + std::size(others) == kStubs);
+    return others[id - kGuards];
+}
+bool FrostJIT::has_stub(uint32_t id) const {
+    // Page checks of 16 bytes exist only where addresses can have tags (emit_cold_stubs).
+    return cold_stubs_ready_ && (id >= sizeof(guard_stub_) / sizeof(uint32_t) || id / 2 % 5 != 4 || pair_stubs_ready_);
+}
+uint32_t FrostJIT::stub_id(uint32_t offset) const {
+    uint32_t id = 0;
+    while (id < kStubs && stub_offset(id) != offset) ++id;
+    return id;
+}
+void FrostJIT::emit_stub(uint8_t opcode, uint32_t stub) {
+    emit_byte(opcode);
+    if (recording_) record_fields_.push_back({static_cast<uint32_t>(code_buf_used_), stub_id(stub), HostReloc::Stub, 0});
+    emit_u32(stub - static_cast<uint32_t>(code_buf_used_ + 4));
 }
 void FrostJIT::patch_call_rel32(size_t off, const uint8_t* target) {
     if (code_buf_overflow_ || off > code_buf_limit_ || 5 > code_buf_limit_ - off) {

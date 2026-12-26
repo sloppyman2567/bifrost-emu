@@ -45,7 +45,7 @@ namespace arm64emu {
 namespace {
 struct CacheFileHeader {
     static constexpr uint32_t kMagic = 0x31434a42;  // "BJC1"
-    static constexpr uint32_t kVersion = 7;  // packed records, no self-loops
+    static constexpr uint32_t kVersion = 8;  // packed records, no self-loops, shared stubs
     uint32_t magic, version;
     uint64_t fingerprint_hi, fingerprint_lo;
     uint32_t generation, build;  // build: PersistentCache::build_, 0 from Bifrost 2.2.3 and older

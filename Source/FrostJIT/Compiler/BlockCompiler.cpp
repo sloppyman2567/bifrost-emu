@@ -499,6 +499,15 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
     const bool may_count = dbg().carry && dbg().carry_after > 0 && !recording_ && !dbg().jit_verify;
     const bool carry_hot = may_count && core_->carry_hot_starts_.may_contain(start_pc) &&
                            with_table([&](const FrostJIT& t) { return t.carry_hot_.count(start_pc) != 0; });
+    // Ahead of the first block, also one from the persistent cache: its code calls the stubs, and only a JIT that starts with
+    // them has the shared entry setup. A guarded access exists only with fault sites and the window; a fault trace
+    // needs each exit's block PC.
+    if (!recording_ && !cold_stubs_ready_ && fault_sites_ && guest_memory_ && window_base_ && !dbg().fault_trace) {
+        make_writable();
+        code_buf_overflow_ = false;
+        emit_cold_stubs();
+        make_executable();
+    }
     // Persistent cache (CacheRecording.cpp): reuse a translation an earlier process recorded. A block without one is
     // compiled below as if there were no cache; the recorder makes the record on its own thread.
     if (!recording_ && !carry_hot && disk_cache_ready(emu)) {
@@ -516,10 +525,6 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
     current_start_pc_ = start_pc;
     compile_edge_mark_ = mt_edges_.size();
     code_buf_overflow_ = false;
-    // A guarded access exists only with fault sites and the window; a fault trace
-    // needs each exit's block PC.
-    if (!recording_ && !cold_stubs_ready_ && fault_sites_ && guest_memory_ && window_base_ && !dbg().fault_trace)
-        emit_cold_stubs();
     reset_block_state();
     struct FlagScanScope {
         bool& active;

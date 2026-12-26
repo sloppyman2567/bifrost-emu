@@ -32,10 +32,10 @@ namespace arm64emu {
 bool FrostJIT::access_unguarded(uint64_t pc) const {
     return core_->renewable_ && fault_sites_ && guest_memory_ && (!data_tbi() || lazy_tags()) &&
            (!guest_memory_->uffd_tracking() || guest_memory_->host_covers_missing()) &&
-           !recording_ && !dbg().jit_verify && !dbg().need_store_pc() && !core_->tagged_accesses_.may_contain(pc);
+           !dbg().jit_verify && !dbg().need_store_pc() && !core_->tagged_accesses_.may_contain(pc);
 }
 bool FrostJIT::lazy_tags() const {
-    return data_tbi() && guest_memory_->late_tag_strip() && !recording_;
+    return data_tbi() && guest_memory_->late_tag_strip();
 }
 bool FrostJIT::lazy_tag_strip(uint64_t width) const {
     // The tail needs the gate table: a width without an entry compares with an immediate limit instead.
@@ -106,8 +106,7 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
     // invalidated instead of renewing. It keeps its old scalar path.
     const bool pair = tagged && !decoded.is_vec && use_cold_stubs() && pair_stubs_ready_ &&
         decoded.cls == (load ? InstClass::LDP : InstClass::STP) &&
-        (mp.width == 4 || mp.width == 8) && cur_insts_ && skip_fixups_.empty() &&
-        !recording_;
+        (mp.width == 4 || mp.width == 8) && cur_insts_ && skip_fixups_.empty();
     int prior = -1;
     if (pair && !deferred_guards_.empty()) {
         const DeferredGuard& prev = deferred_guards_.back();
@@ -122,7 +121,10 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
     const bool covered = prior >= 0 || unguarded || (defer_guards_ && cur_op_index_ < guard_cover_.size() &&
         guard_cover_[cur_op_index_] != UINT32_MAX && guard_checked_[guard_cover_[cur_op_index_]] &&
         decoded.cls != InstClass::LDAR);
-    if (unguarded) core_->unguarded_accesses.fetch_add(1, std::memory_order_relaxed);
+    if (unguarded) {
+        core_->unguarded_accesses.fetch_add(1, std::memory_order_relaxed);
+        record_unguarded_ = true;
+    }
 
     memory_fault_stub_ = 0;
     // An unguarded integer access emits a flag-neutral MOV. Publish
@@ -415,7 +417,10 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
         (load || !inst.st16_params().broadcast);
     if (count != 1 && !list) return false;
     const bool unguarded = !list && access_unguarded(inst.arm_pc);
-    if (unguarded) core_->unguarded_accesses.fetch_add(1, std::memory_order_relaxed);
+    if (unguarded) {
+        core_->unguarded_accesses.fetch_add(1, std::memory_order_relaxed);
+        record_unguarded_ = true;
+    }
 
     // LDP/STP Q produces two adjacent accesses from a single instruction.
     // Test the complete span, but keep each native fault site and its own
@@ -425,7 +430,7 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
     int reuse = -1;
     int32_t delta = 0;
     const bool tagged_q = !list && lane < 0 && !unguarded && data_tbi() && use_cold_stubs() &&
-        cur_insts_ && skip_fixups_.empty() && !recording_;
+        cur_insts_ && skip_fixups_.empty();
     if (tagged_q) {
         if (!deferred_guards_.empty()) {
             const DeferredGuard& prev = deferred_guards_.back();
@@ -811,8 +816,7 @@ void FrostJIT::flush_deferred_guards() {
         } else if (g.gated && (g.width <= 8 || integer_pair) && use_cold_stubs() && cold_stub_register(g.effective)) {
             const int width = g.width == 1 ? 0 : g.width == 2 ? 1 : g.width == 4 ? 2 : g.width == 8 ? 3 : 4;
             target = guard_stub_[g.effective][width][(g.required & Memory::GUEST_PROT_WRITE) ? 1 : 0];
-            emit_byte(0xE8);  // call rel32
-            emit_u32(0);
+            emit_stub(0xE8, target);
             checked = emit_jcc_rel32_placeholder(4);  // JE
         } else {
             patch_guard_jumps(emit_guard_page_checks(g.effective, g.temp, g.page, g.width,

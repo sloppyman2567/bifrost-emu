@@ -603,8 +603,8 @@ private:
     void resolve_nzcv_lazy();                    // store NZCV now and forget the recipe
     // One copy per JIT of what each Lean cold tail would otherwise repeat:
     // the software page checks (per address register, width and direction),
-    // the recoverable fault exit, the FP step and the packed NaN repair. A persistent-cache recording keeps the full
-    // tails, since a call out of the block has no meaning in another process.
+    // the recoverable fault exit, the FP step and the packed NaN repair. A persistent-cache recording names the stub it
+    // calls by number (stub_id), and install_cached points the call at this JIT's copy.
     bool cold_stubs_ready_ = false;
     bool pair_stubs_ready_ = false;  // width-16 scalar pair gates on tagged cores
     uint32_t guard_stub_[16][5][2] = {};
@@ -612,6 +612,11 @@ private:
     uint32_t frame_exit_stub_ = 0;
     uint32_t fp_step_stub_ = 0;        // see emit_fp_interp_step
     uint32_t nan_fix_stub_[2] = {};    // see emit_packed_nan_fix; [1] for doubles
+    static constexpr uint32_t kStubs = 16 * 5 * 2 + 5;
+    uint32_t stub_offset(uint32_t id) const;
+    bool has_stub(uint32_t id) const;
+    uint32_t stub_id(uint32_t offset) const;           // kStubs: none starts there
+    void emit_stub(uint8_t opcode, uint32_t stub);     // call (E8) or jmp (E9) rel32 to a stub's offset
     void emit_fp_step_stub();
     // The way into generated code from C++ under chain-skip, one copy per JIT (the core's, written before its first block): emit_entry_setup,
     // then a jump to the block. Blocks chain past their entry, so a setup of their own would only fill the cache line their body starts in.
@@ -621,7 +626,7 @@ private:
     bool shared_entry() const { return core_->enter_ && !recording_; }
     void emit_entry_setup(uint32_t frame_bytes);
     void emit_cold_stubs();
-    bool use_cold_stubs() const { return cold_stubs_ready_ && defer_guards_ && !recording_; }
+    bool use_cold_stubs() const { return cold_stubs_ready_ && defer_guards_; }
     static constexpr bool cold_stub_register(int r);
     // ── Compilers (Runtime/CodeCache/Compilers.cpp) ───────────────────────────
     // The core is the JIT everything else knows: it owns the code buffer and the tables. A compiler is another object of this
