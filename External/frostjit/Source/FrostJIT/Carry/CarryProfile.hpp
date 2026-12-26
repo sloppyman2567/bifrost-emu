@@ -9,6 +9,7 @@ inline constexpr int kRegionMaxExits = 16;             // exits and followed ind
 inline constexpr size_t kRegionMaxDepth = 8;           // calls a region is inside of at once
 inline constexpr float kRegionMinReach = 0.5f;        // a region ends at the branch past which fewer of its passes would still be on it
 inline constexpr uint64_t kNoUsualTarget = 0;          // carry_targets_: an indirect branch without a usual target
+inline constexpr uint8_t kCarryNoRegion = 0x40;        // carry_rounds_: the block counted towards a region and is better without one
 inline constexpr int32_t kCarryProfileBudget = 1024;  // passes a profiled block runs before its decision (entries and back edges)
 inline constexpr int kCarryJumpTail = 16;             // longest tail a Carry block copies in through an unconditional jump
 struct CarryExit {
@@ -29,6 +30,7 @@ struct CarryProfile {
     uint64_t tail_pc = 0;
     uint64_t tail_target = 0;
     int32_t tail_lead = 0;
+    uint32_t tail_reached = 0;            // passes that got to it: the others left through an exit before it
     std::atomic<bool> tripped{false};
 };
 } // namespace arm64emu

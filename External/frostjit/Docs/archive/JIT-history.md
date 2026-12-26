@@ -19,6 +19,21 @@ Records now name the shared stub they call, and leave out the gates where a comp
 What is left are the edges, whose recorded form is longer, and register passing, the return ring and `BZHI`, which a recording still leaves out.
 Zenless Zone Zero has not been measured with it.
 
+## Regions: who votes on a usual target (2026-12-26)
+
+The usual target of the indirect branch that ends a block was judged against all 4,096 entries of the block, also those that left through an exit before
+the branch. With 60% of the passes reaching it and 83% of these going to one target, it counted as a branch that goes everywhere, for every block that holds it.
+Now the passes that reach the branch are counted and only they vote. A block whose branch fewer than half of the entries reach still doesn't become a region,
+which would end before the branch; it is marked, so that it doesn't count again.
+
+`jit_region_vote` forms no region before the change and one after it. Ryzen 5 9600X, desktop in use, regions on, paired user cycles against the build before:
+CoreMark 0.991 and 1.010 (24 rounds on each of two cores, standard errors 0.009 and 0.004; the old build against itself read 1.002 and 1.009), with the same 19
+regions. `bench_sort` 0.995 (0.007), 21 regions for 20. `bench_dispatch` and `bench_fib` form the same regions. So nothing measured got faster.
+
+Checked: `make verify`; 2,000 random programs against QEMU without a difference and the runner's JIT, thread and signal tests, both with regions forced early
+(`jit_cache` and `jit_disk_cache` fail that way, before the change too). With regions off, 120 of 133 fixtures have the same blocks and bytes; the other 13 vary
+between runs of the old build too. Not tested: that the mark stops the counting. Not run: the full suite, the Box2D and menu stand-ins, a script interpreter and any game.
+
 ## Quick start: smaller code (2026-12-26)
 
 What fills a quick block is mostly what each block has once: the 10-byte pc constants and jumps of its exits, its faults and its promotion. They now share one

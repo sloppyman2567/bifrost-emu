@@ -4,6 +4,7 @@
 # regions to form, as they are, with IR validation, without register passing and without the return ring. The -v statistics must show regions with
 # the switch and none without it or with BIFROST_REGIONS=0. jit_late_registers and jit_return_ring are about what only a region does: constants
 # that the exits write, and host return addresses that follow the path.
+# jit_region_vote has one hot loop that must become a region, and with `rarely` one that must not.
 set -euo pipefail
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 EMU=${BIFROST_EMU:-"$REPO_ROOT/bifrost-emu"}
@@ -31,7 +32,8 @@ jobs=()
 start() { run "$@" & jobs+=($!); }
 start off jit_return_ring none
 start zero jit_return_ring none BIFROST_REGIONS=0
-for fixture in jit_return_ring jit_return_ring:single jit_late_registers jit_late_registers:single jit_nzcv_fault jit_carry_follow; do
+start vote-rarely jit_region_vote:rarely none BIFROST_REGIONS=1
+for fixture in jit_return_ring jit_return_ring:single jit_late_registers jit_late_registers:single jit_nzcv_fault jit_carry_follow jit_region_vote; do
     name=${fixture/:/-}
     start "$name" "$fixture" some BIFROST_REGIONS=1
     start "$name-validated" "$fixture" some BIFROST_REGIONS=1 BIFROST_IR_VALIDATE=1

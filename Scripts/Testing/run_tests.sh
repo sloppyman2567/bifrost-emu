@@ -576,6 +576,7 @@ UNIT_TESTS=(
     "jit_host_fault|External/frostjit/Tests/Unit/jit_host_fault.elf||15|ALL PASS|JIT"
     "jit_nzcv_fault|External/frostjit/Tests/Unit/jit_nzcv_fault.elf||30|ALL PASS|JIT"
     "jit_late_registers|External/frostjit/Tests/Unit/jit_late_registers.elf||30|late registers: ALL PASS|JIT"
+    "jit_region_vote|External/frostjit/Tests/Unit/jit_region_vote.elf||30|region vote: ALL PASS|JIT"
     "jit_loop_copy|External/frostjit/Tests/Unit/jit_loop_copy.elf||60|jit_loop_copy: ALL PASS"
     "jit_wild_pointer|External/frostjit/Tests/Unit/jit_wild_pointer.elf||30|ALL PASS|JIT"
     "interp_host_fault|External/frostjit/Tests/Unit/jit_host_fault.elf single||15|ALL PASS|INTERP"

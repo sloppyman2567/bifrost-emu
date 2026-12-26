@@ -117,6 +117,7 @@ FrostJIT::BlockFormer::BlockFormer(FrostJIT& j, BlockBuild& b)
         const auto found = t.carry_rounds_.find(start_pc);
         merge_known = merge_known || found != t.carry_rounds_.end();
         build.repeat_selected = found != t.carry_rounds_.end() && found->second == kCarryRepeatSelected;
+        build.no_region = found != t.carry_rounds_.end() && found->second == kCarryNoRegion;
         build.profile_done = t.carry_done_.count(start_pc) != 0;
     });
 }
@@ -699,7 +700,7 @@ void FrostJIT::BlockFormer::run() {
     }
     if (instr_count >= max_block_insts || budget_reached()) jit.core_->block_profile.max_size++;
     // A region would go on where this block ends: at a call, an indirect branch or the size limit. Not a loop, or one a branch closes.
-    if (build.carry_hot && !region && regions_allowed() && !ir_block.insts.empty()) {
+    if (build.carry_hot && !region && !build.no_region && regions_allowed() && !ir_block.insts.empty()) {
         const IRInst& last = ir_block.insts.back();
         const bool conditional = last.op == IROp::BRCOND || last.op == IROp::BRCOND_ZERO || last.op == IROp::BRCOND_BIT;
         build.wants_region = (last.op == IROp::BR && (build.tail_pc || tail_known)) || (last.op == IROp::BRCOND_FALLTHRU && last.branch_target() > start_pc && !last.aux) ||

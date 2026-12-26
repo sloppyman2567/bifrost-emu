@@ -231,17 +231,18 @@ BIFROST_QUICK_START=1 bash Scripts/Testing/run_tests.sh --unit --filter 'jit|thr
 
 ### Regions (2026-12-24)
 
-`Scripts/Testing/test_jit_regions.sh` (`run_tests.sh` entry `jit_regions`, about 1 s) runs `jit_return_ring`, `jit_late_registers`, `jit_nzcv_fault` and
-`jit_carry_follow` with `BIFROST_REGIONS=1` and thresholds low enough for regions to form: as they are, with IR validation, without register passing and
+`Scripts/Testing/test_jit_regions.sh` (`run_tests.sh` entry `jit_regions`, about 1 s) runs `jit_return_ring`, `jit_late_registers`, `jit_nzcv_fault`,
+`jit_carry_follow` and `jit_region_vote` with `BIFROST_REGIONS=1` and thresholds low enough for regions to form: as they are, with IR validation, without register passing and
 without the return ring. `-v` must report regions there, and none without the switch or with `BIFROST_REGIONS=0`. `jit_late_registers` faults between two writes of a
-constant to the same registers, in a leaf and with x30 among them, and its handler must see the first one. To put every JIT test under regions, set the same three variables
+constant to the same registers, in a leaf and with x30 among them, and its handler must see the first one. `jit_region_vote` has a hot loop whose indirect branch
+is reached by 12 of 20 passes, mostly with one target, and must become a region; with `rarely` 8 of 20 reach it and no region may follow it. To put every JIT test under regions, set the same three variables
 for the runner:
 
 ```sh
 BIFROST_REGIONS=1 BIFROST_CARRY_AFTER=32 BIFROST_REGION_AFTER=128 bash Scripts/Testing/run_tests.sh --unit --filter 'jit|thread|signal'
 ```
 
-`jit_cache` fails that way, because it checks which counters a cache keeps with the ordinary thresholds. Not covered: a game.
+`jit_cache` and `jit_disk_cache` fail that way: they check what a cache keeps with the ordinary thresholds. Not covered: a game.
 
 ### Carry follows the hot side of an exit (2026-11-24)
 
