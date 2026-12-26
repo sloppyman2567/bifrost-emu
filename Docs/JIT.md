@@ -98,7 +98,7 @@ The count is a word behind the code buffer that belongs to a fixed 64 bytes of c
 `BIFROST_REGIONS=1` adds a third step. A promoted block that a longer path would go on from counts 4,096 more
 entries and is then translated once more, as a path of up to 128 guest instructions. It goes on through
 calls (up to 8 deep), their returns, jumps and the usual target of an indirect branch. That target is found by a
-majority vote while the block counts. At a conditional branch it follows the more common side, and it ends where fewer than half of its
+majority vote of the passes that reach the branch while the block counts; if fewer than half reach it, the block stays as it is. At a conditional branch it follows the more common side, and it ends where fewer than half of its
 passes would still be on it. A function called twice is in it twice.
 
 - **Indirect branches** become one compare with the expected target (`BR_EXPECT`). Any other target leaves

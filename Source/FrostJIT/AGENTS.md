@@ -102,7 +102,9 @@ A new history section can make an older "not measured" or "next section" line wr
 - Regions (`BIFROST_REGIONS=1`, off by default; `dbg().regions`) must change nothing while they are off: `regions_allowed()` guards what forms them and what a
   profile learns for them, and the exits' constants (`plan_carry_writes`), `carry_bias_` and load forwarding beside an ATOMIC (`optimize_ir`) ask the switch
   themselves. To check a change, compare `code-shape` in `-v` between builds with regions off (`BIFROST_NO_ASLR=1`). What they rest on:
-  - `carry_trip` turns a block that ran `region_after` entries into a region (`carry_regions_`) unless it ends at an indirect branch without a usual target.
+  - `carry_trip` turns a block that ran `region_after` entries into a region (`carry_regions_`) unless it ends at an indirect branch without a usual target,
+    or at one that fewer than `kRegionMinReach` of the entries reach (`tail_reached`). Such a block is marked `kCarryNoRegion` in `carry_rounds_`, or it would
+    count and be retranslated again and again. Only the passes that reach the branch vote on its target, since every block that holds the branch uses the answer.
     `carry_targets_` and `carry_bias_` are hints that other threads race for; formation must stay correct with any value in them.
   - `followed_calls_open_` and `carry_exits_` are read back in the order they were formed (`take_open_call`, `take_carry_exit`), because a region can hold a
     branch twice: nothing may reorder or drop a followed edge or an exit between formation and emission.

@@ -65,8 +65,10 @@ void FrostJIT::emit_carry_trip_stub(uint64_t start_pc) {
 // the candidate gains on a match, loses otherwise, and is replaced when it has no lead. Other threads may race it; it is a hint.
 void FrostJIT::emit_carry_target_sample() {
     if (!carry_profile_ || !carry_profile_->tail_pc) return;
-    constexpr int kTarget = offsetof(CarryProfile, tail_target), kLead = offsetof(CarryProfile, tail_lead);
+    constexpr int kTarget = offsetof(CarryProfile, tail_target), kLead = offsetof(CarryProfile, tail_lead),
+                  kReached = offsetof(CarryProfile, tail_reached);
     emit_mov_imm64(RCX, reinterpret_cast<uint64_t>(carry_profile_));
+    emit_byte(0x83); emit_modrm_disp(0, RCX, kReached); emit_byte(1);      // add dword [rcx+reached],1
     emit_byte(0x48); emit_byte(0x3B); emit_modrm_disp(RAX, RCX, kTarget);  // cmp rax,[rcx+target]
     const size_t other = emit_jcc_rel8_placeholder(5);
     emit_byte(0x83); emit_modrm_disp(0, RCX, kLead); emit_byte(1);         // add dword [rcx+lead],1
@@ -107,21 +109,27 @@ void FrostJIT::carry_trip(CarryProfile* p) {
         carry_bias_[branch] = static_cast<uint8_t>(went * 255 / arrived);
         arrived -= left_here;
     }
-    // `reached` passes got to the indirect branch at the end. A target with three quarters of them leads by half.
-    const auto learn_tail = [&](uint64_t reached) {
-        if (!p->tail_pc || reached < 32) return false;
+    // The passes that got to the indirect branch at the end vote. A target with three quarters of them leads by half.
+    const uint64_t reached = p->tail_reached;
+    const auto learn_tail = [&] {
+        if (!p->tail_pc || reached < 32) return;
         const bool usual = static_cast<uint64_t>(std::max(p->tail_lead, 0)) * 2 >= reached && p->tail_target != kNoUsualTarget && !(p->tail_target & 3);
         carry_tripped_.add(p->tail_pc);
         carry_targets_.try_emplace(p->tail_pc, usual ? p->tail_target : kNoUsualTarget);
-        return usual;
     };
     if (p->to_region) {
-        learn_tail(static_cast<uint64_t>(dbg().region_after));
-        // It ends at an indirect branch that goes everywhere: a region would end there too.
+        learn_tail();
+        // It ends at an indirect branch that goes everywhere, or that too few passes reach: a region would end there too, or before it.
         const auto tail = p->tail_pc ? carry_targets_.find(p->tail_pc) : carry_targets_.end();
-        if (tail == carry_targets_.end() || tail->second != kNoUsualTarget) carry_regions_.insert(block_pc);
-        carry_rounds_.erase(block_pc);  // its exits are profiled anew, over the longer path
-        carry_done_.erase(block_pc);
+        const bool rare = p->tail_pc && static_cast<float>(reached) < kRegionMinReach * static_cast<float>(dbg().region_after);
+        if (rare || (tail != carry_targets_.end() && tail->second == kNoUsualTarget)) {
+            carry_rounds_[block_pc] = kCarryNoRegion;  // translated as it is, without the counting
+            carry_done_.insert(block_pc);
+        } else {
+            carry_regions_.insert(block_pc);
+            carry_rounds_.erase(block_pc);  // what they say is about the shorter path; a region has no profile of its own
+            carry_done_.erase(block_pc);
+        }
         log_invalidation_for_compiles(block_pc, block_pc + 4);
         retire_for_retranslation_locked(block_pc);
         return;
