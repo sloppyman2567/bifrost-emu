@@ -1,3 +1,14 @@
+bifrost-emu (2.5.0) UNRELEASED; urgency=medium
+
+  * Turn JIT quick start on by default, for games, their helpers and Linux programs.
+  * Translate busy code once, with branch counts from quick start.
+  * Choose the code of JIT regions better, and keep the host's return predictor in step.
+  * Keep running when a file that code runs from gets shorter.
+  * Store the JIT disk cache in about half the memory.
+  * Keep a benchmark when the game ends suddenly.
+
+ -- sloppyman2567 <sloppyman2567@users.noreply.github.com>  Sat, 26 Dec 2026 18:05:00 -0500
+
 bifrost-emu (2.4.1) UNRELEASED; urgency=medium
 
   * Start an app whose saved notification channels can't be read (#20).

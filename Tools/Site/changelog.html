@@ -2,10 +2,26 @@
   <header class="page-head">
     <h1>Changelog</h1>
     <nav class="jump" aria-label="Versions">
-      <a href="#v2-4-1">2.4.1</a><a href="#v2-4-0">2.4.0</a><a href="#v2-3-0">2.3.0</a><a href="#v2-2-5">2.2.5</a><a href="#v2-2-4">2.2.4</a><a href="#v2-2-3">2.2.3</a><a href="#v2-2-2">2.2.2</a><a href="#v2-2-1">2.2.1</a><a href="#v2-2-0">2.2.0</a><a href="#v2-1-0">2.1.0</a><a href="#v2-0-1">2.0.1</a><a href="#v2-0-0">2.0.0</a><a href="#release-candidates">Earlier</a>
+      <a href="#v2-5-0">2.5.0</a><a href="#v2-4-1">2.4.1</a><a href="#v2-4-0">2.4.0</a><a href="#v2-3-0">2.3.0</a><a href="#v2-2-5">2.2.5</a><a href="#v2-2-4">2.2.4</a><a href="#v2-2-3">2.2.3</a><a href="#v2-2-2">2.2.2</a><a href="#v2-2-1">2.2.1</a><a href="#v2-2-0">2.2.0</a><a href="#v2-1-0">2.1.0</a><a href="#v2-0-1">2.0.1</a><a href="#v2-0-0">2.0.0</a><a href="#release-candidates">Earlier</a>
     </nav>
   </header>
-  <details class="release" id="v2-4-1" open>
+  <details class="release" id="v2-5-0" open>
+    <summary>
+      <h2 id="version-2-5-0-title">Bifrost 2.5.0</h2>
+      <time datetime="2026-12-26">Dec 26, 2026</time>
+    </summary>
+    <p>Games and programs start sooner, because Bifrost spends less time translating their code.</p>
+    <ul>
+      <li><strong>JIT quick start is on by default.</strong> Subway Surfers loads about 13% sooner with it, and short Linux programs need about a quarter less processor time. Once a game has loaded, it plays the same. To turn it off for an app, set <strong>JIT quick start</strong> to <strong>Off</strong> under <strong>Settings → Performance</strong>.</li>
+      <li><strong>Busy code is translated once, not two or three times.</strong> Android’s app compiler needs 10% to 14% less processor time.</li>
+      <li><strong>JIT regions</strong> pick the code they join better, and no longer slow down some programs with several threads. They’re still off by default.</li>
+      <li>Code loaded from the JIT disk cache takes about half the memory it did. Bifrost fills the cache again the first time you run each app after this update.</li>
+      <li>A benchmark is kept when the game crashes, closes itself or is stopped.</li>
+      <li>A program no longer crashes Bifrost when a file it runs code from gets shorter while it runs.</li>
+    </ul>
+    <p>Update games in place to <a href="$repo/blob/main/Docs/Players/Saves.md">keep your saves</a>.</p>
+  </details>
+  <details class="release" id="v2-4-1">
     <summary>
       <h2 id="version-2-4-1-title">Bifrost 2.4.1</h2>
       <time datetime="2026-12-25">Dec 25, 2026</time>
