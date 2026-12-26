@@ -251,7 +251,7 @@ void FrostJIT::plan_carry_profile(BlockBuild& b) {
         bool fits = true;
         for (const CarryExit& e : carry_exits_)
             if (b.repeat_candidate || e.eligible) { ++n; fits &= static_cast<int64_t>(e.pc - b.start_pc) == static_cast<int32_t>(e.pc - b.start_pc); }
-        if (n > 0 && n <= kCarryMaxExits && fits) {
+        if (n > 0 && n <= kCarryMaxExits && fits && (b.repeat_candidate || !exits_foreseen(b))) {
             carry_profile_ = new_carry_profile();
             carry_profile_->block_pc = b.start_pc;
             if (b.repeat_candidate) carry_profile_->flipped = kCarryRepeatProfile;
@@ -552,7 +552,8 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
     b.carry_formation = b.carry_now && b.side_exits_allowed;
     b.region = carry_hot && b.carry_formation && core_->carry_tripped_.may_contain(start_pc) &&
                with_table([&](const FrostJIT& t) { return t.carry_regions_.count(start_pc) != 0; });
-    if (!compile_quick(b)) {
+    const bool quick = compile_quick(b);
+    if (!quick) {
         form_block(b);
         if (b.instr_count == 0) {
             make_executable();  // W^X: balance the make_writable() above
@@ -590,6 +591,7 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
     }
     if (dbg().jit_dump || start_pc == force_dump_pc_.load()) print_block_code(b);
     BlockEntry entry = make_block_entry(b);
+    entry.quick = quick;
     const auto fn = entry.fn;
     if (recording_) {  // publishes nothing
         capture_compile(*record_out_, start_pc, b.block_start, entry, b.has_inlined_leaf);

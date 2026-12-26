@@ -13,9 +13,14 @@
 // first translated the Lean way with a budget of carry_after entries, and carry_promote then retires it so it is translated with Carry.
 // Code that runs a few times never pays for Carry's translation.
 //
+// Most blocks need no such profile: the quick start blocks on their path have counted the same branches already. carry_promote reads
+// those counts (learn_quick_branches_locked), so the first Carry translation follows the right side, and it has no profile if every one
+// of its exits is known (exits_foreseen).
+//
 // A short loop of multithreaded code has a third profile (kLoopLengthProfile, Carry/HotLoop.hpp): it counts passes and entries, and
 // decide_loop_copy picks whether the next translation holds the body twice.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
+#include "FrostJIT/Compiler/BlockBuild.hpp"
 #include "FrostJIT/Carry/HotLoop.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include <algorithm>
@@ -208,6 +213,58 @@ void FrostJIT::decide_loop_copy(const CarryProfile& p) {
     retire_for_retranslation_locked(p.block_pc);
 }
 
+// The branches ahead of a block that is given Carry, along the side taken more often, as far as quick start's blocks go. The counts are
+// from every pass through such a block, not only those that came along this path, and other threads race for them: they are hints.
+void FrostJIT::learn_quick_branches_locked(uint64_t pc) {
+    if (!quick_taken_ || dbg().no_carry_follow) return;
+    constexpr int kMostBlocks = 10;
+    const int64_t full = static_cast<int64_t>(dbg().carry_after);
+    const uint64_t start = pc;
+    for (int i = 0; i < kMostBlocks && (i == 0 || pc != start); ++i) {
+        const auto found = blocks_.find(pc);
+        if (found == blocks_.end() || !found->second.quick || !found->second.fn) return;
+        const BlockEntry& block = found->second;
+        if (!block.has_taken_chain_slot) {  // a jump, a call, or the length limit
+            if (!block.chain_target_pc) return;
+            pc = block.chain_target_pc;
+            continue;
+        }
+        const uint64_t branch = pc + static_cast<uint64_t>(block.instr_count - 1) * 4, target = block.taken_chain_target_pc;
+        if (target <= branch) return;  // closes a loop, where a Carry block ends
+        const size_t word = static_cast<size_t>(reinterpret_cast<const uint8_t*>(block.fn) - code_buf_) / kQuickGranule;
+        // carry_promote took the first block's budget. One that ran less than an eighth of its own says too little.
+        const int64_t left = pc == start ? 0 : __atomic_load_n(&quick_budgets_[word], __ATOMIC_RELAXED);
+        const int64_t passes = full - std::max<int64_t>(left, 0);
+        if (passes <= 0 || passes * 8 < full) return;
+        const int64_t taken = std::clamp<int64_t>(__atomic_load_n(&quick_taken_[word], __ATOMIC_RELAXED), 0, passes);
+        const bool follow = taken * 2 > passes;
+        carry_tripped_.add(branch);
+        carry_bias_[branch] = static_cast<uint8_t>(taken * 255 / passes);
+        if (follow && !carry_toggles_.count(branch)) carry_follow_taken_.insert(branch);  // a profile's decision stays
+        pc = follow ? target : branch + 4;
+    }
+}
+
+// Whether the block's exits need no profile, because quick start counted all of their branches.
+bool FrostJIT::exits_foreseen(BlockBuild& b) {
+    if (!core_->quick_taken_) return false;
+    float arrive = 1;
+    const bool known = with_table([&](const FrostJIT& t) {
+        for (const CarryExit& e : carry_exits_) {
+            if (!e.eligible) continue;
+            const auto seen = t.carry_bias_.find(e.pc);
+            if (seen == t.carry_bias_.end()) return false;
+            const float taken = static_cast<float>(seen->second) / 255;
+            arrive *= e.flipped ? taken : 1 - taken;
+        }
+        return true;
+    });
+    if (!known) return false;
+    if (arrive < kRegionMinArrival) b.wants_region = false;  // as carry_trip decides
+    core_->carry_foreseen.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
+
 void FrostJIT::carry_promote(int32_t* budget, uint64_t pc) {
     // The first entry to find the budget spent takes it; the others (other threads, or entries before the block is retired) just leave.
     if (__atomic_exchange_n(budget, int32_t{1} << 30, __ATOMIC_RELAXED) > 0) return;
@@ -215,6 +272,7 @@ void FrostJIT::carry_promote(int32_t* budget, uint64_t pc) {
     std::unique_lock<std::shared_mutex> table(blocks_mutex_, std::adopt_lock);
     carry_hot_starts_.add(pc);
     if (!carry_hot_.insert(pc).second) return;
+    learn_quick_branches_locked(pc);
     carry_promotions.fetch_add(1, std::memory_order_relaxed);
     log_invalidation_for_compiles(pc, pc + 4);
     retire_for_retranslation_locked(pc);

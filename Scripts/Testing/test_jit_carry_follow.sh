@@ -4,7 +4,8 @@
 # flipped back, against C, then repeats them on four threads. It runs with BIFROST_CARRY=1, with BIFROST_NO_CARRY_FOLLOW=1, with Carry off, with
 # chaining off, in the ordinary frame layout and with IR validation, all with Carry at once (BIFROST_CARRY_AFTER=0); with the feature on, the -v
 # statistics must show flipped branches (otherwise the test proves nothing), and with it off none. A last run keeps Lean first, Carry when hot:
-# blocks must be given Carry, and a branch must still be flipped after that. The `loop` and `loop-mt` modes run a loop that closes only through
+# blocks must be given Carry, and either quick start's counts told Carry which side of its branches to follow, so that blocks need no profile
+# of their own, or, with BIFROST_QUICK_START=0, a branch must still be flipped after that. The `loop` and `loop-mt` modes run a loop that closes only through
 # a followed branch, with a second block holding that branch: the branch must be flipped exactly once (a profile that counted the loop's entries
 # instead of its passes, or a trip that toggled the shared decision, flips it back). The `jump` and `jump-mt` modes run a block that goes on
 # through a backward jump to a call: the jump must be followed and the forward branch after the call flipped, also with BIFROST_NO_CHAIN_SKIP=1,
@@ -20,6 +21,7 @@ check() { if [[ $2 == "$3" ]]; then echo "PASS $1"; else echo "FAIL $1 (expected
 MODE=()
 run() { env -u BIFROST_ROOT -u BIFROST_CARRY -u BIFROST_CARRY_AFTER -u BIFROST_NO_CARRY_FOLLOW -u BIFROST_NO_CHAIN -u BIFROST_NO_CHAIN_SKIP "$@" timeout -s KILL 120 "$EMU" -v "$FIXTURE" "${MODE[@]}" 2>&1 || true; }
 flipped() { sed -n 's/.*branches flipped=\([0-9]*\).*/\1/p' <<<"$1" | tail -1; }
+known() { sed -n 's/.*known from quick start=\([0-9]*\).*/\1/p' <<<"$1" | tail -1; }
 passes() { grep -c 'jit_carry_follow: ALL PASS' <<<"$1" || true; }
 promoted() { sed -n 's/.*given Carry=\([0-9]*\).*/\1/p' <<<"$1" | tail -1; }
 followed() { sed -n 's/.*carry jumps followed: \([0-9]*\).*/\1/p' <<<"$1" | tail -1; }
@@ -35,7 +37,10 @@ out=$(run BIFROST_CARRY=1 BIFROST_CARRY_AFTER=0 BIFROST_IR_VALIDATE=1); check "I
 out=$(run BIFROST_CARRY=1 BIFROST_CARRY_AFTER=0 BIFROST_NO_REG_PASS=1); check "register passing off: the fixture passes" 1 "$(passes "$out")"
 out=$(run); check "Lean first: the fixture passes" 1 "$(passes "$out")"
 check "Lean first: blocks are given Carry" 1 "$(awk -v n="$(promoted "$out")" 'BEGIN { print (n+0 >= 1) }')"
-check "Lean first: at least one branch is flipped" 1 "$(awk -v n="$(flipped "$out")" 'BEGIN { print (n+0 >= 1) }')"
+check "Lean first: quick start knew the branches of at least one block" 1 "$(awk -v n="$(known "$out")" 'BEGIN { print (n+0 >= 1) }')"
+out=$(run BIFROST_QUICK_START=0); check "quick start off: the fixture passes" 1 "$(passes "$out")"
+check "quick start off: at least one branch is flipped" 1 "$(awk -v n="$(flipped "$out")" 'BEGIN { print (n+0 >= 1) }')"
+check "quick start off: no branch is known" 0 "$(known "$out")"
 for MODE in loop loop-mt; do
     out=$(run BIFROST_CARRY=1 BIFROST_CARRY_AFTER=0); check "$MODE: the fixture passes" 1 "$(grep -c 'jit_carry_follow loop: PASS' <<<"$out" || true)"
     check "$MODE: the branch that closes the loop is flipped once and kept" 1 "$(flipped "$out")"
@@ -67,7 +72,7 @@ for phase in record reuse verify; do
         check "disk $phase: proven hits" 1 "$(grep -Ec 'disk cache: hits=[1-9].*verify_mismatches=0' <<<"$out" || true)"
     fi
     check "disk $phase: promoted" 1 "$(awk -v n="$(promoted "$out")" 'BEGIN { print (n+0 >= 1) }')"
-    check "disk $phase: hot side followed" 1 "$(flipped "$out")"
+    check "disk $phase: hot side followed" 1 "$((($(flipped "$out") == 1) || ($(known "$out") >= 1)))"
 done
 # Guard-only blocks can use the same straight-line replay prefix.
 MODE=(load)

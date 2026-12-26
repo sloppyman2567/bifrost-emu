@@ -14,7 +14,8 @@
 // usual stages take the block.
 //
 // The count is a 32-bit word behind the code buffer, one for every kQuickGranule bytes of code: a block's is the one its first byte
-// belongs to. It is reused with the code, so nothing keeps track of it.
+// belongs to. It is reused with the code, so nothing keeps track of it. A second word counts how often the forward branch that ends the
+// block was taken, so that Carry knows which side to follow before its first translation (learn_quick_branches_locked).
 //
 // Every way out that is not chained goes through the block's tail: a call of a shared stub (emit_quick_stubs) with the block's pc behind
 // it as data. EAX says what is wanted: the low two bits a QuickExit, the rest the distance from the block's pc.
@@ -63,6 +64,7 @@ private:
     uint8_t* tail_jump = nullptr;  // a short jump of an exit to the tail
     bool host_flags = false;  // RFLAGS hold NZCV as a subtraction leaves it
     bool ended = false;
+    int32_t* taken = nullptr;  // the block's word in quick_taken_
     struct Fault { size_t site; uint8_t* jump; uint8_t inst; };  // a way out of instruction `inst`: a jump, or a fault site
     Fault faults[kMaxInsts * 3];
     int n_faults = 0;
@@ -926,6 +928,9 @@ void FrostJIT::QuickCompiler::conditional(int cc, uint64_t target, uint64_t next
     uint8_t* const jump = jcc8(cc);
     exit_to(next_pc, false, 0, false);
     land8(jump);
+    if (target > next_pc) {  // add dword [rip + taken], 1
+        u8(0x83); u8(0x05); u32(static_cast<uint32_t>(reinterpret_cast<uint8_t*>(taken) - (c + 5))); u8(1);
+    }
     exit_to(target, true, 0);
 }
 
@@ -1205,6 +1210,8 @@ bool FrostJIT::QuickCompiler::run() {
     build.block_start = build.chain_entry_publish = begin;
     int32_t* const budget = jit.core_->quick_budgets_ + begin / kQuickGranule;
     *budget = static_cast<int32_t>(dbg().carry_after);
+    taken = jit.core_->quick_taken_ + begin / kQuickGranule;
+    *taken = 0;
     const auto budget_from = [&](const uint8_t* end) { return static_cast<uint32_t>(reinterpret_cast<uint8_t*>(budget) - end); };
     u8(0x83); u8(0x2D); u32(budget_from(c + 5)); u8(1);      // sub dword [rip + budget], 1
     u8(0x0F); u8(0x8E); u32(0);                              // jle promote
@@ -1227,7 +1234,7 @@ bool FrostJIT::QuickCompiler::run() {
     return true;
 }
 
-size_t FrostJIT::quick_budget_bytes() const { return dbg().quick_start ? code_buf_limit_ / kQuickGranule * sizeof(int32_t) : 0; }
+size_t FrostJIT::quick_budget_bytes() const { return dbg().quick_start ? code_buf_limit_ / kQuickGranule * 2 * sizeof(int32_t) : 0; }
 
 // Emits the whole block, or nothing. Only a block that Carry may take over later: this code is slower than a Lean block's.
 bool FrostJIT::compile_quick(BlockBuild& b) {

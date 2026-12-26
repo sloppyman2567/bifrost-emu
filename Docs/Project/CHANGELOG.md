@@ -14,6 +14,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   microG and the Play Store stand-in are ready 27% sooner, and short Linux programs need about a quarter less CPU time. Once a game
   has loaded, it plays the same. To turn it off for an app, set **JIT quick start** to **Off** under **Settings → Performance**. For
   a Linux program, start it with `BIFROST_QUICK_START=0`.
+- **Busy code is translated once, not two or three times.** Bifrost now notes which way a branch usually goes while the code is still new,
+  so its better version is right the first time. Android's app compiler needs 10% to 14% less CPU time, and a test that imitates a game
+  menu 5% less.
 - **JIT regions** pick the code they join better. A small script engine, which regions used to slow down by 5%, now runs about 15% faster with
   them, and a test that imitates a game menu gains 9% instead of 1%. They also make less extra code. Regions are still off by default: turn
   them on for an app under **Settings → Performance → JIT regions**.
