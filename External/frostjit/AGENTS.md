@@ -1,7 +1,7 @@
 # FrostJIT (the CPU core)
 
 AArch64 user-mode CPU for x86-64 Linux hosts: FrostJIT, the reference interpreter, guest memory and the `frost::CPU`
-library (`libfrostjit.a`). Bifrost and Machcompat embed it. In Bifrost it lives at `External/frostjit/`; everything here
+library (`libfrostjit.a`). Bifrost and Idunn embed it. In Bifrost it lives at `External/frostjit/`; everything here
 is written relative to this folder.
 
 ## Where things are
@@ -32,11 +32,11 @@ is written relative to this folder.
 - Diagnostic switches the core reads go in `Source/System/Core/CoreDebugFlags.hpp` (`dbg()`), not repeated `getenv`
   calls. The JIT disk cache is keyed by the quoted `BIFROST_*` names there, in `FROST_SWITCH_HEADERS` (Bifrost adds
   its `DebugFlags.hpp`) and in `getenv` calls under `Source/FrostJIT`.
-- Machcompat runs `make frostlib` with `USE_*` and `BUILD_DIR` options and binds the `frost_cpu_*` C API: renaming that
+- Idunn runs `make frostlib` with `USE_*` and `BUILD_DIR` options and binds the `frost_cpu_*` C API: renaming that
   target, its options or a `frost_cpu_*` function breaks it.
 - The version is `FROST_VERSION_*` in `Include/FrostJIT/frost_cpu.h` (`frost_cpu_version()` returns the linked
   library's), separate from Bifrost's and numbered the same way: a minor bump for a release with new things, a major one
-  for a milestone or a change Machcompat must adapt to. Bump it only when asked, and keep the version in the first
+  for a milestone or a change Idunn must adapt to. Bump it only when asked, and keep the version in the first
   line of `README.md` in step.
 
 ## Working rules
@@ -69,7 +69,7 @@ make check
 ```
 
 From a Bifrost checkout, also run `make verify` and the filtered `run_tests.sh` suites in both modes, and build
-Machcompat's way: `make frostlib USE_SDL2=0 USE_SDL3=0 USE_THUNK_GL=0 USE_MEDIA=0 BUILD_DIR=...`.
+Idunn's way: `make frostlib USE_SDL2=0 USE_SDL3=0 USE_THUNK_GL=0 USE_MEDIA=0 BUILD_DIR=...`.
 
 ## Child DOX Index
 

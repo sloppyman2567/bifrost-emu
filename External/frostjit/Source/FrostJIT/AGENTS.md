@@ -45,7 +45,7 @@ A new history section can make an older "not measured" or "next section" line wr
   both implementations. `Source/FrostCPU/` is excluded from Bifrost and `libbifrost.a`; `libfrostjit.a` compiles
   FrostJIT, the interpreter, Memory/CPU support and `Source/FrostCPU/`.
   `Include/FrostJIT/FrostCPU.hpp` and `frost_cpu.h` are the standalone public headers. The library's build, host-hook,
-  Machcompat and version contracts are in the [core rail](../../AGENTS.md).
+  Idunn and version contracts are in the [core rail](../../AGENTS.md).
 - `make test-frost-run` (in `make check`, and Bifrost's `make verify`) runs every `Tests/Unit/jit_*.c` fixture on the core's own runner, so a new
   fixture runs there by default; its rules are in `Tests/FrostRun/AGENTS.md`.
 - `Carry/` holds the profiles that decide what a hot block becomes ([Carry](../../Docs/JIT.md#lean-first-carry-when-hot), [regions](../../Docs/JIT.md#regions-experimental-off-by-default)).
