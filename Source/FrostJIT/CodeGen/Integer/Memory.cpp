@@ -785,6 +785,9 @@ void FrostJIT::emit_cold_stubs() {
         nan_fix_stub_[dbl] = static_cast<uint32_t>(code_buf_used_);
         emit_packed_nan_fix_body(dbl);
         emit_ret();
+        fma_nan_fix_stub_[dbl] = static_cast<uint32_t>(code_buf_used_);
+        emit_fma_nan_fix_body(dbl);
+        emit_ret();
     }
     // Only ahead of every block: one compiled earlier has its own setup.
     const bool shared_entry = chain_skip_enabled() && core_ == this && start == 0;

@@ -70,9 +70,12 @@ struct DeferredExits {
         bool deferred = false;
     };
     // The operands of a packed FADD, FSUB, FMUL or FDIV whose result is in XMM0, for emit_packed_nan_fix; none when a < 0.
+    // With `acc` they are those of an FMLA or FMLS, all in cached registers.
     struct PackedNanFix {
         int a = -1, b = -1;
         bool is_double = false, q = false;
+        int acc = -1, lane = -1;  // lane: the element of b that is used everywhere
+        bool negate = false;      // FMLS
     };
     struct DeferredFpStep {
         IRInst inst;

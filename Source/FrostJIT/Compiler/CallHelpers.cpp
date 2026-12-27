@@ -336,12 +336,32 @@ FrostJIT::SimdFpGuard FrostJIT::emit_simd_fp_nan_guard(const IRInst& inst, int e
 // XMM0 = a op b (FADD, FSUB, FMUL or FDIV) has NaN lanes; makes them Arm's and returns the JE to patch to the commit.
 // x86 differs from FPProcessNaNs in two ways. A NaN made from two numbers gets a sign that Arm's default NaN lacks: it is
 // cleared here. Of two NaNs x86 returns the first, Arm a signalling second one before a quiet first: that, and FPCR.DN,
-// falls through to the interpreter step with XMM0 and every register from XMM3 on as it was.
+// falls through to the interpreter step with XMM0 and every register from XMM3 on as it was. FMLA and FMLS: emit_fma_nan_fix_body.
 size_t FrostJIT::emit_packed_nan_fix(const PackedNanFix& fix) {
     auto operand = [&](int dst, int src) {  // vmovaps, or vmovq: lanes that aren't used must not look like a signalling NaN
         if (fix.q) emit_vex3(1, false, 0, 0, dst, src, true, 0x28);
         else emit_vex3(1, false, 0, 2, dst, src, true, 0x7E);
     };
+    if (fix.acc >= 0) {
+        // Every lane is worked out again, so XMM0 can take the accumulator. FMLS negates the factor first, a NaN's sign too.
+        const bool dbl = fix.is_double;
+        if (fix.negate) {
+            emit_vex3(1, false, 1, 1, 1, 1, true, 0x76);                  // vpcmpeqd xmm1,xmm1,xmm1
+            emit_vex3(1, false, 1, 1, 6, 1, true, dbl ? 0x73 : 0x72);     // vpslld/q xmm1,xmm1: the sign bits
+            emit_byte(dbl ? 63 : 31);
+            emit_vex_fp_binop(1, 1, fix.a, 0x57, false);
+        }
+        operand(1, fix.negate ? 1 : fix.a);
+        if (fix.lane >= 0) {
+            emit_vex3(1, false, dbl ? fix.b : 0, 1, 2, fix.b, true, dbl ? (fix.lane ? 0x15 : 0x14) : 0x70);
+            if (!dbl) emit_byte(static_cast<uint8_t>(fix.lane * 0x55));
+        }
+        operand(2, fix.lane >= 0 ? 2 : fix.b);
+        operand(0, fix.acc);
+        if (cold_stubs_ready_) emit_stub(0xE8, fma_nan_fix_stub_[dbl]);
+        else emit_fma_nan_fix_body(dbl);
+        return emit_jcc_rel32_placeholder(4);
+    }
     operand(1, fix.a);
     operand(2, fix.b);  // can be XMM2 itself (an element of Vm); fix.a is always a cached register
     if (cold_stubs_ready_) {
@@ -385,6 +405,66 @@ void FrostJIT::emit_packed_nan_fix_body(bool dbl) {
     patch_jcc_rel32(signalling, static_cast<int32_t>(code_buf_used_ - (signalling + 6)));
     scratch(0x10);
     move_stack(32);
+    patch_jcc_rel32(default_nan, static_cast<int32_t>(code_buf_used_ - (default_nan + 6)));
+}
+// XMM0 = XMM0 + XMM1 * XMM2 in one rounding, with Arm's NaNs (FPMulAdd): of several the addend's, then XMM1's, then XMM2's; a new one is
+// positive, and infinity times zero makes a new one even if the addend is a NaN. The CPU's own order isn't used. Sets ZF when done; it
+// gives up for a signalling NaN, which goes first in Arm's order, and with FPCR.DN. Uses up XMM0-2.
+void FrostJIT::emit_fma_nan_fix_body(bool dbl) {
+    auto unordered = [&](int dst, int x, int y) { emit_vex_fp_binop(dst, x, y, 0xC2, dbl); emit_byte(3); };
+    auto either = [&](int dst, int x, int y) { emit_vex_fp_binop(dst, x, y, 0x56, false); };
+    auto without = [&](int dst, int x, int y) { emit_vex_fp_binop(dst, x, y, 0x55, false); };  // y & ~x
+    auto shift = [&](int dst, int src, int bits, bool left) {
+        emit_vex3(1, false, dst, 1, left ? 6 : 2, src, true, dbl ? 0x73 : 0x72); emit_byte(static_cast<uint8_t>(bits));
+    };
+    auto take = [&](int dst, int src, int where) {                    // vblendvps/pd: the lanes of `src` that `where` marks
+        emit_vex3(3, false, dst, 1, dst, src, true, dbl ? 0x4B : 0x4A); emit_byte(static_cast<uint8_t>(where << 4));
+    };
+    constexpr int kFirst = 3, kLast = 7;
+    auto scratch = [&](uint8_t opcode) {                              // vmovups [rsp+..],xmm3-7 (0x11), or back (0x10)
+        for (int x = kFirst; x <= kLast; ++x) {
+            emit_byte(0xC5); emit_byte(0xF8); emit_byte(opcode);
+            emit_modrm_disp(x, RSP, (x - kFirst) * 16);
+        }
+    };
+    auto move_stack = [&](int8_t by) {                                // lea rsp,[rsp+by], which leaves the flags
+        emit_byte(0x48); emit_byte(0x8D); emit_byte(0x64); emit_byte(0x24); emit_byte(static_cast<uint8_t>(by));
+    };
+    emit_byte(0xF7); emit_modrm_disp(0, CPU_REG, FPCR_OFF); emit_u32(1u << 25);  // test dword [cpu.fpcr], DN
+    const size_t default_nan = emit_jcc_rel32_placeholder(5);
+    move_stack(-16 * (kLast - kFirst + 1));
+    scratch(0x11);
+    unordered(4, 0, 0);                                               // XMM4-6: which operands are NaNs
+    unordered(5, 1, 1);
+    unordered(6, 2, 2);
+    for (int v = 0; v < 3; ++v) {                                     // a signalling one has its quiet bit clear
+        const int at = v ? 7 : 3;
+        shift(at, v, dbl ? 12 : 9, true);
+        without(at, at, 4 + v);
+        if (v) either(3, 3, 7);
+    }
+    emit_vex3(2, false, 0, 1, 3, 3, true, dbl ? 0x0F : 0x0E);         // vtestps/pd xmm3,xmm3: the signs
+    const size_t signalling = emit_jcc_rel32_placeholder(5);
+    emit_vex_fp_binop(3, 1, 2, 0x59, dbl);
+    unordered(3, 3, 3);
+    either(7, 5, 6);
+    without(3, 7, 3);                                                 // infinity times zero
+    either(7, 7, 4);                                                  // an operand is a NaN
+    emit_vex3(1, false, 0, 0, 6, 0, true, 0x28);                      // XMM6 = the sum
+    emit_vex_fma(6, 1, 2, dbl, false);
+    take(2, 1, 5);                                                    // XMM2 = the operand NaN that wins
+    take(2, 0, 4);
+    take(6, 2, 7);
+    unordered(5, 6, 6);
+    without(5, 7, 5);
+    either(5, 5, 3);                                                  // a new NaN
+    shift(4, 5, dbl ? 52 : 23, true);
+    shift(4, 4, 1, false);
+    take(6, 4, 5);
+    emit_vex3(1, false, 0, 0, 0, 6, true, 0x28);
+    patch_jcc_rel32(signalling, static_cast<int32_t>(code_buf_used_ - (signalling + 6)));
+    scratch(0x10);
+    move_stack(16 * (kLast - kFirst + 1));
     patch_jcc_rel32(default_nan, static_cast<int32_t>(code_buf_used_ - (default_nan + 6)));
 }
 void FrostJIT::finish_simd_fp_guard(SimdFpGuard guard) {

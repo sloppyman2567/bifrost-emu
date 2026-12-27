@@ -421,7 +421,9 @@ bool FrostJIT::compile_simd_floating_point_(const IRInst& inst) {
                 if (fp.lane >= 0) broadcast(2, 2);
                 emit_vex_fma(0, 1, 2, is_double, fp.subop == 1);
             }
-            const SimdFpGuard special_done = emit_simd_fp_nan_guard(inst, esize, Q);
+            PackedNanFix fix;
+            if (cached) fix = {xn, xm, is_double, Q, xd, fp.lane, fp.subop == 1};
+            const SimdFpGuard special_done = emit_simd_fp_nan_guard(inst, esize, Q, false, fix);
             if (cached) {
                 emit_vex3(1, false, 0, 0, xd, 0, true, 0x28);
                 if (!Q) emit_vec_zero_upper(xd);
