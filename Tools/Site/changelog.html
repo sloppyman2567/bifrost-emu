@@ -10,16 +10,29 @@
       <h2 id="version-2-5-0-title">Bifrost 2.5.0</h2>
       <time datetime="2026-12-26">Dec 26, 2026</time>
     </summary>
-    <p>Games and programs start sooner, because Bifrost spends less time translating their code.</p>
+    <p>This update is about loading times. Subway Surfers loads about 13% sooner, and a starting game takes less out of the processor.</p>
+    <h3>Faster starts</h3>
     <ul>
-      <li><strong>JIT quick start is on by default.</strong> Subway Surfers loads about 13% sooner with it, and short Linux programs need about a quarter less processor time. Once a game has loaded, it plays the same. To turn it off for an app, set <strong>JIT quick start</strong> to <strong>Off</strong> under <strong>Settings → Performance</strong>.</li>
-      <li><strong>Busy code is translated once, not two or three times.</strong> Android’s app compiler needs 10% to 14% less processor time.</li>
-      <li><strong>JIT regions</strong> pick the code they join better, and no longer slow down some programs with several threads. They’re still off by default.</li>
-      <li><strong>Vector math is faster.</strong> Moving points with a 4x4 matrix, as 3D games do, takes 14% to 26% less processor time in a test loop.</li>
-      <li>Code loaded from the JIT disk cache takes about half the memory it did. Bifrost fills the cache again the first time you run each app after this update.</li>
-      <li>A benchmark is kept when the game crashes, closes itself or is stopped.</li>
-      <li>A program no longer crashes Bifrost when a file it runs code from gets shorter while it runs.</li>
+      <li><strong>Games load sooner.</strong> Bifrost now makes a quick first translation of new code and only polishes the parts a game keeps coming back to. microG and the Play Store stand-in are ready 27% sooner too. Once a game has loaded, it plays the same. If an app acts up, set <strong>JIT quick start</strong> to <strong>Off</strong> under <strong>Settings → Performance</strong>.</li>
+      <li><strong>No more doing the same work twice.</strong> Bifrost used to translate busy code two or three times before it was happy with it. Now it first watches which way the code usually goes, and once is enough. Android’s own app compiler needs 10% to 14% less processor time.</li>
+      <li><strong>3D math is a good deal quicker.</strong> Games move thousands of points around for every picture. In our test loop that takes 14% to 26% less processor time.</li>
+      <li><strong>JIT regions no longer get in their own way.</strong> They could slow down some programs with several threads, and that’s fixed. They’re still off by default.</li>
+      <li><strong>The JIT disk cache takes about half the memory it did.</strong> It starts from scratch after this update and fills up again the first time each app runs.</li>
     </ul>
+    <h3>App library</h3>
+    <ul>
+      <li>Game cards keep up while the <strong>Bifrost updates</strong> window is open. A game that had closed used to look like it was still running.</li>
+      <li>A crash in the middle of a benchmark no longer loses the recording. Bifrost saves it every 5 seconds.</li>
+      <li>Picking a button with a keyboard or controller no longer puts a pale box around its text. Only the colored outline is left.</li>
+    </ul>
+    <h3>Fixes</h3>
+    <ul>
+      <li>Some programs hide a note in the unused top part of an address. Jumping to such an address crashed them here, though it works on a phone. Now it works here as well.</li>
+      <li>A program that trips over a bad address and picks itself up again gets to keep running. Once in a while, Bifrost closed it instead.</li>
+      <li>A program that shortens a file it’s running from no longer takes Bifrost down with it.</li>
+    </ul>
+    <h3>A simpler license</h3>
+    <p>Bifrost and FrostJIT are now under <a href="$repo/blob/main/LICENSE">0BSD</a>. The code is free for any use, even in something that’s sold, and nobody has to be credited.</p>
     <p>Update games in place to <a href="$repo/blob/main/Docs/Players/Saves.md">keep your saves</a>.</p>
   </details>
   <details class="release" id="v2-4-1">

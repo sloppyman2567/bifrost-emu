@@ -8,7 +8,7 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
-## [2.5.0] — JIT quick start for everyone, and less translating (2026-12-26)
+## [2.5.0] — games and programs start sooner (2026-12-26)
 
 - **JIT quick start** is on by default, for games, their helpers and Linux programs. Subway Surfers loads about 13% sooner with it,
   microG and the Play Store stand-in are ready 27% sooner, and short Linux programs need about a quarter less CPU time. Once a game
