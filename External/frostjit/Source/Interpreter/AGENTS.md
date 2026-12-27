@@ -15,8 +15,9 @@ before changing shared decode contracts or JIT-facing instruction behavior.
   register aliases, BLR X30 and faulting pre/post-indexed accesses.
 - Unsupported encodings raise DecodeError/SIGILL. Never silence a missing
   instruction with a successful no-op. The decoder's `fp_decode` allocation
-  predicates define the advertised CPU profile (AT_HWCAP); change them
-  together with `frost::kLinuxHwcap` (`Include/FrostJIT/FrostCPU.hpp`), and check them with the coverage sweep.
+  predicates say which features run: a new one gets a `FROST_FEAT_*` bit in `frost_cpu_features()` and a word in
+  `test_features` (`Tests/Unit/frost_cpu_api.cpp`). `frost::kLinuxHwcap` (`Include/FrostJIT/FrostCPU.hpp`) is the smaller set
+  Linux programs are told about. Check them with the coverage sweep.
 - Register 31 as SP or XZR is decided once, in the decoder's `reads_sp`/`writes_sp`; both engines take it from there
   (add/subtract immediate and extended register read SP, flag-setting forms included; shifted register reads XZR).
   A word with a reserved or unadvertised field (ADDG/SUBG, PAC, FP8) must fail to decode, not run as its

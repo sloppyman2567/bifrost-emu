@@ -31,7 +31,7 @@ void frost_set_direct_window(FrostJIT& jit, uint8_t* base, const Memory* mem);
 void frost_enter_multithreaded(FrostJIT& jit);
 // Stop translating; code already published keeps running (execve, see sys_execve).
 void frost_stop_translating(FrostJIT& jit);
-// fork_guest: hold every lock, then unlock in the parent or reset in the child.
+// fork_guest and frost::CPU::before_fork: hold every lock, then unlock in the parent or reset in the child.
 bool frost_try_lock_for_fork(FrostJIT& jit);
 void frost_unlock_after_fork(FrostJIT& jit);
 void frost_reset_after_fork_child(FrostJIT& jit);
