@@ -35,7 +35,7 @@ and a picture or a video if you can. Its version and your graphics card help too
 | [Oddmar](../Apps/oddmar.md) | Android, Unity/IL2CPP | Maintainer-confirmed gameplay, very stable, with very good performance. |
 | Family Island 2026370.1.94765 | Android, Defold | Maintainer-reported stable play. It isn't always smooth: the frame rate goes up and down. It keeps the shape it opened at, because a later resize keeps the old layout until the next scene. |
 | Epic Battle Simulator 1.9.40 | Android | Maintainer-reported playable, but less smooth than most games here. |
-| Solar Smash 2.7.5 | Android | Maintainer-reported playable with good performance; the maintainer reports that it no longer crashes. Maximizing while pressing Play can still freeze the game. Memory use can grow as banner ads refresh. Returning to the menu stopped the growth in ad buffers but left earlier buffers in memory. |
+| Solar Smash 2.7.5 | Android | Maintainer-reported playable with good performance; the maintainer reports that it no longer crashes. Maximizing while pressing Play can still freeze the game, and memory use can grow as banner ads change. The maintainer puts both down to the game's ad SDK, not Bifrost. |
 | Goat Simulator Free 2.21.2 | Android, Unreal Engine 4, OpenGL ES | Maintainer-confirmed play: the picture fills the window and touch works. It can't be resized, so it plays in a 2.1:1 panel in a wide window. |
 | Animal Revolt Battle Simulator 4.1.9 | Android, Unity, Vulkan | Starts, but needs an APK from the official store. With any other copy, the publisher’s own check stops the game at a "not an official store package" message. |
 | Uptodown | Android | Shows its home list, then asks for all-files access, which Bifrost can't grant. |

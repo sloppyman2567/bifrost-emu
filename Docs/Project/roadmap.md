@@ -46,7 +46,6 @@ a mouse, a keyboard, a touchscreen or a gamepad. Linux games run too; you start 
 ### More games
 
 - Zenless Zone Zero: find a way to draw its picture at full size.
-- Solar Smash: its memory use can still grow as banner ads change, and it can freeze if you maximize the window while pressing Play.
 - Firefox and YouTube: try videos, signing in, narrow windows and longer sessions. One restored Firefox tab stayed black once, and we don't know why yet.
 - Try more game engines, with resizing and pausing.
 
