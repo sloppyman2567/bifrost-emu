@@ -119,7 +119,9 @@ bool translate_fp(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
         block.insts.push_back(IRInst::make_native_simd(d.raw, cur_pc));
         return true;
     }
-    if ((d.raw & 0xFFFFFC00) == 0x1E7E0000) {  // FJCVTZS writes a register and NZCV
+    // FJCVTZS, and the half-precision words that take or give a general register or NZCV.
+    if (d.cls == InstClass::FP_SCALAR &&
+        ((d.raw & 0xFFFFFC00) == 0x1E7E0000 || fp_decode::is_half_scalar(d.raw))) {
         block.insts.push_back(IRInst::make(IROp::CALL_INTERP, 0, 0, 0, 0, cur_pc));
         return true;
     }

@@ -630,6 +630,7 @@ UNIT_TESTS=(
     # the prfop field's register number); LDAPR/LDAPRB/LDAPRH (ARMv8.3 RCpc
     # acquire loads) were misdecoded as an LSE CAS.
     "jit_prfm_ldapr|External/frostjit/Tests/Unit/jit_prfm_ldapr.elf||5|checks passed"
+    "jit_fp16|External/frostjit/Tests/Unit/jit_fp16.elf||20|jit_fp16: ALL PASS"
     "jit_flagm_jscvt|External/frostjit/Tests/Unit/jit_flagm_jscvt.elf||10|jit_flagm_jscvt: ALL PASS"
     "jit_ldapur|External/frostjit/Tests/Unit/jit_ldapur.elf||20|jit_ldapur: ALL PASS"
     # SIMD&FP LDR/STR register offset: Q forms scale the index by 16.

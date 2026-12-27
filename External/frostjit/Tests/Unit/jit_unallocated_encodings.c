@@ -67,6 +67,8 @@ static const struct { uint32_t bad, good; const char *what; } cases[] = {
     {0xd9800041, 0xd9400041, "LDAPUR size 3 opc 2 / LDAPUR X"},
     {0xd9c00041, 0xd9000041, "LDAPUR size 3 opc 3 / STLUR X"},
     {0x99c00041, 0x99800041, "LDAPUR size 2 opc 3 / LDAPURSW"},
+    {0x1ea32841, 0x1ee32841, "FADD, ptype 10 / 11 (half)"},
+    {0x1ee84041, 0x1e684041, "FRINT32Z half / double"},
     {0xce038041, 0xce030041, "EOR3 with bit 15"},
     {0xce238041, 0xce230041, "BCAX with bit 15"},
     {0xcea30041, 0xce830041, "bits 23:21 = 5 / XAR"},

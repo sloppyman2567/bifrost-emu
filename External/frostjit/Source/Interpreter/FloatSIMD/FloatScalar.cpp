@@ -2,6 +2,7 @@
 // and the AdvSIMD scalar forms the decoder routes there (FMOV, FADD..FDIV,
 // FCMP, FCSEL, FCVT*, SCVTF/UCVTF, FRINT*, FMADD family, crypto SHA1H/SU).
 #include "Interpreter/FloatSIMD/FloatCommon.hpp"
+#include "Interpreter/FloatSIMD/HalfFloat.hpp"
 #include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 namespace arm64emu {
 // AdvSIMD scalar forms whose Arm pseudocode is the vector operation with
@@ -144,6 +145,7 @@ void interp_exec_fp_scalar(ExecutionContext& ctx, const DecodedInst& d, CPU& cpu
     if (exec_crypto(op, cpu)) return;
     if (exec_reciprocal(op, cpu)) return;
     if (exec_sqrdmlah(op, cpu) || exec_frint_sized(op, cpu)) return;
+    if (exec_half_scalar(op, cpu) || exec_half_simd(op, cpu)) return;
     if ((op & 0xFFFFFC00) == 0x1E7E0000) {  // FJCVTZS
         const uint32_t result = arm_fjcvtzs(cpu, cpu.v[rn].lo);
         if (rd != 31) cpu.regs[rd] = result;
@@ -319,46 +321,7 @@ void interp_exec_fp_scalar(ExecutionContext& ctx, const DecodedInst& d, CPU& cpu
     if (fp_decode::is_fmov_imm(op)) {
         uint8_t imm8 = (op >> 13) & 0xFF;
         uint64_t bits = fp_decode::vfp_expand_imm(imm8, ftype);
-        if (ftype == 1) {
-            cpu.v[rd].lo = bits; cpu.v[rd].hi = 0;
-        } else if (ftype == 0) {
-            cpu.v[rd].lo = bits; cpu.v[rd].hi = 0;
-        } else {
-            // ftype == 3 → half precision. We don't model 16-bit
-            // FP natively, so expand to single-precision bits via
-            // the standard half→single conversion of the imm value.
-            // (Preserved from the original implementation.)
-            uint64_t sign = (imm8 >> 7) & 1;
-            uint64_t b     = (imm8 >> 6) & 1;
-            uint64_t not_b = b ^ 1;
-            uint64_t imm6  = imm8 & 0x3F;
-            uint16_t rep_b = static_cast<uint16_t>(b * 0x3u);
-            uint16_t hbits = static_cast<uint16_t>((sign << 15)
-                          | (not_b << 14)
-                          | (rep_b << 12)
-                          | (imm6 << 6));
-            uint32_t sexp = (hbits >> 10) & 0x1F;
-            uint32_t smant = hbits & 0x3FF;
-            uint32_t sbits;
-            if (sexp == 0) {
-                if (smant == 0) sbits = static_cast<uint32_t>(sign) << 31;
-                else {
-                    int e = -1;
-                    while (!(smant & 0x400)) { smant <<= 1; e--; }
-                    smant &= 0x3FF;
-                    sbits = (static_cast<uint32_t>(sign) << 31)
-                          | ((static_cast<uint32_t>(127 + e - 14)) << 23)
-                          | (smant << 13);
-                }
-            } else if (sexp == 0x1F) {
-                sbits = (static_cast<uint32_t>(sign) << 31) | (0xFFu << 23) | (smant << 13);
-            } else {
-                sbits = (static_cast<uint32_t>(sign) << 31)
-                      | ((sexp - 15 + 127) << 23)
-                      | (smant << 13);
-            }
-            cpu.v[rd].lo = sbits; cpu.v[rd].hi = 0;
-        }
+        cpu.v[rd].lo = bits; cpu.v[rd].hi = 0;
         return;
     }
     // FMOV (register, FP to FP)
@@ -439,7 +402,7 @@ void interp_exec_fp_scalar(ExecutionContext& ctx, const DecodedInst& d, CPU& cpu
             else if (a < b) set_nzcv(false, true, false);
             else if (a > b) set_nzcv(false, false, false);
             else            set_nzcv(false, false, true);
-        } else if (ftype == 0) {  // single
+        } else {  // single
             float a = read_fp_s(cpu, rn);
             float b = with_zero ? 0.0f : read_fp_s(cpu, rm);
             if (std::isnan(a) || std::isnan(b))
@@ -447,8 +410,6 @@ void interp_exec_fp_scalar(ExecutionContext& ctx, const DecodedInst& d, CPU& cpu
             else if (a < b) set_nzcv(false, true, false);
             else if (a > b) set_nzcv(false, false, false);
             else            set_nzcv(false, false, true);
-        } else {
-            nzcv = 0x30000000;  // half-precision: treat as unordered
         }
         cpu.set_nzcv(nzcv);
         return;
@@ -476,7 +437,7 @@ void interp_exec_fp_scalar(ExecutionContext& ctx, const DecodedInst& d, CPU& cpu
                 else if (a < b)                            less = true;
                 else if (a > b)                            { /* greater */ }
                 else                                       equal = true;
-            } else {  // single (or half — no native FP16)
+            } else {  // single
                 float a = read_fp_s(cpu, rn);
                 float b = read_fp_s(cpu, rm);
                 if (std::isnan(a) || std::isnan(b))       unordered = true;

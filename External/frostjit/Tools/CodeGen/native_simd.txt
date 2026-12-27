@@ -172,3 +172,30 @@ DOT        Dot            0x9FE0FC00 0x0E809400 d,n,m  -
 DOT_E      Dot            0x9FC0F400 0x0F80E000 d,n,m  -
 FRINT32_V  RoundSizedFp   0x9FBFEC00 0x0E21E800 d,n    fp_lanes
 FRINT32_S  RoundSizedFp   0xFFBE7C00 0x1E284000 d,n    -
+
+# Half precision (FEAT_FP16) without a general register or NZCV, and FMLAL/FMLSL (FEAT_FHM). The guards that shift a constant
+# list the allocated opcodes: bit U:a:opcode of the three-same groups, bit opcode<4:0> of the miscellaneous ones.
+H_THREE    HalfSimd       0x9F60C400 0x0E400400 d,n,m  (0x75FDC7DFu >> ((w >> 23 & 1) << 3 | (w >> 11 & 7) | u << 4)) & 1
+H_THREE_S  HalfSimd       0xDF60C400 0x5E400400 d,n,m  (0x34308098u >> ((w >> 23 & 1) << 3 | (w >> 11 & 7) | u << 4)) & 1
+H_MISC     HalfSimd       0x9F7E0C00 0x0E780800 d,n    ((u ? (w >> 23 & 1 ? 0xAE00B000u : 0x3F000000u) : (w >> 23 & 1 ? 0x2F00F000u : 0x3F000000u)) >> (w >> 12 & 31)) & 1
+H_MISC_S   HalfSimd       0xDF7E0C00 0x5E780800 d,n    ((u ? (w >> 23 & 1 ? 0x2C003000u : 0x3C000000u) : (w >> 23 & 1 ? 0xAC007000u : 0x3C000000u)) >> (w >> 12 & 31)) & 1
+H_ELEM     HalfSimd       0x9FC00400 0x0F000000 d,n,m  (w >> 12 & 15) == 9 || (!u && ((w >> 12 & 11) == 1))
+H_ELEM_S   HalfSimd       0xDFC00400 0x5F000000 d,n,m  (w >> 12 & 15) == 9 || (!u && ((w >> 12 & 11) == 1))
+H_MAXNMV   HalfSimd       0xBF7FFC00 0x0E30C800 d,n    -
+H_MAXV     HalfSimd       0xBF7FFC00 0x0E30F800 d,n    -
+H_MAXNMP_S HalfSimd       0xFF7FFC00 0x5E30C800 d,n    -
+H_ADDP_S   HalfSimd       0xFFFFFC00 0x5E30D800 d,n    -
+H_MAXP_S   HalfSimd       0xFF7FFC00 0x5E30F800 d,n    -
+H_CVTF_FIX HalfSimd       0x9FF0FC00 0x0F10E400 d,n    -
+H_CVTZ_FIX HalfSimd       0x9FF0FC00 0x0F10FC00 d,n    -
+H_CVTF_FXS HalfSimd       0xDFF0FC00 0x5F10E400 d,n    -
+H_CVTZ_FXS HalfSimd       0xDFF0FC00 0x5F10FC00 d,n    -
+H_MOVI     HalfSimd       0xBFF8FC00 0x0F00FC00 d      -
+FMLAL      HalfSimd       0xBF60FC00 0x0E20EC00 d,n,m  -
+FMLAL2     HalfSimd       0xBF60FC00 0x2E20CC00 d,n,m  -
+FMLAL_E    HalfSimd       0xBFC0B400 0x0F800000 d,n,m  -
+FMLAL2_E   HalfSimd       0xBFC0B400 0x2F808000 d,n,m  -
+H_TWO      HalfScalar     0xFFE00C00 0x1EE00800 d,n,m  (w >> 12 & 15) <= 8
+H_ONE      HalfScalar     0xFFE07C00 0x1EE04000 d,n    (w >> 15 & 63) <= 3 || ((w >> 15 & 63) >= 8 && (w >> 15 & 63) <= 15 && (w >> 15 & 63) != 13)
+H_MULADD   HalfScalar     0xFFC00000 0x1FC00000 d,n,m,a -
+H_MOV_IMM  HalfScalar     0xFFE01FE0 0x1EE01000 d      -

@@ -548,11 +548,10 @@ template <typename T> static inline T arm_frecpx(CPU& cpu, T input) {
     const U result = exponent == 0 ? max_exp - 1 : ~exponent & max_exp;
     return fp_from<T>((bits & FpTraits<T>::kSign) | (result << fraction));
 }
-// Shared dispatch for scalar/vector S/D forms. Half precision and Q=0,D
-// remain UNDEFINED; FEAT_FP16/AFP/RPRES are not advertised by this profile.
+// Shared dispatch for scalar/vector S/D forms (HalfFloat.hpp has half precision). Q=0,D
+// remains UNDEFINED; FEAT_AFP and FEAT_RPRES are not advertised by this profile.
 static inline bool exec_reciprocal(uint32_t op, CPU& cpu) {
     if (!fp_decode::is_reciprocal(op)) return false;
-    if (fp_decode::is_reciprocal_fp16(op)) throw DecodeError(cpu.pc, op);
     const uint32_t step = op & 0xBFA0FC00;
     const bool is_step = step == 0x0E20FC00 || step == 0x0EA0FC00 ||
                          step == 0x1E20FC00 || step == 0x1EA0FC00;

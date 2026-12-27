@@ -300,14 +300,6 @@ uint64_t extend_reg(uint64_t val, uint8_t option, uint8_t shift, bool sf);
 namespace fp_decode {
 // AdvSIMD reciprocal estimates/steps must be matched before scalar
 // integer conversions: FRECPE's bit16 otherwise disappears in that mask.
-constexpr bool is_reciprocal_fp16(uint32_t op) {
-    if ((op & (1u << 28)) && !(op & (1u << 30))) return false;
-    uint32_t step = op & 0xBFE0FC00;
-    uint32_t estimate = op & 0x9FFFFC00;
-    return step == 0x0E403C00 || step == 0x0EC03C00 ||
-           step == 0x1E403C00 || step == 0x1EC03C00 ||
-           estimate == 0x0EF9D800 || estimate == 0x1EF9D800;
-}
 // Scalar FMUL/FMULX/FMLA/FMLS (by element), single or double: "Advanced SIMD
 // scalar x indexed element" with size<1> = 1. Vm is M:Rm (bits 20:16); the
 // element index is H:L for S and H for D, where L=1 is unallocated. FP16
@@ -345,34 +337,32 @@ constexpr bool is_reciprocal(uint32_t op) {
     uint32_t estimate = op & 0x9FBFFC00;
     return step == 0x0E20FC00 || step == 0x0EA0FC00 ||
            step == 0x1E20FC00 || step == 0x1EA0FC00 ||
-           estimate == 0x0EA1D800 || estimate == 0x1EA1D800 ||
-           is_reciprocal_fp16(op);
+           estimate == 0x0EA1D800 || estimate == 0x1EA1D800;
 }
 // Allocated encodings of the scalar FP data-processing group (bits 28:24 =
-// 1111x, bit 30 = 0) in this CPU profile, which advertises FEAT_FP only.
-// S and (except for conversions) M must be 0. ptype 10 is reserved apart
-// from FMOV to/from Vn.D[1]; FEAT_FP16 (ptype 11) is not advertised, so only
-// the FCVT precision conversions to and from half are allocated there. The
-// decoder rejects the rest, so both engines raise SIGILL.
+// 1111x, bit 30 = 0) in this CPU profile. S and (except for conversions) M
+// must be 0. ptype 10 is reserved apart from FMOV to/from Vn.D[1]; ptype 11
+// is half precision (FEAT_FP16). The decoder rejects the rest, so both
+// engines raise SIGILL.
 constexpr bool is_allocated_fp_scalar(uint32_t op) {
     const uint32_t sf = op >> 31, ptype = (op >> 22) & 3;
     if ((op >> 29) & 1) return false;                 // S
-    if ((op >> 24) & 1) return !sf && ptype < 2;      // FMADD/FMSUB/FNMADD/FNMSUB
+    if ((op >> 24) & 1) return !sf && ptype != 2;     // FMADD/FMSUB/FNMADD/FNMSUB
     if (!((op >> 21) & 1)) {                          // fixed-point conversions
         const uint32_t rmode_opcode = (op >> 16) & 0x1F;
         const bool known = rmode_opcode == 0x02 || rmode_opcode == 0x03 ||   // SCVTF/UCVTF
                            rmode_opcode == 0x18 || rmode_opcode == 0x19;     // FCVTZS/FCVTZU
-        return known && ptype < 2 && (sf || ((op >> 15) & 1));  // W forms: scale >= 32
+        return known && ptype != 2 && (sf || ((op >> 15) & 1));  // W forms: scale >= 32
     }
     switch ((op >> 10) & 3) {
-        case 1: case 3: return !sf && ptype < 2;      // FCCMP/FCCMPE, FCSEL
-        case 2: return !sf && ptype < 2 && ((op >> 12) & 0xF) <= 8;  // 2-source
+        case 1: case 3: return !sf && ptype != 2;     // FCCMP/FCCMPE, FCSEL
+        case 2: return !sf && ptype != 2 && ((op >> 12) & 0xF) <= 8;  // 2-source
     }
     if (((op >> 10) & 0x3F) == 0) {                  // FP <-> integer
         const uint32_t rmode = (op >> 19) & 3, opcode = (op >> 16) & 7;
-        if (opcode <= 1) return ptype < 2;                    // FCVT{N,P,M,Z}{S,U}
-        if (opcode <= 5) return rmode == 0 && ptype < 2;      // SCVTF/UCVTF/FCVTA{S,U}
-        if (rmode == 0) return ptype == sf;                   // FMOV W<->S, X<->D
+        if (opcode <= 1) return ptype != 2;                   // FCVT{N,P,M,Z}{S,U}
+        if (opcode <= 5) return rmode == 0 && ptype != 2;     // SCVTF/UCVTF/FCVTA{S,U}
+        if (rmode == 0) return ptype == sf || ptype == 3;     // FMOV W<->S, X<->D, W/X<->H
         if (rmode == 3 && opcode == 6) return !sf && ptype == 1;  // FJCVTZS
         return sf && ptype == 2 && rmode == 1;                // FMOV X<->Vn.D[1]
     }
@@ -382,13 +372,17 @@ constexpr bool is_allocated_fp_scalar(uint32_t op) {
         if (opcode >= 4 && opcode <= 7)               // FCVT to another precision
             return ptype != 2 && (opcode & 3) != 2 && (opcode & 3) != ptype;
         // FMOV/FABS/FNEG/FSQRT, FRINT{N,P,M,Z,A,X,I}, FRINT{32,64}{Z,X}
-        return ptype < 2 && (opcode <= 3 || (opcode >= 8 && opcode <= 19 && opcode != 13));
+        return ptype != 2 && (opcode <= 3 || (opcode >= 8 && opcode <= (ptype == 3 ? 15 : 19) && opcode != 13));
     }
     if (((op >> 10) & 0xF) == 0x8)                    // FCMP/FCMPE: op = 00, opcode2<2:0> = 0
-        return !sf && ptype < 2 && !((op >> 14) & 3) && !(op & 7);
+        return !sf && ptype != 2 && !((op >> 14) & 3) && !(op & 7);
     if (((op >> 10) & 7) == 4)                        // FMOV (immediate): imm5 = 0
-        return !sf && ptype < 2 && !((op >> 5) & 0x1F);
+        return !sf && ptype != 2 && !((op >> 5) & 0x1F);
     return false;
+}
+// The words of that group with half-precision operands (ptype 11), except FCVT from half, which other code has always run.
+constexpr bool is_half_scalar(uint32_t op) {
+    return (op & 0x7EC00000) == 0x1EC00000 && (op & 0xFFFE7C00) != 0x1EE24000;
 }
 // AdvSIMD vector (0 Q U 01111) and scalar (01 U 11111) words with bit 10
 // set are the shift-by-immediate / modified-immediate classes, which need
