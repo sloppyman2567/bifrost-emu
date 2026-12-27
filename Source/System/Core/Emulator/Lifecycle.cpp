@@ -390,10 +390,6 @@ int Emulator::run() {
             // Reap guest threads that have exited, so per-thread state
             // (decode cache + optional JIT) doesn't accumulate.
             reap_finished_threads();
-            if (!mem_.is_mapped(main_cpu_.pc, 4)) {
-                throw EmuError("PC ran into unmapped memory at 0x"
-                    + to_hex(main_cpu_.pc));
-            }
             // SDL2 real-time refresh (~1M instructions ≈ 6 fps at 6 MIPS).
             if (graphics_.ready() && graphics_.guest_fb_addr() != 0) {
                 uint64_t gaddr = graphics_.guest_fb_addr();

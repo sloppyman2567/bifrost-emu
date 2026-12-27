@@ -57,9 +57,10 @@ struct UnmappedMemory : EmuError {
     bool     protection;  // mapped page rejected the requested access
     // The page has no contents: missing in a userfaultfd SIGBUS-mode range, or past the end of its mapped file.
     bool     uffd = false;
-    // SIGSEGV (MAPERR/ACCERR), or SIGBUS BUS_ADRERR for such a page.
-    int signo() const { return uffd ? 7 : 11; }
-    int segv_code() const { return uffd || protection ? 2 : 1; }
+    bool     misaligned_pc = false;
+    // SIGSEGV (MAPERR/ACCERR), SIGBUS BUS_ADRERR for such a page, or SIGBUS BUS_ADRALN for a PC that is no multiple of 4.
+    int signo() const { return uffd || misaligned_pc ? 7 : 11; }
+    int segv_code() const { return !misaligned_pc && (uffd || protection) ? 2 : 1; }
     UnmappedMemory(uint64_t a, bool w, bool p = false)
         : EmuError(std::string("unmapped ") + (w ? "write" : "read") +
                    " at 0x" + [&]{

@@ -318,6 +318,13 @@ uint64_t FrostJIT::run_block(CPU& cpu, ExecutionContext& emu) {
         // with no table lock held (MT compiles hold it only shared).
         cache_misses++;
         if (known) blocks_mutex_.unlock_shared();
+        // Generated code passes a branch target on as it is. No block has a PC with a tag or one that isn't a multiple of 4, so both end
+        // up here: a branch drops the tag, and the fetch raises the alignment fault.
+        if (const uint64_t at = Memory::untagged_address(pc); __builtin_expect(at != pc, 0)) return cpu.pc = at;
+        if (__builtin_expect(pc & 3, 0)) {
+            emu.step(cpu);
+            return cpu.pc;
+        }
         const bool found = translate_entry(emu, pc, entry);
         if (!found || !entry.fn) {
             if (found && entry.interp_only) {

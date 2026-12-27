@@ -302,6 +302,9 @@ A new history section can make an older "not measured" or "next section" line wr
   header page sits under that gap, so nothing may be mapped in it. `jit_wild_pointer` covers wild addresses, `jit_window_bounds` (entry
   `window_bounds`, which `--filter jit` misses) the wrap into the gap, `test_userfaultfd` and `userfaultfd_threads` missing pages. Where the host
   covers missing pages those fixtures' plain accesses stay unguarded with a userfaultfd open: `make verify` is what runs them with the gate.
+- A PC has no tag and is a multiple of 4. Generated code passes the target of an indirect branch on as it is; `run_block` corrects it where no
+  block is found (the tag goes, a misaligned PC is stepped so that `fetch_inst` raises SIGBUS). So never file a block, an edge or a cache entry
+  under a PC that didn't come through there. The interpreter drops the tag at the branch. `jit_wild_pointer` covers both.
 - The disk cache's per-block record is `NativeBody`, packed by `pack_body` and read by `unpack_body` (`CacheRecording.cpp`); bump the
   format version in `PersistentCache.cpp` (and `test_jit_disk_cache.sh`) when it or a recorded slot's encoding changes.
 - A pair (`LDP`/`STP`/`LDPSW`) uses the native guarded path. Its translation must

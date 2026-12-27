@@ -26,6 +26,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   games do, takes 14% to 26% less CPU time in a test loop. When a combined multiply and add meets an invalid result, which some games leave
   in unused parts of a vector, the loop now runs over 20 times as fast. Programs that mostly calculate one number at a time stay the same.
 - A program no longer crashes Bifrost when a file it runs code from gets shorter while it runs. It gets the same error as on Linux.
+- **Calls through a tagged pointer work.** Arm ignores the top byte of an address, also when a program jumps to it; Bifrost crashed the
+  program there. A jump to an address that isn't a multiple of 4 now gives the same error as on an Arm CPU.
+- A program that jumps to an address without code and catches the error no longer gets closed by Bifrost once in a while.
 - With the JIT disk cache on, code loaded from it now takes about half the memory it did. Bifrost fills the cache again the first
   time you run each app after this update.
 - A benchmark is kept when the game crashes, closes itself or is stopped. Bifrost saves it every 5 seconds while it records, so at

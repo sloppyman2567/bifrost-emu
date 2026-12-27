@@ -515,7 +515,7 @@ bool restore_ucontext(Memory& mem, CPU& cpu, uint64_t uc_addr) {
     cpu.regs.copy_from(x);
     cpu.regs[31] = 0;
     cpu.sp = read64(432);
-    cpu.pc = read64(440);
+    cpu.pc = Memory::untagged_address(read64(440));
     cpu.set_nzcv(static_cast<uint32_t>(pstate) & 0xF0000000u);
     cpu.sigmask = read64(40) & ~UNBLOCKABLE_MASK;
     cpu.fpsr = read32(fpsimd + 8);
@@ -739,8 +739,8 @@ bool deliver_signal(Emulator& emu, CPU& cpu, SignalTable& sigtab, int signo,
     // AArch64 instructions must be 4-byte aligned. If a buggy guest
     // installs a handler at an unaligned address (e.g., due to a
     // corrupted function pointer), setting cpu.pc to that address
-    // would cause a "decode error" or "PC ran into unmapped memory"
-    // crash with no useful diagnostic. We treat this as a fatal guest
+    // would raise SIGBUS at the handler itself, again and again, with
+    // no useful diagnostic. We treat this as a fatal guest
     // bug and apply the default disposition instead.
     if ((handler_addr & 0x3ULL) != 0 || handler_addr < 0x1000) {
         fprintf(stderr,
@@ -842,7 +842,7 @@ bool deliver_signal(Emulator& emu, CPU& cpu, SignalTable& sigtab, int signo,
     cpu.regs[1]  = info_addr;
     cpu.regs[2]  = uc_addr;
     cpu.regs[30] = tramp;
-    cpu.pc       = handler_addr;
+    cpu.pc       = Memory::untagged_address(handler_addr);
     cpu.sp       = new_sp;
     if (trace) {
         fprintf(stderr, "[signal] delivered sig %d: handler=0x%llx "

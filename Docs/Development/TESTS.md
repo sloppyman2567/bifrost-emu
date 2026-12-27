@@ -286,11 +286,13 @@ x19 of the signal frame. It also covers a load that overwrites a compare input, 
 before the access. A separate SIGILL probe branches to a reserved word followed by a compare. Its signal frame must show the preceding
 block's flags, not the cleared flags from before that block. The memory probes run 3,000 rounds, so the probes are translated with Carry too. `-v` prints how many fault exits recompute the flags; QEMU passes it.
 
-### Wild pointers without a bound check (2026-11-29)
+### Wild pointers without a bound check, and wild jumps (2026-11-29, 2026-12-27)
 
 `External/frostjit/Tests/Unit/jit_wild_pointer.c` (`run_tests.sh` entry `jit_wild_pointer`, also a threaded oracle in `make verify`) loads and stores through addresses
 above the 48-bit user range with a zero top byte, 3,000 times each, and checks that every one raises SIGSEGV with that address and pc and that the
-program goes on. QEMU agrees on the faults and pcs but reports address 0 (it passes on the host's non-canonical fault). `test_userfaultfd` warms its
+program goes on. QEMU agrees on the faults and pcs but reports address 0 (it passes on the host's non-canonical fault); an Arm phone passes all of
+it. Then it calls addresses without code: a misaligned one must be SIGBUS BUS_ADRALN, a page without execute permission SEGV_ACCERR, and a branch
+through a tagged pointer must arrive, with no tag left in the PC. `test_userfaultfd` warms its
 hot loop before it opens the first userfaultfd, so that loop's unchecked code must fault on the host's userfaultfd, or be replaced where the host has none.
 
 ### Writers during a userfaultfd move (2026-12-21)
