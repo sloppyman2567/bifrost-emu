@@ -65,19 +65,19 @@ void interp_execute_branch(ExecutionContext& ctx, uint32_t inst, uint64_t& next_
             return;
         }
         case InstClass::BR:
-            next_pc = cpu.regs[d.rn];
+            next_pc = Memory::untagged_address(cpu.regs[d.rn]);
             return;
         case InstClass::BLR:
             // Capture the target before writing LR: BLR X30 is legal and
             // used by ART nterp to call a method's quick entry point.
-            next_pc = cpu.regs[d.rn];
+            next_pc = Memory::untagged_address(cpu.regs[d.rn]);
             cpu.regs[30] = cpu.pc + 4;
             return;
         case InstClass::RET:
             // RET Rn branches to regs[Rn]. Rn==31 (XZR) is encodable and
             // branches to address 0 (regs[31] is always 0) — do NOT fall
             // back to LR here; the IR path also emits BR regs[31].
-            next_pc = cpu.regs[d.rn];
+            next_pc = Memory::untagged_address(cpu.regs[d.rn]);
             return;
         // ── System ────────────────────────────────────────────────
         case InstClass::SVC_IMM:

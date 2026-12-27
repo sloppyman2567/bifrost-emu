@@ -131,7 +131,7 @@ public:
         return data_top_byte_ignore_ ? addr & DATA_ADDRESS_MASK : addr;
     }
     // arm64's untagged_addr(), for the address of a memory-management syscall:
-    // the top byte of a user address (bit 55 clear) is a tag.
+    // the top byte of a user address (bit 55 clear) is a tag. A branch or an exception return drops it as well: a PC has no tag.
     static constexpr uint64_t untagged_address(uint64_t addr) {
         return (addr >> 55) & 1 ? addr : addr & DATA_ADDRESS_MASK;
     }
@@ -196,6 +196,11 @@ public:
         write(addr, &v, sizeof(T));
     }
     uint32_t fetch_inst(uint64_t addr) const {
+        if (__builtin_expect(addr & 3, 0)) {  // before any other fault, as the CPU checks it
+            UnmappedMemory fault(addr, false);
+            fault.misaligned_pc = true;
+            throw fault;
+        }
         uint32_t v; read_access(addr, &v, sizeof(v), GUEST_PROT_EXEC); return v;
     }
     // ── Allocators ────────────────────────────────────────────────────
