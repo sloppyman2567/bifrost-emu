@@ -119,6 +119,10 @@ bool translate_fp(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
         block.insts.push_back(IRInst::make_native_simd(d.raw, cur_pc));
         return true;
     }
+    if ((d.raw & 0xFFFFFC00) == 0x1E7E0000) {  // FJCVTZS writes a register and NZCV
+        block.insts.push_back(IRInst::make(IROp::CALL_INTERP, 0, 0, 0, 0, cur_pc));
+        return true;
+    }
     if ((d.cls==InstClass::SIMD_LD1 || d.cls==InstClass::SIMD_ST1) &&
         (d.simd_struct >= 2 || d.is_single_struct)) {
                 NativeStructureParams p;

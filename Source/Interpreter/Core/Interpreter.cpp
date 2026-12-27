@@ -686,6 +686,25 @@ void interp_execute(ExecutionContext& ctx, uint32_t inst, uint64_t& next_pc, CPU
                 if (d.rd != 31) cpu.regs[d.rd] = res;
                 return;
             }
+            // ── Flag manipulation (RMIF, SETF8, SETF16) ───────────────
+            case InstClass::FLAG_MANIP: {
+                const uint64_t x = cpu.regs[(d.raw >> 5) & 0x1F];
+                if (d.raw >> 31) {  // RMIF: rotate right, then copy bits 3:0 to the flags that the mask names
+                    const unsigned shift = (d.raw >> 15) & 0x3F, mask = d.raw & 0xF;
+                    const uint64_t bits = shift ? (x >> shift) | (x << (64 - shift)) : x;
+                    if (mask & 8) cpu.set_flag_n(bits & 8);
+                    if (mask & 4) cpu.set_flag_z(bits & 4);
+                    if (mask & 2) cpu.set_flag_c(bits & 2);
+                    if (mask & 1) cpu.set_flag_v(bits & 1);
+                } else {            // SETF8, SETF16: C stays
+                    const unsigned width = d.raw & 0x4000 ? 16 : 8;
+                    const bool sign = (x >> (width - 1)) & 1;
+                    cpu.set_flag_n(sign);
+                    cpu.set_flag_z(!(x & ((1ULL << width) - 1)));
+                    cpu.set_flag_v(sign != ((x >> width) & 1));
+                }
+                return;
+            }
             // ── Conditional compare (CCMP/CCMN) ──────────────────────
             case InstClass::CCMP:
             case InstClass::CCMN: {

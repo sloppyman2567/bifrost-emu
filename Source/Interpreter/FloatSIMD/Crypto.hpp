@@ -1,7 +1,7 @@
 // Crypto.hpp — ARMv8 Crypto Extensions.
 // Included by Dispatch.cpp, not a separate TU.
 //
-// Implements the AES, SHA1, SHA256, SHA3, and PMULL/PMULL2 instructions from
+// Implements the AES, SHA1, SHA256, SHA512, SHA3, and PMULL/PMULL2 instructions from
 // the ARMv8 Crypto Extensions. These are essential for:
 //   - Encrypted game assets (AES-CTR/AES-GCM asset packs)
 //   - TLS implementations (BoringSSL, OpenSSL use these when available)
@@ -13,8 +13,8 @@
 // GF(2^8) multiply is computed on the fly in aes_gmul() — no startup
 // table build.
 //
-// PMULL and SHA3 are native in the JIT; AES, SHA1 and SHA256 fall back
-// to CALL_INTERP here.
+// PMULL and SHA3 are native in the JIT, SHA512 calls exec_sha512 from it;
+// AES, SHA1 and SHA256 fall back to CALL_INTERP here.
 //
 // Encoding reference (verified against binutils `sha1c q0,s1,v2.4s` etc.):
 //   AESE    Vd.16B, Vn.16B        0x4E284800  mask 0xFFFFFC00
@@ -33,6 +33,10 @@
 //   SHA256SU1 Vd.4S, Vn.4S, Vm.4S 0x5E006000  mask 0xFFE0FC00  (3-operand)
 //   PMULL   Vd.1Q, Vn.1D, Vm.1D   0x0EE0E000  mask 0xFFE0FC00
 //   PMULL2  Vd.1Q, Vn.2D, Vm.2D   0x4EE0E000  mask 0xFFE0FC00
+//   SHA512H Qd, Qn, Vm.2D         0xCE608000  mask 0xFFE0FC00  (3-operand)
+//   SHA512H2 Qd, Qn, Vm.2D        0xCE608400  mask 0xFFE0FC00  (3-operand)
+//   SHA512SU0 Vd.2D, Vn.2D        0xCEC08000  mask 0xFFFFFC00
+//   SHA512SU1 Vd.2D, Vn.2D, Vm.2D 0xCE608800  mask 0xFFE0FC00  (3-operand)
 //   EOR3    Vd, Vn, Vm, Va .16B   0xCE000000  mask 0xFFE08000  (4-operand)
 //   BCAX    Vd, Vn, Vm, Va .16B   0xCE200000  mask 0xFFE08000  (4-operand)
 //   RAX1    Vd.2D, Vn.2D, Vm.2D   0xCE608C00  mask 0xFFE0FC00
@@ -327,6 +331,38 @@ static inline __uint128_t pmull_64(uint64_t a, uint64_t b) {
     }
     return r;
 }
+// ── SHA512: two rounds or two schedule words, as in Arm's pseudocode ───
+// W = Vd, X = Vn, Y = Vm. Shared by the interpreter and the JIT's helper.
+static inline bool exec_sha512(uint32_t op, CPU& cpu) {
+    if (!fp_decode::is_sha512(op)) return false;
+    auto ror = [](uint64_t v, unsigned n) { return (v >> n) | (v << (64 - n)); };
+    auto choose = [](uint64_t a, uint64_t b, uint64_t c) { return (a & b) ^ (~a & c); };
+    auto majority = [](uint64_t a, uint64_t b, uint64_t c) { return (a & b) ^ (a & c) ^ (b & c); };
+    const unsigned rd = op & 0x1F;
+    const auto w = cpu.v[rd], x = cpu.v[(op >> 5) & 0x1F], y = cpu.v[(op >> 16) & 0x1F];
+    uint64_t lo, hi;
+    if (op & 0x00800000) {                    // SHA512SU0
+        auto sigma0 = [&](uint64_t v) { return ror(v, 1) ^ ror(v, 8) ^ (v >> 7); };
+        lo = w.lo + sigma0(w.hi);
+        hi = w.hi + sigma0(x.lo);
+    } else if (op & 0x0800) {                 // SHA512SU1
+        auto sigma1 = [&](uint64_t v) { return ror(v, 19) ^ ror(v, 61) ^ (v >> 6); };
+        lo = w.lo + sigma1(x.lo) + y.lo;
+        hi = w.hi + sigma1(x.hi) + y.hi;
+    } else if (op & 0x0400) {                 // SHA512H2
+        auto sum0 = [&](uint64_t v) { return ror(v, 28) ^ ror(v, 34) ^ ror(v, 39); };
+        hi = majority(x.lo, y.hi, y.lo) + sum0(y.lo) + w.hi;
+        lo = majority(hi, y.lo, y.hi) + sum0(hi) + w.lo;
+    } else {                                  // SHA512H
+        auto sum1 = [&](uint64_t v) { return ror(v, 14) ^ ror(v, 18) ^ ror(v, 41); };
+        hi = choose(y.hi, x.lo, x.hi) + sum1(y.hi) + w.hi;
+        const uint64_t next = hi + y.lo;
+        lo = choose(next, y.hi, x.lo) + sum1(next) + w.lo;
+    }
+    cpu.v[rd].lo = lo;
+    cpu.v[rd].hi = hi;
+    return true;
+}
 // ── Crypto instruction dispatcher (called from SIMD_DP) ────────────────
 // Returns true if `op` is a recognized crypto instruction (and was
 // executed). Returns false if it's not a crypto instruction (so the
@@ -359,6 +395,7 @@ static inline bool exec_crypto(uint32_t op, CPU& cpu) {
         memcpy(&cpu.v[rd].hi, state + 8, 8);
         return true;
     }
+    if (exec_sha512(op, cpu)) return true;
     // ── SHA3: EOR3, BCAX, RAX1, XAR ────────────────────────────────
     // Two 64-bit lanes each. All sources are read before Vd is written.
     if (fp_decode::is_sha3(op)) {

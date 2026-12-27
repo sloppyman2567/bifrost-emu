@@ -19,10 +19,10 @@ before changing shared decode contracts or JIT-facing instruction behavior.
   together with `frost::kLinuxHwcap` (`Include/FrostJIT/FrostCPU.hpp`), and check them with the coverage sweep.
 - Register 31 as SP or XZR is decided once, in the decoder's `reads_sp`/`writes_sp`; both engines take it from there
   (add/subtract immediate and extended register read SP, flag-setting forms included; shifted register reads XZR).
-  A word with a reserved or unadvertised field (ADDG/SUBG, RMIF/SETF, PAC, FP16, FP8) must fail to decode, not run as its
+  A word with a reserved or unadvertised field (ADDG/SUBG, PAC, FP16, FP8) must fail to decode, not run as its
   neighbour. `Scripts/Testing/sequence_fuzz.py` compares both engines with QEMU, which `make verify` cannot do.
 - `decode()` holds the allocation rules both engines rely on. AdvSIMD opcodes that no handler knows still reach the
-  interpreter, which raises the error. In the group with bit 31 set (0xCE) only `is_sha3` words run: SHA512, SM3 and SM4 are
+  interpreter, which raises the error. In the group with bit 31 set (0xCE) only `is_sha3` and `is_sha512` words run: SM3 and SM4 are
   undefined. A new instruction needs its reserved sizes, lanes, shifts and `sf`/`N`
   combinations refused with it, and a pair in `Tests/Unit/jit_unallocated_encodings.c`. Two groups of words that Arm
   leaves to the CPU still run: fields marked should-be-one (LDAR, LDXR) and a pair load with `Rt == Rt2`.

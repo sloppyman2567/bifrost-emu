@@ -394,6 +394,14 @@ template<NativeSimdKind K> void run(CPU* cpu, uint32_t w) {
             if(esize==8) put_fp(out,e,arm_fp_binop(ArmFpOp::Add,fp<double>(src,i),fp<double>(src,i+1),dn));
             else put_fp(out,e,arm_fp_binop(ArmFpOp::Add,fp<float>(src,i),fp<float>(src,i+1),dn));
         }
+    } else if constexpr(K==NativeSimdKind::Sha512) {
+        exec_sha512(w,*cpu); return; // these four write Vd themselves; one definition for both engines
+    } else if constexpr(K==NativeSimdKind::SatMulAcc) {
+        exec_sqrdmlah(w,*cpu); return;
+    } else if constexpr(K==NativeSimdKind::Dot) {
+        exec_dot(w,*cpu); return;
+    } else if constexpr(K==NativeSimdKind::RoundSizedFp) {
+        exec_frint_sized(w,*cpu); return;
     } else if constexpr(K==NativeSimdKind::Sha3) {
         const Vec a=read(cpu,(w>>10)&31);
         const unsigned op=(w>>21)&7, amount=(w>>10)&63;

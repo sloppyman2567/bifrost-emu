@@ -52,8 +52,9 @@ The library has its own version, separate from its hosts': `FROST_VERSION_STRING
 linked.
 
 To run Linux programs on it, report `frost::kLinuxHwcap` as `AT_HWCAP`. It lists the
-optional features to report. The AES, PMULL, SHA1, SHA2, SHA3 (EOR3, BCAX, RAX1, XAR), LDAPR
-and LDAPUR/STLUR instructions run too, but aren't in it. `Tests/FrostRun/` is a small example: it runs static
+optional features to report. These run too, but aren't in it: AES, PMULL, SHA1, SHA2, SHA512,
+SHA3, SQRDMLAH/SQRDMLSH, UDOT/SDOT, FJCVTZS, LDAPR, LDAPUR/STLUR, RMIF/SETF8/SETF16 and
+FRINT32/FRINT64. `Tests/FrostRun/` is a small example: it runs static
 Linux programs on this API alone, with threads, futexes and anonymous memory.
 
 The guest's counter, `cntvct_el0`, is the host's `CLOCK_MONOTONIC` in nanoseconds, and
