@@ -349,7 +349,8 @@ static bool covers(const DecodedInst& d) {
             return d.is_vec || !(d.writeback && d.rn == d.rt && d.rn != 31);
         case InstClass::LDP: case InstClass::STP:
             return d.is_vec || d.mode == 2 || d.rn == 31 || (d.rn != d.rt && d.rn != d.rt2);
-        case InstClass::LDAR: return d.acquire && d.excl_low6 == 0x3F;  // no reservation
+        case InstClass::LDAR:  // no reservation; the alignment test takes the base alone, so LDAPUR's offset must be aligned
+            return d.acquire && d.excl_low6 == 0x3F && !(d.disp & ((1 << d.size) - 1));
         case InstClass::MRS_SYS: return d.sys == SystemOp::TPIDR || d.sys == SystemOp::TPIDRRO || d.sys == SystemOp::CONSTANT;
         case InstClass::CLZ: case InstClass::RBIT: case InstClass::REV: case InstClass::REV32: case InstClass::SVC: case InstClass::SVC_IMM:
         case InstClass::FMOV_VD1: case InstClass::FMOV_RVD1: return true;
@@ -1145,9 +1146,9 @@ bool FrostJIT::QuickCompiler::emit(const DecodedInst& d) {
         case InstClass::LDAR: {
             const int n = use(d.rn), g = xzr(d.rt);
             if (d.size) { rexb(false, 0, 0, n, n >= 4); u8(0xF6); u8(0xC0 | (n & 7)); u8((1 << d.size) - 1); fault_jump(5); host_flags = false; }  // aligned only
-            const Address a = address(n, 0, 1 << d.size);
+            const Address a = address(n, static_cast<int32_t>(d.disp), 1 << d.size);
             const int r = result(g);
-            load(r, a, 0, d.size, false, true);
+            load(r, a, 0, d.size, d.opc_ls & 2, !(d.opc_ls & 1));
             done(g);
             return true;
         }

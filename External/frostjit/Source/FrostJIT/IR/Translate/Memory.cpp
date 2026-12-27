@@ -18,6 +18,15 @@
 #include "FrostJIT/IR/IR.hpp"      // public IR types
 #include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 namespace arm64emu {
+// The register value of a sign-extending load: opc 10 extends to 64 bits, opc 11 to 32 with bits 63:32 zero.
+static uint16_t sign_extend_loaded(IRBlock& block, const DecodedInst& d, uint16_t value) {
+    const uint16_t extended = g_alloc.alloc();
+    emit_sext(block, extended, value, static_cast<uint8_t>(8 << d.size));
+    if (!(d.opc_ls & 1)) return extended;
+    const uint16_t word = g_alloc.alloc();
+    emit_zext(block, word, extended, 32);
+    return word;
+}
 // Returns `true` if `d.cls` was one of the memory load/store cases
 // handled here (in which case translate_to_ir() returns `false` — none
 // of the extracted cases terminate a block). Returns `false` to let the
@@ -132,16 +141,7 @@ bool translate_mem(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
                 // checks `opc_ls & 2` directly.)
                 bool sign_ext = d.opc_ls & 2;
                 if (sign_ext) {
-                    uint16_t ext = g_alloc.alloc();
-                    emit_sext(block, ext, val, static_cast<uint8_t>(width * 8));
-                    // opc=11 (LDRSB/LDRSH Wt) writes a W register: bits
-                    // [63:32] are zero, not sign copies (opc=10 is the X form).
-                    if (d.opc_ls & 1) {
-                        uint16_t w = g_alloc.alloc();
-                        emit_zext(block, w, ext, 32);
-                        ext = w;
-                    }
-                    store_arm_reg(block, d.rt, ext);
+                    store_arm_reg(block, d.rt, sign_extend_loaded(block, d, val));
                 } else if (width < 8) {
                     uint16_t ext = g_alloc.alloc();
                     emit_zext(block, ext, val, static_cast<uint8_t>(width * 8));
@@ -350,12 +350,18 @@ bool translate_mem(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
         case InstClass::LDAXR: case InstClass::STLXR:
         case InstClass::LDAR: case InstClass::STLR: {
             uint16_t address = load_arm_reg(block, d.rn, true);
+            if (d.disp) {  // LDAPUR, STLUR
+                const uint16_t sum = g_alloc.alloc();
+                block.insts.push_back(IRInst::make(IROp::ADD, sum, address, load_imm(block, static_cast<uint64_t>(d.disp))));
+                address = sum;
+            }
             bool exclusive = !d.acquire || d.excl_low6 != 0x3F;
             uint8_t bytes = 1 << d.size;
             if (d.is_load) {
                 uint16_t value = g_alloc.alloc();
                 block.insts.push_back(IRInst::make_llsc(IROp::LDXR_FAST,
                     value, address, 0, bytes, exclusive, cur_pc));
+                if (d.opc_ls & 2) value = sign_extend_loaded(block, d, value);
                 store_arm_reg(block, d.rt, value);
             } else {
                 uint16_t value = load_arm_reg(block, d.rt);

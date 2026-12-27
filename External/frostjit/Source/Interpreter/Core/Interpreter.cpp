@@ -1297,7 +1297,8 @@ void interp_execute(ExecutionContext& ctx, uint32_t inst, uint64_t& next_pc, CPU
             case InstClass::LDAR:
             case InstClass::STLR: {
                 int width_bytes = 1 << d.size;
-                uint64_t base = (d.rn == 31) ? cpu.sp : cpu.regs[d.rn];
+                // Only LDAPUR and STLUR have an offset.
+                const uint64_t base = ((d.rn == 31) ? cpu.sp : cpu.regs[d.rn]) + static_cast<uint64_t>(d.disp);
                 bool o0 = d.acquire;
                 bool use_monitor = (o0 == 0) || (d.excl_low6 != 0x3F);
                 uint64_t mask = (width_bytes == 8) ? ~0ULL
@@ -1340,7 +1341,8 @@ void interp_execute(ExecutionContext& ctx, uint32_t inst, uint64_t& next_pc, CPU
                     // Guard XZR: writes to regs[31] must be dropped (XZR
                     // always reads as 0). Other load handlers (LDR_IMM,
                     // LDR_UNS, LDR_REG) do this; LDXR was missing the guard.
-                    if (d.rt != 31) cpu.regs[d.rt] = v;
+                    // Only the signed LDAPUR forms set opc_ls bit 1.
+                    if (d.rt != 31) cpu.regs[d.rt] = extend_loaded(v, d.opc_ls, width_bytes);
                     if (use_monitor) cpu.excl_mark(base, width_bytes, v, ver);
                 }
                 return;

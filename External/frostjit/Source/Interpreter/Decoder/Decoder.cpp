@@ -906,9 +906,20 @@ bool decode(DecodedInst& d, uint32_t inst) {
     // Load/Store (unsigned immediate offset) — bits[28:24] ∈ {11001, 11101}.
     // v0's mask doesn't cover bit 26 (V), requires bit 29 = 1.
     case 0x19: case 0x1D: {
-        if (!((inst >> 29) & 1)) return false;
         d.size    = (inst >> 30) & 3;
         d.opc_ls  = (inst >> 22) & 3;
+        if (!((inst >> 29) & 1)) {
+            // LDAPUR*/STLUR* (FEAT_LRCPC2): LDAR and STLR, which order at least as much, with an unscaled imm9 and the
+            // sign-extending loads. The rest of the group belongs to MTE and MOPS.
+            if ((inst & 0x3F200C00) != 0x19000000) return false;
+            if (!single_allocated(d) || (d.size == 3 && (d.opc_ls & 2))) return false;
+            d.disp      = arm64emu::sign_extend((inst >> 12) & 0x1FF, 9);
+            d.is_load   = d.opc_ls != 0;
+            d.acquire   = 1;
+            d.excl_low6 = 0x3F;  // no monitor reservation
+            d.cls       = d.is_load ? InstClass::LDAR : InstClass::STLR;
+            return true;
+        }
         d.is_vec  = (inst >> 26) & 1;
         // PRFM (unsigned immediate): size==11, opc_ls==0b10, non-vector.
         // The normal load path would treat it as LDRSW-like and clobber the
