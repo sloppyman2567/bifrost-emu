@@ -70,4 +70,4 @@ separately from Bifrost's.
 
 ## License
 
-Public domain, under the [Unlicense](LICENSE).
+[0BSD](LICENSE): use it for anything, no credit needed.
