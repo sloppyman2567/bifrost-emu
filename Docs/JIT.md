@@ -81,10 +81,10 @@ keeps registers only to save loads: the guest state is complete wherever the blo
 overwritten before that aren't stored. An operand that is in no register is read from memory by the instruction that uses it. After 2,048 entries (`BIFROST_CARRY_AFTER`) the block is translated
 again with Carry, so there is no such code without Carry.
 
-It covers the common integer instructions, loads and stores (also of vector registers, and `LDAR`), branches, system calls, the thread
+It covers the common integer instructions, loads and stores (also of vector registers, and `LDAR`, `LDAPR` and `LDAPUR`), branches, system calls, the thread
 pointer, barriers, scalar floating point and the simplest vector instructions. Another instruction ends the
 block, and a block that starts with one is a Lean block. Floating point leaves a NaN result, an unordered compare and a conversion out of
-range to the interpreter, through the same exit as a memory fault. Not covered: exclusives and other atomics, `STLR` (all share the
+range to the interpreter, through the same exit as a memory fault. Not covered: exclusives and other atomics, `STLR` and `STLUR` (all share the
 exclusive monitor), fused multiply-add and the rest of the vector instructions. A block that calls a native library routine, a recording for the disk
 cache and the tracing switches also stay with Lean.
 
