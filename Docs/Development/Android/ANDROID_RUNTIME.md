@@ -3,7 +3,7 @@
 Asgard is the Android layer of Bifrost: guest Bionic/ART, framework adapters,
 APK installation, app sessions, and shared Binder communication. One-off checkpoints and per-game investigations are in
 [the runtime history](../../archive/ANDROID_RUNTIME-history.md), listed under [Recorded changes](#recorded-changes). Original
-integration code uses the project Unlicense; reused AOSP material keeps its
+integration code uses the project's 0BSD license; reused AOSP material keeps its
 upstream terms. See [license scope and Android attribution](../../../LICENSES/README.md).
 Existing `android_package.py` commands remain supported. The Asgard entry point also
 starts one shared Binder broker per state root:

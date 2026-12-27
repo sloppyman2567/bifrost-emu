@@ -298,7 +298,7 @@ def main():
         "alternateName": "Bifrost", "applicationCategory": "UtilitiesApplication", "applicationSubCategory": "Emulator",
         "operatingSystem": "Linux (x86_64)", "softwareRequirements": "x86_64 Linux with SSE4.1 and FMA3",
         "softwareVersion": version, "description": description, "url": url, "downloadUrl": REPO + "/releases/latest",
-        "installUrl": url + "install/", "codeRepository": REPO, "license": "https://unlicense.org/",
+        "installUrl": url + "install/", "codeRepository": REPO, "license": "https://spdx.org/licenses/0BSD.html",
         "isAccessibleForFree": True, "image": preview,
         "featureList": ["Run Android games and apps from an APK on Linux", "Run ARM64 (AArch64) Linux programs on x86_64",
                         "JIT compiler from ARM64 to x86_64", "OpenGL and Vulkan on the host GPU",

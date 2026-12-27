@@ -119,7 +119,7 @@ Useful switches:
    report existing verifier failures separately from new ones.
 4. Preserve upstream notices for reused code and include validation evidence
    with your pull request. Original contributions, including tests, use the
-   Unlicense; reused code retains its upstream license and attribution.
+   0BSD license; reused code retains its upstream license and attribution.
 
 Bug reports help most with the AArch64 binary (or a minimal reproducer), the
 exact command line, and the tail of `./bifrost-emu -v -d ... 2>&1`.

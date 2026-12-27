@@ -11,7 +11,7 @@ Play Android games and run ARM64 Linux programs on an ordinary x86_64 Linux PC.
 [![CI](https://github.com/sloppyman2567/bifrost-emu/actions/workflows/ci.yml/badge.svg)](https://github.com/sloppyman2567/bifrost-emu/actions/workflows/ci.yml)
 [![Source version: 2.5.0](https://img.shields.io/badge/version-2.5.0-green.svg)](Docs/Project/CHANGELOG.md)
 [![Android games: 21 of 24 playable](https://img.shields.io/badge/Android%20games-21%20of%2024%20playable-brightgreen.svg)](Docs/Players/COMPATIBILITY.md)
-[![License: Unlicense](https://img.shields.io/badge/license-Unlicense-blue.svg)](http://unlicense.org/)
+[![License: 0BSD](https://img.shields.io/badge/license-0BSD-blue.svg)](LICENSE)
 
 <img src="Docs/Images/SubwaySurfers-2026-12-22/gameplay-tv.webp" alt="Subway Surfers at over 160 FPS on a desktop PC (Android)" width="800">
 <br>
@@ -90,5 +90,5 @@ runs, and a picture or a video if you can.
 
 ## License
 
-The original code is under the [Unlicense](LICENSE). Reused Android material keeps its own licence, and so do third-party
+The original code is under the [0BSD license](LICENSE): use it for anything, no credit needed. Reused Android material keeps its own licence, and so do third-party
 fixtures and game assets: see [LICENSES/](LICENSES/README.md) and the [third-party notes](Docs/Project/THIRD_PARTY.md).

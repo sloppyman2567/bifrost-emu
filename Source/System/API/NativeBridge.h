@@ -17,7 +17,7 @@
 //
 // Licensing: this is a clean-room ABI mirror (the interface shape, not
 // AOSP implementation code). AOSP's libnativebridge is Apache-2.0;
-// libbifrost is Unlicense. Describing the same wire ABI for
+// libbifrost is 0BSD. Describing the same wire ABI for
 // interoperability is not a copy of AOSP's implementation.
 #pragma once
 #include <stdint.h>

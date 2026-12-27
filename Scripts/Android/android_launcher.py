@@ -513,7 +513,7 @@ def about_text(version, status, color, binding, qt, bundled):
     `bundled`: this install also carries what the installer AppImage brings."""
     terms = "LGPL 3" if binding == "PySide6" else "GPL 3"
     title = f"<span style='font-size: xx-large; font-weight: 600; color: {color}'>{html.escape(version)}</span>"
-    body = ("Bifrost runs Android apps and ARM64 Linux programs on your PC. Its own code is in the public domain, so "
+    body = ("Bifrost runs Android apps and ARM64 Linux programs on your PC. Its own code is under the 0BSD license, so "
             "anyone may use it for anything.\n\nIt relies on other projects, which keep their own licenses: Android and "
             f"LineageOS, microG and SDL. This window is drawn by Qt {qt} through {binding} ({terms})."
             + (" Python, OpenJDK, e2fsprogs and binutils were installed with it." if bundled else ""))

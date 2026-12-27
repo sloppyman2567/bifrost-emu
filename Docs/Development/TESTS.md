@@ -42,7 +42,7 @@ The report also lists the system calls Bifrost didn't support and the requests t
 
 ## Test inventory
 
-Original regression sources ship under Bifrost's Unlicense. Generated guest
+Original regression sources ship under Bifrost's 0BSD license. Generated guest
 ELFs are rebuilt locally; included and downloaded third-party fixtures keep
 their upstream licenses. See [fixture distribution](../Project/THIRD_PARTY.md) for the
 source/binary distinction and game-data boundaries.

@@ -1,16 +1,16 @@
 # Tests, third-party code and distribution
 
 Bifrost's original emulator code and original regression tests use the root
-[Unlicense](../../LICENSE). Tests can be published with the project: being freely
+[0BSD license](../../LICENSE). Tests can be published with the project: being freely
 reusable does not prevent a project from including its own test suite.
-The Unlicense describes reuse of the authors' own work; it does not replace
+That license describes reuse of the authors' own work; it does not replace
 licenses attached to other people's code, binaries or assets. The
-[license directory](../../LICENSES/README.md) contains a copy of the project
-Unlicense, the canonical Apache 2.0 text and Android source attribution.
+[license directory](../../LICENSES/README.md) contains a copy of the
+0BSD text, the canonical Apache 2.0 text and Android source attribution.
 
 ## Reused Android source and runtime licenses
 
-Asgard's original integration code uses the project Unlicense. Its generated
+Asgard's original integration code uses the project's 0BSD license. Its generated
 `Guest/Android/Managed/Framework/FrameworkSettingsDefaults.java` derives defaults,
 initialization expressions, public setting names and validation rules from six
 Android 15 AOSP sources. Their Apache 2.0 terms and copyright attribution are
@@ -146,7 +146,7 @@ libraries when producing a binary distribution.
 
 Toolchains, rootfs libraries, BusyBox and other downloaded utilities retain
 their upstream terms. Downloading them through a setup script does not make
-them Unlicense software. The ignored `rootfs/`, toolchain directories and
+them 0BSD software. The ignored `rootfs/`, toolchain directories and
 `Tests/Apps/realworld/` are local setup state; they are not part of a Git push.
 
 Neverball, vkQuake, Teeworlds and dhewm3 are external compatibility targets.

@@ -38,6 +38,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   closed it.
 - With a keyboard or gamepad, the chosen button in a window has one outline, without a second box around its text. The **Google account**
   window and the yes or no questions have that outline now too.
+- **New license: 0BSD** instead of the Unlicense, for Bifrost and for FrostJIT. You may still use the code for anything, without credit.
+  Earlier releases stay under the Unlicense, and other projects' code in here keeps its own license.
 
 ## [2.4.1] — Plants vs. Zombies FREE is playable (2026-12-25)
 

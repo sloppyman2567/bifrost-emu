@@ -142,7 +142,7 @@ print(installer.asgard_stamp(sys.argv[2]))' "$app" "$asgard")
 printf '{"version": "%s", "revision": "%s", "committed": %s, "runtime": "%s", "asgard_stamp": "%s"}\n' "$version" \
     "$(git rev-parse --short=8 HEAD)" "$(git log -1 --format=%ct HEAD)" "$runtime_stamp" "$asgard_stamp" > "$app/BUILD.json"
 cp -a "$out/licenses/." "$app/licenses/"
-cp LICENSE "$app/licenses/bifrost-emu-Unlicense.txt"
+cp LICENSE "$app/licenses/bifrost-emu-0BSD.txt"
 cp -a LICENSES "$app/licenses/bifrost-emu"
 cp ThirdParty/zlib/LICENSE "$app/licenses/zlib-LICENSE.txt"
 cp "$app/runtime/python/lib/python3.12/LICENSE.txt" "$app/licenses/python-LICENSE.txt"
@@ -150,7 +150,7 @@ for library in $PYTHON_LIBRARIES; do cp "$texts/$library.txt" "$app/licenses/pyt
 cat > "$app/licenses/README.txt" <<EOF
 bifrost-emu $version
 
-The installer copies this folder to share/bifrost/licenses, beside what it installs. bifrost-emu's own code is in the public domain (bifrost-emu-Unlicense.txt); parts of its Android layer are Apache-2.0
+The installer copies this folder to share/bifrost/licenses, beside what it installs. bifrost-emu's own code is under the 0BSD license (bifrost-emu-0BSD.txt); parts of its Android layer are Apache-2.0
 (bifrost-emu/). It comes with these programs and libraries, unchanged except that a few tools were told to look for their
 libraries beside them. The full GPL and LGPL texts are in common-licenses/.
 - Python 3.12 (python-build-standalone $PYTHON_RELEASE), PSF license, and the libraries inside it (python-*-LICENSE.txt):

@@ -1,6 +1,6 @@
 # License scope
 
-- [Unlicense.txt](Unlicense.txt) is an exact copy of the root [LICENSE](../LICENSE).
+- [0BSD.txt](0BSD.txt) is an exact copy of the root [LICENSE](../LICENSE).
   It covers original Bifrost emulator code, original Asgard integration code and
   original regression tests, except material carrying a separate upstream license.
 - [Apache-2.0.txt](Apache-2.0.txt) is the unmodified
