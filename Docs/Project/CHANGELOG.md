@@ -25,6 +25,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - **Vector math is faster.** Several operations in a row now share one check for invalid results. Moving points with a 4x4 matrix, as 3D
   games do, takes 14% to 26% less CPU time in a test loop. When a combined multiply and add meets an invalid result, which some games leave
   in unused parts of a vector, the loop now runs over 20 times as fast. Programs that mostly calculate one number at a time stay the same.
+- The CPU core is now **FrostJIT 1.4.0**, with all of the speedups above.
 - A program no longer crashes Bifrost when a file it runs code from gets shorter while it runs. It gets the same error as on Linux.
 - **Calls through a tagged pointer work.** Arm ignores the top byte of an address, also when a program jumps to it; Bifrost crashed the
   program there. A jump to an address that isn't a multiple of 4 now gives the same error as on an Arm CPU.
