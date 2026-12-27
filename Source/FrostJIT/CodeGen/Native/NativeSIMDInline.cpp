@@ -30,6 +30,7 @@ bool FrostJIT::native_simd_inlinable(uint32_t w) const {
         case NativeSimdKind::NarrowShift:
         case NativeSimdKind::WidenFp:
         case NativeSimdKind::NarrowFp:
+        case NativeSimdKind::Sha3:
             return true;
         case NativeSimdKind::Select:
         case NativeSimdKind::Dup:
@@ -410,6 +411,54 @@ bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
             sse2_op(0xDB, t, mask);  // pand
             sse2_op(0xEF, t, base);  // pxor
             store_vec(t, rd, q);
+            return true;
+        }
+        case NativeSimdKind::Sha3: {
+            const unsigned op = (w >> 21) & 7;  // 0 EOR3, 1 BCAX, 3 RAX1, 4 XAR
+            const int ra = (w >> 10) & 31;      // EOR3 and BCAX only
+            const auto amount = static_cast<uint8_t>((w >> 10) & 63);
+            const int xa = op < 2 ? vec_xmm(ra) : 0;
+            if (held && xm >= 0 && xa >= 0) {
+                if (op < 2) {
+                    vex(1, op ? 0xDF : 0xEF, 0, xa, xm);                     // vpandn (~Va & Vm), vpxor
+                    vex(1, 0xEF, xd, 0, xn);                                 // vpxor
+                } else if (op == 3) {
+                    vex_shift(0x73, 2, 0, xm, 63);                           // vpsrlq
+                    vex(1, 0xD4, 1, xm, xm);                                 // vpaddq: Vm << 1
+                    vex(1, 0xEF, 0, 0, 1);                                   // vpxor: no bits in common
+                    vex(1, 0xEF, xd, 0, xn);
+                } else if (!amount) {
+                    vex(1, 0xEF, xd, xn, xm);
+                } else {
+                    vex(1, 0xEF, 0, xn, xm);
+                    vex_shift(0x73, 6, 1, 0, 64u - amount);                  // vpsllq
+                    vex_shift(0x73, 2, 0, 0, amount);                        // vpsrlq
+                    vex(1, 0xEB, xd, 0, 1);                                  // vpor
+                }
+                return held_result(true);
+            }
+            load_vec(0, op < 2 ? ra : rn);
+            load_vec(1, rm);
+            if (op < 2) {
+                sse2_op(op ? 0xDF : 0xEF, 0, 1);                             // pandn, pxor
+                load_vec(1, rn);
+                sse2_op(0xEF, 0, 1);
+            } else if (op == 3) {
+                movdqa(2, 1);
+                sse2_imm(0x73, 2, 2, 63);                                    // psrlq
+                sse2_op(0xD4, 1, 1);                                         // paddq: Vm << 1
+                sse2_op(0xEF, 0, 1);
+                sse2_op(0xEF, 0, 2);
+            } else {
+                sse2_op(0xEF, 0, 1);
+                if (amount) {
+                    movdqa(1, 0);
+                    sse2_imm(0x73, 1, 6, static_cast<uint8_t>(64 - amount));  // psllq
+                    sse2_imm(0x73, 0, 2, amount);                            // psrlq
+                    sse2_op(0xEB, 0, 1);                                     // por
+                }
+            }
+            store_vec(0, rd, true);
             return true;
         }
         case NativeSimdKind::Dup: {

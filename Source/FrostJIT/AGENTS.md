@@ -251,7 +251,7 @@ A new history section can make an older "not measured" or "next section" line wr
   vector reads and writes by hand; add a new kind there (a kind that accumulates
   into Vd reads it, and a halfword element by index names Vm in four bits only).
   A row takes precedence over `simd_dp.txt`, so it must not cover a word that table
-  already lowers. The generator pins Vd, Vn and Vm to V2, V0 and V1: it never runs an
+  already lowers. The generator pins Vd, Vn, Vm and Va to V2, V0, V1 and V2: it never runs an
   odd halfword element index, a high Vm or an aliased register, which
   `sequence_fuzz.py` does when its pool is given those words.
 - `vector_only_simd` covers audited native bodies that access only vectors and FP state. Before extending

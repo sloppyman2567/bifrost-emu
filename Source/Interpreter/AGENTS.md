@@ -22,7 +22,8 @@ before changing shared decode contracts or JIT-facing instruction behavior.
   A word with a reserved or unadvertised field (ADDG/SUBG, RMIF/SETF, PAC, FP16, FP8) must fail to decode, not run as its
   neighbour. `Scripts/Testing/sequence_fuzz.py` compares both engines with QEMU, which `make verify` cannot do.
 - `decode()` holds the allocation rules both engines rely on. AdvSIMD opcodes that no handler knows still reach the
-  interpreter, which raises the error. A new instruction needs its reserved sizes, lanes, shifts and `sf`/`N`
+  interpreter, which raises the error. In the group with bit 31 set (0xCE) only `is_sha3` words run: SHA512, SM3 and SM4 are
+  undefined. A new instruction needs its reserved sizes, lanes, shifts and `sf`/`N`
   combinations refused with it, and a pair in `Tests/Unit/jit_unallocated_encodings.c`. Two groups of words that Arm
   leaves to the CPU still run: fields marked should-be-one (LDAR, LDXR) and a pair load with `Rt == Rt2`.
 - `decode_system` lists every system instruction EL0 may use, and in which direction, as a `SystemOp`. Anything else is

@@ -75,7 +75,7 @@ bool FrostJIT::vec_inst_operands(const IRInst& inst, uint32_t& reads, uint32_t& 
                 kind == NativeSimdKind::WidenThree || kind == NativeSimdKind::HalvingAdd ||
                 kind == NativeSimdKind::TestBits || kind == NativeSimdKind::AbsDiffAcc ||
                 kind == NativeSimdKind::SatAddSub || kind == NativeSimdKind::SatRoundShift ||
-                kind == NativeSimdKind::PairwiseFp ||
+                kind == NativeSimdKind::PairwiseFp || kind == NativeSimdKind::Sha3 ||
                 (kind == NativeSimdKind::Reciprocal && ((w >> 10) & 1)))  // the steps; an estimate has one source
                 read((w >> 16) & 31);
             // A halfword element by index names Vm in four bits (bit 20 belongs to the index).
@@ -84,6 +84,9 @@ bool FrostJIT::vec_inst_operands(const IRInst& inst, uint32_t& reads, uint32_t& 
             if (kind == NativeSimdKind::Select || kind == NativeSimdKind::MultiplyAdd ||
                 kind == NativeSimdKind::AbsDiffAcc)
                 read(w & 31);
+            // EOR3 and BCAX name a third source; RAX1 and XAR (bits 23:22 not zero) don't.
+            if (kind == NativeSimdKind::Sha3 && !((w >> 22) & 3))
+                read((w >> 10) & 31);
             // MLAL/MLSL and ADALP accumulate into Vd.
             if ((kind == NativeSimdKind::WidenThree && (((w >> 12) & 15) == 0x8 || ((w >> 12) & 15) == 0xA)) ||
                 (kind == NativeSimdKind::PairLong && ((w >> 14) & 1)))

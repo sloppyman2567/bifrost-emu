@@ -11,8 +11,8 @@
 #   appearance. GUARD sees w, sz (23:22), q (30), u (29), imm5 (20:16),
 #   h (22:19), fp_lanes (sz bit 22 set needs Q) and across_size (sz < 2, or
 #   sz == 2 with Q). PINS lists register fields the generated test fixes:
-#   d (4:0) = v2, n (9:5) = v0/x0, m (20:16) = v1. Every other unmasked bit
-#   is enumerated. The translator consults this table before the interpreter
+#   d (4:0) = v2, n (9:5) = v0/x0, m (20:16) = v1, a (14:10) = v2. Every other
+#   unmasked bit is enumerated. The translator consults this table before the interpreter
 #   fallback, so a row may only accept forms its helper implements.
 
 BSL        Select         0xBFE0FC00 0x2E601C00 d,n,m  -
@@ -152,3 +152,9 @@ FMAXNMP_S  PairScalar     0xFF3FFC00 0x7E30C800 d,n    -
 FMAXP_S    PairScalar     0xFF3FFC00 0x7E30F800 d,n    -
 FMAXNMV    AcrossFp       0xFF7FFC00 0x6E30C800 d,n    -
 FMAXV      AcrossFp       0xFF7FFC00 0x6E30F800 d,n    -
+
+# SHA3 (FEAT_SHA3): three-way XOR, bit clear and XOR, rotate by one and XOR, XOR and rotate.
+EOR3       Sha3           0xFFE08000 0xCE000000 d,n,m,a -
+BCAX       Sha3           0xFFE08000 0xCE200000 d,n,m,a -
+RAX1       Sha3           0xFFE0FC00 0xCE608C00 d,n,m  -
+XAR        Sha3           0xFFE00000 0xCE800000 d,n,m  -

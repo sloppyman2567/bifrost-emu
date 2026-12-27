@@ -394,6 +394,16 @@ template<NativeSimdKind K> void run(CPU* cpu, uint32_t w) {
             if(esize==8) put_fp(out,e,arm_fp_binop(ArmFpOp::Add,fp<double>(src,i),fp<double>(src,i+1),dn));
             else put_fp(out,e,arm_fp_binop(ArmFpOp::Add,fp<float>(src,i),fp<float>(src,i+1),dn));
         }
+    } else if constexpr(K==NativeSimdKind::Sha3) {
+        const Vec a=read(cpu,(w>>10)&31);
+        const unsigned op=(w>>21)&7, amount=(w>>10)&63;
+        for(unsigned i=0;i<2;i++) {
+            const uint64_t x=get(n,i,8), y=get(m,i,8), z=get(a,i,8);
+            if(op==0) put(out,i,8,x^y^z);                    // EOR3
+            else if(op==1) put(out,i,8,x^(y&~z));            // BCAX
+            else if(op==3) put(out,i,8,x^(y<<1|y>>63));      // RAX1
+            else put(out,i,8,(x^y)>>amount|(x^y)<<(-amount&63)); // XAR
+        }
     } else {
         // A kind added to native_simd.txt needs a body above.
         static_assert(kind_without_body<K>, "native SIMD kind without a run<K> body");

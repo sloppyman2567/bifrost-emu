@@ -465,6 +465,12 @@ constexpr bool is_unallocated_advsimd_misc(uint32_t op) {
     if ((op & 0xFF00FC00) == 0x7E00D400) return (op & 0x00A00000) != 0x00A00000;  // scalar FABD
     return false;
 }
+// FEAT_SHA3, the only advanced SIMD words with bit 31 set that run. SHA512, SM3 and SM4 share the group and stay undefined.
+constexpr bool is_sha3(uint32_t op) {
+    return (op & 0xFFC08000) == 0xCE000000 ||         // EOR3, BCAX
+           (op & 0xFFE0FC00) == 0xCE608C00 ||         // RAX1
+           (op & 0xFFE00000) == 0xCE800000;           // XAR
+}
 // True iff `op` is an FCMP/FCMPE encoding.
 //   bits[31:24]=0x1E, bits[23:22]=ftype, bit[21]=1, bits[15:10]=0b001000
 inline bool is_fcmp(uint32_t op) {

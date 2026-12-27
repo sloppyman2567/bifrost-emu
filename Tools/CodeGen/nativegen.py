@@ -28,7 +28,7 @@ Outputs:
 import os
 import sys
 
-PIN_FIELDS = {"d": (0, 2), "n": (5, 0), "m": (16, 1)}  # shift, register
+PIN_FIELDS = {"d": (0, 2), "n": (5, 0), "m": (16, 1), "a": (10, 2)}  # shift, register
 MAX_FREE_BITS = 12
 
 HEADER = r"""// NativeSimdTable.hpp — GENERATED. DO NOT EDIT.

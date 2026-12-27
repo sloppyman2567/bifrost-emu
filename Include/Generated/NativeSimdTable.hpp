@@ -52,7 +52,8 @@ namespace arm64emu {
     X(SatMulLong) \
     X(FixedConvert) \
     X(PairScalar) \
-    X(AcrossFp)
+    X(AcrossFp) \
+    X(Sha3)
 
 enum class NativeSimdKind : uint8_t {
     None,
@@ -196,6 +197,10 @@ inline NativeSimdKind classify_native_simd(uint32_t w) {
     if ((w & 0xFF3FFC00U) == 0x7E30F800U) return K::PairScalar;  // FMAXP_S
     if ((w & 0xFF7FFC00U) == 0x6E30C800U) return K::AcrossFp;  // FMAXNMV
     if ((w & 0xFF7FFC00U) == 0x6E30F800U) return K::AcrossFp;  // FMAXV
+    if ((w & 0xFFE08000U) == 0xCE000000U) return K::Sha3;  // EOR3
+    if ((w & 0xFFE08000U) == 0xCE200000U) return K::Sha3;  // BCAX
+    if ((w & 0xFFE0FC00U) == 0xCE608C00U) return K::Sha3;  // RAX1
+    if ((w & 0xFFE00000U) == 0xCE800000U) return K::Sha3;  // XAR
     return K::None;
 }
 
