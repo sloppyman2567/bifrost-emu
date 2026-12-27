@@ -199,3 +199,8 @@ H_TWO      HalfScalar     0xFFE00C00 0x1EE00800 d,n,m  (w >> 12 & 15) <= 8
 H_ONE      HalfScalar     0xFFE07C00 0x1EE04000 d,n    (w >> 15 & 63) <= 3 || ((w >> 15 & 63) >= 8 && (w >> 15 & 63) <= 15 && (w >> 15 & 63) != 13)
 H_MULADD   HalfScalar     0xFFC00000 0x1FC00000 d,n,m,a -
 H_MOV_IMM  HalfScalar     0xFFE01FE0 0x1EE01000 d      -
+
+# Complex numbers (FEAT_FCMA), half to double precision.
+FCADD      Complex        0xBF20EC00 0x2E00E400 d,n,m  sz && (sz < 3 || q)
+FCMLA      Complex        0xBF20E400 0x2E00C400 d,n,m  sz && (sz < 3 || q)
+FCMLA_E    Complex        0xBF009400 0x2F001000 d,n,m  (sz == 1 && (q || !(w >> 11 & 1))) || (sz == 2 && q && !(w >> 21 & 1))

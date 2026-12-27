@@ -543,8 +543,8 @@ void FrostJIT::emit_state_record(const IRInst& inst) {
         record.gprs |= uint16_t(1u << r);
         record.gpr_guest[r] = static_cast<uint8_t>(reg_vreg_[r]);
     }
-    if (inst.op == IROp::SIMD_NATIVE_EXTRA && classify_native_simd(inst.native_simd_opcode()) == NativeSimdKind::Reciprocal) {
-        record.flags |= StateRecord::Reciprocal;
+    if (inst.op == IROp::SIMD_NATIVE_EXTRA && steps_in_helper(classify_native_simd(inst.native_simd_opcode()))) {
+        record.flags |= StateRecord::Helper;
         record.opcode = inst.native_simd_opcode();
     }
     emit_vector_record(record);
@@ -618,12 +618,10 @@ size_t FrostJIT::emit_fp_interp_step(const IRInst& inst) {
     const int saved[] = {RAX, RCX, RDX, RSI, RDI, R8, R9, R10, R11};
     for (int r : saved) emit_push(r);
     if (inst.op == IROp::SIMD_NATIVE_EXTRA &&
-        classify_native_simd(inst.native_simd_opcode()) == NativeSimdKind::Reciprocal) {
-        // Zeros and infinities are ordinary input for these, so the step is their helper: the same code as the
-        // interpreter's (exec_reciprocal), without the fetch and decode. It cannot fault.
+        steps_in_helper(classify_native_simd(inst.native_simd_opcode()))) {
         emit_cpu_address(RDI);
         emit_mov_imm32_zext(RSI, inst.native_simd_opcode());
-        emit_call_aligned(native_simd_helper(NativeSimdKind::Reciprocal), 9);
+        emit_call_aligned(native_simd_helper(classify_native_simd(inst.native_simd_opcode())), 9);
     } else {
         emit_mov_imm64(RAX, inst.arm_pc);
         emit_store(CPU_REG, PC_OFF, RAX);

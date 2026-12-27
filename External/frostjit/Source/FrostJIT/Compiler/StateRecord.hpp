@@ -12,20 +12,20 @@ struct StateRecord {
     static constexpr uint64_t kPcMask = (uint64_t(1) << 48) - 1;
     enum Flag : uint8_t {
         LowHalves = 1,   // the XMMs hold only the low half of their guest registers
-        Reciprocal = 2,  // the Reciprocal helper replaces the interpreter's step
+        Helper = 2,      // the native SIMD helper of `opcode` replaces the interpreter's step
         Run = 4,         // a run of float operations is done again (FloatRuns.cpp)
     };
     uint64_t pc = 0;              // the guest instruction
     uint8_t flags = 0;
     uint16_t gprs = 0, xmms = 0;  // the host registers that hold a guest register
     uint16_t stored = 0;          // of `xmms`: the ones that can be newer than memory
-    uint32_t opcode = 0;          // for the Reciprocal helper
+    uint32_t opcode = 0;          // for Helper
     uint8_t gpr_guest[16] = {}, xmm_guest[16] = {};
     // Of a Run: its instruction words, and the guest registers whose values from before it are in XMM1 and XMM2 (255: none).
     static constexpr size_t kMaxRun = 8;
     uint32_t run[kMaxRun] = {};
     uint8_t run_count = 0, run_saved[2] = {255, 255};
-    // PC and flags, the three masks, a Reciprocal's opcode, one guest number for each bit of `gprs` and `xmms`, then the Run.
+    // PC and flags, the three masks, a Helper's opcode, one guest number for each bit of `gprs` and `xmms`, then the Run.
     static constexpr size_t kMaxBytes = 8 + 3 * 2 + 4 + 32 + 3 + 4 * kMaxRun;
     size_t write(uint8_t* out) const {
         const uint64_t head = pc | uint64_t(flags) << 48;
@@ -33,7 +33,7 @@ struct StateRecord {
         uint8_t* at = out;
         std::memcpy(at, &head, 8); at += 8;
         std::memcpy(at, masks, 6); at += 6;
-        if (flags & Reciprocal) { std::memcpy(at, &opcode, 4); at += 4; }
+        if (flags & Helper) { std::memcpy(at, &opcode, 4); at += 4; }
         for (unsigned m = gprs; m; m &= m - 1) *at++ = gpr_guest[std::countr_zero(m)];
         for (unsigned m = xmms; m; m &= m - 1) *at++ = xmm_guest[std::countr_zero(m)];
         if (flags & Run) {
@@ -50,7 +50,7 @@ struct StateRecord {
         pc = head & kPcMask;
         flags = uint8_t(head >> 48);
         gprs = masks[0]; xmms = masks[1]; stored = masks[2];
-        if (flags & Reciprocal) { std::memcpy(&opcode, at, 4); at += 4; }
+        if (flags & Helper) { std::memcpy(&opcode, at, 4); at += 4; }
         for (unsigned m = gprs; m; m &= m - 1) gpr_guest[std::countr_zero(m)] = *at++;
         for (unsigned m = xmms; m; m &= m - 1) xmm_guest[std::countr_zero(m)] = *at++;
         if (flags & Run) {

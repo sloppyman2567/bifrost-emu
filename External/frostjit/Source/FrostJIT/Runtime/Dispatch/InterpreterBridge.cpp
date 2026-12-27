@@ -117,10 +117,8 @@ extern "C" uint64_t jit_fp_record_step(const uint64_t* gprs, arm64emu::VReg* xmm
         const int host = std::countr_zero(m);
         std::memcpy(&cpu->v[at.xmm_guest[host]], &xmms[host], at.flags & StateRecord::LowHalves ? 8 : 16);
     }
-    if (at.flags & StateRecord::Reciprocal) {
-        // Zeros and infinities are ordinary input for these, so the step is their helper: the same code as the
-        // interpreter's (exec_reciprocal), without the fetch and decode. It cannot fault.
-        native_simd_helper(arm64emu::NativeSimdKind::Reciprocal)(cpu, at.opcode);
+    if (at.flags & StateRecord::Helper) {  // steps_in_helper
+        native_simd_helper(arm64emu::classify_native_simd(at.opcode))(cpu, at.opcode);
     } else if (at.flags & StateRecord::Run) {
         for (int s = 0; s < 2; ++s)
             if (at.run_saved[s] < 32) cpu->v[at.run_saved[s]] = xmms[1 + s];

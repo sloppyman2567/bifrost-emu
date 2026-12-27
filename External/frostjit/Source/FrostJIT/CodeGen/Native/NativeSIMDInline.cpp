@@ -7,6 +7,7 @@
 // the sixteen-byte SatRoundShift XMM0-3; neither is cache compatible.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/CodeGen/Native/NativeSIMD.hpp"
+#include "FrostJIT/CodeGen/Native/HalfSIMD.hpp"
 namespace arm64emu {
 namespace {
 bool shift_lanes_inlinable(uint32_t w) {
@@ -69,6 +70,11 @@ bool FrostJIT::native_simd_inlinable(uint32_t w) const {
             return !((w >> 22) & 1) && (w & 0x9FBFFC00u) != 0x0E21C800u;
         case NativeSimdKind::HalfFp:
             return cpu_features_.has_f16c();
+        case NativeSimdKind::HalfSimd:
+        case NativeSimdKind::HalfScalar:
+            return has_avx2() && has_fma3() && cpu_features_.has_f16c() && half_plan(w).op != HalfPlan::None;
+        case NativeSimdKind::Complex:
+            return ((w >> 22) & 3) >= 2 && has_fma3();   // .2s, .4s and .2d; half precision keeps the helper
         case NativeSimdKind::VariableShift:
             return has_avx2() && shift_lanes_inlinable(w);
         case NativeSimdKind::FixedConvert:
@@ -412,6 +418,42 @@ bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
             sse2_op(0xDB, t, mask);  // pand
             sse2_op(0xEF, t, base);  // pxor
             store_vec(t, rd, q);
+            return true;
+        }
+        case NativeSimdKind::HalfSimd:
+        case NativeSimdKind::HalfScalar:
+            return emit_half_inline(inst);
+        case NativeSimdKind::Complex: {
+            // Pairs are (real, imaginary). FCADD adds Vm turned by 90 or 270 degrees: its parts change places and one of
+            // them its sign. FCMLA multiplies by one part of Vn: rotation 0 and 180 by the real one, 90 and 270 by the
+            // imaginary one with Vm turned.
+            const bool dbl = sz == 3, element = (w >> 24) & 1, add = !element && ((w >> 13) & 7) == 7;
+            const unsigned rotation = add ? ((w >> 12) & 1 ? 3 : 1) : (w >> (element ? 13 : 11)) & 3;
+            const bool turned = rotation & 1;
+            const int esize = dbl ? 8 : 4;
+            auto pick = [&](int x, uint8_t words) { sse2_op(0x70, x, x); emit_byte(words); };  // pshufd
+            clobber_flags();
+            load_vec(1, rn);
+            load_vec(2, rm);
+            if (element) pick(2, (w >> 11) & 1 ? (turned ? 0xBB : 0xEE) : (turned ? 0x11 : 0x44));  // one pair everywhere
+            else if (turned) pick(2, dbl ? 0x4E : 0xB1);
+            if (!add) pick(1, dbl ? (turned ? 0xEE : 0x44) : (turned ? 0xF5 : 0xA0));
+            if (turned) {                                                // the sign of the real lanes (90) or the others (270)
+                sse2_op(0x76, 0, 0);
+                sse2_imm(0x73, 0, 6, 63);                                // psllq: bit 63 of both halves
+                if (dbl) sse2_imm(0x73, 0, rotation == 1 ? 3 : 7, 8);    // psrldq, pslldq: of one half
+                else if (rotation == 1) sse2_imm(0x73, 0, 2, 32);        // psrlq: bit 31
+                sse2_op(0xEF, 2, 0);
+            }
+            if (add) {
+                emit_vex_fp_binop(0, 1, 2, 0x58, dbl);
+            } else {
+                load_vec(0, rd);
+                emit_vex_fma(0, 1, 2, dbl, rotation == 2);
+            }
+            const SimdFpGuard special_done = emit_simd_fp_nan_guard(inst, esize, q);
+            store_vec(0, rd, q);
+            finish_simd_fp_guard(special_done);
             return true;
         }
         case NativeSimdKind::Dot: {
