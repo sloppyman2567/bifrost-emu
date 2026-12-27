@@ -234,14 +234,6 @@ int main(void) {
     UNDEFINED(0x0ee0fc02); // FRSQRTS Q=0,D
     UNDEFINED(0x0ee1d802); // FRECPE Q=0,D
     UNDEFINED(0x2ee1d802); // FRSQRTE Q=0,D
-    UNDEFINED(0x0e403c02); // FRECPS FP16 (not advertised)
-    UNDEFINED(0x0ec03c02); // FRSQRTS FP16
-    UNDEFINED(0x0ef9d802); // FRECPE FP16
-    UNDEFINED(0x2ef9d802); // FRSQRTE FP16
-    UNDEFINED(0x5e403c02); // scalar FP16 FRECPS
-    UNDEFINED(0x5ec03c02); // scalar FP16 FRSQRTS
-    UNDEFINED(0x5ef9d802); // scalar FP16 FRECPE
-    UNDEFINED(0x7ef9d802); // scalar FP16 FRSQRTE
     printf("%d/%d checks passed\n", checks-failures,checks);
     return failures ? 1 : 0;
 }

@@ -57,7 +57,9 @@ namespace arm64emu {
     X(Sha512) \
     X(SatMulAcc) \
     X(Dot) \
-    X(RoundSizedFp)
+    X(RoundSizedFp) \
+    X(HalfSimd) \
+    X(HalfScalar)
 
 enum class NativeSimdKind : uint8_t {
     None,
@@ -217,6 +219,30 @@ inline NativeSimdKind classify_native_simd(uint32_t w) {
     if ((w & 0x9FC0F400U) == 0x0F80E000U) return K::Dot;  // DOT_E
     if ((w & 0x9FBFEC00U) == 0x0E21E800U && (fp_lanes)) return K::RoundSizedFp;  // FRINT32_V
     if ((w & 0xFFBE7C00U) == 0x1E284000U) return K::RoundSizedFp;  // FRINT32_S
+    if ((w & 0x9F60C400U) == 0x0E400400U && ((0x75FDC7DFu >> ((w >> 23 & 1) << 3 | (w >> 11 & 7) | u << 4)) & 1)) return K::HalfSimd;  // H_THREE
+    if ((w & 0xDF60C400U) == 0x5E400400U && ((0x34308098u >> ((w >> 23 & 1) << 3 | (w >> 11 & 7) | u << 4)) & 1)) return K::HalfSimd;  // H_THREE_S
+    if ((w & 0x9F7E0C00U) == 0x0E780800U && (((u ? (w >> 23 & 1 ? 0xAE00B000u : 0x3F000000u) : (w >> 23 & 1 ? 0x2F00F000u : 0x3F000000u)) >> (w >> 12 & 31)) & 1)) return K::HalfSimd;  // H_MISC
+    if ((w & 0xDF7E0C00U) == 0x5E780800U && (((u ? (w >> 23 & 1 ? 0x2C003000u : 0x3C000000u) : (w >> 23 & 1 ? 0xAC007000u : 0x3C000000u)) >> (w >> 12 & 31)) & 1)) return K::HalfSimd;  // H_MISC_S
+    if ((w & 0x9FC00400U) == 0x0F000000U && ((w >> 12 & 15) == 9 || (!u && ((w >> 12 & 11) == 1)))) return K::HalfSimd;  // H_ELEM
+    if ((w & 0xDFC00400U) == 0x5F000000U && ((w >> 12 & 15) == 9 || (!u && ((w >> 12 & 11) == 1)))) return K::HalfSimd;  // H_ELEM_S
+    if ((w & 0xBF7FFC00U) == 0x0E30C800U) return K::HalfSimd;  // H_MAXNMV
+    if ((w & 0xBF7FFC00U) == 0x0E30F800U) return K::HalfSimd;  // H_MAXV
+    if ((w & 0xFF7FFC00U) == 0x5E30C800U) return K::HalfSimd;  // H_MAXNMP_S
+    if ((w & 0xFFFFFC00U) == 0x5E30D800U) return K::HalfSimd;  // H_ADDP_S
+    if ((w & 0xFF7FFC00U) == 0x5E30F800U) return K::HalfSimd;  // H_MAXP_S
+    if ((w & 0x9FF0FC00U) == 0x0F10E400U) return K::HalfSimd;  // H_CVTF_FIX
+    if ((w & 0x9FF0FC00U) == 0x0F10FC00U) return K::HalfSimd;  // H_CVTZ_FIX
+    if ((w & 0xDFF0FC00U) == 0x5F10E400U) return K::HalfSimd;  // H_CVTF_FXS
+    if ((w & 0xDFF0FC00U) == 0x5F10FC00U) return K::HalfSimd;  // H_CVTZ_FXS
+    if ((w & 0xBFF8FC00U) == 0x0F00FC00U) return K::HalfSimd;  // H_MOVI
+    if ((w & 0xBF60FC00U) == 0x0E20EC00U) return K::HalfSimd;  // FMLAL
+    if ((w & 0xBF60FC00U) == 0x2E20CC00U) return K::HalfSimd;  // FMLAL2
+    if ((w & 0xBFC0B400U) == 0x0F800000U) return K::HalfSimd;  // FMLAL_E
+    if ((w & 0xBFC0B400U) == 0x2F808000U) return K::HalfSimd;  // FMLAL2_E
+    if ((w & 0xFFE00C00U) == 0x1EE00800U && ((w >> 12 & 15) <= 8)) return K::HalfScalar;  // H_TWO
+    if ((w & 0xFFE07C00U) == 0x1EE04000U && ((w >> 15 & 63) <= 3 || ((w >> 15 & 63) >= 8 && (w >> 15 & 63) <= 15 && (w >> 15 & 63) != 13))) return K::HalfScalar;  // H_ONE
+    if ((w & 0xFFC00000U) == 0x1FC00000U) return K::HalfScalar;  // H_MULADD
+    if ((w & 0xFFE01FE0U) == 0x1EE01000U) return K::HalfScalar;  // H_MOV_IMM
     return K::None;
 }
 

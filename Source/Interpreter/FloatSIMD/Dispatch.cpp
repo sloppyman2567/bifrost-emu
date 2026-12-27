@@ -11,6 +11,7 @@
 // hand-written and independent of the JIT tables (Tools/CodeGen/), so
 // interp-vs-JIT divergence remains detectable.
 #include "Interpreter/FloatSIMD/FloatCommon.hpp"
+#include "Interpreter/FloatSIMD/HalfFloat.hpp"
 #include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 namespace arm64emu {
 // The SIMD_DP groups in their fixed order; also run by AdvSIMD scalar forms
@@ -289,6 +290,7 @@ __attribute__((noinline)) static void execute_fp(ExecutionContext& ctx, uint32_t
             if (exec_crypto(op, cpu)) return;
             if (exec_reciprocal(op, cpu)) return;
             if (exec_sqrdmlah(op, cpu) || exec_dot(op, cpu) || exec_frint_sized(op, cpu)) return;
+            if (exec_half_simd(op, cpu)) return;
             if (interp_exec_simd_dp_groups(ctx, f, cpu)) return;
             // Fallback: any SIMD_DP op we don't model used to be silently
             // NOP'd — "incorrect but lets glibc continue", with wrong FP

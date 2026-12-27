@@ -19,8 +19,8 @@ bool interp_exec_simd_three(ExecutionContext& ctx, const SimdDpFields& f, CPU& c
     uint32_t sub_noq = f.sub_noq;
     (void)op; (void)Q; (void)U; (void)size; (void)rm; (void)rn; (void)rd;
     (void)sub; (void)sub_noq;
-    // FP across-lanes reductions, single precision (the half forms need
-    // FEAT_FP16): FMAXNMV 0x6E30C800, FMINNMV 0x6EB0C800, FMAXV 0x6E30F800,
+    // FP across-lanes reductions, single precision (HalfFloat.hpp has the
+    // half forms): FMAXNMV 0x6E30C800, FMINNMV 0x6EB0C800, FMAXV 0x6E30F800,
     // FMINV 0x6EB0F800; Q=0 is reserved. Arm's Reduce() pairs lanes as a
     // tree, op(op(e0, e1), op(e2, e3)), which decides NaN and signed-zero
     // results. FMINNMV used to reach an unrelated handler; the others trapped.

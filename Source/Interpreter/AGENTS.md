@@ -19,7 +19,7 @@ before changing shared decode contracts or JIT-facing instruction behavior.
   together with `frost::kLinuxHwcap` (`Include/FrostJIT/FrostCPU.hpp`), and check them with the coverage sweep.
 - Register 31 as SP or XZR is decided once, in the decoder's `reads_sp`/`writes_sp`; both engines take it from there
   (add/subtract immediate and extended register read SP, flag-setting forms included; shifted register reads XZR).
-  A word with a reserved or unadvertised field (ADDG/SUBG, PAC, FP16, FP8) must fail to decode, not run as its
+  A word with a reserved or unadvertised field (ADDG/SUBG, PAC, FP8) must fail to decode, not run as its
   neighbour. `Scripts/Testing/sequence_fuzz.py` compares both engines with QEMU, which `make verify` cannot do.
 - `decode()` holds the allocation rules both engines rely on. AdvSIMD opcodes that no handler knows still reach the
   interpreter, which raises the error. In the group with bit 31 set (0xCE) only `is_sha3` and `is_sha512` words run: SM3 and SM4 are
@@ -53,6 +53,8 @@ before changing shared decode contracts or JIT-facing instruction behavior.
   An instruction with its own rounding mode must not use `rint` or `nearbyint` (`round_to_even` is there for that).
   Under FZ the host compares and classifies a subnormal as zero, so test for one by its bits and flush an operand that
   an operation returns (`fp_flushed`). Check FP changes against QEMU in every RMode, with FZ clear and set.
+- Half precision (`HalfFloat.hpp`) computes in double and rounds once more to half. Anything that changes a sign after an
+  operation (FABD, FNMUL) does it on the rounded half: before it, the directed rounding modes swap.
 - FP lanes use the shared ARM semantic helpers for NaNs, signed zero, rounding
   and saturation. Keep the reference implementation independent of native x86
   lowering; agreement between two copies of one bug is not a reference result.

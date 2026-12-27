@@ -79,7 +79,7 @@
     X(0x0e20d802) /* SCVTF space, bit 16 clear */  X(0x0ee0b802) /* ABS .1d */ \
     X(0x0e605802) /* CNT with size 1 */             X(0x2e004002) /* EXT .8b #8 */ \
     X(0x6e008002) /* EXT with bit 15 set */         X(0x2e010402) /* INS (element), Q = 0 */ \
-    X(0x1f800002) /* FMADD, ftype 10 */             X(0x1ee01002) /* FMOV h, #imm (FP16) */ \
+    X(0x1f800002) /* FMADD, ftype 10 */ \
     X(0x1e202002) /* FCMP, opcode2<2:0> != 0 */     X(0x1e209802) /* FP 2-source opcode 1001 */ \
     X(0x1e020002) /* SCVTF s, w, #fbits > 32 */     X(0x9ea20002) /* SCVTF, ftype 10 */ \
     X(0x0fa02402) /* bits 23 and 10 set */          X(0x0f405402) /* SHL .1d */ \

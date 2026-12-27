@@ -173,8 +173,8 @@ bool interp_exec_simd_imm(const SimdDpFields& f, CPU& cpu) {
     // SCVTF/UCVTF/FCVTZS/FCVTZU (vector, fixed-point) — QEMU
     // a64.decode *_vf: 0 Q U 011110 immh immb 111001 / 111111 Rn Rd.
     // immh 01xx = .s (fbits = 64 - immh:immb), 1xxx = .d (fbits =
-    // 128 - immh:immb, Q=0 reserved). 001x is half precision, which
-    // needs FEAT_FP16 (not advertised), so it stays UNDEF; immh 0000
+    // 128 - immh:immb, Q=0 reserved). 001x is half precision,
+    // which HalfFloat.hpp has run before this; immh 0000
     // is the modified-immediate group above. Teeworlds' map editor
     // runs `fcvtzs v31.2s, v30.2s, #10`.
     if ((op & 0x9F80E400) == 0x0F00E400
