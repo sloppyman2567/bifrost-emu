@@ -288,6 +288,7 @@ __attribute__((noinline)) static void execute_fp(ExecutionContext& ctx, uint32_t
             // that aren't covered by the regular sub-dispatch.
             if (exec_crypto(op, cpu)) return;
             if (exec_reciprocal(op, cpu)) return;
+            if (exec_sqrdmlah(op, cpu) || exec_dot(op, cpu) || exec_frint_sized(op, cpu)) return;
             if (interp_exec_simd_dp_groups(ctx, f, cpu)) return;
             // Fallback: any SIMD_DP op we don't model used to be silently
             // NOP'd — "incorrect but lets glibc continue", with wrong FP

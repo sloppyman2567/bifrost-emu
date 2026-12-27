@@ -25,9 +25,9 @@ enum class ExitReason : uint8_t {
 };
 
 // Linux AT_HWCAP for programs run on this CPU: FP, ASIMD, CRC32 and ATOMICS, the optional features the decoder
-// accepts. AES, PMULL, SHA1, SHA2, SHA3, LDAPR and LDAPUR also run, but are not reported. AT_HWCAP2 is 0 (no BTI,
-// no PAC). Change it together with the decoder's fp_decode allocation predicates and the ID registers in its
-// decode_system.
+// accepts. AES, PMULL, SHA1, SHA2, SHA512, SHA3, RDM, DotProd, JSCVT, LRCPC, LRCPC2, FlagM and FRINTTS also run, but
+// are not reported. AT_HWCAP2 is 0 (no BTI, no PAC). Change it together with the decoder's fp_decode allocation
+// predicates and the ID registers in its decode_system.
 inline constexpr uint64_t kLinuxHwcap = (1ULL << 0) | (1ULL << 1) | (1ULL << 7) | (1ULL << 8);
 
 // Guest page permissions; bit values match Memory's GUEST_PROT_*.

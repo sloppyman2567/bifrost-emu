@@ -712,6 +712,119 @@ static inline int64_t arm_sqdmlal(CPU& cpu, int64_t acc, int64_t a, int64_t b, i
     if (acc_sign == 0) return static_cast<int64_t>(p);
     return arm_signed_sat_qc(cpu, acc_sign > 0 ? acc + p : acc - p, 2 * bits);
 }
+// SQRDMLAH/SQRDMLSH (FEAT_RDM): SignedSatQ(((Vd << bits) +/- 2*Vn*Vm + 2^(bits-1)) >> bits, bits) with one saturation at
+// the end; vector, scalar and by element. False for any other encoding. This and exec_dot and exec_frint_sized below
+// serve the interpreter and the JIT's native SIMD helpers.
+static inline bool exec_sqrdmlah(uint32_t op, CPU& cpu) {
+    const bool element = (op & 0x9F00D400) == 0x0F00D000 || (op & 0xDF00D400) == 0x5F00D000;
+    if (!element && (op & 0x9F20F400) != 0x0E008400 && (op & 0xDF20F400) != 0x5E008400) return false;
+    const unsigned sz = (op >> 22) & 3, size = 1u << sz;
+    if (!((op >> 29) & 1) || (sz != 1 && sz != 2)) return false;
+    const bool scalar = (op >> 28) & 1, subtract = (op >> (element ? 13 : 11)) & 1;
+    const unsigned h = (op >> 11) & 1, l = (op >> 21) & 1, m = (op >> 20) & 1, bits = 8 * size;
+    const unsigned rd = op & 31, rm = (op >> 16) & (element && sz == 1 ? 15 : 31);
+    const unsigned index = sz == 1 ? h << 2 | l << 1 | m : h << 1 | l;
+    const unsigned lanes = scalar ? 1 : ((op >> 30) & 1 ? 16 : 8) / size;
+    const auto vn = cpu.v[(op >> 5) & 31], vm = cpu.v[rm], vd = cpu.v[rd];
+    auto lane = [&](const auto& v, unsigned i) {
+        const uint64_t half = i * size < 8 ? v.lo : v.hi;
+        return static_cast<int64_t>(half >> (i * bits % 64) << (64 - bits)) >> (64 - bits);
+    };
+    uint64_t out[2] = {0, 0};
+    for (unsigned i = 0; i < lanes; ++i) {
+        const __int128 product = static_cast<__int128>(lane(vn, i)) * lane(vm, element ? index : i) * 2;
+        const __int128 sum = (static_cast<__int128>(lane(vd, i)) << bits) + (subtract ? -product : product) +
+                             (static_cast<__int128>(1) << (bits - 1));
+        const uint64_t r = static_cast<uint64_t>(arm_signed_sat_qc(cpu, sum >> bits, static_cast<int>(bits)));
+        out[i * size / 8] |= (r & ((1ULL << bits) - 1)) << (i * bits % 64);
+    }
+    cpu.v[rd].lo = out[0];
+    cpu.v[rd].hi = out[1];
+    return true;
+}
+// UDOT/SDOT (FEAT_DotProd): each word of Vd gains the four byte products of its lane; by element, Vm's bytes come from one word.
+static inline bool exec_dot(uint32_t op, CPU& cpu) {
+    const bool element = (op & 0x9FC0F400) == 0x0F80E000;
+    if (!element && (op & 0x9FE0FC00) != 0x0E809400) return false;
+    const bool is_unsigned = (op >> 29) & 1, q = (op >> 30) & 1;
+    const unsigned rd = op & 31, index = ((op >> 11) & 1) << 1 | ((op >> 21) & 1);
+    const auto vn = cpu.v[(op >> 5) & 31], vm = cpu.v[(op >> 16) & 31], vd = cpu.v[rd];
+    auto word = [](const auto& v, unsigned i) { return static_cast<uint32_t>((i < 2 ? v.lo : v.hi) >> (i % 2 * 32)); };
+    uint64_t out[2] = {0, 0};
+    for (unsigned i = 0; i < (q ? 4u : 2u); ++i) {
+        const uint32_t a = word(vn, i), b = word(vm, element ? index : i);
+        uint32_t sum = word(vd, i);
+        for (unsigned shift = 0; shift < 32; shift += 8) {
+            const uint8_t x = static_cast<uint8_t>(a >> shift), y = static_cast<uint8_t>(b >> shift);
+            sum += static_cast<uint32_t>(is_unsigned ? x * y : static_cast<int8_t>(x) * static_cast<int8_t>(y));
+        }
+        out[i / 2] |= static_cast<uint64_t>(sum) << (i % 2 * 32);
+    }
+    cpu.v[rd].lo = out[0];
+    cpu.v[rd].hi = out[1];
+    return true;
+}
+// FPRoundIntN: FRINT32Z/FRINT64Z round toward zero, FRINT32X/FRINT64X as FPCR.RMode says. What does not fit a signed
+// 32- or 64-bit integer (NaN and infinity too) becomes the most negative one, with IOC alone.
+template <typename T> static inline T arm_frint_sized(CPU& cpu, T a, int bits, bool toward_zero) {
+    const T limit = std::ldexp(T(1), bits - 1);
+    auto invalid = [&] { cpu.fpsr |= 1u; return -limit; };
+    if (!std::isfinite(a)) return invalid();
+    const auto magnitude = fp_bits(a) & ~FpTraits<T>::kSign;
+    if ((cpu.fpcr & (1u << 24)) && magnitude && magnitude < fp_bits(std::numeric_limits<T>::min())) {
+        cpu.fpsr |= 1u << 7;  // IDC
+        return fp_from<T>(fp_bits(a) & FpTraits<T>::kSign);
+    }
+    const T r = toward_zero ? arm_frint(4, a, false) : arm_frint_current(cpu, a, false);
+    if (r >= limit || r < -limit) return invalid();
+    if (r != a) cpu.fpsr |= 1u << 4;  // IXC
+    return r;
+}
+static inline bool exec_frint_sized(uint32_t op, CPU& cpu) {
+    const bool scalar = (op & 0xFFBE7C00) == 0x1E284000, dbl = (op >> 22) & 1, q = (op >> 30) & 1;
+    if (!scalar && ((op & 0x9FBFEC00) != 0x0E21E800 || (dbl && !q))) return false;
+    const bool toward_zero = !((op >> (scalar ? 15 : 29)) & 1);
+    const int bits = (op >> (scalar ? 16 : 12)) & 1 ? 64 : 32;
+    const auto vn = cpu.v[(op >> 5) & 31];
+    uint64_t out[2] = {vn.lo, scalar || !q ? 0 : vn.hi};
+    for (unsigned half = 0; half < (scalar || !q ? 1u : 2u); ++half) {
+        if (dbl) {
+            out[half] = fp_bits(arm_frint_sized(cpu, fp_from<double>(out[half]), bits, toward_zero));
+            continue;
+        }
+        const uint32_t low = fp_bits(arm_frint_sized(cpu, fp_from<float>(static_cast<uint32_t>(out[half])), bits, toward_zero));
+        const uint32_t high = scalar ? 0 :
+            fp_bits(arm_frint_sized(cpu, fp_from<float>(static_cast<uint32_t>(out[half] >> 32)), bits, toward_zero));
+        out[half] = static_cast<uint64_t>(high) << 32 | low;
+    }
+    cpu.v[op & 31].lo = out[0];
+    cpu.v[op & 31].hi = out[1];
+    return true;
+}
+// FJCVTZS (FEAT_JSCVT): JavaScript's ToInt32, truncation modulo 2^32. NZCV is 0100 only when the result is exact and the
+// input is not -0.
+static inline uint32_t arm_fjcvtzs(CPU& cpu, uint64_t v) {
+    const uint64_t fraction = v & 0xFFFFFFFFFFFFFULL;
+    const int exponent = static_cast<int>((v >> 52) & 0x7FF) - 1023;
+    const bool negative = v >> 63;
+    auto done = [&](uint32_t result, uint32_t raise) {
+        cpu.fpsr |= raise;
+        cpu.set_nzcv(raise || (v << 1 == 0 && negative) ? 0 : 1u << 30);
+        return result;
+    };
+    if (exponent == 1024) return done(0, 1u);                              // IOC: infinity, NaN
+    if (exponent < 0) {
+        if (v << 1 == 0) return done(0, 0);
+        return done(0, exponent == -1023 && (cpu.fpcr & (1u << 24)) ? 1u << 7 : 1u << 4);  // IDC under FZ, else IXC
+    }
+    const uint64_t significand = fraction | 1ULL << 52;
+    const uint64_t magnitude = exponent <= 52 ? significand >> (52 - exponent)
+                             : exponent < 84 ? significand << (exponent - 52) : 0;  // only the low 32 bits count
+    const bool inexact = exponent < 52 && (significand & ((1ULL << (52 - exponent)) - 1));
+    const bool overflow = exponent > 31 || (exponent == 31 && !(negative && magnitude == 1ULL << 31));
+    const uint32_t result = static_cast<uint32_t>(negative ? -magnitude : magnitude);
+    return done(result, overflow ? 1u : inexact ? 1u << 4 : 0);
+}
 // AdvSIMD shift by immediate, vector (0 Q U 011110 immh immb opcode 1 Rn Rd)
 // and scalar (01 U 111110 ...): the opcodes below except the narrowing,
 // widening and fixed-point conversions, which return false. The element

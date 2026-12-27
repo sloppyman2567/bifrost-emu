@@ -101,6 +101,7 @@ enum class InstClass : uint16_t {
     CSINV,          // conditional select invert
     CSNEG,          // conditional select negate
     CCMP,           // conditional compare
+    FLAG_MANIP,     // RMIF, SETF8, SETF16 (FEAT_FlagM); the fields are read from raw
     CCMN,           // conditional compare negative
     // Load/Store
     LDR_IMM,        // load (unsigned immediate offset)
@@ -372,6 +373,7 @@ constexpr bool is_allocated_fp_scalar(uint32_t op) {
         if (opcode <= 1) return ptype < 2;                    // FCVT{N,P,M,Z}{S,U}
         if (opcode <= 5) return rmode == 0 && ptype < 2;      // SCVTF/UCVTF/FCVTA{S,U}
         if (rmode == 0) return ptype == sf;                   // FMOV W<->S, X<->D
+        if (rmode == 3 && opcode == 6) return !sf && ptype == 1;  // FJCVTZS
         return sf && ptype == 2 && rmode == 1;                // FMOV X<->Vn.D[1]
     }
     if (((op >> 10) & 0x1F) == 0x10) {                // 1-source, opcode bits 20:15
@@ -379,8 +381,8 @@ constexpr bool is_allocated_fp_scalar(uint32_t op) {
         if (sf) return false;
         if (opcode >= 4 && opcode <= 7)               // FCVT to another precision
             return ptype != 2 && (opcode & 3) != 2 && (opcode & 3) != ptype;
-        // FMOV/FABS/FNEG/FSQRT, FRINT{N,P,M,Z,A,X,I}
-        return ptype < 2 && (opcode <= 3 || (opcode >= 8 && opcode <= 15 && opcode != 13));
+        // FMOV/FABS/FNEG/FSQRT, FRINT{N,P,M,Z,A,X,I}, FRINT{32,64}{Z,X}
+        return ptype < 2 && (opcode <= 3 || (opcode >= 8 && opcode <= 19 && opcode != 13));
     }
     if (((op >> 10) & 0xF) == 0x8)                    // FCMP/FCMPE: op = 00, opcode2<2:0> = 0
         return !sf && ptype < 2 && !((op >> 14) & 3) && !(op & 7);
@@ -465,7 +467,13 @@ constexpr bool is_unallocated_advsimd_misc(uint32_t op) {
     if ((op & 0xFF00FC00) == 0x7E00D400) return (op & 0x00A00000) != 0x00A00000;  // scalar FABD
     return false;
 }
-// FEAT_SHA3, the only advanced SIMD words with bit 31 set that run. SHA512, SM3 and SM4 share the group and stay undefined.
+// FEAT_SHA512 and FEAT_SHA3, the only advanced SIMD words with bit 31 set that run. SM3 and SM4 share the group and stay
+// undefined.
+constexpr bool is_sha512(uint32_t op) {
+    const uint32_t three = op & 0xFFE0FC00;
+    return three == 0xCE608000 || three == 0xCE608400 || three == 0xCE608800 ||  // SHA512H, SHA512H2, SHA512SU1
+           (op & 0xFFFFFC00) == 0xCEC08000;                                      // SHA512SU0
+}
 constexpr bool is_sha3(uint32_t op) {
     return (op & 0xFFC08000) == 0xCE000000 ||         // EOR3, BCAX
            (op & 0xFFE0FC00) == 0xCE608C00 ||         // RAX1

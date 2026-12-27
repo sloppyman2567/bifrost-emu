@@ -143,6 +143,12 @@ void interp_exec_fp_scalar(ExecutionContext& ctx, const DecodedInst& d, CPU& cpu
     // instructions would be silently NOP'd, producing wrong hashes.
     if (exec_crypto(op, cpu)) return;
     if (exec_reciprocal(op, cpu)) return;
+    if (exec_sqrdmlah(op, cpu) || exec_frint_sized(op, cpu)) return;
+    if ((op & 0xFFFFFC00) == 0x1E7E0000) {  // FJCVTZS
+        const uint32_t result = arm_fjcvtzs(cpu, cpu.v[rn].lo);
+        if (rd != 31) cpu.regs[rd] = result;
+        return;
+    }
     // AdvSIMD scalar integer compare (Dd, Dn, Dm), used by Skia bounds.
     // Read both operands before writing Rd; scalar results clear the high half.
     const uint32_t compare = op & 0xFFE0FC00;

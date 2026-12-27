@@ -53,7 +53,11 @@ namespace arm64emu {
     X(FixedConvert) \
     X(PairScalar) \
     X(AcrossFp) \
-    X(Sha3)
+    X(Sha3) \
+    X(Sha512) \
+    X(SatMulAcc) \
+    X(Dot) \
+    X(RoundSizedFp)
 
 enum class NativeSimdKind : uint8_t {
     None,
@@ -201,6 +205,18 @@ inline NativeSimdKind classify_native_simd(uint32_t w) {
     if ((w & 0xFFE08000U) == 0xCE200000U) return K::Sha3;  // BCAX
     if ((w & 0xFFE0FC00U) == 0xCE608C00U) return K::Sha3;  // RAX1
     if ((w & 0xFFE00000U) == 0xCE800000U) return K::Sha3;  // XAR
+    if ((w & 0xFFE0FC00U) == 0xCE608000U) return K::Sha512;  // SHA512H
+    if ((w & 0xFFE0FC00U) == 0xCE608400U) return K::Sha512;  // SHA512H2
+    if ((w & 0xFFE0FC00U) == 0xCE608800U) return K::Sha512;  // SHA512SU1
+    if ((w & 0xFFFFFC00U) == 0xCEC08000U) return K::Sha512;  // SHA512SU0
+    if ((w & 0xBF20F400U) == 0x2E008400U && (sz == 1 || sz == 2)) return K::SatMulAcc;  // SQRDMLAH
+    if ((w & 0xFF20F400U) == 0x7E008400U && (sz == 1 || sz == 2)) return K::SatMulAcc;  // SQRDMLAH_S
+    if ((w & 0xBF00D400U) == 0x2F00D000U && (sz == 1 || sz == 2)) return K::SatMulAcc;  // SQRDMLAH_E
+    if ((w & 0xFF00D400U) == 0x7F00D000U && (sz == 1 || sz == 2)) return K::SatMulAcc;  // SQRDMLH_ES
+    if ((w & 0x9FE0FC00U) == 0x0E809400U) return K::Dot;  // DOT
+    if ((w & 0x9FC0F400U) == 0x0F80E000U) return K::Dot;  // DOT_E
+    if ((w & 0x9FBFEC00U) == 0x0E21E800U && (fp_lanes)) return K::RoundSizedFp;  // FRINT32_V
+    if ((w & 0xFFBE7C00U) == 0x1E284000U) return K::RoundSizedFp;  // FRINT32_S
     return K::None;
 }
 

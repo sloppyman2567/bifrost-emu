@@ -549,7 +549,7 @@ bool decode(DecodedInst& d, uint32_t inst) {
     // programs that use 128-bit NEON operations.
     case 0x0E: case 0x0F: case 0x2E:
     case 0x4E: case 0x6E: case 0x4F: {
-        if (((inst >> 31) & 1) && !fp_decode::is_sha3(inst)) return false;
+        if (((inst >> 31) & 1) && !fp_decode::is_sha3(inst) && !fp_decode::is_sha512(inst)) return false;
         if (fp_decode::is_unallocated_advsimd_imm(inst) ||
             fp_decode::is_unallocated_advsimd_three(inst) ||
             fp_decode::is_unallocated_advsimd_misc(inst)) {
@@ -972,8 +972,11 @@ bool decode(DecodedInst& d, uint32_t inst) {
         if (bit21) return false;
         switch (bits23_22) {
             case 0b00: {
-                // ADC/ADCS/SBC/SBCS: bits 15:10 = 0. RMIF (x00001) and
-                // SETF8/SETF16 (xx0010) are FEAT_FlagM, not advertised.
+                if ((inst & 0xFFE07C10) == 0xBA000400 || (inst & 0xFFFFBC1F) == 0x3A00080D) {  // RMIF; SETF8, SETF16
+                    d.cls = InstClass::FLAG_MANIP;
+                    return true;
+                }
+                // ADC/ADCS/SBC/SBCS: bits 15:10 = 0.
                 if ((inst >> 10) & 0x3F) return false;
                 bool S = (inst >> 29) & 1;
                 d.is_sub    = (inst >> 30) & 1;

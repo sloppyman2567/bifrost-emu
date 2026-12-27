@@ -31,6 +31,7 @@ bool FrostJIT::native_simd_inlinable(uint32_t w) const {
         case NativeSimdKind::WidenFp:
         case NativeSimdKind::NarrowFp:
         case NativeSimdKind::Sha3:
+        case NativeSimdKind::Dot:
             return true;
         case NativeSimdKind::Select:
         case NativeSimdKind::Dup:
@@ -411,6 +412,33 @@ bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
             sse2_op(0xDB, t, mask);  // pand
             sse2_op(0xEF, t, base);  // pxor
             store_vec(t, rd, q);
+            return true;
+        }
+        case NativeSimdKind::Dot: {
+            // PMADDWD sums the even byte products of each word, then the odd ones: neither sum can overflow.
+            const bool element = (w >> 24) & 1;
+            const auto word = static_cast<uint8_t>((((w >> 11) & 1) << 1 | ((w >> 21) & 1)) * 0x55);
+            auto load_m = [&](int x) {
+                load_vec(x, rm);
+                if (element) { sse2_op(0x70, x, x); emit_byte(word); }       // pshufd: one word everywhere
+            };
+            auto high_byte = [&](int x) { sse2_imm(0x71, x, u ? 2 : 4, 8); };  // psrlw, psraw
+            load_vec(0, rn);
+            load_m(1);
+            sse2_imm(0x71, 0, 6, 8);                                         // psllw: the even bytes
+            sse2_imm(0x71, 1, 6, 8);
+            high_byte(0);
+            high_byte(1);
+            sse2_op(0xF5, 0, 1);                                             // pmaddwd
+            load_vec(1, rn);
+            load_m(2);
+            high_byte(1);
+            high_byte(2);
+            sse2_op(0xF5, 1, 2);
+            sse2_op(0xFE, 0, 1);                                             // paddd
+            load_vec(1, rd);
+            sse2_op(0xFE, 0, 1);
+            store_vec(0, rd, q);
             return true;
         }
         case NativeSimdKind::Sha3: {

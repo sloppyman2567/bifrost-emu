@@ -158,3 +158,17 @@ EOR3       Sha3           0xFFE08000 0xCE000000 d,n,m,a -
 BCAX       Sha3           0xFFE08000 0xCE200000 d,n,m,a -
 RAX1       Sha3           0xFFE0FC00 0xCE608C00 d,n,m  -
 XAR        Sha3           0xFFE00000 0xCE800000 d,n,m  -
+
+# SHA512, SQRDMLAH/SQRDMLSH (FEAT_RDM), UDOT/SDOT and FRINT32/FRINT64 (Z and X, vector and scalar).
+SHA512H    Sha512         0xFFE0FC00 0xCE608000 d,n,m  -
+SHA512H2   Sha512         0xFFE0FC00 0xCE608400 d,n,m  -
+SHA512SU1  Sha512         0xFFE0FC00 0xCE608800 d,n,m  -
+SHA512SU0  Sha512         0xFFFFFC00 0xCEC08000 d,n    -
+SQRDMLAH   SatMulAcc      0xBF20F400 0x2E008400 d,n,m  sz == 1 || sz == 2
+SQRDMLAH_S SatMulAcc      0xFF20F400 0x7E008400 d,n,m  sz == 1 || sz == 2
+SQRDMLAH_E SatMulAcc      0xBF00D400 0x2F00D000 d,n,m  sz == 1 || sz == 2
+SQRDMLH_ES SatMulAcc      0xFF00D400 0x7F00D000 d,n,m  sz == 1 || sz == 2
+DOT        Dot            0x9FE0FC00 0x0E809400 d,n,m  -
+DOT_E      Dot            0x9FC0F400 0x0F80E000 d,n,m  -
+FRINT32_V  RoundSizedFp   0x9FBFEC00 0x0E21E800 d,n    fp_lanes
+FRINT32_S  RoundSizedFp   0xFFBE7C00 0x1E284000 d,n    -
