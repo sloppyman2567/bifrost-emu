@@ -51,10 +51,11 @@ The library has its own version, separate from its hosts': `FROST_VERSION_STRING
 `frost_cpu.h` is the one you built against, and `frost_cpu_version()` returns the one you
 linked.
 
-To run Linux programs on it, report `frost::kLinuxHwcap` as `AT_HWCAP`. It lists the
-optional features to report. These run too, but aren't in it: AES, PMULL, SHA1, SHA2, SHA512,
-SHA3, SQRDMLAH/SQRDMLSH, UDOT/SDOT, half precision (FP16, FMLAL/FMLSL), FCMLA/FCADD, FJCVTZS, LDAPR, LDAPUR/STLUR, RMIF/SETF8/SETF16 and
-FRINT32/FRINT64. `Tests/FrostRun/` is a small example: it runs static
+`frost_cpu_features()` in `frost_cpu.h` says which optional Arm features the linked library
+runs, such as AES, SHA3 or half precision, as `FROST_FEAT_*` bits. Tell your guest programs
+about as many as you like, in the way their system does it. For Linux programs,
+`frost::kLinuxHwcap` is a ready `AT_HWCAP` value with a smaller set, which matches the ID
+registers a program can read. `Tests/FrostRun/` is a small example: it runs static
 Linux programs on this API alone, with threads, futexes and anonymous memory.
 
 The guest's counter, `cntvct_el0`, is the host's `CLOCK_MONOTONIC` in nanoseconds, and
@@ -106,6 +107,31 @@ Stop all siblings and wait for their runs to return before adding vCPUs or
 changing memory from the host. While execution is active, `create_vcpu()`
 returns null and `map`, `map_shared`, `protect`, `unmap` and `write` return false.
 Guest threads can still access shared data concurrently using guest synchronization.
+
+### Forking
+
+A child of `fork()` has only the thread that forked. If another thread was translating or
+running guest code at that moment, the child would wait forever for a lock nobody can
+release. Three calls prevent that:
+
+```cpp
+if (!cpu.before_fork()) return -1;   // busy for 3 seconds, nothing is held
+const pid_t pid = fork();
+if (pid == 0) cpu.after_fork_child();
+else cpu.after_fork_parent();        // also when fork() failed
+```
+
+- Call them on the thread that forks, while it isn't inside `run()` itself. A supervisor call
+  is a good moment. Other vCPUs can keep running.
+- One vCPU per address space is enough. If you have several address spaces, do it for each.
+  Between the calls, use nothing else of that address space on this thread.
+- The child keeps the guest memory and the translations, so it starts warm. Memory from `map`
+  is its own copy, memory from `map_shared` stays shared with the parent.
+- The threads that ran the other vCPUs don't exist in the child. Destroy those handles there,
+  or give them a whole new state with `set_state` before you run them.
+- You don't need any of this if the child only calls `exec`.
+
+In C, use `frost_cpu_before_fork`, `frost_cpu_after_fork_parent` and `frost_cpu_after_fork_child`.
 
 ### Zero-copy host memory
 

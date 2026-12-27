@@ -19,6 +19,7 @@
 #include <functional>
 #include <iterator>
 #include <sys/mman.h>
+#include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -841,6 +842,16 @@ static void test_c_api() {
     st = {};
     frost_cpu_get_state(c, &st);
     CHECK(st.tpidr_el0 == 7 && st.tpidrro_el0 == 9);
+    CHECK(frost_cpu_before_fork(c));
+    const pid_t pid = fork();
+    if (pid == 0) {
+        frost_cpu_after_fork_child(c);
+        frost_cpu_free(c);
+        _exit(0);
+    }
+    frost_cpu_after_fork_parent(c);
+    int status = -1;
+    CHECK(waitpid(pid, &status, 0) == pid && status == 0);
     frost_cpu* peer = frost_cpu_create_vcpu(c);
     CHECK(peer != nullptr && frost_cpu_host_read_ptr(peer, 0x10000, 4));
     CHECK(!frost_cpu_host_write_ptr(peer, 0x10000, 4));
@@ -851,6 +862,120 @@ static void test_c_api() {
         CHECK(frost_cpu_trap_immediate(peer) == 0x9876);
         frost_cpu_free(peer);
     }
+}
+
+// Every listed feature has an instruction that both engines run.
+static void test_features() {
+    static constexpr struct { uint64_t feature; uint32_t word; } kCases[] = {
+        {FROST_FEAT_LSE, 0xf8210002},      // ldadd x1, x2, [x0]
+        {FROST_FEAT_CRC32, 0x9ac34c41},    // crc32x w1, w2, x3
+        {FROST_FEAT_AES, 0x4e284820},      // aese v0.16b, v1.16b
+        {FROST_FEAT_PMULL, 0x0ee2e020},    // pmull v0.1q, v1.1d, v2.1d
+        {FROST_FEAT_SHA1, 0x5e280820},     // sha1h s0, s1
+        {FROST_FEAT_SHA256, 0x5e024020},   // sha256h q0, q1, v2.4s
+        {FROST_FEAT_SHA512, 0xce628020},   // sha512h q0, q1, v2.2d
+        {FROST_FEAT_SHA3, 0xce020c20},     // eor3 v0.16b, v1.16b, v2.16b, v3.16b
+        {FROST_FEAT_RDM, 0x6e828420},      // sqrdmlah v0.4s, v1.4s, v2.4s
+        {FROST_FEAT_DOTPROD, 0x6e829420},  // udot v0.4s, v1.16b, v2.16b
+        {FROST_FEAT_FP16, 0x4e421420},     // fadd v0.8h, v1.8h, v2.8h
+        {FROST_FEAT_FHM, 0x4e22ec20},      // fmlal v0.4s, v1.4h, v2.4h
+        {FROST_FEAT_FCMA, 0x6e82cc20},     // fcmla v0.4s, v1.4s, v2.4s, #90
+        {FROST_FEAT_JSCVT, 0x1e7e0001},    // fjcvtzs w1, d0
+        {FROST_FEAT_LRCPC, 0xf8bfc001},    // ldapr x1, [x0]
+        {FROST_FEAT_LRCPC2, 0xd9408001},   // ldapur x1, [x0, #8]
+        {FROST_FEAT_FLAGM, 0xba01842f},    // rmif x1, #3, #15
+        {FROST_FEAT_FLAGM2, 0xd500405f},   // axflag
+        {FROST_FEAT_FRINTTS, 0x1e684020},  // frint32z d0, d1
+    };
+    CPU cpu;
+    CHECK(cpu.map(0x10000, 4096) && cpu.map(0x20000, 4096));
+    uint64_t covered = 0;
+    uint64_t pc = 0x10000;
+    for (const auto& c : kCases) {
+        covered |= c.feature;
+        const uint32_t code[] = {c.word, svc()};
+        CHECK(cpu.write(pc, code, sizeof(code)));
+        pc += sizeof(code);
+    }
+    CHECK(covered == frost_cpu_features());
+    CHECK(cpu.protect(0x10000, 4096, ReadExec));
+    pc = 0x10000;
+    for (const auto& c : kCases) {
+        for (const bool interpreted : {false, true}) {
+            cpu.set_pc(pc);
+            cpu.set_x(0, 0x20000);
+            const ExitReason reason = interpreted ? cpu.run(2) : cpu.run();
+            if (reason != ExitReason::SupervisorCall) {
+                std::fprintf(stderr, "FAIL feature word %08x, %s\n", c.word, interpreted ? "interpreter" : "JIT");
+                ++failures;
+            }
+        }
+        pc += 8;
+    }
+}
+
+// A fork while siblings run and translate. The child goes on with the inherited code, translates new code, and has
+// siblings of its own.
+static void test_fork() {
+    CPU cpu;
+    map_stop_loops(cpu);
+    CHECK(cpu.map(0x20000, 4096));
+    const int fd = memfd_create("frost-fork", MFD_CLOEXEC);
+    CHECK(fd >= 0 && ftruncate(fd, 4096) == 0 && cpu.map_shared(0x30000, 4096, fd));
+    close(fd);
+    std::vector<std::unique_ptr<CPU>> loops;
+    for (int i = 0; i < 2; ++i) loops.push_back(cpu.create_vcpu());
+    std::atomic<bool> done{false};
+    std::atomic<int> running{static_cast<int>(loops.size())};
+    std::vector<std::thread> threads;
+    for (auto& loop : loops)
+        threads.emplace_back([&cpu = *loop, &done, &running] {
+            while (!done.load(std::memory_order_acquire)) { cpu.set_pc(0x10040); cpu.run(); }
+            --running;
+        });
+    threads.emplace_back([&] {  // takes the translator's locks and has the loops translated again and again
+        while (!done.load(std::memory_order_acquire)) {
+            loops[0]->invalidate(0x10000, 4096);
+            std::this_thread::yield();
+        }
+    });
+    auto child = [&] {
+        loops.clear();  // their threads are gone
+        const uint32_t code[] = {add_x_imm(0, 0, 1), svc(7)};
+        if (!cpu.write(0x20000, code, sizeof(code)) || !cpu.protect(0x20000, 4096, ReadExec)) return 1;
+        cpu.set_pc(0x20000);
+        cpu.set_x(0, 41);
+        if (cpu.run() != ExitReason::SupervisorCall || cpu.get_x(0) != 42) return 2;
+        const uint64_t mark = 0x1234;
+        if (!cpu.write(0x30000, &mark, sizeof(mark))) return 3;
+        auto sibling = cpu.create_vcpu();
+        if (!sibling) return 4;
+        sibling->set_pc(0x10040);
+        std::atomic<bool> stopped{false};
+        std::thread runner([&] { sibling->run(); stopped = true; });
+        while (!stopped) { sibling->stop(); std::this_thread::yield(); }
+        runner.join();
+        return sibling->exit_reason() == ExitReason::Stopped ? 0 : 5;
+    };
+    for (int i = 0; i < 25 && !failures; ++i) {
+        CHECK(cpu.before_fork());
+        const pid_t pid = fork();
+        if (pid == 0) {
+            alarm(20);  // a lock nobody will release ends the child here
+            cpu.after_fork_child();
+            _exit(child());
+        }
+        cpu.after_fork_parent();
+        int status = -1;
+        CHECK(pid > 0 && waitpid(pid, &status, 0) == pid);
+        if (status) { std::fprintf(stderr, "FAIL fork child %d: status %#x\n", i, status); ++failures; }
+        uint64_t word = 0;
+        CHECK(cpu.read(0x20000, &word, sizeof(word)) && word == 0);  // the child's own copy
+        CHECK(cpu.read(0x30000, &word, sizeof(word)) && word == 0x1234);
+    }
+    done.store(true, std::memory_order_release);
+    while (running.load()) { for (auto& loop : loops) loop->stop(); std::this_thread::yield(); }
+    for (auto& thread : threads) thread.join();
 }
 
 // The loop scans and the block splitter ask the translator which instructions the interpreter steps.
@@ -891,6 +1016,8 @@ int main() {
     test_system_instructions();
     test_rounding_modes();
     test_interpreter_fallback();
+    test_features();
+    test_fork();
     test_c_api();
     if (failures) {
         std::fprintf(stderr, "frost_cpu_api: %d failure(s)\n", failures);

@@ -496,7 +496,7 @@ public:
         explicit StCodeScope(FrostJIT& j) : jit(j), st(!j.mt_active()), outer(st && j.st_code_running_) { if (st) jit.st_code_running_ = true; }
         ~StCodeScope() { if (st) jit.st_code_running_ = outer; }
     };
-    // Emulator::fork_guest keeps the JIT in a fork child (a Zygote child starts with its parent's translations):
+    // Emulator::fork_guest and frost::CPU keep the JIT in a fork child (it starts with its parent's translations):
     // it takes every lock a translation, publication or invalidation holds, all or none, and forks only with
     // them held; the child re-creates them, since their owner's peers do not exist there, and restarts the
     // preemption ticker MT code relies on. The code buffer is private, so each process changes only its copy.

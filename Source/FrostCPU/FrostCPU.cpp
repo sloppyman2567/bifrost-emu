@@ -9,15 +9,20 @@
 #include "FrostJIT/Runtime/Dispatch/Preemption.hpp"
 #include "Interpreter/Core/Interpreter.hpp"
 #include "System/Core/CPU.hpp"
+#include "System/Core/ExclusiveMonitor.hpp"
 #include "System/Core/HostFloat.hpp"
 #include "System/Core/NativeLibc.hpp"
 #include "System/Core/SignalAbi.hpp"
 #include "System/Memory/Memory.hpp"
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <mutex>
+#include <new>
 #include <shared_mutex>
 #include <string>
+#include <thread>
 #include <utility>
 
 namespace frost {
@@ -56,6 +61,29 @@ struct AddressSpace {
         arm64emu::frost_invalidate_range(*jit, addr, size, CodeInvalidation::CacheMaintenance);
         for (auto [alias, length] : memory.executable_aliases(addr, size))
             arm64emu::frost_invalidate_range(*jit, alias, length, CodeInvalidation::CacheMaintenance);
+    }
+
+    // The locks a fork child must not inherit from another thread, all or none. Running siblings keep `execution`
+    // shared for as long as they run, so it is shared here too: that keeps host memory changes out.
+    bool try_lock_for_fork() {
+        if (!execution.try_lock_shared()) return false;
+        if (memory.mutex_for_fork().try_lock()) {
+            if (arm64emu::frost_try_lock_for_fork(*jit)) return true;
+            memory.mutex_for_fork().unlock();
+        }
+        execution.unlock_shared();
+        return false;
+    }
+    void unlock_after_fork() {
+        arm64emu::frost_unlock_after_fork(*jit);
+        memory.mutex_for_fork().unlock();
+        execution.unlock_shared();
+    }
+    void reset_after_fork_child() {
+        arm64emu::frost_reset_after_fork_child(*jit);
+        memory.reset_mutex_in_fork_child();
+        new (&execution) std::shared_mutex();  // it counts the parent's running vCPUs
+        arm64emu::g_exclusive_monitor.unlock_all_in_fork_child();
     }
 };
 // The core expects the default MXCSR. The calling program may round or flush its own way, and gets that back.
@@ -198,6 +226,20 @@ std::unique_ptr<CPU> CPU::create_vcpu() {
 }
 
 CPU::~CPU() = default;
+
+bool CPU::before_fork() {
+    // Trying, not waiting: a thread that holds one of the locks may need another.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    auto pause = std::chrono::microseconds(20);
+    while (!impl_->space->try_lock_for_fork()) {
+        if (std::chrono::steady_clock::now() >= deadline) return false;
+        std::this_thread::sleep_for(pause);
+        pause = std::min(pause * 2, std::chrono::microseconds(2000));
+    }
+    return true;
+}
+void CPU::after_fork_parent() { impl_->space->unlock_after_fork(); }
+void CPU::after_fork_child() { impl_->space->reset_after_fork_child(); }
 
 bool CPU::map(uint64_t addr, uint64_t size, uint8_t prot) {
     auto& space = *impl_->space;

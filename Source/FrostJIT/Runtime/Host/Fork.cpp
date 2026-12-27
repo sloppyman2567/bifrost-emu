@@ -1,4 +1,4 @@
-// Fork.cpp — a JIT that a fork child keeps (Emulator::fork_guest).
+// Fork.cpp — a JIT that a fork child keeps (Emulator::fork_guest, frost::CPU::before_fork).
 //
 // A host fork copies only the forking thread. Every lock another thread may hold while it translates, publishes
 // or invalidates is taken before the fork, so the child finds the JIT's tables consistent, and re-created in the

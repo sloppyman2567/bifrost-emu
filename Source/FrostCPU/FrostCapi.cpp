@@ -10,6 +10,12 @@ struct frost_cpu {
 
 extern "C" {
 const char* frost_cpu_version(void) { return FROST_VERSION_STRING; }
+uint64_t frost_cpu_features(void) {
+    return FROST_FEAT_LSE | FROST_FEAT_CRC32 | FROST_FEAT_AES | FROST_FEAT_PMULL | FROST_FEAT_SHA1 | FROST_FEAT_SHA256 |
+           FROST_FEAT_SHA512 | FROST_FEAT_SHA3 | FROST_FEAT_RDM | FROST_FEAT_DOTPROD | FROST_FEAT_FP16 | FROST_FEAT_FHM |
+           FROST_FEAT_FCMA | FROST_FEAT_JSCVT | FROST_FEAT_LRCPC | FROST_FEAT_LRCPC2 | FROST_FEAT_FLAGM |
+           FROST_FEAT_FLAGM2 | FROST_FEAT_FRINTTS;
+}
 
 frost_cpu* frost_cpu_new(void) {
     try { return new frost_cpu{std::make_unique<frost::CPU>()}; }
@@ -23,6 +29,10 @@ frost_cpu* frost_cpu_create_vcpu(frost_cpu* sibling) {
     } catch (...) { return nullptr; }
 }
 void frost_cpu_free(frost_cpu* cpu) { delete cpu; }
+
+int frost_cpu_before_fork(frost_cpu* cpu) { return cpu && cpu->impl->before_fork(); }
+void frost_cpu_after_fork_parent(frost_cpu* cpu) { if (cpu) cpu->impl->after_fork_parent(); }
+void frost_cpu_after_fork_child(frost_cpu* cpu) { if (cpu) cpu->impl->after_fork_child(); }
 
 int frost_cpu_map(frost_cpu* cpu, uint64_t addr, uint64_t size, uint8_t prot) {
     return cpu && cpu->impl->map(addr, size, prot);

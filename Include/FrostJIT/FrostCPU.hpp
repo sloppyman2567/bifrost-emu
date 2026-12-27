@@ -25,9 +25,8 @@ enum class ExitReason : uint8_t {
 };
 
 // Linux AT_HWCAP for programs run on this CPU: FP, ASIMD, CRC32 and ATOMICS, the optional features the decoder
-// accepts. AES, PMULL, SHA1, SHA2, SHA512, SHA3, RDM, DotProd, FP16, FHM, FCMA, JSCVT, LRCPC, LRCPC2, FlagM and FRINTTS also
-// run, but are not reported. AT_HWCAP2 is 0 (no BTI, no PAC). Change it together with the decoder's fp_decode allocation
-// predicates and the ID registers in its decode_system.
+// reports. More of them run: frost_cpu_features() in frost_cpu.h has the full list. AT_HWCAP2 is 0 (no BTI, no PAC). Change
+// it together with the ID registers in the decoder's decode_system.
 inline constexpr uint64_t kLinuxHwcap = (1ULL << 0) | (1ULL << 1) | (1ULL << 7) | (1ULL << 8);
 
 // Guest page permissions; bit values match Memory's GUEST_PROT_*.
@@ -63,6 +62,16 @@ public:
     // Siblings share memory and translations and may run on separate threads.
     // Returns null while the address space is busy. Any sibling can outlive its creator.
     std::unique_ptr<CPU> create_vcpu();
+
+    // Around a host fork() that the child goes on from without exec. Other siblings may be running. Call these on the
+    // forking thread, for one vCPU of each address space, outside its own runs, and nothing else on that address space
+    // in between. before_fork returns false, with nothing held, if the address space stays busy for 3 seconds. After a
+    // fork, also a failed one, the parent calls after_fork_parent; the child calls after_fork_child. The child keeps
+    // memory (map_shared ranges stay shared) and translations. Destroy the siblings that other threads ran there, or
+    // set their whole state before running them.
+    bool before_fork();
+    void after_fork_parent();
+    void after_fork_child();
 
     // Guest memory: vacant page-aligned address, size rounded up to a page.
     // Stop all siblings before host memory changes. Map/protect/unmap/write
