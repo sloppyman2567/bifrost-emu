@@ -549,7 +549,7 @@ bool decode(DecodedInst& d, uint32_t inst) {
     // programs that use 128-bit NEON operations.
     case 0x0E: case 0x0F: case 0x2E:
     case 0x4E: case 0x6E: case 0x4F: {
-        if ((inst >> 31) & 1) return false;
+        if (((inst >> 31) & 1) && !fp_decode::is_sha3(inst)) return false;
         if (fp_decode::is_unallocated_advsimd_imm(inst) ||
             fp_decode::is_unallocated_advsimd_three(inst) ||
             fp_decode::is_unallocated_advsimd_misc(inst)) {

@@ -1,7 +1,7 @@
 // Crypto.hpp — ARMv8 Crypto Extensions.
 // Included by Dispatch.cpp, not a separate TU.
 //
-// Implements the AES, SHA1, SHA256, and PMULL/PMULL2 instructions from
+// Implements the AES, SHA1, SHA256, SHA3, and PMULL/PMULL2 instructions from
 // the ARMv8 Crypto Extensions. These are essential for:
 //   - Encrypted game assets (AES-CTR/AES-GCM asset packs)
 //   - TLS implementations (BoringSSL, OpenSSL use these when available)
@@ -13,8 +13,8 @@
 // GF(2^8) multiply is computed on the fly in aes_gmul() — no startup
 // table build.
 //
-// AES/PMULL are native in the JIT (SIMD.cpp); only
-// SHA1/SHA256 fall back to CALL_INTERP here.
+// PMULL and SHA3 are native in the JIT; AES, SHA1 and SHA256 fall back
+// to CALL_INTERP here.
 //
 // Encoding reference (verified against binutils `sha1c q0,s1,v2.4s` etc.):
 //   AESE    Vd.16B, Vn.16B        0x4E284800  mask 0xFFFFFC00
@@ -33,6 +33,10 @@
 //   SHA256SU1 Vd.4S, Vn.4S, Vm.4S 0x5E006000  mask 0xFFE0FC00  (3-operand)
 //   PMULL   Vd.1Q, Vn.1D, Vm.1D   0x0EE0E000  mask 0xFFE0FC00
 //   PMULL2  Vd.1Q, Vn.2D, Vm.2D   0x4EE0E000  mask 0xFFE0FC00
+//   EOR3    Vd, Vn, Vm, Va .16B   0xCE000000  mask 0xFFE08000  (4-operand)
+//   BCAX    Vd, Vn, Vm, Va .16B   0xCE200000  mask 0xFFE08000  (4-operand)
+//   RAX1    Vd.2D, Vn.2D, Vm.2D   0xCE608C00  mask 0xFFE0FC00
+//   XAR     Vd.2D, Vn.2D, Vm.2D, #imm6  0xCE800000  mask 0xFFE00000
 //
 // IMPORTANT: SHA1C/SHA1P/SHA1M have an unusual operand layout:
 //   Qd = accumulator (128-bit), Sn = "constant" word from Vn[0],
@@ -353,6 +357,26 @@ static inline bool exec_crypto(uint32_t op, CPU& cpu) {
         }
         memcpy(&cpu.v[rd].lo, state, 8);
         memcpy(&cpu.v[rd].hi, state + 8, 8);
+        return true;
+    }
+    // ── SHA3: EOR3, BCAX, RAX1, XAR ────────────────────────────────
+    // Two 64-bit lanes each. All sources are read before Vd is written.
+    if (fp_decode::is_sha3(op)) {
+        const auto n = cpu.v[rn], m = cpu.v[rm], a = cpu.v[(op >> 10) & 0x1F];
+        const unsigned amount = (op >> 10) & 0x3F;
+        auto lane = [&](uint64_t x, uint64_t y, uint64_t z) -> uint64_t {
+            switch ((op >> 21) & 7) {
+                case 0: return x ^ y ^ z;                        // EOR3
+                case 1: return x ^ (y & ~z);                     // BCAX
+                case 3: return x ^ ((y << 1) | (y >> 63));       // RAX1
+                default: {                                       // XAR
+                    const uint64_t mixed = x ^ y;
+                    return amount ? (mixed >> amount) | (mixed << (64 - amount)) : mixed;
+                }
+            }
+        };
+        cpu.v[rd].lo = lane(n.lo, m.lo, a.lo);
+        cpu.v[rd].hi = lane(n.hi, m.hi, a.hi);
         return true;
     }
     // ── SHA1H (0x5E280800) ─────────────────────────────────────────

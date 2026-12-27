@@ -64,6 +64,9 @@ static const struct { uint32_t bad, good; const char *what; } cases[] = {
     {0x4fe09041, 0x4fc09041, "FMUL by element .2d with L"},
     {0x5e410441, 0x5e010441, "scalar DUP with bit 22"},
     {0x7e20d441, 0x7ea0d441, "scalar U=1 opcode 11010 / FABD"},
+    {0xce038041, 0xce030041, "EOR3 with bit 15"},
+    {0xce238041, 0xce230041, "BCAX with bit 15"},
+    {0xcea30041, 0xce830041, "bits 23:21 = 5 / XAR"},
 };
 enum { N = sizeof(cases) / sizeof(cases[0]) };
 
