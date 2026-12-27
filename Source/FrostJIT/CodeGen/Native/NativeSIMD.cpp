@@ -407,6 +407,8 @@ template<NativeSimdKind K> void run(CPU* cpu, uint32_t w) {
         exec_half_simd(w,*cpu); return;
     } else if constexpr(K==NativeSimdKind::HalfScalar) {
         exec_half_scalar(w,*cpu); return;
+    } else if constexpr(K==NativeSimdKind::Complex) {
+        exec_complex(w,*cpu); return;
     } else if constexpr(K==NativeSimdKind::Sha3) {
         const Vec a=read(cpu,(w>>10)&31);
         const unsigned op=(w>>21)&7, amount=(w>>10)&63;

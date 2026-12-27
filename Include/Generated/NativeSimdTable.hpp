@@ -59,7 +59,8 @@ namespace arm64emu {
     X(Dot) \
     X(RoundSizedFp) \
     X(HalfSimd) \
-    X(HalfScalar)
+    X(HalfScalar) \
+    X(Complex)
 
 enum class NativeSimdKind : uint8_t {
     None,
@@ -243,6 +244,9 @@ inline NativeSimdKind classify_native_simd(uint32_t w) {
     if ((w & 0xFFE07C00U) == 0x1EE04000U && ((w >> 15 & 63) <= 3 || ((w >> 15 & 63) >= 8 && (w >> 15 & 63) <= 15 && (w >> 15 & 63) != 13))) return K::HalfScalar;  // H_ONE
     if ((w & 0xFFC00000U) == 0x1FC00000U) return K::HalfScalar;  // H_MULADD
     if ((w & 0xFFE01FE0U) == 0x1EE01000U) return K::HalfScalar;  // H_MOV_IMM
+    if ((w & 0xBF20EC00U) == 0x2E00E400U && (sz && (sz < 3 || q))) return K::Complex;  // FCADD
+    if ((w & 0xBF20E400U) == 0x2E00C400U && (sz && (sz < 3 || q))) return K::Complex;  // FCMLA
+    if ((w & 0xBF009400U) == 0x2F001000U && ((sz == 1 && (q || !(w >> 11 & 1))) || (sz == 2 && q && !(w >> 21 & 1)))) return K::Complex;  // FCMLA_E
     return K::None;
 }
 

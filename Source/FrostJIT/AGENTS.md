@@ -260,8 +260,8 @@ A new history section can make an older "not measured" or "next section" line wr
   helper (hosts without SSE4.1) reads a guest GPR and must still flush. Test `jit_fp_frint_current` and `jit_native_simd_gen` with AVX2 off too.
 - A body that uses YMM (`emit_vex3` with `l256`) stays in YMM0-2, runs `vzeroupper` before any legacy-encoded SSE (the rest of the
   code buffer is legacy SSE) and needs `has_avx2()`. A body that borrows XMM3 or higher
-  must be refused by `native_simd_cache_compatible`: the byte and halfword `SatRoundShift` is the one YMM user, and its `.16b` form
-  needs XMM3. `jit_native_simd_gen` covers each form; aliasing and exhaustive lane values were checked with a throwaway QEMU
+  must be refused by `native_simd_cache_compatible`: the byte and halfword `SatRoundShift` and the `.8h` half-precision forms use YMM, and the
+  `.16b` `SatRoundShift` needs XMM3. `jit_native_simd_gen` covers each form; aliasing and exhaustive lane values were checked with a throwaway QEMU
   comparison (see the history).
 - A block that starts a registered guest `memcpy`/`memmove`/`memset` or `inflate` (`NativeLibcRoutines`, `Emulator::native_libc()`)
   begins with `emit_native_libc_entry`, emitted at the chain entry before anything is cached. Only the memory routines get the size
@@ -375,9 +375,13 @@ A new history section can make an older "not measured" or "next section" line wr
   source is read. The generated fixture pins V0-V2, so a change there also needs a differential over aliased and high registers.
 - FRECPS, FRSQRTS, FRECPE and FRSQRTE `.2s`/`.4s` are native for ordinary lanes; the rest, and `.2d`, take the `Reciprocal` helper, which follows
   FPCR and sets the FPSR exception bits exactly. A plain `vfnmadd` gives the right numbers and loses IXC, so the steps run natively only
-  once FPSR.IXC is set (it accumulates) and FPCR.FZ is clear (IDC). The cold step of this kind calls the helper, not the interpreter
+  once FPSR.IXC is set (it accumulates) and FPCR.FZ is clear (IDC). The cold step of the kinds in `steps_in_helper` calls the helper, not the interpreter
   (`emit_fp_interp_step`): zeros and infinities are ordinary input here. `jit_simd_recip` compares both with QEMU, with FPSR clear and
   with IXC set; only the second reaches the native steps. `sequence_fuzz.py` ignores the exception bits unless given `--ignore-fpsr 0`.
+- Half precision (`HalfSIMDInline.cpp`, needs AVX2, FMA3 and F16C) computes in single. `half_plan` says what a word computes and which
+  vectors it reads, for the emitter and the vector cache alike. XMM1 collects the lanes for the helper: NaN, FPCR.FZ16 set, and in a
+  multiply-add a single result on the midpoint of two halves (about 1 in 1000 lanes), where a second rounding could go wrong. A scalar's
+  unused lanes are 0, but 0 - 0 can leave -0 in them, so they are cleared after narrowing. `jit_fp16` covers this with random numbers.
 - Vector FMLA/FMLS by element are `SIMD_FP_FMA` with a lane (`fp_decode::vector_fp_fma_by_element`,
   checked before the native SIMD table). Single-register LD1R is `LOAD_MEM` + `SIMD_DUP`.
 - `fixed_effects` in `CodeGen/FloatSIMD/SIMD/Dispatch.cpp` describes straight-line bodies with fixed scratch.

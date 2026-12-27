@@ -1,5 +1,5 @@
-// HalfFloat.hpp — half-precision arithmetic (FEAT_FP16) and the widening multiply-adds (FEAT_FHM), for the interpreter
-// and the JIT's native SIMD helpers.
+// HalfFloat.hpp — half-precision arithmetic (FEAT_FP16), the widening multiply-adds (FEAT_FHM) and the complex
+// instructions of every precision (FEAT_FCMA), for the interpreter and the JIT's native SIMD helpers.
 //
 // An operand widens to double exactly, the shared Arm helpers of FloatCommon.hpp compute in double, and the result is
 // rounded to half as FPCR.RMode says. Both steps round the same way, so directed modes cannot differ from one rounding.
@@ -322,5 +322,61 @@ static inline bool exec_half_scalar(uint32_t op, CPU& cpu) {
     uint16_t out = n;
     if (opcode) half_unary(cpu, kUnary[opcode].u, kUnary[opcode].a, kUnary[opcode].opcode, n, out);
     return to_vector(out);
+}
+// FCADD and FCMLA (vector, and FCMLA by element) on pairs of lanes, real part first.
+template <typename U, typename Add, typename MulAdd>
+static inline void complex_lanes(uint32_t op, CPU& cpu, bool element, Add add, MulAdd muladd) {
+    constexpr U sign = U(U{1} << (8 * sizeof(U) - 1));
+    constexpr unsigned count = 16 / sizeof(U);
+    const unsigned rd = op & 31, lanes = (op >> 30) & 1 ? count : count / 2;
+    U n[count], m[count], d[count], out[count]{};
+    auto read = [&](U* to, unsigned reg) {
+        memcpy(to, &cpu.v[reg].lo, 8);
+        memcpy(reinterpret_cast<uint8_t*>(to) + 8, &cpu.v[reg].hi, 8);
+    };
+    read(n, (op >> 5) & 31);
+    read(m, (op >> 16) & 31);
+    read(d, rd);
+    const unsigned h = (op >> 11) & 1, l = (op >> 21) & 1, index = sizeof(U) == 2 ? h << 1 | l : h;
+    const bool is_add = !element && ((op >> 13) & 7) == 7;
+    const unsigned rotation = is_add ? ((op >> 12) & 1 ? 3 : 1) : (op >> (element ? 13 : 11)) & 3;
+    for (unsigned re = 0; re < lanes; re += 2) {
+        const unsigned from = element ? 2 * index : re, im = re + 1;
+        // The two factors out of Vm: turned by the rotation.
+        const U first = rotation & 1 ? m[from + 1] : m[from], second = rotation & 1 ? m[from] : m[from + 1];
+        const U x = rotation == 1 || rotation == 2 ? U(first ^ sign) : first, y = rotation >= 2 ? U(second ^ sign) : second;
+        if (is_add) {
+            out[re] = add(n[re], x);
+            out[im] = add(n[im], y);
+        } else {
+            const U part = rotation & 1 ? n[im] : n[re];
+            out[re] = muladd(d[re], part, x);
+            out[im] = muladd(d[im], part, y);
+        }
+    }
+    memcpy(&cpu.v[rd].lo, out, 8);
+    memcpy(&cpu.v[rd].hi, reinterpret_cast<uint8_t*>(out) + 8, 8);
+}
+static inline bool exec_complex(uint32_t op, CPU& cpu) {
+    const bool element = (op & 0xBF009400) == 0x2F001000, q = (op >> 30) & 1;
+    if (!element && (op & 0xBF20EC00) != 0x2E00E400 && (op & 0xBF20E400) != 0x2E00C400) return false;
+    const unsigned size = (op >> 22) & 3;
+    if (size == 0 || (size == 3 && (element || !q))) return false;
+    if (element && (size == 1 ? !q && ((op >> 11) & 1) : !q || ((op >> 21) & 1))) return false;
+    const uint32_t fpcr = cpu.fpcr;
+    const bool dn = (fpcr >> 25) & 1;
+    if (size == 1) {
+        complex_lanes<uint16_t>(op, cpu, element, [&](uint16_t a, uint16_t b) { return half_binop(ArmFpOp::Add, a, b, fpcr); },
+                                [&](uint16_t a, uint16_t b, uint16_t c) { return half_muladd(a, b, c, fpcr); });
+    } else if (size == 2) {
+        auto f = [](uint32_t v) { return fp_from<float>(v); };
+        complex_lanes<uint32_t>(op, cpu, element, [&](uint32_t a, uint32_t b) { return fp_bits(arm_fp_binop(ArmFpOp::Add, f(a), f(b), dn)); },
+                                [&](uint32_t a, uint32_t b, uint32_t c) { return fp_bits(arm_fp_muladd(f(a), f(b), f(c), dn)); });
+    } else {
+        auto f = [](uint64_t v) { return fp_from<double>(v); };
+        complex_lanes<uint64_t>(op, cpu, element, [&](uint64_t a, uint64_t b) { return fp_bits(arm_fp_binop(ArmFpOp::Add, f(a), f(b), dn)); },
+                                [&](uint64_t a, uint64_t b, uint64_t c) { return fp_bits(arm_fp_muladd(f(a), f(b), f(c), dn)); });
+    }
+    return true;
 }
 } // namespace arm64emu

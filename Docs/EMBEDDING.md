@@ -53,7 +53,7 @@ linked.
 
 To run Linux programs on it, report `frost::kLinuxHwcap` as `AT_HWCAP`. It lists the
 optional features to report. These run too, but aren't in it: AES, PMULL, SHA1, SHA2, SHA512,
-SHA3, SQRDMLAH/SQRDMLSH, UDOT/SDOT, half precision (FP16, FMLAL/FMLSL), FJCVTZS, LDAPR, LDAPUR/STLUR, RMIF/SETF8/SETF16 and
+SHA3, SQRDMLAH/SQRDMLSH, UDOT/SDOT, half precision (FP16, FMLAL/FMLSL), FCMLA/FCADD, FJCVTZS, LDAPR, LDAPUR/STLUR, RMIF/SETF8/SETF16 and
 FRINT32/FRINT64. `Tests/FrostRun/` is a small example: it runs static
 Linux programs on this API alone, with threads, futexes and anonymous memory.
 

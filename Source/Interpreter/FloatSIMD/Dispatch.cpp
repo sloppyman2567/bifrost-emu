@@ -290,7 +290,7 @@ __attribute__((noinline)) static void execute_fp(ExecutionContext& ctx, uint32_t
             if (exec_crypto(op, cpu)) return;
             if (exec_reciprocal(op, cpu)) return;
             if (exec_sqrdmlah(op, cpu) || exec_dot(op, cpu) || exec_frint_sized(op, cpu)) return;
-            if (exec_half_simd(op, cpu)) return;
+            if (exec_half_simd(op, cpu) || exec_complex(op, cpu)) return;
             if (interp_exec_simd_dp_groups(ctx, f, cpu)) return;
             // Fallback: any SIMD_DP op we don't model used to be silently
             // NOP'd — "incorrect but lets glibc continue", with wrong FP

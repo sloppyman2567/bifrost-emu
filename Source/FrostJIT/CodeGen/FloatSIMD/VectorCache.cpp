@@ -13,6 +13,7 @@
 // Precise exits and NaN recovery publish the actual layout at that point.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/CodeGen/Native/NativeSIMD.hpp"
+#include "FrostJIT/CodeGen/Native/HalfSIMD.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 namespace arm64emu {
 
@@ -67,6 +68,12 @@ bool FrostJIT::vec_inst_operands(const IRInst& inst, uint32_t& reads, uint32_t& 
             if (!native_simd_cache_compatible(w)) return false;
             const auto kind = classify_native_simd(w);
             write(w & 31);
+            if (kind == NativeSimdKind::HalfSimd || kind == NativeSimdKind::HalfScalar) {
+                const HalfPlan plan = half_plan(w);
+                for (const int v : {plan.n, plan.m, plan.acc})
+                    if (v >= 0) read(static_cast<unsigned>(v));
+                return true;
+            }
             // INS from a general register keeps the rest of Vd; its Rn is not a vector.
             if (kind == NativeSimdKind::Insert) read(w & 31);
             else if (kind != NativeSimdKind::ImmediateFp) read((w >> 5) & 31);
@@ -76,13 +83,15 @@ bool FrostJIT::vec_inst_operands(const IRInst& inst, uint32_t& reads, uint32_t& 
                 kind == NativeSimdKind::TestBits || kind == NativeSimdKind::AbsDiffAcc ||
                 kind == NativeSimdKind::SatAddSub || kind == NativeSimdKind::SatRoundShift ||
                 kind == NativeSimdKind::PairwiseFp || kind == NativeSimdKind::Sha3 || kind == NativeSimdKind::Dot ||
+                kind == NativeSimdKind::Complex ||
                 (kind == NativeSimdKind::Reciprocal && ((w >> 10) & 1)))  // the steps; an estimate has one source
                 read((w >> 16) & 31);
             // A halfword element by index names Vm in four bits (bit 20 belongs to the index).
             if (kind == NativeSimdKind::SatMulHigh)
                 read((w >> 16) & (((w >> 24) & 1) && ((w >> 22) & 3) == 1 ? 15 : 31));
             if (kind == NativeSimdKind::Select || kind == NativeSimdKind::MultiplyAdd ||
-                kind == NativeSimdKind::AbsDiffAcc || kind == NativeSimdKind::Dot)
+                kind == NativeSimdKind::AbsDiffAcc || kind == NativeSimdKind::Dot ||
+                kind == NativeSimdKind::Complex)  // FCADD does not read Vd; naming it is harmless
                 read(w & 31);
             // EOR3 and BCAX name a third source; RAX1 and XAR (bits 23:22 not zero) don't.
             if (kind == NativeSimdKind::Sha3 && !((w >> 22) & 3))
