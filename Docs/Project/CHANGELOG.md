@@ -31,6 +31,10 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - A benchmark is kept when the game crashes, closes itself or is stopped. Bifrost saves it every 5 seconds while it records, so at
   most the last few seconds are missing.
 - In an app's **Benchmarks** settings, the outline around **Copy results** fits the button again once it says **Copied**.
+- The library keeps showing which games are running while the **Bifrost updates** window is open. Before, the cards stood still until you
+  closed it.
+- With a keyboard or gamepad, the chosen button in a window has one outline, without a second box around its text. The **Google account**
+  window and the yes or no questions have that outline now too.
 
 ## [2.4.1] — Plants vs. Zombies FREE is playable (2026-12-25)
 

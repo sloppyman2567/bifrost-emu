@@ -342,12 +342,14 @@ def connect(window, application, backend):
 
 def focus_ring(dialog):
     """Draw a ring around the widget that has the focus inside `dialog`. Check boxes and combo boxes show no focus of their
-    own under the library's stylesheet, and someone steering with a pad cannot tell where they are."""
+    own under the library's stylesheet, and someone steering with a pad cannot tell where they are. The stylesheet turns off
+    Qt's own mark on the buttons of a dialog with the `focusring` property: Fusion draws a second box inside the ring."""
     from qt_binding.QtCore import QEvent, QObject, QPoint, QRect, QTimer, Qt
     from qt_binding.QtGui import QRegion
     from qt_binding.QtWidgets import QAbstractScrollArea, QApplication, QFrame, QScrollBar
 
     application = QApplication.instance()
+    dialog.setProperty("focusring", True)
     ring = QFrame(dialog); ring.setObjectName("focusring")
     ring.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     ring.setStyleSheet("QFrame#focusring { border: 3px solid palette(highlight); border-radius: 9px; background: transparent; }")

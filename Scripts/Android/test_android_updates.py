@@ -289,7 +289,7 @@ class UpdateDialogTests(unittest.TestCase):
             for outcome in ("cancel", "updated", "fuse"):
                 path = Path(tmp) / outcome / "fixture.AppImage"
                 path.parent.mkdir()
-                trace, failures = [], []
+                trace, failures, installing = [], [], []
                 process = Mock(); process.poll.return_value = None
                 busy = Mock(return_value="Close running apps first.")
                 def fake_download(*args):
@@ -337,9 +337,10 @@ class UpdateDialogTests(unittest.TestCase):
                         patch.object(update, "download", side_effect=fake_download), \
                         patch.object(update, "open_installer", side_effect=fake_launch), \
                         patch.object(update, "installer_result", side_effect=fake_result):
-                    self.assertEqual(update.dialog(parent, root, busy), outcome == "updated")
+                    self.assertEqual(update.dialog(parent, root, busy, installing.append), outcome == "updated")
                 timer.stop(); timer.timeout.disconnect(); timer.deleteLater(); self.application.processEvents()
                 self.assertEqual(trace, [] if outcome == "cancel" else ["download", "run", "exit"])
+                self.assertEqual(installing, {"cancel": [], "updated": [True], "fuse": [True, False]}[outcome])
                 self.assertFalse(failures)
                 self.assertFalse(path.exists())
 

@@ -2433,6 +2433,22 @@ class LauncherLibraryTests(unittest.TestCase):
         self.press(window, pads.DPAD_UP)
         self.assertNotEqual(self.focused(), "QTableWidget")                              # up from the first row leaves too
 
+    def test_a_dialogs_buttons_have_the_ring_and_not_qts_focus_box_too(self):
+        import android_gamepad as pads
+        from qt_binding.QtWidgets import QDialog, QHBoxLayout, QPushButton
+        window = self.pad_window(layout="desktop")
+        style = self.qt.style().objectName()
+        self.qt.setStyle("Fusion"); self.addCleanup(self.qt.setStyle, style)        # it draws the box
+        dialog = QDialog(window); self.dialogs.append(dialog)
+        pads.focus_ring(dialog)
+        layout = QHBoxLayout(dialog); first, second = QPushButton("First"), QPushButton("Second")
+        for button in (first, second): button.setAutoDefault(False); layout.addWidget(button)
+        dialog.open(); first.setFocus(); self.settle(); window.pad_tick()
+        resting = second.grab().toImage()
+        self.press(window, pads.DPAD_RIGHT); self.settle()                          # Qt draws it only after a key or the pad
+        self.assertIs(self.qt.focusWidget(), second)
+        self.assertEqual(second.grab().toImage(), resting)
+
     def test_the_focus_ring_follows_a_scrolled_page(self):
         from qt_binding.QtWidgets import QFrame, QScrollArea, QTabWidget
         window = self.pad_window(layout="desktop")
@@ -3060,6 +3076,27 @@ echo "$2" | tr -d , > {limit}; echo "saved"; echo "Note: something overrides thi
         for state in ("preparing", "running", "stopping"):                  # stopped from a terminal, or slow to end
             rule = card_state(self.app(1, state=state, stop_requested=True))
             self.assertEqual((rule["text"], rule["enabled"]), ("Stopping…", False), state)
+
+    def test_cards_follow_their_games_behind_the_updates_dialog_until_an_installer_opens(self):
+        import android_updates
+        self.settle(lambda: not self.window.refreshing)
+        asked = []
+        self.window.command = lambda args, done=None, env=None, progress=None: asked.append((args, done))
+        self.window.apps = [self.app(1, state="running", session_id="a" * 32)]; self.window.render()
+        card = self.window.cards["org.fixture.g1"]
+        def updates(parent, root, blocker, installing):
+            self.window.refresh(); self.assertEqual(asked[0][0], ["list", "--json"])
+            asked[0][1](0, json.dumps([self.app(1, state="stopped", session_id="a" * 32)]))
+            self.assertEqual(card.action.text(), "Play")
+            self.window.refresh(); installing(True)                         # a listing under way as the installer opens
+            asked[1][1](0, json.dumps([self.app(1, state="running", session_id="a" * 32)]))
+            self.assertEqual(card.action.text(), "Play")                    # is dropped
+            self.window.refresh(); self.assertEqual(len(asked), 2)          # and no command runs beside the installer
+            installing(False); self.window.refresh(); self.assertEqual(len(asked), 3)
+            asked[2][1](0, json.dumps([self.app(1, state="stopped", session_id="a" * 32)]))
+            return False
+        with patch.object(android_updates, "dialog", updates): self.window.check_updates()
+        self.assertEqual(len(asked), 4)                                     # listed once more when it closes
 
     def test_polling_slows_when_idle_and_stops_while_minimized(self):
         from android_launcher import poll_wait

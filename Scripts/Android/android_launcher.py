@@ -1414,6 +1414,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
         QDialogButtonBox {{ dialogbuttonbox-buttons-have-icons: 0; }}
         QDialog QPushButton {{ background: transparent; border: 1px solid {tint(colors["text"], .28)}; border-radius: 9px;
             min-height: 32px; padding: 0 14px; }}
+        QDialog[focusring="true"] QPushButton {{ outline: none; }}
         QDialog QPushButton:hover {{ background: palette(button); }}
         QDialog QPushButton:disabled {{ color: {colors["muted"].name()}; }}
         QDialog QPushButton:default {{ background: palette(highlight); color: palette(highlighted-text); border: none;
@@ -1818,6 +1819,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
         cancel = box.addButton(QMessageBox.StandardButton.Cancel); box.setDefaultButton(cancel); box.setEscapeButton(cancel)
         if danger: accept.setObjectName("danger"); restyle(accept)
         for button in box.buttons(): button.setIcon(QIcon())
+        android_gamepad.focus_ring(box)
         box.exec()
         return box.clickedButton() is accept
 
@@ -2128,6 +2130,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             for widget in (self.sign_in, self.settings, self.remove): row.addWidget(widget)
             row.addStretch(); row.addWidget(close); layout.addLayout(row)
             self.accounts.itemSelectionChanged.connect(self.update_buttons)
+            android_gamepad.focus_ring(self)
             self.timer = QTimer(self); self.timer.timeout.connect(self.refresh); self.timer.start(1500)
             self.refresh()
 
@@ -2212,7 +2215,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.steamos = is_steamos()
             self.jobs, self.pending, self.cards = set(), {}, {}
             self.refreshing, self.outdated, self.apps, self.columns = False, False, [], 0
-            self.checking_updates = False
+            self.checking_updates = False                  # the updates dialog is open
+            self.installer_open = False                    # an installer it opened may be replacing files: no commands
             # The look for a new release every UPDATE_INTERVAL (watch_updates): the thread's Future, the version installed, and the newer one if any.
             self.watching_updates, self.update_look, self.update_retry = False, None, 0.0
             self.cache_limit = ""                          # the disk cache limit as last read (read_disk_cache_limit)
@@ -2816,13 +2820,16 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 return
             self.checking_updates = True
             try:
-                updated = android_updates.dialog(self, ROOT, self.update_blocker)
+                updated = android_updates.dialog(self, ROOT, self.update_blocker, self.set_installer_open)
             finally:
-                self.checking_updates = False
+                self.checking_updates = self.installer_open = False
             if updated:
                 self.close()  # the installer updated the files; a new launcher loads the new code
             else:
                 self.refresh()
+
+        def set_installer_open(self, is_open):
+            self.installer_open = is_open
 
         def prepare_steam(self, app=None):
             import html
@@ -2976,13 +2983,13 @@ def build(state, application, settings=None, pads=None, *, emu=None):
         def refresh(self):
             """List the apps again. Asked for while a listing is under way, that one's answer may be older than what just
             changed: it is dropped and the apps are listed once more."""
-            if self.checking_updates: return
+            if self.installer_open: return
             if self.refreshing: self.outdated = True; return
             self.refreshing, self.outdated, self.polled = True, False, time.monotonic()
             requested_state = self.state
             def loaded(code, output):
                 self.refreshing = False
-                if self.checking_updates: return  # no icon refresh or app activity while the installer can replace files
+                if self.installer_open: return  # no icon refresh or app activity while the installer can replace files
                 if requested_state != self.state or self.outdated: self.refresh(); return
                 try:
                     if code: raise ValueError(short_error(output))

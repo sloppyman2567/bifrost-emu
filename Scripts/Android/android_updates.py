@@ -394,8 +394,9 @@ def installer_result(status, path, root, code):
         detail = ""
     hint = (" This system may need FUSE support to open an AppImage." if "fuse" in detail.lower() else "")
     return False, f"The installer exited with code {code}.{hint} See Update instructions or the release page to try manually."
-def dialog(parent, root, blocker):
-    """The launcher starts one bounded worker per choice; workers never touch Qt or open the installer."""
+def dialog(parent, root, blocker, installing=lambda is_open: None):
+    """The launcher starts one bounded worker per choice; workers never touch Qt or open the installer. `installing` hears
+    True once an installer is open, and False when it has closed without an update: only between the two can it replace files."""
     from android_gamepad import focus_ring
     from qt_binding.QtCore import QEvent, QTimer, Qt, QUrl
     from qt_binding.QtGui import QDesktopServices
@@ -491,7 +492,7 @@ def dialog(parent, root, blocker):
                 if restart:
                     close.setText("Close Asgard")
                 else:
-                    run.show()
+                    installing(False); run.show()
             return
         if task is None:
             return
@@ -541,7 +542,7 @@ def dialog(parent, root, blocker):
         except UpdateError as error:
             message.setText(str(error))
             return
-        close.setEnabled(False); run.hide()
+        installing(True); close.setEnabled(False); run.hide()
         message.setText("Waiting for the installer. Asgard won't start apps or setup while it is open. "
                         "Close the installer if you don't want to update.")
 
