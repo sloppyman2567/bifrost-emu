@@ -15,7 +15,7 @@ and the [core README](../../README.md#build-and-test).
 ## Local Contracts
 
 - Use only the public API (`Include/FrostJIT/FrostCPU.hpp`). `frostjit.mk` builds these files with only `-IInclude`, so an
-  internal header fails to compile. If the runner needs something the API lacks, add it to the API (Machcompat gets it too).
+  internal header fails to compile. If the runner needs something the API lacks, add it to the API (Idunn gets it too).
 - Never invent kernel behaviour. A syscall, flag or signal delivery the runner doesn't implement ends the run with
   `kUnsupportedExit` (125) and names what was missing; return an error only where Linux returns that same error.
 - `map`, `unmap`, `protect` and `create_vcpu` run inside `paused()`, which stops every thread executing guest code

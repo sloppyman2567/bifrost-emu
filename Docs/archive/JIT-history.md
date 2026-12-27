@@ -1530,7 +1530,7 @@ partly tagged address fails the bound check and the interpreter completes the
 access, so a wrong count shows only as slowness. `make verify`, the
 `jit|prctl|guard` set (76 tests), `test_android_bionic.sh` and
 `test_android_native_libc.sh` passed. Not run: the core's own `make check`
-(include check), Machcompat's `make frostlib` build, Android apps or games,
+(include check), Idunn's `make frostlib` build, Android apps or games,
 and cycle measurements on a quiet machine or on hosts with lower IPC.
 
 ## Shared effects for straight-line SIMD (2026-12-19)
