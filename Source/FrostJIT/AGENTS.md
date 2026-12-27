@@ -790,7 +790,9 @@ A new history section can make an older "not measured" or "next section" line wr
   only when the other ten are taken, so after a change here also build once with them first in `ALLOC_REGS` and run
   `make verify`, the `jit` tests and `sequence_fuzz.py`.
 - After a change to loop pins, block exits, chaining, Carry or guarded accesses run `sequence_fuzz.py --programs`: only that mode
-  has loops, branches, calls and memory, and runs a block often enough to promote it.
+  has loops, branches, calls and memory, and runs a block often enough to promote it. It also covers indirect branches, the state a handler sees
+  at a fault, rewritten code and two threads on shared cells (`--extras`), so run it after a change to those too. `--adb` compares with an Arm
+  phone, which shows for the programs of two threads that a mismatch is ours.
 - A bare `0x40` REX selects SIL/DIL over DH/BH: `emit_rex_if_needed` is only for operations
   with no byte register.
 - An instruction past the SSE4.1/FMA3 floor is chosen from `CpuFeatures` at emit time (`has_bmi2()`, `has_lzcnt()`, ...), and the old
