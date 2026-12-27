@@ -65,6 +65,7 @@ FrostJIT::FrostJIT(FrostJIT& core) {
     frame_exit_stub_ = core.frame_exit_stub_;
     fp_step_stub_ = core.fp_step_stub_;
     std::memcpy(nan_fix_stub_, core.nan_fix_stub_, sizeof nan_fix_stub_);
+    std::memcpy(fma_nan_fix_stub_, core.fma_nan_fix_stub_, sizeof fma_nan_fix_stub_);
     disk_cache_checked_ = true;  // the core opened it, or it is off
     disk_cache_ = core.disk_cache_;
     disk_cache_tbi_ = core.disk_cache_tbi_;

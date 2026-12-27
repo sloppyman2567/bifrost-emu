@@ -31,8 +31,7 @@ a mouse, a keyboard, a touchscreen or a gamepad. Linux games run too; you start 
 - **JIT regions.** They help code made of many small functions, and script engines too now. A program that runs a lot of new code for a second
   or two still takes about 5% longer with them. Look at that, and time loading in a game with them on and off, before deciding on a default.
 - **Memory and vector math.** Waydroid is still about twice as fast at allocating memory and was 1.4 to 2 times as fast at some vector and matrix math
-  ([results](../Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid)). Vector math has become faster since, so measure that again. A
-  combined multiply and add that meets a NaN still takes hundreds of cycles.
+  ([results](../Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid)). Vector math has become faster since, so measure that again.
 - **Vulkan games.** They draw straight on their window since 2.3.0. Play longer sessions that way, also on the Steam Deck and on NVIDIA and Intel
   cards, and try ray tracing in a real game.
 - **Fast monitors.** A phone switches its screen to a rate that fits the game. Bifrost doesn't, so a 60 FPS game can look uneven at 144 or 165 Hz.

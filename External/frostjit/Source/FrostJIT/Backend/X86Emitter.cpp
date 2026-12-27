@@ -365,7 +365,8 @@ size_t FrostJIT::emit_call_rel32_placeholder() {
 uint32_t FrostJIT::stub_offset(uint32_t id) const {
     constexpr uint32_t kGuards = sizeof(guard_stub_) / sizeof(uint32_t);
     if (id < kGuards) return guard_stub_[id / 10][id / 2 % 5][id % 2];
-    const uint32_t others[] = {fault_exit_stub_, frame_exit_stub_, fp_step_stub_, nan_fix_stub_[0], nan_fix_stub_[1]};
+    const uint32_t others[] = {fault_exit_stub_, frame_exit_stub_, fp_step_stub_, nan_fix_stub_[0], nan_fix_stub_[1],
+                               fma_nan_fix_stub_[0], fma_nan_fix_stub_[1]};
     static_assert(kGuards + std::size(others) == kStubs);
     return others[id - kGuards];
 }

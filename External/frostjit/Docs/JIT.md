@@ -310,7 +310,8 @@ While guest code runs, the host's MXCSR holds the guest's rounding mode and flus
 Native arithmetic does not set the FPSR exception flags or raise FP traps.
 When a cached packed FADD, FSUB, FMUL or FDIV gives a NaN, a cold path corrects the sign x86 puts on a new NaN
 and carries on. With FPCR.DN set, or two NaN operands of which the second is signalling, the interpreter steps the
-instruction. It also does for a NaN in the other packed operations, such as FMLA. Most packed arithmetic shares its test with
+instruction. FMLA and FMLS have a repair of their own, which works out all lanes again and picks the NaN in Arm's order; a signalling NaN
+or FPCR.DN goes to the interpreter, as does any NaN in the other packed operations. Most packed arithmetic shares its test with
 its neighbours, as described below for scalars.
 Both are shared by the whole JIT. A block only carries a call and, for the step, a [record](../Source/FrostJIT/Compiler/StateRecord.hpp) of which
 host register holds which guest register.

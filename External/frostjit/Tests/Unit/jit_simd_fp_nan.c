@@ -8,7 +8,8 @@
 // The interpreter used host C++ arithmetic, so the NaN it returned depended
 // on how GCC ordered the operands. Expected values match qemu-aarch64.
 // Native JIT exceptional paths must preserve operands, aliases and loop state.
-// FADD, FSUB, FMUL and FDIV correct most NaN lanes natively (emit_packed_nan_fix); nan_pairs checks every kind of pair.
+// FADD, FSUB, FMUL and FDIV correct most NaN lanes natively (emit_packed_nan_fix); nan_pairs checks every kind of pair, and
+// nan_triples every three operands of FMLA and FMLS.
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -92,6 +93,65 @@ static void nan_pairs(void) {
         PAIRS("fadd", '+', "4s"); PAIRS("fsub", '-', "4s"); PAIRS("fmul", '*', "s[2]"); PAIRS("fdiv", '/', "4s");
         #undef PAIRS
     }
+}
+// The same for d + a * b (FMLA) and d - a * b (FMLS), as FPMulAdd has it: the addend's NaN first, a new NaN for infinity times zero
+// even then, and FMLS negates `a` with its NaN. In S and D; the values are the same ones in both widths.
+#define SIGN64 0x8000000000000000u
+#define INF64 0x7FF0000000000000u
+#define QUIET64 0x0008000000000000u
+static uint64_t arm_fma(uint64_t d, uint64_t a, uint64_t b, int minus, int dbl, int dn) {
+    const uint64_t sign = dbl ? SIGN64 : NZ, inf = dbl ? INF64 : INF, quiet = dbl ? QUIET64 : 0x00400000u, none = inf | quiet;
+    if (minus) a ^= sign;
+    const uint64_t v[] = {d, a, b};
+    #define IS_NAN(x) (((x) & ~sign) > inf)
+    const int invalid = ((a & ~sign) == inf && !(b & ~sign)) || ((b & ~sign) == inf && !(a & ~sign));
+    for (int i = 0; i < 3; ++i) if (IS_NAN(v[i]) && !(v[i] & quiet)) return dn ? none : v[i] | quiet;
+    for (int i = 0; i < 3; ++i) if (IS_NAN(v[i])) return dn || invalid ? none : v[i];
+    uint64_t r = 0;
+    if (dbl) __asm__("fmov d0,%1\n fmov d1,%2\n fmov d2,%3\n fmadd d0,d1,d2,d0\n fmov %0,d0" : "=r"(r) : "r"(d), "r"(a), "r"(b) : "v0", "v1", "v2");
+    else __asm__("fmov s0,%w1\n fmov s1,%w2\n fmov s2,%w3\n fmadd s0,s1,s2,s0\n fmov %w0,s0" : "=r"(r) : "r"(d), "r"(a), "r"(b) : "v0", "v1", "v2");
+    return IS_NAN(r) ? none : r;
+    #undef IS_NAN
+}
+// `pad` holds extra code: with more operations around it the one that is checked shares its NaN test.
+#define TRIPLE(name, insn, r, e, pad) \
+    __attribute__((noinline)) static void name(const void* d, const void* a, const void* b, void* out, uint64_t fpcr) { \
+        __asm__ volatile("msr fpcr,%4\n ldr q0,[%0]\n ldr q1,[%1]\n ldr q2,[%2]\n movi v5.2d,#0\n b 1f\n 1: mov v3.16b,v0.16b\n mov v4.16b,v0.16b\n" \
+                         insn " v3." r ",v1." r ",v2." r "\n" pad insn " v4." r ",v1." r ",v2." e "[1]\n b 2f\n 2: stp q3,q4,[%3]\n msr fpcr,xzr" \
+                         :: "r"(d), "r"(a), "r"(b), "r"(out), "r"(fpcr) : "v0", "v1", "v2", "v3", "v4", "v5", "memory"); }
+#define ALONE "b 3f\n 3:"
+#define TWICE "fadd v5.4s,v5.4s,v5.4s\n"
+TRIPLE(fmla_s, "fmla", "4s", "s", ALONE) TRIPLE(fmls_s, "fmls", "4s", "s", ALONE) TRIPLE(fmla_d, "fmla", "2d", "d", ALONE) TRIPLE(fmls_d, "fmls", "2d", "d", ALONE)
+TRIPLE(fmla_s2, "fmla", "4s", "s", TWICE) TRIPLE(fmls_s2, "fmls", "4s", "s", TWICE) TRIPLE(fmla_d2, "fmla", "2d", "d", "") TRIPLE(fmls_d2, "fmls", "2d", "d", "")
+TRIPLE(fmla_h, "fmla", "2s", "s", ALONE) TRIPLE(fmls_h, "fmls", "2s", "s", ALONE)
+static void nan_triples(void) {
+    static void (*const forms[2][5])(const void*, const void*, const void*, void*, uint64_t) =
+        {{fmla_s, fmla_s2, fmla_d, fmla_d2, fmla_h}, {fmls_s, fmls_s2, fmls_d, fmls_d2, fmls_h}};
+    static const uint32_t s[] = {0, NZ, ONE, 0xC0000000u, INF, 0xFF800000u, QN1, 0xFFC00002u, SN3, 0xFF800004u, DN};
+    static const uint64_t w[] = {0, SIGN64, 0x3FF0000000000000u, 0xC000000000000000u, INF64, INF64 | SIGN64, INF64 | QUIET64 | 1,
+                                 INF64 | SIGN64 | QUIET64 | 2, INF64 | 3, INF64 | SIGN64 | 4, INF64 | QUIET64};
+    enum { N = sizeof s / sizeof *s, ALL = N * N * N };
+    for (int i = 0; i < 2 * ALL; ++i)
+        for (int minus = 0; minus < 2; ++minus)
+            for (int form = 0; form < 5; ++form) {
+                const int dbl = form == 2 || form == 3, half = form == 4, lanes = dbl ? 2 : 4, dn = i >= ALL;
+                union { uint32_t s[4]; uint64_t d[2]; } d, a, b, got[2], want[2];
+                memset(want, 0, sizeof want);
+                for (int l = 0; l < lanes; ++l) {
+                    // one lane takes the triple, the others a number or another triple
+                    const int k = l == i % lanes ? i % ALL : i % 3 ? 2 + 2 * N + 2 * N * N : (i + l * 487) % ALL;
+                    if (dbl) d.d[l] = w[k % N], a.d[l] = w[k / N % N], b.d[l] = w[k / N / N];
+                    else d.s[l] = s[k % N], a.s[l] = s[k / N % N], b.s[l] = s[k / N / N];
+                }
+                for (int l = 0; l < (half ? 2 : lanes); ++l)
+                    if (dbl) for (int e = 0; e < 2; ++e) want[e].d[l] = arm_fma(d.d[l], a.d[l], b.d[e ? 1 : l], minus, 1, dn);
+                    else for (int e = 0; e < 2; ++e) want[e].s[l] = (uint32_t)arm_fma(d.s[l], a.s[l], b.s[e ? 1 : l], minus, 0, dn);
+                forms[minus][form](&d, &a, &b, got, (uint64_t)dn << 25);
+                ++checks;
+                if (memcmp(got, want, sizeof got) && failures++ < 20)
+                    printf("FAIL %s form %d triple %d dn %d: %016lx%016lx %016lx%016lx want %016lx%016lx %016lx%016lx\n", minus ? "fmls" : "fmla", form, i % ALL, dn,
+                           got[0].d[1], got[0].d[0], got[1].d[1], got[1].d[0], want[0].d[1], want[0].d[0], want[1].d[1], want[1].d[0]);
+            }
 }
 static void *worker(void *arg) { return arg; }
 int main(int argc, char **argv) {
@@ -330,6 +390,7 @@ int main(int argc, char **argv) {
     }
 
     nan_pairs();
+    nan_triples();
 
     if (failures) {
         printf("%d/%d checks failed\n", failures, checks);

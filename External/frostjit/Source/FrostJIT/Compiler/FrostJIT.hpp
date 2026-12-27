@@ -612,7 +612,8 @@ private:
     uint32_t frame_exit_stub_ = 0;
     uint32_t fp_step_stub_ = 0;        // see emit_fp_interp_step
     uint32_t nan_fix_stub_[2] = {};    // see emit_packed_nan_fix; [1] for doubles
-    static constexpr uint32_t kStubs = 16 * 5 * 2 + 5;
+    uint32_t fma_nan_fix_stub_[2] = {};
+    static constexpr uint32_t kStubs = 16 * 5 * 2 + 7;
     uint32_t stub_offset(uint32_t id) const;
     bool has_stub(uint32_t id) const;
     uint32_t stub_id(uint32_t offset) const;           // kStubs: none starts there
@@ -1919,6 +1920,7 @@ private:
     SimdFpGuard emit_simd_fp_nan_guard(const IRInst& inst, int esize, bool q, bool mask_ready = false, const PackedNanFix& fix = {});
     size_t emit_packed_nan_fix(const PackedNanFix& fix);
     void emit_packed_nan_fix_body(bool dbl);
+    void emit_fma_nan_fix_body(bool dbl);
     void finish_simd_fp_guard(SimdFpGuard guard);
     // Scalar FP exceptional results: JCC sites (emit_fp_nan_check or other
     // tests, taken before the commit) reach an interpreter step that

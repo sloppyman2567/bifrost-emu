@@ -2,6 +2,19 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## A native repair for FMLA and FMLS (2026-12-26)
+
+A packed FMLA or FMLS with a NaN in any lane took an interpreter step. FADD, FSUB, FMUL and FDIV had a native repair since `b5d0216f`, which relies on x86 returning the first of
+two NaN operands. With three operands the orders differ: Arm takes the addend's NaN first, and a new one for infinity times zero even if the addend is a quiet NaN. So
+`emit_fma_nan_fix_body` works out the sum again and picks the lanes itself. A signalling NaN and FPCR.DN still step.
+
+Cycles a point of a 4x4 matrix loop with FMLA by element, before and now, 5800X3D: 1,104 and 47 with a NaN in the matrix, 1,048 and 40 with a new one each time, 7.3 and 6.9 without a NaN (other build
+options in "before", so no gain is claimed there). How often games meet this was not counted.
+
+Checked: `jit_simd_fp_nan` with all triples of 11 special values in S and D, vector and by element, with FPCR.DN clear and set (33,917 checks, the same on QEMU; two deliberate mistakes fail it), also with the
+repair inside the block; `make verify`; the 137 JIT, float, cache, thread and signal tests; 2,600 random cases, 80% of their vector words packed float operations and moves. Not run: the full suite on
+this change, a game.
+
 ## Vector operations share NaN tests (2026-12-26)
 
 One packed FMLA was about eight host instructions: three for its NaN test, the rest copies around it. `compile_packed_fp_group` tested two results together, but
@@ -23,7 +36,7 @@ group there.
 
 **NaNs.** The first version let the interpreter repeat a run. Umamusume's lobby makes vector NaNs all the time (see `b5d0216f`), so the cold path now repeats the operations natively. Cycles a point of the
 matrix loop, before and now: 10.3 and 7.3 without a NaN, 56.2 and 56.3 with one in the matrix, 41.1 and 44.7 with a new one each time. With FMLA it is 7.3 and 5.7, but 1,136 and 970 with a NaN: each
-FMLA steps through the interpreter, before this change too.
+FMLA steps through the interpreter, before this change too. The next section up changes that.
 
 Checked: `jit_simd_fp_runs` (passes on QEMU; three deliberate mistakes, in the lanes, the restore and the fault exit, each fail it), `make verify`, the full suite with the JIT, and 2,600 random cases against QEMU, 80% of
 their vector words packed float operations and moves, 1,800 with random FPCR and 800 as programs. Not run: a game.

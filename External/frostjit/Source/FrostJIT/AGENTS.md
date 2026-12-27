@@ -641,6 +641,9 @@ A new history section can make an older "not measured" or "next section" line wr
   Cached packed FADD/FSUB/FMUL/FDIV try `emit_packed_nan_fix` first (operands in XMM1 and XMM2, then `nan_fix_stub_`). It relies on x86 returning
   the first NaN operand, so the operands it gets must be in the order of the instruction it follows. When it gives up, XMM0 and every
   register from XMM3 on must be as they were. Umamusume needs this repair in every pass of a bone loop: keep it out of C++.
+  FMLA and FMLS (`PackedNanFix::acc`) use `emit_fma_nan_fix_body` (`fma_nan_fix_stub_`) instead: accumulator, first factor (negated for FMLS) and second factor
+  in XMM0-2, the whole result back in XMM0. It picks the NaN itself, since x86 and Arm rank three operands differently, and uses up XMM0. A new shared stub
+  also goes into `stub_offset`, `kStubs` and `Compilers.cpp`. `nan_triples` in `jit_simd_fp_nan` checks every three special values.
   Changes of PC/stop state must return to the dispatcher through the proper exit.
 - Native BL/BLR calls honor exit-group, callback stop sentinels and bounded host
   call depth; unwind without restoring stale caller state.
