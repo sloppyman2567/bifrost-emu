@@ -2,6 +2,21 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## A stop at an interpreted step met a store that was left out (2026-12-28)
+
+The dead-store pass leaves out the first of two stores to a guest register when nothing between them can see it. It did not count vector instructions, but
+one without a native form (AESE) steps the interpreter. A stop request at that step ends the block, and the rest runs from `cpu.regs[]`, where the first
+value was missing. In OpenSSL's `aes_v8_ctr32_encrypt_blocks` that was the counter: one 16-byte block came out wrong. The pass now clears at every vector
+op. The quick compiler (`find_dead_stores`) and `plan_carry_writes` did so already.
+
+Found in Roblox on Idunn, which still lost its connection with the fix below.
+
+Checked: `test_stop_between_two_writes` reads an old value in 100 of 100 runs without the fix, in the four configurations of `make test-frost-cpu`, and in none
+with it; `make check` with the fixtures. The game's own copy of that routine, three threads: 4,420 and 5,341 of 4.8 million blocks wrong before, 0 in five runs now.
+Speed, user cycles on a 5800X3D, medians of 6 runs: a float matrix product +0.9%, NEON bytes +0.2%, n-body -1.6%, a string search -0.8%, a mix of integers and
+floats +1.0%. The first, third and fourth are within the spread of the runs. Bifrost's `make verify` has one failure, `jit_memory_order`: it is replayed there, which can't
+follow its two threads. Without replay it passes 5 of 5 times.
+
 ## A stop inside an interpreted step lost a loop's last update (2026-12-28)
 
 AESE has no native form, so OpenSSL's AES loop steps the interpreter four times a pass, with x2 (the key pointer) and w3 pinned. `emit_call_interp` stored

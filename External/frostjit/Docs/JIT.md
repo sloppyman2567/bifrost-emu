@@ -308,6 +308,8 @@ Common operations lower inline; other forms use a helper or an interpreter step.
 aliasing, NaNs, signed zero, the operation's FPCR and FPSR behavior, and the state a fallback can see.
 In a loop, a helper or interpreter step first stores every cached vector the loop writes:
 a value written later in the body can still be pending from the previous pass.
+A stop request can end the block at such a step, so the optimizer keeps a store to a guest register that
+is overwritten only after a vector instruction.
 While guest code runs, the host's MXCSR holds the guest's rounding mode and flush-to-zero bit
 ([HostFloat.hpp](../Source/System/Core/HostFloat.hpp)); host code gets the default back.
 Native arithmetic does not set the FPSR exception flags or raise FP traps.

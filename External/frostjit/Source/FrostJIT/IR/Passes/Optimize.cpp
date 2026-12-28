@@ -273,13 +273,16 @@ void optimize_ir(IRBlock& block) {
                 last_store_to.set(inst.dest, i);
             } else if (inst.op == IROp::BRCOND_FALLTHRU && inst.aux) {
                 // A followed edge: the path goes on, and nothing leaves here.
-            } else if (has_trait(inst.op, kFaults | kAnyGpr) || op_info(inst.op).kind == OpKind::Branch) {
+            } else if (has_trait(inst.op, kFaults | kAnyGpr) || op_info(inst.op).kind == OpKind::Branch ||
+                       op_info(inst.op).kind == OpKind::Vector) {
                 // Something outside the block can see every guest register here: a
                 // callee, the interpreter, the next block, or a signal handler when
                 // the access faults. Its architectural inputs and interrupted state
                 // must be visible even if a later store overwrites them.
                 // A branch counts although nothing in THIS block reads the store: a
                 // BL's STORE_REG x30 is read by the callee's `ret`.
+                // A vector op may step the interpreter (emit_call_interp), and a stop request can end the block at that step.
+                // What follows then runs from cpu.regs[], so a reader of the first store must find it there.
                 last_store_to.clear();
             } else if (inst.src1_operand() == Operand::Gpr) {
                 last_store_to.erase(inst.src1);
@@ -683,8 +686,8 @@ void optimize_ir(IRBlock& block) {
     // LOAD_REGs were still present.
     //
     // A STORE_REG to ARM reg R is dead if a later STORE_REG to the same R
-    // exists with NO intervening LOAD_REG of R or CALL_INTERP/SVC (either
-    // of which could observe the first store). The first store is NOP'd.
+    // exists with NO intervening LOAD_REG of R, CALL_INTERP/SVC or vector op
+    // (each could observe the first store). The first store is NOP'd.
     //
     // It needs the load-forwarding above: with BIFROST_NO_FWD=1 the
     // intervening LOAD_REGs are still present and it finds little.
