@@ -10,7 +10,7 @@
 //           unlocked at the LDXR's version (a bucket another CPU holds fails
 //           the store at once); `lock cmpxchg` of the loaded value; unlock,
 //           with a version bump (`add [bucket], 1`) when the write happened.
-//   STLR  : lock the bucket (waiting for it), store, unlock with a bump.
+//   STLR  : lock the bucket (waiting for it), store, unlock with a bump by a locked instruction, which later LDARs wait for.
 //   Pairs : the load reads two words (the architecture promises one 16-byte read only once the store succeeds) and the store
 //           is one `lock cmpxchg16b`. That needs RBX, our CPU pointer: RSI keeps it, and the fault stub puts it back. A
 //           misaligned pair would make CMPXCHG16B fault as a non-canonical address does, so it is stepped instead, as
@@ -185,6 +185,9 @@ bool FrostJIT::compile_llsc_native(const IRInst& inst) {
         memory_fault_stub_ = fault_stub;
         emit_store_mem(RAX, 0, RCX, w);                              // fault site
         memory_fault_stub_ = generic_stub;
+        // A later LDAR may not pass a store-release (Arm's RCsc), but x86 lets a load pass a store.
+        // The locked unlock keeps them in order, as fetch_add in ExclusiveMonitor::Hold does.
+        emit_byte(0xF0);
         unlock_bump();
     } else {  // STXR_FAST
         load_vreg_to_reg(pair ? R8 : RCX, inst.src2);

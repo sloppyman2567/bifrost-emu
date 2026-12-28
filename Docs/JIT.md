@@ -227,6 +227,8 @@ change which access faults or which state the guest sees.
 Atomics and exclusive accesses must preserve order and the shared reservation protocol
 even when they run entirely in generated code. `DMB LD` and `DMB ST` need no host
 instruction; full `DMB` and `DSB` use a locked x86 operation. Both remain barriers in the IR.
+Arm also keeps a load-acquire (`LDAR`) behind an earlier store-release, while x86 lets a load pass a store. So `STLR`
+has a locked instruction after its store: the one that unlocks its bucket. `jit_store_release_order` checks it.
 Guarded LDAR checks alignment directly in the low address byte before
 the memory check. Misaligned loads still go to the interpreter.
 

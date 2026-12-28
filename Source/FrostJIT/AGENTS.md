@@ -319,7 +319,8 @@ A new history section can make an older "not measured" or "next section" line wr
   version (one `lock cmpxchg`) and fails when another CPU holds it; never make it wait there. Never bump before the
   write without the lock (that loses ABA protection under real parallelism; only
   `jit_llsc_native`'s four-CPU LIFO shows it). The access is a registered fault site
-  whose stub releases the bucket first. `CLEAR_EXCLUSIVE` implements CLREX.
+  whose stub releases the bucket first. `CLEAR_EXCLUSIVE` implements CLREX. STLR's unlock is a locked instruction, since a
+  later LDAR may not pass the store (`jit_store_release_order`); taking the bucket orders only what comes before.
 - LDXP/STXP of W registers are `LDXR_FAST`/`STXR_FAST` of width 8, of X registers width 16: `LOAD_PAIR_HI` must directly follow
   the load and `STORE_PAIR_HI` directly precede the store, since the upper word passes through `excl_value_hi`/`excl_store_hi`.
   The native store holds the CPU pointer in RSI while `cmpxchg16b` uses RBX. Nothing between the two moves may use `CPU_REG`,
