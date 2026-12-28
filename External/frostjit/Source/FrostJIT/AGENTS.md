@@ -319,14 +319,15 @@ A new history section can make an older "not measured" or "next section" line wr
   version (one `lock cmpxchg`) and fails when another CPU holds it; never make it wait there. Never bump before the
   write without the lock (that loses ABA protection under real parallelism; only
   `jit_llsc_native`'s four-CPU LIFO shows it). The access is a registered fault site
-  whose stub releases the bucket first. `CLEAR_EXCLUSIVE` implements CLREX.
+  whose stub releases the bucket first. `CLEAR_EXCLUSIVE` implements CLREX. STLR's unlock is a locked instruction, since a
+  later LDAR may not pass the store (`jit_memory_order`); taking the bucket orders only what comes before.
 - LDXP/STXP of W registers are `LDXR_FAST`/`STXR_FAST` of width 8, of X registers width 16: `LOAD_PAIR_HI` must directly follow
   the load and `STORE_PAIR_HI` directly precede the store, since the upper word passes through `excl_value_hi`/`excl_store_hi`.
   The native store holds the CPU pointer in RSI while `cmpxchg16b` uses RBX. Nothing between the two moves may use `CPU_REG`,
   and the fault stub restores it before anything else. `jit_llsc_native` covers pairs.
-- `translate_exclusive_or` turns an LDXR/ORR/STXR/CBNZ loop into one `ATOMIC` (`kAtomExclusiveOr`) that skips the write when the
-  bits are set. Keep four things: STLXR stays out (a skipped release orders nothing), its guard never takes the software-checks bypass
-  (a read-only page must fault even when nothing changes), a write holds and bumps the bucket, and both paths clear the
+- `translate_exclusive_or` turns an LDXR/ORR/STXR/CBNZ loop into one `ATOMIC` (`kAtomExclusiveOr`). Keep three things: it writes and
+  bumps the bucket even when the bits are set (a skipped or unbumped write loses the order a `DMB ST` before it gives, which
+  `jit_memory_order` checks), its guard never takes the software-checks bypass, and it clears the
   reservation. A fault steps the LDXR alone, so the STXR faults at its own pc. `jit_llsc_native` covers it. ADD, BIC and the
   other loops still run as pairs.
 - NZCV out of memory (`nzcv_lazy_`, `Compiler/Flags.cpp`): `clobber_flags` skips the pack when the block's next ADDS/SUBS/TST comes first and only

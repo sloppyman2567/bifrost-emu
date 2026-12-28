@@ -10,7 +10,7 @@
 //           unlocked at the LDXR's version (a bucket another CPU holds fails
 //           the store at once); `lock cmpxchg` of the loaded value; unlock,
 //           with a version bump (`add [bucket], 1`) when the write happened.
-//   STLR  : lock the bucket (waiting for it), store, unlock with a bump.
+//   STLR  : lock the bucket (waiting for it), store, unlock with a bump by a locked instruction, which later LDARs wait for.
 //   Pairs : the load reads two words (the architecture promises one 16-byte read only once the store succeeds) and the store
 //           is one `lock cmpxchg16b`. That needs RBX, our CPU pointer: RSI keeps it, and the fault stub puts it back. A
 //           misaligned pair would make CMPXCHG16B fault as a non-canonical address does, so it is stepped instead, as
@@ -19,10 +19,10 @@
 // bucket (the lock is held there) and then continues to the generic recovery
 // stub, which steps the interpreter over the instruction under the same
 // protocol. A store-release that finds the bucket held calls jit_excl_lock_slow.
-//   kAtomExclusiveOr (a whole LDXR/ORR/STXR/CBNZ loop): reads the word and is done when the bits are set, with no
-//           locked instruction. Otherwise it holds the bucket as STLR does around a `lock cmpxchg` loop. Its guard
-//           always checks the page's write permission, since the first path writes nothing that could fault, and a
-//           fault steps the LDXR: the rest of the loop then runs as single instructions and STXR faults at its own pc.
+//   kAtomExclusiveOr (a whole LDXR/ORR/STXR/CBNZ loop): holds the bucket as STLR does around a `lock cmpxchg` loop. It
+//           writes and bumps even when the bits are set: after a DMB ST, a CPU that then clears them must see the stores
+//           before the barrier. Its guard always checks the page's write permission, and a fault steps the LDXR: the rest
+//           of the loop then runs as single instructions and STXR faults at its own pc.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "System/Core/CPU.hpp"
 #include "System/Core/ExclusiveMonitor.hpp"
@@ -124,13 +124,6 @@ bool FrostJIT::compile_llsc_native(const IRInst& inst) {
     if (inst.op == IROp::ATOMIC) {  // kAtomExclusiveOr
         load_vreg_to_reg(RCX, inst.src2);
         if (w == 4) { emit_byte(0x89); emit_byte(0xC9); }             // mov ecx, ecx
-        emit_mov_reg(R11, RAX);
-        emit_untag_data_address(R11);
-        emit_load_mem(RDX, R11, 0, w, false, true);                  // the word (fault site)
-        emit_mov_reg(RSI, RDX);
-        emit_or_reg(RSI, RCX);
-        emit_cmp_reg(RSI, RDX);
-        const size_t already_set = emit_jcc_rel32_placeholder(4);
         bucket_address();
         take_lock(true);
         emit_mov_reg(R11, RAX);                                      // the contended path is a call
@@ -148,7 +141,6 @@ bool FrostJIT::compile_llsc_native(const IRInst& inst) {
         memory_fault_stub_ = generic_stub;
         unlock_bump();
         emit_mov_reg(RDX, RAX);
-        patch_jcc_rel32(already_set, static_cast<int32_t>(code_buf_used_ - (already_set + 6)));
         mov_byte_cpu(kTagValid, 0);
         store_reg_to_vreg(inst.dest, RDX);
     } else if (inst.op == IROp::LDXR_FAST) {
@@ -185,6 +177,9 @@ bool FrostJIT::compile_llsc_native(const IRInst& inst) {
         memory_fault_stub_ = fault_stub;
         emit_store_mem(RAX, 0, RCX, w);                              // fault site
         memory_fault_stub_ = generic_stub;
+        // A later LDAR may not pass a store-release (Arm's RCsc), but x86 lets a load pass a store.
+        // The locked unlock keeps them in order, as fetch_add in ExclusiveMonitor::Hold does.
+        emit_byte(0xF0);
         unlock_bump();
     } else {  // STXR_FAST
         load_vreg_to_reg(pair ? R8 : RCX, inst.src2);
