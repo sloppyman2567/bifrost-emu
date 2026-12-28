@@ -464,8 +464,7 @@ bool translate_mem(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
 }
 // The loop that sets bits in a word (a garbage collector's card table, fetch_or without LSE):
 //   ldxr/ldaxr t, [n];  orr d, t, m;  stxr s, d, [n];  cbnz s, <the load>
-// Only a plain STXR: the fused op writes nothing when the bits are already set, and a store-release that never happened
-// orders nothing. The registers must be distinct, so that a retry computes the same as the first pass.
+// Only a plain STXR; loops with STLXR run as pairs. The registers must be distinct, so that a retry computes the same as the first pass.
 bool translate_exclusive_or(IRBlock& block, const uint32_t (&w)[4], uint64_t pc) {
     const bool x = (w[0] >> 30) & 1;
     if ((w[0] & 0xBFFF7C00u) != 0x885F7C00u ||                                   // LDXR/LDAXR Wt/Xt

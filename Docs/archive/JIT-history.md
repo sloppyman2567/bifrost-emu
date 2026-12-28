@@ -1106,6 +1106,11 @@ Letting the guard take its bypass again fails that last check. QEMU passes the n
 Not measured: Umamusume with the change, other games. The next loops in the same profile were LDAXR/SUBS/STXR
 (0.5%) and LDXR/ADD/STXR (0.3%); they still run as pairs.
 
+Taken back on 2026-12-28: a write that is left out orders nothing, so after a `DMB ST` another CPU could clear the bits and
+still miss the store before the barrier (`jit_memory_order`). Writing the same value without the bucket was not enough
+either, since an LDAXR/STXR loop that clears the bits did not notice it. The loop is still one operation, but it always
+takes the bucket and writes. Bits already set, Ryzen 7 5800X3D, inline loop: 2.0 to 2.1 ns -> 3.6 to 3.7 ns.
+
 ## Android accesses without the bounds check (2026-12-21)
 
 Bifrost `c54f9bb8` plus this change, headless release build on a Ryzen 7 5800X3D, Linux 7.3.

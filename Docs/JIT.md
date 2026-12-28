@@ -228,13 +228,13 @@ Atomics and exclusive accesses must preserve order and the shared reservation pr
 even when they run entirely in generated code. `DMB LD` and `DMB ST` need no host
 instruction; full `DMB` and `DSB` use a locked x86 operation. Both remain barriers in the IR.
 Arm also keeps a load-acquire (`LDAR`) behind an earlier store-release, while x86 lets a load pass a store. So `STLR`
-has a locked instruction after its store: the one that unlocks its bucket. `jit_store_release_order` checks it.
+has a locked instruction after its store: the one that unlocks its bucket. `jit_memory_order` checks it.
 Guarded LDAR checks alignment directly in the low address byte before
 the memory check. Misaligned loads still go to the interpreter.
 
-A loop that sets bits with LDXR, ORR, STXR and CBNZ is compiled as one operation. It reads the
-word first and takes no lock when the bits are already set. It always checks that the page is
-writable, because the guest's store would fault there. Loops with STLXR keep the full sequence.
+A loop that sets bits with LDXR, ORR, STXR and CBNZ is compiled as one operation under one
+lock of the reservation bucket. It writes even when the bits are already set: after a `DMB ST`, a CPU that then clears
+them must see the stores before the barrier. Loops with STLXR keep the full sequence.
 
 LDXP and STXP follow the same protocol. A pair of W registers is one 8-byte access. A pair of X registers is
 stored with one `lock cmpxchg16b`. The interpreter steps a store to a misaligned address, and every such store
