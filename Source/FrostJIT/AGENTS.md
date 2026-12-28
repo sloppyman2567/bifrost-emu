@@ -611,6 +611,9 @@ A new history section can make an older "not measured" or "next section" line wr
   `optimize_ir`'s forwarding pass and its dead-store pass (`SIMD_NATIVE_*`, `CALL_INTERP`, `SVC`, calls, `ATOMIC`). One that names it in `src1`
   has `Gpr` there. An LSE `ATOMIC` also forces the block-wide forwarding veto (`kAtomExclusiveOr` names its registers as vregs and does not).
   `LDXR/STXR/STLR_FAST` use vregs and need neither; `jit_llsc_native` covers registers across them in one block.
+- The dead-store pass also clears at every op of kind `Vector`: its emitter may call `emit_call_interp`, and a stop request at that step leaves the
+  block, so the rest runs from `cpu.regs[]`. An op of another kind that can step needs `kFaults` or `kAnyGpr`. `test_stop_between_two_writes`
+  (`frost_cpu_api`) covers it.
 - A pre-call pinned-vector writeback must include values written anywhere in a
   loop block, including writes after the call that carry into the next iteration
   (`vec_cache_writeback_all_pinned`). That covers `emit_call_interp`, which cached

@@ -783,6 +783,41 @@ static void test_stop_in_interpreted_loop() {
     CHECK(wrong == 0);
 }
 
+// The same stop between two writes of one register. What follows the step reads the first write, so the block may not leave it out
+// although the second overwrites it.
+static void test_stop_between_two_writes() {
+    constexpr uint64_t kPasses = 20000;
+    const uint32_t code[] = {
+        add_x_imm(3, 1, 0), 0x4E284820,   // mov x3, x1 (as add); aese v0.16b, v1.16b
+        0x8B030084, movz_x(3, 0),         // add x4, x4, x3; mov x3, #0
+        subs_x_imm(1, 1, 1), bne_rel(-20), svc()
+    };
+    CPU cpu;
+    CHECK(cpu.map(0x10000, 4096, ReadWriteExec));
+    CHECK(cpu.write(0x10000, code, sizeof(code)));
+    std::atomic<bool> done{false};
+    std::thread stopper([&] {
+        while (!done.load()) {
+            cpu.stop();
+            std::this_thread::sleep_for(std::chrono::microseconds(20));
+        }
+    });
+    uint64_t wrong = 0;
+    for (int run = 0; run < 100; ++run) {
+        cpu.reset();
+        cpu.set_pc(0x10000);
+        cpu.set_x(1, kPasses);
+        ExitReason r;
+        while ((r = cpu.run()) == ExitReason::Stopped) {}
+        CHECK(r == ExitReason::SupervisorCall);
+        if (cpu.get_x(4) != kPasses * (kPasses + 1) / 2) ++wrong;
+    }
+    done = true;
+    stopper.join();
+    if (wrong) std::fprintf(stderr, "FAIL: %llu of 100 runs read an old value\n", (unsigned long long)wrong);
+    CHECK(wrong == 0);
+}
+
 // The page itself: a request protects an attached page and leaves a detached one alone, also one it was about to protect. By then
 // the memory belongs to something else.
 static void test_poll_page() {
@@ -1045,6 +1080,7 @@ int main() {
     test_stop_from_thread();
     test_stop_races();
     test_stop_in_interpreted_loop();
+    test_stop_between_two_writes();
     test_poll_page();
     test_state();
     test_shared_vcpus();
