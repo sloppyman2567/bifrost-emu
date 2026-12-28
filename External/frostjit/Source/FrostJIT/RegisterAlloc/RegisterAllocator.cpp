@@ -1167,7 +1167,9 @@ void FrostJIT::invalidate_all_vregs() {
     // they survive whatever invalidate_all_vregs' callers do: the CSEL
     // flag-materialize path clobbers only FLAGS3 (RAX/RCX/RDX), and
     // call-like ops (CALL_INTERP / SVC / vDSO) are EXCLUDED from pinned
-    // blocks by the eligibility scan (has_call), so a call can never
+    // blocks by the eligibility scan (has_call). A vector op without a
+    // native form (AESE) does step the interpreter in a pinned loop, through
+    // emit_call_interp, but writes no GPR. So a call can never
     // modify cpu.regs[a] under a live pin, and a loop with pins in RSI or RDI
     // has no op that calls out at all (loop_allows_extra_pins). Dropping the mapping here
     // (as the original invalidate did) strands a pinned vreg: a later

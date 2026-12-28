@@ -745,6 +745,44 @@ static void test_stop_races() {
     mapper.join();
 }
 
+// A loop whose first instruction the interpreter steps. A stop that lands in the step leaves the block there, and the registers the
+// loop keeps in host registers must be as the pass before left them.
+static void test_stop_in_interpreted_loop() {
+    constexpr uint64_t kPasses = 20000;
+    const uint32_t code[] = {
+        0x4E284820, subs_x_imm(1, 1, 1),  // aese v0.16b, v1.16b; subs x1, x1, #1
+        0x4E284820, add_x_imm(2, 2, 1),   // aese v0.16b, v1.16b (writes x1 back, so only x2 can be behind); add x2, x2, #1
+        bne_rel(-16), svc()
+    };
+    CPU cpu;
+    CHECK(cpu.map(0x10000, 4096, ReadWriteExec));
+    CHECK(cpu.write(0x10000, code, sizeof(code)));
+    auto second = cpu.create_vcpu();  // both layouts of the loop: alone, and beside another CPU
+    CHECK(second != nullptr);
+    if (!second) return;
+    std::atomic<bool> done{false};
+    std::thread stopper([&] {
+        while (!done.load()) {
+            cpu.stop();
+            std::this_thread::sleep_for(std::chrono::microseconds(20));
+        }
+    });
+    uint64_t wrong = 0;
+    for (int run = 0; run < 100; ++run) {
+        cpu.reset();
+        cpu.set_pc(0x10000);
+        cpu.set_x(1, kPasses);
+        ExitReason r;
+        while ((r = cpu.run()) == ExitReason::Stopped) {}
+        CHECK(r == ExitReason::SupervisorCall);
+        if (cpu.get_x(1) != 0 || cpu.get_x(2) != kPasses) ++wrong;
+    }
+    done = true;
+    stopper.join();
+    if (wrong) std::fprintf(stderr, "FAIL: %llu of 100 runs lost a pass\n", (unsigned long long)wrong);
+    CHECK(wrong == 0);
+}
+
 // The page itself: a request protects an attached page and leaves a detached one alone, also one it was about to protect. By then
 // the memory belongs to something else.
 static void test_poll_page() {
@@ -1006,6 +1044,7 @@ int main() {
     test_jit_and_events();
     test_stop_from_thread();
     test_stop_races();
+    test_stop_in_interpreted_loop();
     test_poll_page();
     test_state();
     test_shared_vcpus();

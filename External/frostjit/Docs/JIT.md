@@ -145,7 +145,8 @@ their own. `BIFROST_LOOP_COPY_AFTER=N` changes the first number of ticks (0: cop
 A full-width copy between two pins can keep later readers on the destination pin if it
 is not rewritten before or during their last use. The guest writes and memory accesses
 still happen in order. Exits and faults publish the live pinned values even when their
-allocator mappings are marked clean. See `Compiler/SideExit.cpp` and the [pinning contracts](../Source/FrostJIT/AGENTS.md).
+allocator mappings are marked clean. An instruction that steps the interpreter inside the loop
+stores the pins first, because a stop can end the block there. See `Compiler/SideExit.cpp` and the [pinning contracts](../Source/FrostJIT/AGENTS.md).
 
 ### Choosing a result register
 

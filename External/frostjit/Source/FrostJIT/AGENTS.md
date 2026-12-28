@@ -615,6 +615,8 @@ A new history section can make an older "not measured" or "next section" line wr
   loop block, including writes after the call that carry into the next iteration
   (`vec_cache_writeback_all_pinned`). That covers `emit_call_interp`, which cached
   vector emitters call for forms they cannot lower (64-bit SSHR/SSRA/SRSRA). `jit_neon` covers it.
+  The same holds for a loop's GPR pins: `emit_call_interp` stores every pin, mapped clean or not, because a step that is
+  stopped or faults leaves through an exit that stores no registers. `test_stop_in_interpreted_loop` (`frost_cpu_api`) covers it.
 - A back edge may skip the NZCV store only when nothing in the loop can observe the previous iteration's flags before the first setter; a mid-block
   `cbz`/`tbz` exit can (`flags_loop_carried_`). A new kind of mid-block exit belongs in that scan. `jit_side_exit` covers it.
   So does every new NZCV reader: `MRS` from NZCV and `is_flag_op` (`frost_cpu_api` covers both) and interpreter steps are there.

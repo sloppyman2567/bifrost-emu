@@ -739,6 +739,10 @@ void FrostJIT::emit_call_interp(uint64_t arm_pc, bool ends_block) {
     if (vreg_home_[31] >= 0 && vreg_dirty_[31]) {
         evict_vreg(31);
     }
+    // A loop's pin written after this step on the previous trip is mapped clean here but ahead of cpu.regs[]. The step may
+    // leave the block (a stop request, a fault), and that exit stores no registers.
+    for (int v = 0; v <= 30; ++v)
+        if (arch_pin_[v] >= 0 && vreg_home_[v] == arch_pin_[v]) emit_store_arm(v, arch_pin_[v]);
     // ── Vector cache guard ──────────────────────────────────────────────
     // jit_interp_step is a real host function call; per the SysV ABI all
     // XMM0-15 are caller-saved and would clobber the guest vectors pinned

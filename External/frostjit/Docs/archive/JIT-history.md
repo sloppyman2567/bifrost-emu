@@ -2,6 +2,18 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## A stop inside an interpreted step lost a loop's last update (2026-12-28)
+
+AESE has no native form, so OpenSSL's AES loop steps the interpreter four times a pass, with x2 (the key pointer) and w3 pinned. `emit_call_interp` stored
+only the registers that were marked dirty. At the loop's first step x2 is marked clean, but the pass before has moved it on. When a stop request met that step, the step returned
+at once, the block left without storing any register, and the loop went on with the old x2: one round key was used twice and one 16-byte block came out wrong.
+The step now stores all pins first, as `emit_fp_interp_step` did already.
+
+Found in Roblox on Idunn, whose network packets are encrypted with AES: one bad block, a failed decompression and a lost connection.
+
+Checked: `test_stop_in_interpreted_loop` lost a pass in 98 to 100 of 100 runs without the fix, in the four configurations of `make test-frost-cpu`, and in none with it.
+Not measured: the cost, up to nine stores a step.
+
 ## A native repair for FMLA and FMLS (2026-12-26)
 
 A packed FMLA or FMLS with a NaN in any lane took an interpreter step. FADD, FSUB, FMUL and FDIV had a native repair since `b5d0216f`, which relies on x86 returning the first of
