@@ -437,9 +437,12 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   never break input delivery. An app's own bitmap cursor is not carried. Keep `FrameworkCursors`, the C enum and
   the SDL mapping together; `MANAGED_CURSORS_OK` (`ManagedServiceBatch`), `test_managed_dialog_and_popup_windows`,
   `make test-android-sdl-backend` and `make test-android-window-plugin` cover it.
+- Window ops (`0x100E`) share one number space across the launcher, EGL and Vulkan adapters: before adding one, list the numbers
+  taken in `HostCalls/Android.cpp`. The first branch wins, so a taken number is answered by the other command, often with 0.
 - Staying awake: only a game (`CATEGORY_GAME` or `FLAG_IS_GAME`) keeps the desktop's screen on by itself, since a gamepad does not
   count as activity there. Other apps follow Android: `FrameworkWindows.keepScreenOn` or `FrameworkPower.screenOn`.
-  `ManagedLauncher.syncAwake` sends changes (op 39, `APP_AWAKE` in the log). Covered by
+  `ManagedLauncher.syncAwake` sends changes (op 43, `APP_AWAKE` in the log). That line only says the call returned 0: the tests
+  read the desktop's message bus for the request itself. Covered by
   `test_managed_view_window_and_surface_lifecycle`, `test_managed_surface_view_takes_every_producer_format` and
   `make test-android-sdl-backend`.
 - Shared libraries: the jars come from the pinned image (`SHARED_LIBRARIES` digests in `android_framework.py`, added in

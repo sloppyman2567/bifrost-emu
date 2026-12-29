@@ -392,10 +392,10 @@ JNIEXPORT jint JNICALL Java_ManagedLauncher_shareClipboardImage(JNIEnv *env, jcl
     (void)env; (void)type;
     return (jint)bifrost_window(38, fd, 0);
 }
-// Whether the desktop's screen must stay on (op 39): a BIFROST_WINDOW_AWAKE_* value.
+// Whether the desktop's screen must stay on (op 43): a BIFROST_WINDOW_AWAKE_* value.
 JNIEXPORT jint JNICALL Java_ManagedLauncher_setAwake(JNIEnv *env, jclass type, jint reason) {
     (void)env; (void)type;
-    return (jint)bifrost_window(39, reason, 0);
+    return (jint)bifrost_window(43, reason, 0);
 }
 // The desktop's colour scheme: 2 dark, 1 light, 0 when the host cannot tell (op 27).
 JNIEXPORT jint JNICALL Java_ManagedLauncher_systemTheme(JNIEnv *env, jclass type) {

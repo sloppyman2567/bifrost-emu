@@ -229,7 +229,7 @@ V2 descriptors may append `set_awake(instance, reason)` after `rumble_gamepad`. 
 no, a game runs, or the app asked to keep the screen on. Any other value is `-EINVAL` before it reaches a plugin, and a plugin
 without the callback reports `-ENOTSUP`. A window opens with "no", and the host sends changes only. The SDL3 backend turns off
 SDL's own request at the start (`SDL_HINT_VIDEO_ALLOW_SCREENSAVER`) and calls `SDL_DisableScreenSaver` with the reason as its text
-(`SDL_HINT_SCREENSAVER_INHIBIT_ACTIVITY_NAME`). The managed launcher decides (`syncAwake`, op 39); a native app without it counts
+(`SDL_HINT_SCREENSAVER_INHIBIT_ACTIVITY_NAME`). The managed launcher decides (`syncAwake`, op 43); a native app without it counts
 as a game.
 
 ### Visibility (2026-11-07)

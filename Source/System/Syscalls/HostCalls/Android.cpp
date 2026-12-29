@@ -473,7 +473,7 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                 if (cpu.regs[1] > INT32_MAX) ret_host(-EINVAL);
                 else ret_host(manager.set_cursor(static_cast<int>(cpu.regs[1])));
             }
-            else if (cpu.regs[0] == 39) { // Managed display: keep the desktop's screen on, a BIFROST_WINDOW_AWAKE_* reason.
+            else if (cpu.regs[0] == 43) { // Managed display: keep the desktop's screen on, a BIFROST_WINDOW_AWAKE_* reason.
                 if (cpu.regs[1] > INT32_MAX) ret_host(-EINVAL);
                 else ret_host(manager.set_awake(static_cast<int>(cpu.regs[1])));
             }

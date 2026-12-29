@@ -7138,6 +7138,40 @@ class PackageTests(unittest.TestCase):
         removed = {line.split()[1] for line in text.splitlines() if line.startswith("APP_POPUP_REMOVED")}
         self.assertLessEqual({"1", "2", "3", "4", "5", "6"}, removed, text[-30000:])
 
+    @contextlib.contextmanager
+    def desktop_calls(self):
+        """The calls a launch makes on a session bus of its own, one JSON message per line; None without the tools for it.
+        No service is there and none can be started, so every call fails; what matters is what went out."""
+        if not (shutil.which("busctl") and shutil.which("dbus-daemon")):
+            yield None
+            return
+        config = self.work / "bus.conf"
+        config.write_text(f"""<busconfig><type>session</type><listen>unix:dir={self.work}</listen><policy context="default">
+            <allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>""")
+        log = self.work / "bus.log"
+        with subprocess.Popen(["dbus-daemon", f"--config-file={config}", "--nofork", "--print-address=1"],
+                              stdout=subprocess.PIPE, text=True) as bus:
+            address = bus.stdout.readline().strip()
+            with log.open("w") as out, subprocess.Popen(["busctl", "--address=" + address, "monitor", "--json=short"],
+                                                        stdout=out, stderr=subprocess.DEVNULL) as monitor:
+                try:
+                    deadline = time.monotonic() + 10
+                    while "GetId" not in log.read_text() and time.monotonic() < deadline:  # the monitor is attached
+                        subprocess.run(["busctl", "--address=" + address, "call", "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                        "org.freedesktop.DBus", "GetId"], capture_output=True)
+                        time.sleep(0.1)
+                    self.assertIn("GetId", log.read_text(), "the monitor never attached")
+                    with patch.dict(os.environ, DBUS_SESSION_BUS_ADDRESS=address):
+                        yield log
+                finally:
+                    monitor.terminate()
+                    bus.terminate()
+
+    def assert_kept_awake(self, calls, reason):
+        if calls is None: return
+        asked = [json.loads(line)["payload"]["data"] for line in calls.read_text().splitlines() if '"Inhibit"' in line]
+        self.assertEqual(asked[:1], [["asgard-org.bifrost.fixture", reason]])
+
     def test_managed_view_window_and_surface_lifecycle(self):
         state = self.work / "views-state"
         bundle = self.work / "views.apkm"
@@ -7145,7 +7179,8 @@ class PackageTests(unittest.TestCase):
             archive.write(self.apk("views", managed="ManagedViews"), "base.apk")
             archive.write(self.split, "split.apk")
         self.install(bundle, state)
-        status = package.launch("org.bifrost.fixture", state, ARGS.emu.resolve(), timeout=90)
+        with self.desktop_calls() as calls:
+            status = package.launch("org.bifrost.fixture", state, ARGS.emu.resolve(), timeout=90)
         text = (state / "org.bifrost.fixture/managed/last-run.log").read_text()
         self.assertEqual(status, 0, text[-30000:])
         self.assertNotRegex(text, r"FATAL EXCEPTION|AssertionError")
@@ -7177,6 +7212,7 @@ class PackageTests(unittest.TestCase):
         # The app is no game: the desktop may turn its screen off, but not while the view that asks for it shows or the app
         # holds a screen wake lock.
         self.assertEqual(re.findall(r"APP_AWAKE (.*)", text), ["screen on", "no"] * 3)
+        self.assert_kept_awake(calls, "Keeping the screen on")
 
     def test_managed_surface_view_takes_every_producer_format(self):
         # A SurfaceView's queue is an opaque ImageReader read through the HardwareBuffer, so a producer that changes format
@@ -7189,7 +7225,8 @@ class PackageTests(unittest.TestCase):
             archive.write(self.apk("formats", managed="ManagedSurfaceFormats"), "base.apk")
             archive.write(self.split, "split.apk")
         self.install(bundle, state)
-        status = package.launch("org.bifrost.fixture", state, ARGS.emu.resolve(), timeout=90)
+        with self.desktop_calls() as calls:
+            status = package.launch("org.bifrost.fixture", state, ARGS.emu.resolve(), timeout=90)
         text = (state / "org.bifrost.fixture/managed/last-run.log").read_text()
         self.assertEqual(status, 0, text[-30000:])
         self.assertNotRegex(text, r"FATAL EXCEPTION|AssertionError")
@@ -7197,6 +7234,7 @@ class PackageTests(unittest.TestCase):
         self.assertNotIn("SURFACE_FORMATS_FAILED", text)
         # Its manifest says it is a game: the desktop's screen stays on from its first frame.
         self.assertEqual(re.findall(r"APP_AWAKE (.*)", text), ["game"])
+        self.assert_kept_awake(calls, "Playing a game")
         # The first producer is a real VP9 decoder, as in a video app: it decoded and rendered frames into the view.
         self.assertRegex(text, r"SURFACE_FORMATS_CODEC frames=[1-9]", text[-30000:])
         for marker in ("APP_SURFACE_REARM", "APP_SURFACE_UNREADABLE", "has been abandoned"):
