@@ -17,7 +17,7 @@ installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
 
 ASGARD = "Asgard (Android app library)"
-ANDROID = ["Downloading Android (1.1 GB)", "Unpacking Android"]
+ANDROID = ["Downloading Android (342 MB)", "Unpacking Android"]
 FRAMEWORK = f"""import pathlib, sys
 from download_progress import announce
 tree = pathlib.Path("build/android-framework/rootfs")

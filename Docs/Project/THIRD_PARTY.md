@@ -24,6 +24,15 @@ other licenses, so this Apache text is not a blanket license for every runtime
 library, header, tool or external game. Retain the upstream notices when
 redistributing any bundle.
 
+## The Android pack
+
+Setup downloads the files of LineageOS 22.2 that Asgard uses as one pack, from a GitHub release of this project
+([how it is made](../Development/Android/ANDROID_APK_REFERENCE.md#the-android-pack)). The files are unchanged, and come from the
+[LineageOS 22.2 image built by AndyYan](https://sourceforge.net/projects/andyyan-gsi/files/lineage-22-light/). Neither LineageOS nor
+Google made or approved the pack. Most of it is under Apache 2.0, MIT, BSD and, for the fonts, the SIL Open Font License. Android's
+list of these is in the pack at `/system/etc/NOTICE.xml.gz`, each APEX module holds its own in `assets/NOTICE.html.gz`, and WebView in
+its resources. Java's core classes are OpenJDK's, under GPL 2 with the Classpath Exception; their source is published beside the pack.
+
 ## Roboto outlines in the stats overlay
 
 `Include/Generated/OverlayFont.hpp` holds the outlines of 98 glyphs of Roboto Medium 2.138, Copyright 2011 Google Inc., under

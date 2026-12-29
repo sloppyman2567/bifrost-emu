@@ -430,5 +430,48 @@ class MediaCacheTests(unittest.TestCase):
             self.assertEqual(android_media.media_cache(), android_media.ROOT / "build/android-media-source")
 
 
+class AndroidPackTests(unittest.TestCase):
+    """Where setup takes Android's files from: our pack, or the whole image when GitHub fails or it is there already."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.cache = Path(directory.name)
+        self.pack, self.whole = self.cache / android_media.PACK_NAME, self.cache / f"{android_media.SOURCE}.img.gz"
+        texts = {"PACK": b"pack", "IMAGE": b"the whole image"}
+        pins = {f"{name}_{pin}": value for name, data in texts.items()
+                for pin, value in (("SIZE", len(data)), ("SHA256", hashlib.sha256(data).hexdigest()))}
+        self.asked, self.github = [], True
+
+        def fetch(urls, destination, label, size, check=None, fallback=None):
+            self.asked.append(urls[0].split("/")[2])
+            if urls == [android_media.PACK_URL] and not self.github:
+                raise ConnectionError("no mirror sent bytes 0-1")
+            destination.write_bytes(texts["PACK" if urls == [android_media.PACK_URL] else "IMAGE"])
+        for change in (patch.dict(os.environ, {android_media.CACHE_ENV: directory.name}),
+                       patch.multiple(android_media, **pins),
+                       patch.object(android_media.download_progress, "fetch_ranges", fetch)):
+            change.start()
+            self.addCleanup(change.stop)
+
+    def test_the_pack_comes_from_github_once(self):
+        self.assertEqual([android_media.image_archive(None) for _ in range(2)], [self.pack] * 2)
+        self.assertEqual(self.asked, ["github.com"])
+
+    def test_the_whole_image_replaces_a_pack_that_cannot_be_downloaded(self):
+        self.github = False
+        self.assertEqual(android_media.image_archive(None), self.whole)
+        self.assertEqual([host.endswith(".sourceforge.net") for host in self.asked], [False, True])
+
+    def test_a_whole_image_in_the_cache_is_used_as_it_is(self):
+        self.whole.write_bytes(b"the whole image")
+        self.assertEqual((android_media.image_archive(None), self.asked), (self.whole, []))
+
+    def test_a_changed_archive_is_refused(self):
+        self.pack.write_bytes(b"pact")
+        with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+            android_media.image_archive(None)
+
+
 if __name__ == "__main__":
     unittest.main()

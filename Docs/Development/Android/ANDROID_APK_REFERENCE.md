@@ -35,10 +35,11 @@ on a terminal one line updates in place (`Android 15 system image  [=====>   ]  
 and piped into a log it prints a line per ten percent. An interrupted download (Ctrl-C, a lost connection, a crash)
 is kept as `NAME.part` beside its destination, and the next run resumes it with an HTTP range request, or starts that file
 again where the server cannot resume; a finished file replaces the destination only after its SHA-256 matches, and a
-resumed file that fails the check is downloaded once more from the start. The Android image comes in parallel ranges from
+resumed file that fails the check is downloaded once more from the start. Android's files come from our GitHub in one pack
+([how it is made](#the-android-pack)). When that fails, setup takes the whole LineageOS image, in parallel ranges from
 the SourceForge mirrors that answer a short probe fastest, and one measured far slower than the fastest gets no part of it,
-so a throttled mirror cannot hold up the end of the download. The image stays in `~/.cache/bifrost/android-media` for the
-installer AppImage (`build/android-media-source` in a checkout), so a later setup reuses it instead of fetching the image
+so a throttled mirror cannot hold up the end of the download. The download stays in `~/.cache/bifrost/android-media` for the
+installer AppImage (`build/android-media-source` in a checkout), so a later setup reuses it instead of fetching it
 again. The rest of this section is the route from a source checkout.
 
 Provision Python 3.12 or newer, Clang/LLD, `debugfs` from e2fsprogs and a JDK containing
@@ -94,7 +95,7 @@ Asgard remembers which `bifrost-emu` build it was installed for and prints one w
 Update both to clear it. The warning never blocks anything, and `BIFROST_NO_PAIRING_WARNING=1` silences it.
 
 When an update makes the Android framework or runtime image unusable, the install deletes and rebuilds it by itself
-(`--replace-obsolete`; it downloads the Android image again, about 1.1 GB). It only ever does that to a tree whose own manifest says
+(`--replace-obsolete`; it downloads Android's files again, about 350 MB, unless they are still in the cache). It only ever does that to a tree whose own manifest says
 it cannot be used.
 
 `make android-provision` runs these steps, which can also be run by hand (each keeps what is already current):
@@ -756,12 +757,30 @@ python3 Scripts/Android/android_package.py --state-root android-state/real-media
 
 Provisioning requires `debugfs` and `readelf`; it unpacks the image's APEX
 payloads itself, so no `lpunpack`, which Ubuntu does not package, is needed. The
-download is about 1.1 GB; extraction
+download is about 350 MB (1.1 GB for the whole image); extraction
 needs several GiB of temporary disk space. It reads an ext4 system image and
 APEX payloads without mounting filesystems. The image and complete extracted
 file set are SHA-256 pinned. The source image cache and existing bundles are
 verified before reuse; a modified bundle is rejected, and the bundle records the
-image's provenance in place of the notice the GSI does not carry.
+image's provenance.
+
+#### The Android pack
+
+The pack is the pinned LineageOS image with only the files that setup takes from it, as an xz-compressed ext4 image with the
+same paths. The provisioners read it as they read the whole image and check the same digests, so both give the same result.
+`android_media.py` pins its size and SHA-256. It has a GitHub release of its own, `android-15-files`, which all Bifrost
+versions share.
+
+Make a new one when the image changes, or when setup takes another file from it:
+
+```bash
+python3 Tools/Android/android_pack.py   # needs mke2fs and xz; writes build/android-pack
+```
+
+It runs the whole setup against the original image, notes every file it asks for, and copies those with Android's license
+list (`/system/etc/NOTICE.xml.gz`). Raise `PACK_REVISION`, enter the printed size and digest, and upload the new file beside
+the old one: published versions of Bifrost still ask for theirs. Publish that release with
+`gh release create --latest=false`, so that the update check and the download links keep finding Bifrost itself.
 
 The bundle contains the genuine `libmediandk.so`, its 158-library `DT_NEEDED`
 dependency closure (including itself), and ICU data. These libraries load in

@@ -169,7 +169,8 @@ def space_estimate(prefix, asgard):
     Combine the budgets only if the destination and staging area share a filesystem.
     """
     # The bundled runtime takes about 0.5 GB, installed Asgard another 1.4 GB.
-    # Setup also keeps a 1.1 GB archive, a 2.4 GB raw image and a staged Android tree.
+    # Setup also keeps the download, its unpacked image and a staged Android tree. The budget is for the whole LineageOS
+    # image (1.1 GB, 2.4 GB unpacked), which setup takes when GitHub has no pack for it.
     locations = [(Path(prefix).expanduser(), 2 if asgard else 0.6)]
     if asgard:
         locations.append((stage_dir(), 5))
@@ -277,7 +278,7 @@ class Installer:
         # GIT_DIR: install-asgard.py records the checkout's git revision, and git would find any repository above the
         # staging tree (a home kept in git); an install from here has none.
         # BIFROST_MEDIA_CACHE: the Android image is kept in the user's cache, not in the staging tree that is deleted
-        # after an install, so an install that needs it again resumes instead of downloading 1.09 GB once more.
+        # after an install, so an install that needs it again resumes instead of starting over.
         # PYTHONUNBUFFERED: a step's lines reach the log as it prints them, not in one block when it ends.
         # BIFROST_PROGRESS: the downloads write their in-place line through the pipe, so the window can show it live.
         return dict(os.environ, PATH=os.pathsep.join([*map(str, tools), os.environ.get("PATH", "")]),
@@ -553,7 +554,7 @@ def terminal(args):
     if found["unchanged"]:
         print("Asgard (Android apps) hasn't changed in this version, so it stays as it is.")
     elif installer.asgard:
-        print("Asgard (Android apps) is included" + (": the first install downloads the LineageOS image, about 1.1 GB."
+        print("Asgard (Android apps) is included" + (": the first install downloads Android's files, about 350 MB."
                                                      if found["state"] == "new" else "."))
     question, default = QUESTIONS[found["state"]]
     if args.yes:
@@ -858,7 +859,7 @@ def window(args):
             description.setText("Setup reuses your existing Android files when possible." if android.isChecked() else
                                 "Your existing Asgard installation won’t be updated.")
         else:
-            description.setText("Asgard adds a game library. The first setup downloads Android (1.1 GB) and unpacks it."
+            description.setText("Asgard adds a game library. The first setup downloads Android (350 MB) and unpacks it."
                                 if android.isChecked() else "Skip the Android download and run ARM64 Linux apps from a terminal.")
         try:
             summary, low = space_estimate(folder.text(), android.isChecked() and not root.keeps_asgard)

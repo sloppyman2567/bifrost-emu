@@ -4,12 +4,16 @@ The base image is a vanilla LineageOS 22.2 (Android 15) arm64 GSI, built without
 (lineage_build_unified) and published on SourceForge. LineageOS is Apache-2.0. Google's Android SDK system
 images and images that bundle Google apps are not used: their licenses forbid redistribution.
 
+Setup downloads the pack, that image cut down to the files taken from it (android_pack.py), from our GitHub.
+
 The SDK/NDK link stubs are never installed. Platform dependencies live in their
 own linker namespace; only libmediandk.so is exposed to the app namespace.
 """
 
 import hashlib
+import http.client
 import json
+import lzma
 import os
 from pathlib import Path
 import re
@@ -31,6 +35,13 @@ MIRRORS = tuple(f"https://{mirror}.dl.sourceforge.net/project/andyyan-gsi/lineag
                 for mirror in ("gigenet", "netix", "cytranet"))
 IMAGE_SIZE = 1086466161
 IMAGE_SHA256 = "f13a0caafa4c936ffd79a361402c83591b25fc772bd22e57f44a11a5d706b855"
+# The same image cut down to what setup takes from it (android_pack.py), from a release of its own that every Bifrost
+# version can use. Setup downloads this one, and the whole image only when GitHub fails.
+PACK_REVISION = 1
+PACK_NAME = f"android-15-files-{PACK_REVISION}.img.xz"
+PACK_URL = f"https://github.com/sloppyman2567/bifrost-emu/releases/download/android-15-files/{PACK_NAME}"
+PACK_SIZE = 342037796
+PACK_SHA256 = "b64990e6af50892a27506407aeaff71b2bf336363c94f44c448099dc5c211ec5"
 CACHE_ENV = "BIFROST_MEDIA_CACHE"  # where the image is kept, when not the checkout's build/android-media-source
 MAX_SYSTEM_IMAGE = 8 << 30
 # The archive carries no NOTICE of its own; this is the provenance every bundle keeps.
@@ -178,38 +189,57 @@ def media_cache():
     build/android-media-source.
 
     The installer AppImage points it at a folder under the user's cache, which outlives the staging tree the install
-    runs from: an install that needs the image again resumes the download instead of fetching 1.09 GB once more."""
+    runs from: an install that needs the image again resumes the download instead of starting over."""
     override = os.environ.get(CACHE_ENV)
     return Path(override).expanduser() if override else ROOT / "build/android-media-source"
 
 
-def image_archive(archive):
+def original_archive(archive=None):
+    """The whole pinned image: `archive`, or the one in the cache, downloaded when it is not there."""
     if archive is None:
-        cache = media_cache()
-        cache.mkdir(parents=True, exist_ok=True)
-        archive = cache / f"{SOURCE}.img.gz"
+        archive = media_cache() / f"{SOURCE}.img.gz"
         if not archive.exists():
             download_progress.announce(f"Downloading Android ({IMAGE_SIZE / 1e9:.1f} GB)")
             # An interrupted download keeps its ranges in .img.gz.part.N and is resumed by the next run.
             download_progress.fetch_ranges(MIRRORS, archive, "LineageOS 22.2 system image", IMAGE_SIZE,
                                            check=download_progress.sha256_check(IMAGE_SHA256, "Android image"),
                                            fallback=URL)
+    return archive
+
+
+def image_archive(archive):
+    """A checked archive to provision from: `archive`, the pack or the whole image in the cache, or a new download."""
+    if archive is None:
+        cache = media_cache()
+        cache.mkdir(parents=True, exist_ok=True)
+        pack = cache / PACK_NAME
+        if not pack.exists() and not (cache / f"{SOURCE}.img.gz").exists():
+            download_progress.announce(f"Downloading Android ({PACK_SIZE / 1e6:.0f} MB)")
+            try:
+                download_progress.fetch_ranges([PACK_URL], pack, "Android files", PACK_SIZE,
+                                               check=download_progress.sha256_check(PACK_SHA256, "Android files"))
+            except (OSError, ValueError, http.client.HTTPException) as error:
+                print(f"The Android files could not be downloaded from GitHub ({error}); taking the whole image instead",
+                      flush=True)
+        archive = pack if pack.exists() else original_archive()
     download_progress.announce("Checking the Android download")
-    if archive.stat().st_size != IMAGE_SIZE or digest(archive) != IMAGE_SHA256:
+    if (archive.stat().st_size, digest(archive)) not in ((PACK_SIZE, PACK_SHA256), (IMAGE_SIZE, IMAGE_SHA256)):
         raise ValueError("Pinned LineageOS image SHA-256 mismatch")
     return archive
 
 
 def extract_system(archive, temporary):
-    """Extract the system filesystem from an already verified LineageOS image archive.
+    """Extract the system filesystem from an already verified archive: the pack (xz) or the LineageOS image (gzip).
 
-    The pinned GSI is one gzip-compressed raw ext4 image holding the whole Android root, with product and
+    The pinned GSI is one raw ext4 image holding the whole Android root, with product and
     system_ext as directories under /system (and links at the root), so the partitions the framework installs
     are read from this same image.
     """
     download_progress.announce("Unpacking Android")
     disk = temporary / "system.img"
-    with gzip.open(archive, "rb") as source, disk.open("wb") as output:
+    with archive.open("rb") as stream:
+        packed = stream.read(6) == b"\xfd7zXZ\0"
+    with (lzma if packed else gzip).open(archive, "rb") as source, disk.open("wb") as output:
         written = 0
         while block := source.read(1 << 20):
             written += len(block)

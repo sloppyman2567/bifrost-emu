@@ -93,6 +93,9 @@ graphics/audio adapters.
   `steer`'s rows, and a question goes through `ask`, never a window of its own.
 - The Android image is unpacked once per setup, however many parts need it: pass `android_media.SystemImage` along, and
   never call `extract_system` for one part.
+- Setup downloads the Android pack (`android_media.PACK_URL`), not the whole image. A new file taken from the image (`dump`,
+  `rdump`) is not in the published pack: make a new one with `Tools/Android/android_pack.py`, raise `PACK_REVISION`, and publish
+  it before the version that needs it. Never replace or delete a published pack: older versions pin it.
 - Asgard's Qt code imports through `Scripts/Android/qt_binding.py` (`from qt_binding.QtCore import ...`), never `PyQt6` or
   `PySide6` directly: distributions package PyQt6, the AppImage bundles PySide6 (LGPL), and both must work. Run the
   library's offscreen tests under each binding after a Qt change.

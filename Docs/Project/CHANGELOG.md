@@ -23,6 +23,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   used to crash.
 - New code is connected to the code around it with less waiting, which saves a little processor time while something loads.
 - The CPU core is now **FrostJIT 1.5.3**.
+- **Setting up Android games downloads about 350 MB instead of 1.1 GB.** Setup now gets only the Android files that Asgard uses, from
+  our GitHub. If that doesn't work, it takes the whole image from SourceForge, as before.
 - An app that changes the kind of picture it draws while it runs gets a new surface for it, as on a phone.
 - After an update with `install.sh`, the **About** page shows the current license texts, also if you first installed Bifrost with the
   AppImage.

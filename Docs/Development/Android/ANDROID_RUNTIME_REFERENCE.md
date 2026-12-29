@@ -3700,7 +3700,8 @@ ICU, Conscrypt, timezone data and native dependencies from the
 vanilla [LineageOS 22.2 arm64 GSI](https://sourceforge.net/projects/andyyan-gsi/files/lineage-22-light/)
 (Android 15, `lineage-22.2-20250621-UNOFFICIAL-gsi_arm64_vN`, built without Google apps by AndyYan), whose
 gzip image SHA-256 is
-`f13a0caafa4c936ffd79a361402c83591b25fc772bd22e57f44a11a5d706b855`. It is downloaded in parallel ranges
+`f13a0caafa4c936ffd79a361402c83591b25fc772bd22e57f44a11a5d706b855`. Setup downloads the files it needs of that image as
+[one pack](ANDROID_APK_REFERENCE.md#the-android-pack) from our GitHub. Without the pack it takes the whole image in parallel ranges
 from SourceForge mirrors (`download_progress.fetch_ranges`), falling back to SourceForge's own link. The mirrors are
 probed with a short range first: the ranges start on the fastest, and one measured far slower than the fastest gets
 none of its own, so a throttled mirror cannot hold the end of the download. The archive is kept in
