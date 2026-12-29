@@ -2168,7 +2168,8 @@ class LauncherLibraryTests(unittest.TestCase):
         window.apps[0]["launcher"] = "native_activity"
         app = window.apps[0]
         dialog = self.settings_dialog(window)
-        self.press(window, pads.LEFT_SHOULDER); self.press(window, pads.DPAD_DOWN)                # the last tab, second row
+        self.press(window, pads.LEFT_SHOULDER)                                                   # the last tab, third row
+        for _ in range(2): self.press(window, pads.DPAD_DOWN)
         self.assertEqual(self.row(), "Uninstall…")
         started, seen = [], []
         def answer():
@@ -2192,7 +2193,8 @@ class LauncherLibraryTests(unittest.TestCase):
         from qt_binding.QtCore import QTimer
         window = self.pad_window(layout="big")
         dialog = self.settings_dialog(window)
-        self.press(window, pads.LEFT_SHOULDER); self.press(window, pads.DPAD_DOWN)
+        self.press(window, pads.LEFT_SHOULDER)
+        for _ in range(2): self.press(window, pads.DPAD_DOWN)
         started = []
         QTimer.singleShot(50, lambda: self.press(window, pads.EAST))                              # B cancels the question
         with patch.object(window, "command", lambda arguments, done=None, env=None: started.append(arguments)):
@@ -2410,7 +2412,7 @@ class LauncherLibraryTests(unittest.TestCase):
 
     def compat_file(self, tested):
         """A file whose time makes the library read its compatibility list again."""
-        path = self.root / f"compat-{tested}"; path.touch(); os.utime(path, (1 + tested, 1 + tested)); return path
+        path = self.root / f"compat-{tested}"; path.touch(); stamp = 1 + len(str(tested)); os.utime(path, (stamp, stamp)); return path
 
     def test_the_jit_cache_folder_opens_from_the_settings_and_the_limit(self):
         window, opened = self.pad_window(layout="desktop"), []
@@ -2623,11 +2625,12 @@ class LauncherLibraryTests(unittest.TestCase):
         dialog = self.settings_dialog(window)
         names = [row.name.text() for row in dialog.pad_rows]
         self.assertNotIn("Android emulator flag", names)                                 # only managed apps have the flag
-        self.assertEqual(names[-5:], ["Clear data…", "Uninstall…", "Restore defaults", "Save", "Cancel"])
+        self.assertEqual(names[-6:], ["Open app folder", "Clear data…", "Uninstall…", "Restore defaults", "Save", "Cancel"])
         self.assertTrue(dialog.pad_rows[-5].isEnabled() and dialog.pad_rows[-4].isEnabled())
         calls = []
         with patch.object(window, "remove_app", lambda app, command: calls.append(command) or command == "uninstall"):
             self.press(window, pads.LEFT_SHOULDER)                                       # round to the last tab
+            self.assertEqual(self.row(), "Open app folder"); self.press(window, pads.DPAD_DOWN)
             self.assertEqual(self.row(), "Clear data…")
             self.press(window, pads.SOUTH)
             self.assertEqual(calls, ["clear-data"])
@@ -2773,6 +2776,31 @@ class LauncherLibraryTests(unittest.TestCase):
         seen |= set(shown()); self.assertEqual(seen, {row.name.text() for row in dialog.pad_rows})       # every setting is on one
         self.press(window, pads.RIGHT_SHOULDER); self.assertEqual(dialog.pad_tab, "General")
         self.press(window, pads.START); self.assertFalse(dialog.isVisible())             # Start saves from any tab
+
+    def test_the_gamepad_settings_page_has_the_app_folder_and_the_compatibility_tips(self):
+        import android_gamepad as pads
+        window, opened = self.pad_window(layout="big"), []; window.open_path = opened.append
+        app, other = window.apps[:2]; entry = {"name": "x", "status": "flaky", "evidence": "Hangs. Sometimes.", "checked": "2026-12", "notes": ["Turn it off."]}
+        def row(dialog, name): return next((row for row in dialog.pad_rows if row.name.text() == name), None)
+        with patch("android_compat.load", return_value={"schema_version": 1, "apps": {app["package"]: entry}}), \
+                patch("android_compat.DATA", self.compat_file("tips")):
+            dialog = self.settings_dialog(window); dialog.show_tab("Compatibility"); how = row(dialog, "How it runs")
+            self.assertEqual(how.shown.text(), "Flaky"); how.setFocus(); how.act(); self.settle(lambda: window.sheet)
+            self.assertEqual(window.sheet.note.text(), "Hangs. Sometimes.\n\n• Turn it off.")
+            window.sheet.rows[0].step(1); self.settle(lambda: window.sheet is None)
+            entry["notes"] *= 60; how.act(); self.settle(lambda: window.sheet); self.settle(); bar = window.sheet.page.verticalScrollBar()
+            self.assertEqual(bar.value(), 0); self.assertGreater(bar.maximum(), 0)       # longer than the window: read from the start,
+            for _ in range(40): self.press(window, pads.DPAD_DOWN)
+            self.assertEqual(bar.value(), bar.maximum())                                 # and the pad scrolls it
+            self.press(window, pads.DPAD_UP); self.assertLess(bar.value(), bar.maximum())
+            self.press(window, pads.SOUTH); self.settle(lambda: window.sheet is None)
+            self.assertIs(self.qt.focusWidget(), how)                                    # back where it was opened
+            dialog.show_tab("App"); row(dialog, "Open app folder").act()
+            self.assertEqual(opened, [(window.state / app["package"]).resolve()]); dialog.reject(); self.settle()
+            window.apps = [other]; dialog = self.settings_dialog(window)                     # nobody has tested this one
+            self.assertIsNone(row(dialog, "How it runs")); dialog.reject(); self.settle()
+        with patch.object(self.launcher.android_gamepad, "in_game_mode", return_value=True):            # it has no file manager
+            window.apps = [other]; self.assertIsNone(row(self.settings_dialog(window), "Open app folder"))
 
     def test_a_running_app_cannot_be_cleared_or_uninstalled_from_the_gamepad_page(self):
         window = self.pad_window(layout="big")

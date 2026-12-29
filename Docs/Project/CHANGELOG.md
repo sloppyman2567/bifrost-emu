@@ -26,6 +26,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   its folder. **Library menu → Disk cache limit** opens the folder of all apps.
 - **The statistics show each app on its own.** With Firefox open, a game's memory, GPU load and video memory used to include
   Firefox's too.
+- With a gamepad you can now read how an app runs and its tips: **Settings → Compatibility → How it runs**. **Open app folder** is on the
+  **App** tab.
 - The blue outline in settings windows only shows when you use the keyboard or a gamepad. It used to sit around the tabs as soon as a
   window opened.
 - See-through pictures from apps like Firefox have the right colors now. They came out too dark.

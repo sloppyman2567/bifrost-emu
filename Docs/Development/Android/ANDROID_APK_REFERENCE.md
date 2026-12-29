@@ -363,8 +363,9 @@ The launcher and the CLI edit the same per-app settings. In the desktop launcher
 - **Benchmarks** has the app's [recordings](#benchmarks-2026-12-24): one's figures, or the two latest versions compared, to copy, show in the
   file manager or delete. The gamepad layout has a **Benchmarks…** row under **Performance**, and a game's menu has the same pages.
 
-The gamepad layout has the same tabs, switched with the shoulder buttons, a click, or Ctrl+Tab and Ctrl+Shift+Tab. Its **Performance** tab also
-opens the disk cache limit for all apps, and clearing data, uninstalling and restoring the defaults are on a tab of their own, **App**.
+The gamepad layout has the same tabs, switched with the shoulder buttons, a click, or Ctrl+Tab and Ctrl+Shift+Tab. Its **Compatibility** tab
+starts with **How it runs**, which opens the test's result and tips. Opening the app folder, clearing data, uninstalling and restoring the
+defaults are on a tab of their own, **App**.
 
 For the emulator flag, **Off** stores `property.ro.kernel.qemu=0`; arbitrary saved values
 are preserved as a Custom choice. Native-only apps show the device controls

@@ -189,12 +189,16 @@ COMPAT_BADGES = {"playable": ("Playable", "check", "good"), "works": ("Works", "
                  "starts": ("Starts", "info", "muted"), "untested": ("Unknown", "question", "muted")}
 
 
+def compat_lines(entry):
+    """All that is recorded about how an app runs: the test's result, then its tips."""
+    return [entry.get("evidence") or "No test is recorded for this app.", *("• " + note for note in entry.get("notes", []))]
+
+
 def compat_badge(entry):
     """Label, glyph, tone and tooltip of a card's compatibility pill, from the app's compatibility.json entry."""
     status = entry.get("status")
     label, icon, tone = COMPAT_BADGES.get(status if status in COMPAT_BADGES else "untested")
-    lines = [entry.get("evidence") or "No test is recorded for this app.", *("• " + note for note in entry.get("notes", []))]
-    tip = "\n".join(textwrap.fill(line, 80) for line in lines)      # Qt doesn't wrap a plain tooltip
+    tip = "\n".join(textwrap.fill(line, 80) for line in compat_lines(entry))      # Qt doesn't wrap a plain tooltip
     return {"label": label, "glyph": icon, "tone": tone, "tip": tip}
 
 
@@ -667,8 +671,8 @@ BENCHMARK_HELP = ("Press F9 in the game's window to start a recording, and again
 
 def settings_dialog(window, app, settings):
     """Edit one persistent app profile; changes are staged until Save."""
-    from qt_binding.QtCore import QSize, Qt, QTimer, QUrl
-    from qt_binding.QtGui import QDesktopServices, QIcon, QPalette
+    from qt_binding.QtCore import QSize, Qt, QTimer
+    from qt_binding.QtGui import QIcon, QPalette
     from qt_binding.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame,
                                  QFormLayout, QHeaderView, QHBoxLayout, QLabel, QMenu, QPushButton, QScrollArea, QSizePolicy,
                                  QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
@@ -797,7 +801,7 @@ def settings_dialog(window, app, settings):
             directory = window.state / app["package"]
             folder = QPushButton("Open app folder")
             folder.setToolTip("The app environment: its files, data and logs")
-            folder.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(directory.resolve()))))
+            folder.clicked.connect(lambda: window.open_path(directory.resolve())); self.app_folder = folder
             files_row = QHBoxLayout(); files_row.setSpacing(8)  # the runtime beside it
             files_row.addWidget(folder); files_row.addWidget(dim(QLabel(f"Android API {API} · bundled runtime"))); files_row.addStretch(1)
             form.addRow("Files", files_row)
@@ -1067,7 +1071,7 @@ def settings_dialog(window, app, settings):
                 return PadRow(title, None, lambda d: run() if d > 0 else None, enabled, tone, changed)
 
             # The desktop's tabs, and one for what is done to the app.
-            clear, uninstall = self.removals
+            clear, uninstall = self.removals; tested = window.compat_status(app["package"])
             pages = {
                 "General": [
                     choice("Window", self.window_mode), choice("Frame rate", self.frame_rate),
@@ -1087,12 +1091,15 @@ def settings_dialog(window, app, settings):
                     choice("JIT Carry", self.carry), choice("JIT regions", self.regions), choice("JIT quick start", self.quick_start),
                     action("Benchmarks…", lambda: window.show_benchmarks(app))],
                 "Compatibility": [
+                    *([PadRow("How it runs", lambda: tested, lambda d: window.show_compat_report(app) if d > 0 else None)] if tested else []),
                     *([choice("Graphics", self.graphics_api)] if managed else []),
                     toggle("Decode ETC2 textures on the GPU", self.amd_etc2),
                     *([choice("Appear as", self.phone)] if managed else []),
                     choice("Graphics card name", self.gpu_name, self.choose_card),
                     *([choice("Time conversion", self.bionic_time), choice("Android emulator flag", self.emulator)] if managed else [])],
                 "App": [
+                    *([] if android_gamepad.in_game_mode() else      # Game Mode shows no file manager
+                      [action("Open app folder", self.app_folder.click)]),
                     action("Clear data…", clear.click, clear.isEnabled),
                     action("Uninstall…", uninstall.click, uninstall.isEnabled, "danger"),
                     action("Restore defaults", self.pad_menu)]}
@@ -1709,7 +1716,14 @@ def build(state, application, settings=None, pads=None, *, emu=None):
     class SheetRow(PadRow):
         def focusInEvent(self, event):
             super().focusInEvent(event)
-            self.page.ensureWidgetVisible(self, 0, 12)      # the pad and the arrow keys walk past the edge of a short window
+            if not self.alone: self.page.ensureWidgetVisible(self, 0, 12)      # the pad and the arrow keys walk past the edge of a short window
+
+        def focusNextPrevChild(self, forward):
+            """Up, Down and Tab scroll the text above a row that is `alone`: there is no other to go to."""
+            if not self.alone: return super().focusNextPrevChild(forward)
+            bar, step = self.page.verticalScrollBar(), self.page.viewport().height() // 3
+            bar.setValue(bar.value() + (step if forward else -step))
+            return True
 
     class SheetField(QLineEdit):
         """A line of text in a sheet. Up and Down leave it, as they leave a row. With a `unit` it takes a whole number, and writes
@@ -1762,13 +1776,13 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 inner.addWidget(muted(QLabel(name))); inner.addWidget(field); self.fields.append(field)
             for text, run, enabled, tone in entries:
                 row = SheetRow(text, None, (lambda d, run=run: self.choose(run) if d > 0 else None), (lambda enabled=enabled: enabled), tone)
-                row.setAccessibleName(text); row.page = self.page
+                row.setAccessibleName(text); row.page, row.alone = self.page, len(entries) == 1 and not fields
                 inner.addWidget(row); self.rows.append(row)
             column.addWidget(self.page); outer.addWidget(self.panel)
             self.setGeometry(body.rect()); self.show(); self.raise_()
             # A centred panel is laid out by its size hint, which guesses a wrapped text's height: give it the real one, in the
             # font the layout's style sets.
-            if self.note: self.note.setMinimumHeight(self.note.heightForWidth(self.page.viewport().width()))
+            if self.note: self.note.setMinimumHeight(self.note.heightForWidth(self.page.viewport().width())); self.page.updateGeometry()
             window.pages.setEnabled(False)       # the cards underneath cannot take the focus or a click
             self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
             self.first = next((widget for widget in (*self.fields, *self.rows) if widget.isEnabled()), None)
@@ -2481,6 +2495,16 @@ def build(state, application, settings=None, pads=None, *, emu=None):
         def app_artwork(self, app, side):
             """An app's rounded tile at `side` pixels, as the console's row draws it, for the pages drawn inside this window."""
             return artwork(app, side, max(2.0, application.devicePixelRatio()), self.palette())
+
+        def compat_status(self, package):
+            """The word on the app's compatibility pill, or None for an app nobody has tested."""
+            mark = compat_mark(compat_entry(package))
+            return mark and mark[2]
+
+        def show_compat_report(self, app):
+            """The test's result and the tips, for someone without a mouse to hover the pill with."""
+            self.show_sheet(f"{app['label']}: {self.compat_status(app['package'])}", [("Close", None, True, "")],
+                            "\n\n".join(compat_lines(compat_entry(app["package"]))))
 
         def compat_report(self, package):
             """The app's compatibility pill beside the first sentence of what the test found; hovering says all of it. None for an

@@ -16,8 +16,9 @@ install and check where the update came from.
 
 ## Before clearing data or uninstalling
 
-1. If the game supports cloud saves, check that your progress has synced. In the desktop library,
-   choose **Settings → Open app folder**. Go up one folder to find the whole Android library.
+1. If the game supports cloud saves, check that your progress has synced. In the app's
+   **Settings**, choose **Open app folder** (in the gamepad layout it's on the **App** tab). Go up one folder to find the whole
+   Android library.
    Stop your apps and close Asgard before copying anything.
 2. Check the folder path. For a normal installation it's
    `~/.local/share/bifrost/android`. See below if yours is somewhere else.
