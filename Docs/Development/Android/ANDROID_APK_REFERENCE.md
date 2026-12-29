@@ -535,7 +535,7 @@ entry). Hovering it shows the recorded notes. An app's **Settings → Compatibil
 the first sentence of its result in the desktop layout; hovering that says the rest too.
 
 Double-click, Enter or Space plays (or stops) the focused card, arrow keys move between
-cards (the first press selects one). Down goes through a card's own buttons to the next row, Up from the top row to the search box, and Left
+cards (the first press selects one). Down goes through a card's own buttons to the next row, Up from the top row to a notice's buttons, if it has any, and to the search box, and Left
 and Right along the buttons beside it. Right from a card's last button, or from the last card of a row, goes into an open last-session drawer
 and Left back; Enter or Space presses the button with the focus, Esc leaves the search, and the context menu or Menu key offers Open/Stop, app settings, last session,
 clear data and uninstall (the last two are disabled while the app runs). Search matches the

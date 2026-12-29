@@ -2510,6 +2510,31 @@ class LauncherLibraryTests(unittest.TestCase):
         press("Return"); last = window.cards[window.order[window.columns - 1]]; last.setFocus(); self.settle()
         self.assertIs(press("Right"), full); self.assertEqual(opened(), last.app["package"]); self.assertIs(press("Left"), last.history)
 
+    def test_the_arrow_keys_reach_a_notice_with_a_button(self):
+        from qt_binding.QtCore import Qt
+        from qt_binding.QtTest import QTest
+        window = self.pad_window(layout="desktop"); window.refresh = lambda *_: None
+        deadline = time.monotonic() + 20
+        while window.refreshing and time.monotonic() < deadline: self.settle(); time.sleep(0.01)
+        self.fill(6, window); ran, first = [], window.cards[window.order[0]]; close = window.notice_stops[-1]
+        def press(*keys):
+            for key in keys: QTest.keyClick(self.qt.focusWidget(), getattr(Qt.Key, "Key_" + key)); self.settle()
+            return self.qt.focusWidget()
+        window.show_notice("Only words"); first.setFocus()
+        self.assertIs(press("Up"), window.search); self.assertIs(press("Down"), first)                # nothing to press in this one
+        window.show_notice("An update", action=("Update…", lambda: ran.append("update")), package=window.order[0])
+        self.assertIs(press("Up"), window.notice_details); self.assertIs(press("Right"), window.notice_action)
+        press("Return"); self.assertEqual(ran, ["update"]); self.assertIs(press("Right", "Right"), close)
+        self.assertIs(press("Up"), window.search); self.assertIs(press("Down"), window.notice_details); self.assertIs(press("Down"), first)
+        # Closed from inside, the focus goes to the apps. A notice whose time is up waits for someone on its button.
+        press("Up", "Right", "Right"); self.assertIs(press("Return"), first); self.assertFalse(window.notice.isVisible())
+        window.show_notice("Soon gone", action=("Undo", lambda: None), timeout=60000); self.assertIs(press("Up"), window.notice_action)
+        window.notice_over(); self.assertTrue(window.notice.isVisible()); self.assertIs(self.qt.focusWidget(), window.notice_action)
+        window.show_notice("Only words"); self.assertIs(self.qt.focusWidget(), first)                # its button went with the old one
+        window.notice_over(); self.assertFalse(window.notice.isVisible())
+        window.show_notice("Again", action=("Update…", lambda: None)); press("Up"); self.assertIs(press("Escape"), first)
+        self.assertFalse(window.notice.isVisible())
+
     def test_the_open_button_keeps_its_size_when_the_cards_stretch(self):
         window = self.pad_window(layout="desktop"); window.refresh = lambda *_: None
         deadline = time.monotonic() + 20

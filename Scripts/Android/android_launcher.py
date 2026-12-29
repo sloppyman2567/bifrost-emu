@@ -2372,7 +2372,9 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             row.addWidget(self.notice_icon); row.addWidget(self.notice_text, 1); row.addWidget(self.notice_details)
             row.addWidget(self.notice_action); row.addWidget(close)
             self.notice.hide(); outer.addWidget(self.notice)
-            self.notice_timer = QTimer(self); self.notice_timer.setSingleShot(True); self.notice_timer.timeout.connect(self.notice.hide)
+            self.notice_stops = [self.notice_details, self.notice_action, close]
+            for button in self.notice_stops: button.installEventFilter(self)          # the arrows walk them (arrow_from)
+            self.notice_timer = QTimer(self); self.notice_timer.setSingleShot(True); self.notice_timer.timeout.connect(self.notice_over)
             middle = QHBoxLayout(); middle.setSpacing(12)
             self.pages = QStackedWidget()
             self.scroll = QScrollArea(); self.scroll.setWidgetResizable(True); self.scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -2899,10 +2901,30 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 self.show_notice(f"Bifrost {self.update} is out. You have {self.installed}."
                                  + (" You can update from the library menu." if self.big else ""), action=("Update…", self.check_updates))
 
+        def in_notice(self):
+            focused = application.focusWidget()
+            return not self.big and focused is not None and self.notice.isAncestorOf(focused)
+
+        def enter_notice(self):
+            """Focus the first button of a notice that has one besides its close button. False without such a notice."""
+            buttons = [button for button in self.notice_stops if button.isVisible() and button.isEnabled()]
+            if len(buttons) < 2: return False
+            buttons[0].setFocus()
+            return True
+
+        def hide_notice(self):
+            if self.in_notice() and not self.focus_card(): self.centralWidget().setFocus()
+            self.notice.hide()
+
+        def notice_over(self):
+            """Its time is up. It stays while someone is on its buttons, or their next Return would press something else."""
+            if self.in_notice(): self.notice_timer.start(1000)
+            else: self.hide_notice()
+
         def dismiss_notice(self):
             """Closed by hand. The notice about a release then stays away until the next release."""
             if self.update and self.notice_action_run == self.check_updates: self.settings.setValue("updates/seen", self.update)
-            self.notice.hide()
+            self.hide_notice()
 
         def check_updates(self):
             if self.checking_updates:
@@ -3243,7 +3265,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
         def arrow_from(self, widget, key):
             """A key in the desktop layout on a card's button, or on the search box and the buttons at the top: Left and Right walk
             them, Down goes to the next row of cards, and Up from a card's button to its card. Right goes on into an open drawer,
-            whose buttons Up and Down walk, and Left back to the card. Esc leaves the search box, and its search. True once handled."""
+            whose buttons Up and Down walk, and Left back to the card. A notice with a button is a row between the top and the cards. Esc leaves the search box, and its search. True once handled."""
             card = widget.parentWidget()
             if widget in self.drawer_stops:
                 if key == Qt.Key.Key_Left: self.leave_drawer(); return True
@@ -3255,10 +3277,13 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 if not self.focus_card(): self.centralWidget().setFocus()
                 return True
             if isinstance(card, Card): stops = card.stops()
+            elif widget in self.notice_stops:
+                stops = [stop for stop in self.notice_stops if stop.isVisible() and stop.isEnabled()]
+                if key == Qt.Key.Key_Up: self.search.setFocus(); return True
             elif widget in self.header_stops: stops = [stop for stop in self.header_stops if stop.isVisible() and stop.isEnabled()]
             else: return False
             if key == Qt.Key.Key_Down:
-                if not isinstance(card, Card): return self.focus_card()
+                if not isinstance(card, Card): return widget in self.header_stops and self.enter_notice() or self.focus_card()
                 self.move_focus(card.app["package"], 0, 1); return True
             if key == Qt.Key.Key_Up and isinstance(card, Card): card.setFocus(); return True
             step = {Qt.Key.Key_Left: -1, Qt.Key.Key_Right: 1}.get(key)
@@ -3359,7 +3384,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             now = self.order.index(package); index = now + dx + dy * self.columns
             if not self.big:
                 if dx > 0 and (index % self.columns == 0 or index == len(self.order)) and self.enter_drawer(): return
-                if index < 0 and dy: self.search.setFocus(); return
+                if index < 0 and dy: self.enter_notice() or self.search.setFocus(); return
                 # Down to a last row that is shorter than this one.
                 if index >= len(self.order) and dy and now // self.columns < (len(self.order) - 1) // self.columns: index = len(self.order) - 1
             if 0 <= index < len(self.order):
@@ -3533,7 +3558,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             if text and self.notice_text.text() != text:
                 self.show_notice(text)
             elif not text and self.notice_text.text().endswith("Finish in the Google window."):
-                self.notice.hide()
+                self.hide_notice()
 
         def stop_app(self, app):
             package = app["package"]
@@ -3605,6 +3630,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
         def show_notice(self, text, error=False, package=None, timeout=0, action=None):
             """`action` is (button text, what it runs): a way to fix what the notice says."""
             log.log(logging.WARNING if error else logging.INFO, "notice: %s", text)
+            inside = self.in_notice()
             self.notice_icon.setPixmap(glyph("alert", "danger").pixmap(ICON, ICON) if error
                                        else glyph("info", "accent").pixmap(ICON, ICON))
             self.notice_text.setText(text)
@@ -3613,6 +3639,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             if action: self.notice_action.setText(action[0])
             self.notice_details.setProperty("package", package); self.notice_details.setVisible(bool(package))
             self.notice.show()
+            if inside and not self.enter_notice() and not self.focus_card(): self.centralWidget().setFocus()      # its button may be gone
             if timeout: self.notice_timer.start(timeout)
             else: self.notice_timer.stop()
 
@@ -3732,7 +3759,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 except ValueError: return          # an older Asgard without the command: say nothing
                 self.setup_status = status if status.get("missing") else None
                 if self.setup_status: self.offer_setup()
-                elif self.notice_action_run == self.setup_asgard: self.notice.hide()
+                elif self.notice_action_run == self.setup_asgard: self.hide_notice()
             self.command(["setup", "--check", "--json"], checked)
 
         def offer_setup(self):
@@ -3756,7 +3783,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                            "while: a full setup is about a gigabyte. It keeps what it finishes, so a failure or closing "
                            f"this window doesn't lose it, and running it again resumes.\n\n{steps}", "Set up", danger=False):
                 return
-            self.setting_up, self.setup_step = True, ""; self.notice.hide()
+            self.setting_up, self.setup_step = True, ""; self.hide_notice()
             self.progress_text.setText("Setting up Asgard…"); self.progress.show()
             def progress(line):
                 text = line[3:] if line.startswith("== ") else None
@@ -3788,7 +3815,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             fresh = self.install_batch is None
             if fresh:
                 self.install_batch = {"total": 0, "done": 0, "installed": 0, "failed": [], "announce": None}
-                self.notice.hide()
+                self.hide_notice()
             self.install_queue.extend(paths); self.install_batch["total"] += len(paths)
             if fresh: self.install_next()
 
