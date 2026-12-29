@@ -2423,7 +2423,7 @@ class LauncherLibraryTests(unittest.TestCase):
             self.assertFalse(self.settings_dialog(window).cache_folder.isEnabled())        # a folder with nothing in it
             with open(folder / "build/main.bin", "wb") as file: file.truncate(300 << 20)
             self.settings_dialog(window).cache_folder.click()
-            window.cache_limit = "8 GiB"; window.read_disk_cache_limit = lambda: "8 GiB"
+            window.read_disk_cache_limit = lambda: "8 GiB"
             window.disk_cache_limit(); self.settle()
             next(row for row in window.sheet.rows if row.name.text() == "Open folder").step(1); self.settle(lambda: len(opened) > 1)
             window = self.pad_window(layout="big"); window.open_path = opened.append
@@ -2758,15 +2758,14 @@ class LauncherLibraryTests(unittest.TestCase):
     def test_the_gamepad_settings_page_has_tabs(self):
         import android_gamepad as pads
         window = self.pad_window(layout="big"); window.apps[0]["launcher"] = "managed_activity"
-        window.cache_limit = "20,000 MB"; dialog = self.settings_dialog(window)
+        dialog = self.settings_dialog(window)
         def shown(): return [row.name.text() for row in dialog.pad_rows if row.isVisible()]
         self.assertEqual(list(dialog.tab_labels), ["General", "Performance", "Compatibility", "App"])
         seen = set(shown())
         self.press(window, pads.RIGHT_SHOULDER)
         self.assertEqual((dialog.pad_tab, self.row()), ("Performance", "Graphics card"))
-        self.assertEqual(shown(), ["Graphics card", "JIT disk cache", "JIT disk cache size", "Disk cache limit for all apps…", "Open JIT cache folder", "JIT Carry",
+        self.assertEqual(shown(), ["Graphics card", "JIT disk cache", "JIT disk cache size", "Open JIT cache folder", "JIT Carry",
                                    "JIT regions", "JIT quick start", "Benchmarks…", "Save", "Cancel"])
-        self.assertEqual(dialog.pad_rows[[row.name.text() for row in dialog.pad_rows].index("Disk cache limit for all apps…")].shown.text(), "20,000 MB")
         self.press(window, pads.DPAD_UP); self.press(window, pads.DPAD_DOWN)
         self.assertIn(self.row(), shown())                                               # Up and Down stay on the tab
         for tab in ("Compatibility", "App"):

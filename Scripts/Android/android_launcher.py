@@ -1067,8 +1067,6 @@ def settings_dialog(window, app, settings):
                 return PadRow(title, None, lambda d: run() if d > 0 else None, enabled, tone, changed)
 
             # The desktop's tabs, and one for what is done to the app.
-            limit = PadRow("Disk cache limit for all apps…", lambda: window.cache_limit, lambda d: window.disk_cache_limit() if d > 0 else None)
-            if not window.cache_limit: window.read_disk_cache_limit()
             clear, uninstall = self.removals
             pages = {
                 "General": [
@@ -1082,7 +1080,7 @@ def settings_dialog(window, app, settings):
                     toggle("Show in the desktop's application menu", self.menu)],
                 "Performance": [
                     choice("Graphics card", self.graphics_card),
-                    choice("JIT disk cache", self.disk_cache), choice("JIT disk cache size", self.disk_cache_mb), limit,
+                    choice("JIT disk cache", self.disk_cache), choice("JIT disk cache size", self.disk_cache_mb),
                     *([] if android_gamepad.in_game_mode() else      # Game Mode shows no file manager
                       [PadRow("Open JIT cache folder", lambda: stored_size(self.cache_used), lambda d: self.cache_folder.click() if d > 0 else None,
                               self.cache_folder.isEnabled)]),
@@ -2237,7 +2235,6 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.installer_open = False                    # an installer it opened may be replacing files: no commands
             # The look for a new release every UPDATE_INTERVAL (watch_updates): the thread's Future, the version installed, and the newer one if any.
             self.watching_updates, self.update_look, self.update_retry = False, None, 0.0
-            self.cache_limit = ""                          # the disk cache limit as last read (read_disk_cache_limit)
             self.installed, self.update = "", None
             self.icons_scanned = None
             self.warned = ""   # the last warning Asgard printed before its output, shown once
@@ -2754,13 +2751,11 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             return (f"Update to {self.update}…" if self.update else "Check for updates…", self.check_updates, True, "")
 
         def read_disk_cache_limit(self):
-            """The limit as the emulator says it ("8 GiB"), or "" from one that can't. `cache_limit` is it for the settings page."""
+            """The limit as the emulator says it ("8 GiB"), or "" from one that can't."""
             try:
                 said = subprocess.run([str(self.emu), "--print-config"], capture_output=True, text=True, timeout=5).stderr
-                now = re.search(r'^disk_cache_total = "([^"]+)"$', said, re.M)[1]
-            except (OSError, subprocess.SubprocessError, TypeError): self.cache_limit = ""; return ""
-            number, unit = now.split(" ", 1); self.cache_limit = f"{int(number):,} {unit}"
-            return now
+                return re.search(r'^disk_cache_total = "([^"]+)"$', said, re.M)[1]
+            except (OSError, subprocess.SubprocessError, TypeError): return ""
 
         def disk_cache_limit(self):
             """How much the JIT disk cache may take for all apps together. The size is in Bifrost's own config file, not in the
@@ -2770,7 +2765,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             def tags(size):
                 words = [word for word, true in (("default", size == DISK_CACHE_LIMIT), ("current", size == now)) if true]
                 return size + (f" ({', '.join(words)})" if words else "")
-            own, unit = self.cache_limit, now.split(" ", 1)[1]
+            number, unit = now.split(" ", 1); own = f"{int(number):,} {unit}"
             offered = now in DISK_CACHE_LIMITS
             folder = disk_cache_folder(os.environ); used = disk_cache_used(folder)
             sheet = self.show_sheet("Disk cache limit", [
@@ -2797,8 +2792,6 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 self.show_notice("Enter a size from 1,073 to 68,719 MB.", error=True)
             elif done.returncode: self.show_notice("Couldn't save the disk cache limit. " + done.stderr.strip(), error=True)
             else:
-                self.read_disk_cache_limit()
-                if self.sheet_widget is not None: self.sheet_widget.refresh_rows()           # opened from an app's settings
                 notes = [line for line in done.stdout.splitlines() if line.startswith("Note: ")]      # what overrides the saved size
                 self.show_notice(" ".join([f"Disk cache limit set to {size}. It applies the next time an app starts.", *notes]), timeout=8000)
 
