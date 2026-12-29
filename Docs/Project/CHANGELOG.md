@@ -15,30 +15,32 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - **Firefox needs less processor time to show a page.** Putting a finished picture into the window takes about 1.3 ms instead of 3.1 ms
   on a wide screen. Other apps that draw the way Firefox does gain too.
 - **Firefox no longer counts as playing a game.** Your PC may turn off its screen and go to sleep while Firefox or another app that isn't a
-  game is just open. A video in it still keeps the screen on, and so does any game while it runs.
-- **Asgard has its own icon**, in the library window and the application menu. The menu entry is now called **Asgard** instead of
-  "Bifrost Android apps".
-- **The library fits apps that aren't games.** It says **Open**, "Running" and "Recently opened" instead of **Play**, "Playing" and
-  "Recently played".
+  game is just open. A video in it still keeps the screen on, and so does a game while it runs.
 - **Notifications work both ways.** Click one to open the app at the right place, use its buttons, or dismiss it, and the app knows.
 - **Deleting a download in Firefox works.** The download left the list, but its file stayed. Now it goes from your Bifrost folder too,
   unless you moved or copied it somewhere else.
 - **A finished download opens on your PC.** Click its notification, or the file in Firefox's list. Pictures, videos, music, PDFs and text open
   in your usual program; for anything else, its folder opens.
+- See-through pictures from apps like Firefox have the right colors now. They came out too dark.
 - An app that opens a page it already has open goes back to it, instead of opening a second copy.
-- **You can open the JIT disk cache from the library.** An app's **Settings → Performance** shows how much it stores and has a button for
-  its folder. **Library menu → Disk cache limit** opens the folder of all apps.
-- **The statistics show each app on its own.** With Firefox open, a game's memory, GPU load and video memory used to include
-  Firefox's too.
-- With a gamepad you can now read how an app runs and its tips: **Settings → Compatibility → How it runs**. **Open app folder** is on the
-  **App** tab.
+- **The library fits apps that aren't games.** It says **Open**, "Running" and "Recently opened" instead of **Play**, "Playing" and
+  "Recently played".
+- **Asgard has its own icon**, in the library window and the application menu. The menu entry is now called **Asgard** instead of
+  "Bifrost Android apps".
 - **You can use the whole desktop layout with a keyboard or a gamepad.** The arrow keys and the D-pad reach every app and button, an
   outline shows where you are, and Enter or **A** presses it. In a settings window, Up and Down go to the next setting instead of changing the one you're on.
+- With a gamepad you can now read how an app runs and its tips: **Settings → Compatibility → How it runs**. **Open app folder** is on the
+  **App** tab.
+- **The statistics show each app on its own.** With Firefox open, a game's memory, GPU load and video memory used to include
+  Firefox's too.
+- **You can open the JIT disk cache from the library.** An app's **Settings → Performance** shows how much it stores and has a button for
+  its folder. **Library menu → Disk cache limit** opens the folder of all apps. The cache starts empty after this
+  update and fills again the first time you run each app.
 - When an app crashes, the library says so in a few plain words. The details are in **Copy report** and the developer options.
 - The last session button closes its panel when you press it again, and an app's **Open** button keeps its size.
-- See-through pictures from apps like Firefox have the right colors now. They came out too dark.
 - **Encrypted data no longer comes out wrong once in a while.** In a program with several threads, a short piece could be scrambled, and
   a game could lose its connection over it.
+- **A rare freeze is gone.** In a program with several threads, two of them could each miss what the other had just done, and wait forever.
 - **Newer Arm instructions work**, such as those for SHA-3, SHA-512 and half-precision math. Programs that use them without asking first
   used to crash.
 - The CPU core is now **FrostJIT 1.5.4**.

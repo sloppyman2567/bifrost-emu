@@ -15,22 +15,27 @@
     <ul>
       <li><strong>No more dark tabs.</strong> A page that opened after its window could stay hidden until the window was resized. Now it shows right away.</li>
       <li><strong>Pages take less work to show.</strong> Putting a finished picture into the window takes about 1.3 ms instead of 3.1 ms on a wide screen.</li>
-      <li><strong>Firefox no longer counts as playing a game.</strong> The PC may turn off its screen while Firefox is just open. A video in it still keeps the screen on, and so does any game.</li>
-      <li><strong>The library fits apps that aren't games.</strong> It says <strong>Open</strong>, "Running" and "Recently opened" instead of <strong>Play</strong>, "Playing" and "Recently played".</li>
+      <li><strong>Firefox no longer counts as playing a game.</strong> The PC may turn off its screen while Firefox is just open. A video in it still keeps the screen on, and so does a game.</li>
       <li><strong>Notifications work both ways.</strong> Click one to open the app at the right place, use its buttons, or dismiss it, and the app knows.</li>
       <li><strong>Deleting a download in Firefox works.</strong> Its file used to stay. Now it goes from your Bifrost folder too, unless you moved or copied it somewhere else.</li>
       <li><strong>A finished download opens on your PC.</strong> Click its notification, or the file in Firefox’s list. For a zip or a program, its folder opens instead.</li>
-      <li>An app that opens a page it already has open goes back to it, instead of opening a second copy.</li>
-      <li><strong>Asgard has its own icon.</strong> The entry in your application menu is called <strong>Asgard</strong> now, too.</li>
-      <li><strong>You can open the JIT disk cache from the library.</strong> An app’s <strong>Settings → Performance</strong> shows how much it stores and has a button for its folder.</li>
-      <li><strong>The statistics show each app on its own.</strong> With Firefox open, a game's memory, GPU load and VRAM used to include Firefox's too.</li>
-      <li>With a gamepad you can now read how an app runs and its tips: <strong>Settings → Compatibility → How it runs</strong>.</li>
-      <li><strong>You can use the whole desktop layout with a keyboard or a gamepad.</strong> Every app and button is in reach, and an outline shows where you are.</li>
       <li>See-through pictures from apps like Firefox have the right colors now. They came out too dark.</li>
+      <li>An app that opens a page it already has open goes back to it, instead of opening a second copy.</li>
+    </ul>
+    <h3>App library</h3>
+    <ul>
+      <li><strong>The library fits apps that aren’t games.</strong> It says <strong>Open</strong>, "Running" and "Recently opened" instead of <strong>Play</strong>, "Playing" and "Recently played".</li>
+      <li><strong>Asgard has its own icon.</strong> The entry in your application menu is called <strong>Asgard</strong> now, too.</li>
+      <li><strong>You can use the whole desktop layout with a keyboard or a gamepad.</strong> Every app and button is in reach, and an outline shows where you are.</li>
+      <li>With a gamepad you can now read how an app runs and its tips: <strong>Settings → Compatibility → How it runs</strong>.</li>
+      <li><strong>The statistics show each app on its own.</strong> With Firefox open, a game’s memory, GPU load and VRAM used to include Firefox’s too.</li>
+      <li><strong>You can open the JIT disk cache from the library.</strong> An app’s <strong>Settings → Performance</strong> shows how much it stores and has a button for its folder. The cache starts empty after this update and fills up again the first time each app runs.</li>
+      <li>When an app crashes, the library says so in a few plain words. The details are in <strong>Copy report</strong>.</li>
     </ul>
     <h3>The CPU core</h3>
     <ul>
       <li><strong>Encrypted data no longer gets scrambled.</strong> Once in a while, a short piece came out wrong in a program with several threads, and a game could lose its connection over it.</li>
+      <li><strong>A rare freeze is gone.</strong> In a program with several threads, two of them could each miss what the other had just done, and wait forever.</li>
       <li><strong>Newer Arm instructions work</strong>, such as those for SHA-3, SHA-512 and half-precision math. Programs that used them without asking first crashed.</li>
       <li>The CPU core is now <strong>FrostJIT 1.5.4</strong>.</li>
     </ul>
