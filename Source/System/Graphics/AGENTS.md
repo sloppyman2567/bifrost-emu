@@ -77,7 +77,8 @@
 - `DisplayThunk/VulkanHostFunctions.cpp` decides which host function a command reaches; its header has the rules. A 1.0
   command uses the loader's export. Any other is asked of the driver once per device (`VulkanDevice::functions`): its core
   name when the device's instance covers it, else the alias of an extension the device enabled, else it is refused
-  (`VK_ERROR_FEATURE_NOT_PRESENT`, or 0), and `vkGetDeviceProcAddr` answers NULL for it. A core name beyond the instance's
+  (`VK_ERROR_FEATURE_NOT_PRESENT`, or 0), and `vkGetDeviceProcAddr` answers NULL for it. `vkGetInstanceProcAddr` answers
+  as the host loader does for the very name the guest gave, not for an alias. A core name beyond the instance's
   version may be a null loader slot, a host death at `pc=0`. The version is that of the instance the device was made from,
   not of the latest `vkCreateInstance`: a 1.3 probe instance (Umamusume JP) must not change a 1.1 device. Covered by
   `test_vulkan` (1.4 commands, a 1.0 instance) and `vulkan_extension_alias`.

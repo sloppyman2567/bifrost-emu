@@ -193,7 +193,7 @@ struct DisplayThunkImpl {
     // nullptr: the command must be refused.
     void* vk_host_function(const SymbolEntry& entry, uint64_t object, VulkanDevice* device = nullptr);
     void* vk_ask_device(const SymbolEntry& entry, const VulkanDevice& device) const;
-    void* vk_ask_instance(const char* command, uint64_t instance) const;
+    void* vk_ask_instance(const char* command, uint64_t instance, bool aliases = true) const;
     // The row that serves a command or one of its aliases; nullptr for neither.
     size_t vk_table_ = 0;  // libvulkan's place in libs_
     const SymbolEntry* vk_symbol(const char* name) const {

@@ -241,6 +241,10 @@ int main(void) {
             (PFN_vkMapMemory2)vkGetInstanceProcAddr(instance, "vkMapMemory2");
         PFN_vkUnmapMemory2 vkUnmapMemory2 =
             (PFN_vkUnmapMemory2)vkGetInstanceProcAddr(instance, "vkUnmapMemory2");
+        // A 1.3 loader has no such command, only vkMapMemory2KHR.
+        if (inst_version < VK_API_VERSION_1_4)
+            CHECK(!vkMapMemory2 && !vkUnmapMemory2,
+                  "a 1.4 command is NULL with an older loader");
         uint32_t map_type = 0xFFFFFFFFu;
         for (uint32_t i = 0; i < mp2.memoryProperties.memoryTypeCount; i++) {
             const VkMemoryPropertyFlags want = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
@@ -250,7 +254,10 @@ int main(void) {
                 break;
             }
         }
-        if (props.apiVersion >= VK_API_VERSION_1_4 &&
+        // Both must be 1.4: a 1.3 loader can sit on a 1.4 driver, and a
+        // 1.1 instance may not call a 1.4 device command.
+        if (use_version >= VK_API_VERSION_1_4 &&
+            props.apiVersion >= VK_API_VERSION_1_4 &&
             map_type != 0xFFFFFFFFu && vkAllocateMemory && vkFreeMemory &&
             vkMapMemory2 && vkUnmapMemory2) {
             VkMemoryAllocateInfo mai = {0};
@@ -316,8 +323,8 @@ int main(void) {
             if (p) vkUnmapMemory2(device, &mui);
             vkFreeMemory(device, dm, NULL);
         } else {
-            printf("  SKIP  vkMapMemory2 (needs Vulkan 1.4 or a host-visible "
-                   "coherent memory type)\n");
+            printf("  SKIP  vkMapMemory2 (needs a Vulkan 1.4 loader and driver, "
+                   "and host-visible coherent memory)\n");
         }
 
         if (buf) vkDestroyBuffer(device, buf, NULL);

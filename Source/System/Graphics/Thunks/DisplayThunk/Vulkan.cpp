@@ -49,14 +49,15 @@ void get_proc_addr(DisplayThunkImpl& d, CPU& cpu, bool from_device, bool trace) 
     const SymbolEntry* entry = name ? d.vk_symbol(name) : nullptr;
     uint64_t found = 0;
     if (entry) {
-        // NULL where the host has nothing, as the loader answers: an app checks the pointer to choose its path.
+        // NULL where the host has nothing, as the loader answers: an app checks the pointer to choose its path. The loader is
+        // asked for the guest's own name: 1.3 has vkMapMemory2KHR and no vkMapMemory2.
         const VkObject object = entry->vk->object;
         const bool device_command =
             object == VkObject::Device || object == VkObject::Queue || object == VkObject::CommandBuffer;
         VulkanDevice* device = from_device ? d.vk_device_of(VkObject::Device, cpu.regs[0]) : nullptr;
         bool has;
         if (device && device_command) has = d.vk_host_function(*entry, cpu.regs[0], device) != nullptr;
-        else has = entry->host_fn || (cpu.regs[0] && !from_device && d.vk_ask_instance(entry->vk->name, cpu.regs[0]));
+        else has = entry->host_fn || (cpu.regs[0] && !from_device && d.vk_ask_instance(name, cpu.regs[0], false));
         found = has ? entry->guest_addr : 0;
     }
     if (trace)

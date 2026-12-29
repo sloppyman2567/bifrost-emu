@@ -118,11 +118,11 @@ void* DisplayThunkImpl::vk_ask_device(const SymbolEntry& entry, const VulkanDevi
     return newer && info.object != VkObject::Device ? core : nullptr;
 }
 
-void* DisplayThunkImpl::vk_ask_instance(const char* command, uint64_t instance) const {
+void* DisplayThunkImpl::vk_ask_instance(const char* command, uint64_t instance, bool aliases) const {
     const GetProcAddr proc = loader_function(vk_lib_, "vkGetInstanceProcAddr");
     if (!proc) return nullptr;
     void* found = proc(instance, command);
-    if (!found)
+    if (!found && aliases)
         for_each_alias(command, [&](const thunk::VkAlias& alias) {
             found = proc(instance, alias.alias);
             return found != nullptr;
