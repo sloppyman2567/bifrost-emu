@@ -3,9 +3,10 @@
 // visibility contract instead: a SurfaceView has a host surface while it is
 // attached, its window is visible and not stopped, the view is shown and its
 // frame is non-empty (SurfaceView.mRequestedVisible and mHaveFrame). The
-// surface is created when that becomes true, reported again when its size or
-// format changes, and destroyed when it becomes false or its window goes, or created anew when a producer still draws at
-// the size it had before (queueSized).
+// surface is created when that becomes true, reported again when its size
+// changes, and destroyed when it becomes false or its window goes. It is created anew when its format changes, as
+// SurfaceView.updateSurface does (the host fixes a layer's opacity when it is made), or when a producer still draws at the
+// size it had before (queueSized).
 // Callbacks run in SurfaceView's order: surfaceCreated, then surfaceChanged.
 // A size the app fixed with SurfaceHolder.setFixedSize is the buffer's size, reported to surfaceChanged and in
 // mSurfaceFrame; the host scales that buffer to the view's frame, as SurfaceView.updateSurface does with its
@@ -214,6 +215,17 @@ final class FrameworkSurfaces {
         }
     }
 
+    private static boolean reformatted(Entry entry) throws Exception {
+        return entry.view != null && REQUESTED_FORMAT.getInt(entry.view) != entry.format;
+    }
+
+    // Whether a SurfaceView of the window asked for another format (SurfaceHolder.setFormat). Android updates the surface in
+    // that call; no layout follows it that would lead to update().
+    synchronized boolean reformatted(Object owner) throws Exception {
+        for (Entry entry : entries.values()) if (entry.owner == owner && reformatted(entry)) return true;
+        return false;
+    }
+
     // Brings the surfaces of one window up to date with its laid-out view
     // tree. `shown` is false while the window is hidden or being removed.
     // Runs on the thread that owns the window.
@@ -224,7 +236,8 @@ final class FrameworkSurfaces {
         synchronized (this) {
             if (stopped) visible.clear();
             for (Entry entry : entries.values())
-                if (entry.owner == owner && entry.view != null && (entry.outdated || !visible.contains(entry.view)))
+                if (entry.owner == owner && entry.view != null
+                        && (entry.outdated || reformatted(entry) || !visible.contains(entry.view)))
                     gone.add(entry);
         }
         for (Entry entry : gone) destroy(entry, true);

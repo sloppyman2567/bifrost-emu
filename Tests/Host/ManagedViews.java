@@ -10,7 +10,7 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 
 /**
- * An ordinary View Activity; a SurfaceView added, hidden, shown, given a fixed buffer size and removed later.
+ * An ordinary View Activity; a SurfaceView added, hidden, shown, given a fixed buffer size, another format and removed later.
  * The button fades in with a legacy view animation, which only ends if the
  * window's draw time advances (a fragment's enter animation is one).
  */
@@ -51,7 +51,7 @@ public final class ManagedViews extends Activity {
                 System.out.println("MANAGED_VIEWS_SURFACE_CREATED");
             }
             public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-                System.out.println("MANAGED_VIEWS_SURFACE_CHANGED " + width + "x" + height);
+                System.out.println("MANAGED_VIEWS_SURFACE_CHANGED " + width + "x" + height + " format=" + format);
             }
             public void surfaceDestroyed(SurfaceHolder holder) {
                 System.out.println("MANAGED_VIEWS_SURFACE_DESTROYED");
@@ -67,8 +67,10 @@ public final class ManagedViews extends Activity {
         // A fixed buffer size (as Unreal and Unity render at a lower resolution): surfaceChanged reports the buffer, which
         // the host scales to the 400x300 view.
         main.postDelayed(() -> surface.getHolder().setFixedSize(200, 150), 2000);
-        main.postDelayed(() -> content.removeView(surface), 2400);
-        main.postDelayed(this::finish, 3200);
+        // Another format: Android destroys the surface and creates it again. Nothing else asks the idle window for a layout here.
+        main.postDelayed(() -> surface.getHolder().setFormat(android.graphics.PixelFormat.TRANSLUCENT), 2600);
+        main.postDelayed(() -> content.removeView(surface), 3200);
+        main.postDelayed(this::finish, 4000);
     }
 
     @Override public void onDestroy() {

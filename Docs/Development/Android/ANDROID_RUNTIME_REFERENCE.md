@@ -2678,8 +2678,9 @@ contract instead
 it is attached, shown, laid out with a non-empty frame and its window is
 visible and not stopped. After each traversal (a ViewTreeObserver pre-draw)
 the window's SurfaceViews are compared with the tracked ones: a new one gets
-`surfaceCreated` then `surfaceChanged`, a size or format change gets
-`surfaceChanged`, and a hidden, detached or removed one gets
+`surfaceCreated` then `surfaceChanged`, a size change gets
+`surfaceChanged`, another format destroys the surface and creates it again (`SurfaceView.updateSurface`; `render` looks for one, since
+`setFormat` asks for no layout), and a hidden, detached or removed one gets
 `surfaceDestroyed` and its host reference released. A created surface marks
 the SurfaceView drawn (`performDrawFinished`), so the window punches its hole
 with `Canvas.punchHole` in drawing order and Views drawn after it stay

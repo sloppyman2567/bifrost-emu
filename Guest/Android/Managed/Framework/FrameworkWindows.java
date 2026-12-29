@@ -566,7 +566,7 @@ final class FrameworkWindows {
                 });
                 popup.traversed = true;
             }
-            if (popup.traversed && !popup.updating) {
+            if (!popup.updating && (popup.traversed || surfaces.reformatted(popup))) {
                 popup.traversed = false;
                 updateSurfaces(popup, viewRoot, root, true);
             }
