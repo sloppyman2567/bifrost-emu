@@ -164,7 +164,7 @@
       "tested_version": "159.0",
       "status": "starts",
       "checked": "2026-12-22",
-      "evidence": "Web pages open and scroll in short sessions. Downloads, picking a picture to upload, and copying and pasting pictures work. One restored tab stayed black once. Videos and signing in haven’t been tried.",
+      "evidence": "Web pages open and scroll in short sessions. Downloads, picking a picture to upload, and copying and pasting pictures work. Videos play. Signing in hasn’t been tried.",
       "notes": [
         "Firefox sends telemetry to Mozilla. It only sends crash reports if you agree."
       ]

@@ -29,7 +29,8 @@ a mouse, a keyboard, a touchscreen or a gamepad. Linux games run too; you start 
 - **JIT quick start.** It's on by default now. Play more games with it, time more launches in Umamusume, and see how much it still adds
   with the JIT disk cache on.
 - **JIT regions.** They help code made of many small functions, and script engines too now. A program that runs a lot of new code for a second
-  or two still takes about 5% longer with them. Look at that, and time loading in a game with them on and off, before deciding on a default.
+  or two takes 2% to 4% longer with them, and two attempts to lower that gained nothing. Record a busy place in Zenless Zone Zero with them on and off,
+  then decide on a default.
 - **Memory and vector math.** Waydroid is still about twice as fast at allocating memory and was 1.4 to 2 times as fast at some vector and matrix math
   ([results](../Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid)). Vector math has become faster since, so measure that again.
 - **Vulkan games.** They draw straight on their window since 2.3.0. Play longer sessions that way, also on the Steam Deck and on NVIDIA and Intel
@@ -46,7 +47,7 @@ a mouse, a keyboard, a touchscreen or a gamepad. Linux games run too; you start 
 ### More games
 
 - Zenless Zone Zero: find a way to draw its picture at full size.
-- Firefox and YouTube: try videos, signing in, narrow windows and longer sessions. One restored Firefox tab stayed black once, and we don't know why yet.
+- Firefox and YouTube: try signing in, narrow windows and longer sessions.
 - Try more game engines, with resizing and pausing.
 
 ### Setup and the app library
@@ -61,6 +62,8 @@ a mouse, a keyboard, a touchscreen or a gamepad. Linux games run too; you start 
 
 - Web pages inside apps: selecting and pasting text, the on-screen candidate window, scrolling, and sign-in pages that hand control back to the app.
 - On KDE Wayland, change the display scale, minimise and rotate while a game runs, and check that its layers still line up.
+- Notifications can be clicked since 2.6.0, and only games keep the screen on by themselves. Both have only been tried on KDE: try GNOME, Xfce and
+  the Steam Deck.
 - On X11, the desktop waits for the app's picture while you drag a window's edge. Only KDE has been checked; try GNOME and Xfce.
 - Video layers larger than 4096 pixels are skipped, which a 5K display can reach.
 
@@ -69,8 +72,8 @@ a mouse, a keyboard, a touchscreen or a gamepad. Linux games run too; you start 
 ### Android
 
 - Settings screens and network discovery.
-- A notification's own picture isn't shown yet, you can't type a reply in it, and one posted by a service in another process isn't
-  shown at all.
+- A notification's own picture isn't shown yet, and you can't type a reply in it. One that stays up while something runs, such as music controls
+  or a download, isn't shown at all, and neither is one from a service in another process.
 - Alarms and jobs that survive a restart, and a question for each permission other than notifications.
 - More of Bionic and Android's linker namespaces.
 - Audio effects, video playback to a Surface, and longer media sessions.
