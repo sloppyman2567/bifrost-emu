@@ -1660,10 +1660,10 @@ def build(state, application, settings=None, pads=None, *, emu=None):
         return adaptive_image(layers, side, app.get("icon_inset", 0)) if layers else QImage(app["icon"]) if app.get("icon") else QImage()
 
     def compat_pill():
-        """A compatibility pill: the status icon and word on a tint of the status color (QFrame#compat in the stylesheet)."""
+        """A compatibility pill: the status word and icon on a tint of the status color (QFrame#compat in the stylesheet)."""
         frame = QFrame(); frame.setObjectName("compat")
-        row = QHBoxLayout(frame); row.setContentsMargins(8, 2, 10, 2); row.setSpacing(5)
-        icon, text = QLabel(), QLabel(); row.addWidget(icon); row.addWidget(text)
+        row = QHBoxLayout(frame); row.setContentsMargins(10, 2, 8, 2); row.setSpacing(5)
+        icon, text = QLabel(), QLabel(); row.addWidget(text); row.addWidget(icon)
         return frame, icon, text
 
     def show_compat(frame, icon, text, package, size):
