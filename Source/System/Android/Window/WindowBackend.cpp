@@ -219,6 +219,15 @@ int android_gamepad_key(int button) {
 float android_gamepad_axis(int16_t value) {
   return std::max(-1.0f, static_cast<float>(value) / 32767.0f);
 }
+// A resting stick is never quite still, and each change would be a joystick motion for the app. Android's
+// JoystickInputMapper passes a change on when it is larger than a quarter of the axis's flat range (4096 of 32767 here,
+// FrameworkGamepads) or comes nearer to the centre within that quarter. Here that holds inside the flat range only, so a
+// stick in use keeps its full resolution.
+bool stick_drift(float value, float reported) {
+  constexpr float kFlat = 4096.0f / 32767.0f, kFilter = kFlat * 0.25f;
+  const float now = std::fabs(value), before = std::fabs(reported);
+  return now < kFlat && before < kFlat && std::fabs(value - reported) <= kFilter && !(now < kFilter && now < before);
+}
 // Android keycodes; SDL scancodes never cross the plugin ABI.
 int android_key(SDL_Scancode key) {
   if (key >= SDL_SCANCODE_A && key <= SDL_SCANCODE_Z) return 29 + key - SDL_SCANCODE_A;
@@ -1852,6 +1861,8 @@ private:
       const float value = android_gamepad_axis(e.gaxis.value);
       float &slot = pad->axes[kSlots[e.gaxis.axis]];
       if (slot == value) return true;
+      const bool stick = e.gaxis.axis != SDL_GAMEPAD_AXIS_LEFT_TRIGGER && e.gaxis.axis != SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+      if (stick && stick_drift(value, slot)) return true;
       slot = value;
       // Past half way, like ViewRootImpl's d-pad threshold: a resting stick's drift is not play.
       if (std::fabs(value) >= 0.5f) pad_hides_pointer();

@@ -1843,7 +1843,9 @@ device does with an Xbox 360 pad. `AndroidSurfaceManager` gives each pad an Andr
 InputReader assigns them. Buttons are key events with InputReader's keyboard-mapper source for such a device,
 `KEYBOARD|GAMEPAD` (`0x501`: EventHub classes a device with gamepad buttons `KEYBOARD` too, `EventHub.cpp` and
 reader `InputDevice.cpp`, `android-15.0.0_r1`). Axis changes are `SOURCE_JOYSTICK` `ACTION_MOVE` events with one
-pointer whose coordinates are the axes; a still undelivered motion of the same pad takes the newer state, so a stick
+pointer whose coordinates are the axes. A resting stick's wobble sends none: inside the flat range the SDL3 adapter drops
+the small changes `JoystickInputMapper::filterAxes` would (`stick_drift`). Smash Hit reads every motion event as a touch, so
+a pad that wobbled at rest moved its finger to 0,0. A still undelivered motion of the same pad takes the newer state, so a stick
 never crowds buttons out of the queue. Native activities read them through `AInputQueue`, and
 `AMotionEvent_getAxisValue` answers the pad's axis ids (X, Y, Z, RZ, HAT_X/Y, LTRIGGER, RTRIGGER, and BRAKE and GAS, which
 mirror the triggers as `JoystickInputMapper::getCompatAxis` does). Unity's Input System reads the triggers only from BRAKE and GAS, so

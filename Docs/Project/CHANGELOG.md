@@ -35,6 +35,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - **You can use the whole desktop layout with a keyboard or a gamepad.** The arrow keys and the D-pad reach every app and button, an
   outline shows where you are, and Enter or **A** presses it. In a settings window, Up and Down go to the next
   setting instead of changing the one you're on. The outline only shows for a keyboard or gamepad, not for a mouse.
+- **Dragging works properly with a gamepad connected.** A stick is never quite still, and some games took its tiny movements for touches.
+  In Smash Hit, a drag in the menu got stuck.
 - With a gamepad you can now read how an app runs and its tips: **Settings → Compatibility → How it runs**. **Open app folder** is on the
   **App** tab.
 - **The statistics show each app on its own.** With Firefox open, a game's memory, GPU load and video memory used to include

@@ -1,6 +1,7 @@
 #include "System/Android/Window/WindowBackend.hpp"
 #include "Bifrost/AndroidWindowPlugin.h"
 #include <cerrno>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <chrono>
@@ -478,6 +479,26 @@ int main() {
     // The first press hid the pointer; closing shows it again.
     CHECK(contents(log) == "gamepad-open 7\ncursor-hide\ngamepad-close 7\ngamepad-quit\ncursor-show\nwindow-destroy\n"
                            "video-quit\n");
+    // A resting stick's wobble stays here; coming nearer to the centre, a real move and one outside the flat range do not.
+    {
+      auto resting = frost::make_sdl_android_window_backend();
+      CHECK(resting->open("resting", 800, 600) == 0);
+      setenv("BIFROST_TEST_SDL_EVENT", "pad:added,leftx:900,leftx:700,leftx:760,lefty:-300,leftx:915,leftx:732,leftx:3000,"
+                                       "leftx:3500,leftx:9000,leftx:9050,leftx:0,lt:20", 1);
+      std::vector<int> x;
+      bool trigger = false;
+      for (int i = 0; i < 40; ++i) {
+        frost::AndroidWindowEvent e{};
+        frost::AndroidWindowGamepad pad{};
+        if (resting->poll(e) != 1 || resting->poll_gamepad(pad) != 1 || pad.kind != BIFROST_GAMEPAD_AXES) continue;
+        trigger = pad.axes[BIFROST_GAMEPAD_AXIS_LTRIGGER] > 0;
+        if (!trigger) x.push_back(static_cast<int>(std::lround(pad.axes[BIFROST_GAMEPAD_AXIS_X] * 32767)));
+        CHECK(pad.axes[BIFROST_GAMEPAD_AXIS_Y] == 0);
+      }
+      CHECK((x == std::vector<int>{3000, 9000, 9050, 0}) && trigger);
+      unsetenv("BIFROST_TEST_SDL_EVENT");
+      resting->close();
+    }
     // Rumble: a pad with motors runs them at SDL's strengths while the window has focus. Losing it stops them, and only
     // stopping still works then; a pad without motors and one that is gone say so.
     for (const bool motors : {true, false}) {
