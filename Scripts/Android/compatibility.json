@@ -41,10 +41,10 @@
     },
     "com.MelsoftGames.FamilyIslandFarm": {
       "name": "Family Island",
-      "tested_version": "2026370.1.94765",
+      "tested_version": "2026440.1.95596",
       "status": "playable",
-      "checked": "2026-11-25",
-      "evidence": "Gameplay was stable but not always smooth: the frame rate goes up and down.",
+      "checked": "2026-12-29",
+      "evidence": "Stable and smooth. Performance depends on your PC.",
       "settings": {
         "window_mode": "keep"
       }
