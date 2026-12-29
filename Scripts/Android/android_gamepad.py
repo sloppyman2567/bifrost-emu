@@ -348,10 +348,11 @@ def focus_ring(dialog):
     """Draw a ring around the widget that has the focus inside `dialog`. Check boxes and combo boxes show no focus of their
     own under the library's stylesheet, and someone steering with a pad cannot tell where they are. The stylesheet turns off
     Qt's own mark on the buttons of a dialog with the `focusring` property: Fusion draws a second box inside the ring.
-    Only for someone who steers: it appears with the first Tab, arrow or pad press, and a click hides it again."""
+    Only for someone who steers: it appears with the first Tab, arrow or pad press, and a click hides it again.
+    Up and Down walk the dialog, as the pad's do. Qt would change a closed combo box with them, and do nothing on the tabs."""
     from qt_binding.QtCore import QEvent, QObject, QPoint, QRect, QTimer, Qt
-    from qt_binding.QtGui import QRegion
-    from qt_binding.QtWidgets import QAbstractScrollArea, QApplication, QFrame, QScrollBar
+    from qt_binding.QtGui import QKeyEvent, QRegion
+    from qt_binding.QtWidgets import QAbstractItemView, QAbstractScrollArea, QApplication, QFrame, QScrollBar
 
     application = QApplication.instance()
     dialog.setProperty("focusring", True)
@@ -367,6 +368,17 @@ def focus_ring(dialog):
         """Stop following the focus. Safe to repeat: QDialog emits `finished` on every accept() or reject()."""
         try: application.focusChanged.disconnect(place)
         except (TypeError, RuntimeError): pass
+
+    def walk(widget, event):
+        """Up or Down on the widget with the focus: on to the previous or next one. True once handled."""
+        down = event.key() == Qt.Key.Key_Down
+        if event.key() not in (Qt.Key.Key_Up, Qt.Key.Key_Down) or event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier: return False
+        if isinstance(widget, QAbstractItemView):
+            row, last = widget.currentIndex().row(), widget.model().rowCount() - 1
+            return focus_step(widget, down) if (row >= last if down else row <= 0) else False      # its own rows first
+        application.sendEvent(widget, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Tab if down else Qt.Key.Key_Backtab,
+                                                Qt.KeyboardModifier.NoModifier if down else Qt.KeyboardModifier.ShiftModifier))
+        return True
 
     def place(*_):
         try:
@@ -408,7 +420,7 @@ def focus_ring(dialog):
                 elif event.reason() == Qt.FocusReason.MouseFocusReason: steering[0] = False
             if steering[0] != was or kind in (QEvent.Type.Resize, QEvent.Type.Move, QEvent.Type.LayoutRequest, QEvent.Type.Show):
                 QTimer.singleShot(0, place)
-            return False
+            return kind == QEvent.Type.KeyPress and watched is self.widget and walk(watched, event)
 
     follow = Follow(dialog); dialog.installEventFilter(follow)
     application.focusChanged.connect(place)

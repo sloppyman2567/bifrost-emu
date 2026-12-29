@@ -2500,6 +2500,42 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertIs(self.qt.focusWidget(), second)
         self.assertEqual(second.grab().toImage(), resting)
 
+    def test_the_arrow_keys_reach_everything_in_the_desktop_library(self):
+        from qt_binding.QtCore import Qt
+        from qt_binding.QtTest import QTest
+        window = self.pad_window(layout="desktop"); self.fill(window.columns * 2 + 1, window); names, columns = window.order, window.columns
+        def press(*keys):
+            for key in keys: QTest.keyClick(self.qt.focusWidget(), getattr(Qt.Key, "Key_" + key)); self.settle()
+            return getattr(self.qt.focusWidget(), "app", {}).get("package")
+        self.assertNotIn(self.qt.focusWidget(), window.cards.values())             # nothing is selected on launch
+        self.assertEqual(press("Down"), names[0]); self.assertEqual(press("Right"), names[1])
+        self.assertEqual(press("Down"), names[1 + columns]); self.assertEqual(press("Down"), names[-1])        # a shorter last row
+        self.assertEqual(press("Down"), names[-1]); self.assertEqual(press(*["Up"] * 2), names[0])
+        press("Up", "Up"); self.assertIs(self.qt.focusWidget(), window.search); self.assertEqual(press("Down"), names[0])
+        for widget in window.header_stops: widget.setFocus(); self.assertEqual(press("Down"), names[0], widget)
+        card = window.cards[names[1]]
+        for button in (card.action, card.gear): button.setFocus(); self.assertEqual(press("Down"), names[1 + columns])
+
+    def test_up_and_down_walk_a_settings_dialog_and_change_nothing(self):
+        from qt_binding.QtCore import Qt
+        from qt_binding.QtTest import QTest
+        from qt_binding.QtWidgets import QComboBox, QTabWidget
+        window = self.pad_window(layout="desktop"); window.apps[0]["launcher"] = "managed_activity"
+        dialog = self.settings_dialog(window); tabs = dialog.findChild(QTabWidget)
+        def press(key): QTest.keyClick(self.qt.focusWidget(), key); self.settle(); return self.qt.focusWidget()
+        chosen = lambda: [box.currentIndex() for box in dialog.findChildren(QComboBox)]
+        self.assertIs(self.qt.focusWidget(), tabs.tabBar())
+        for index in range(3):
+            tabs.setCurrentIndex(index); tabs.tabBar().setFocus(); self.settle(); before, seen = chosen(), []
+            while len(seen) < 60 and (not seen or self.focused() != "QPushButton:Cancel"): seen.append(press(Qt.Key.Key_Down))
+            self.assertIn("QPushButton:Cancel", self.focused()); self.assertGreater(len(seen), 5)
+            for _ in seen: press(Qt.Key.Key_Up)
+            self.assertIs(self.qt.focusWidget(), tabs.tabBar()); self.assertEqual(chosen(), before)
+        tabs.setCurrentIndex(0); tabs.tabBar().setFocus(); press(Qt.Key.Key_Right); self.assertEqual(tabs.currentIndex(), 1)
+        press(Qt.Key.Key_Left); self.assertIs(press(Qt.Key.Key_Down), dialog.window_mode)
+        press(Qt.Key.Key_Space); popup = self.qt.activePopupWidget(); self.assertIsNotNone(popup)      # Space opens a list, where they choose
+        press(Qt.Key.Key_Down); press(Qt.Key.Key_Return); self.assertEqual(dialog.window_mode.currentIndex(), 1)
+
     def test_the_focus_ring_is_only_for_keys_and_the_pad(self):
         import android_gamepad as pads
         from qt_binding.QtCore import QPoint, Qt

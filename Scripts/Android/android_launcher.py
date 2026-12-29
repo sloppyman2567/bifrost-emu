@@ -1949,7 +1949,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.history.setToolTip("Last session")
             self.history.clicked.connect(lambda: window.open_drawer(self.app["package"]))
             actions.addWidget(self.action, 1); actions.addSpacing(4); actions.addWidget(self.gear); actions.addWidget(self.history)
-            for button in (self.action, self.gear, self.history): button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            for button in (self.action, self.gear, self.history):
+                button.setFocusPolicy(Qt.FocusPolicy.StrongFocus); button.installEventFilter(window)
             layout.addLayout(actions)
             self.update_app(app)
 
@@ -2313,6 +2314,9 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 self.steam_button.setToolTip("Prepare a Steam shortcut for the library")
                 self.steam_button.clicked.connect(lambda: self.prepare_steam())
                 heading.addWidget(self.steam_button)
+            self.header_stops = [widget for widget in (self.library_menu_button, self.search, self.sort_button, self.updates_button, self.google_button,
+                                                       self.install_button, self.steam_button) if widget]
+            for widget in self.header_stops: widget.installEventFilter(self)         # Down goes to the cards (arrow_from)
             self.clock = scaled(QLabel(), 1.4, True); self.clock.hide(); heading.addWidget(self.clock)   # the gamepad layout's
             outer.addLayout(heading)
             self.progress = QFrame(); self.progress.setObjectName("progress")
@@ -2343,7 +2347,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.grid.setContentsMargins(0, 0, GUTTER, 0); self.grid.setSpacing(spacing)
             self.grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
             self.scroll.setWidget(grid_body); self.pages.addWidget(self.scroll)
-            self.scroll.viewport().installEventFilter(self)
+            self.scroll.viewport().installEventFilter(self); self.scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)      # its cards take it
             empty = QWidget(); column = QVBoxLayout(empty); column.addStretch()
             self.empty_title = scaled(QLabel(), 1.5, True); self.empty_hint = muted(QLabel()); self.empty_hint.setWordWrap(True)
             self.empty_hint.setFixedWidth(420)
@@ -3141,6 +3145,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             if self.big: QTimer.singleShot(0, self.reveal_selected)      # an app started from Open moves to the front of the row
 
         def eventFilter(self, watched, event):
+            if event.type() == QEvent.Type.KeyPress and not self.big and self.arrow_from(watched, event.key()): return True
             # The viewport gets its size after the window's own resize event, so only
             # its own Resize carries the width the grid must fill. Qt still delivers events while the window is torn
             # down (PySide6 at exit), when the scroll area may be gone: a filter that raised there would abort under PyQt6.
@@ -3191,8 +3196,19 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 self.theming = True; self.apply_theme(); self.theming = False
 
         def keyPressEvent(self, event):
+            arrows = (Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Left, Qt.Key.Key_Right)
             if event.key() == Qt.Key.Key_Escape: self.go_back()
+            elif event.key() in arrows and not self.big and not self.sheet_active():
+                if application.focusWidget() is self.centralWidget(): self.focus_card()                     # nothing is selected yet
             else: super().keyPressEvent(event)
+
+        def arrow_from(self, widget, key):
+            """Up and Down in the desktop layout, from the buttons on a card to the card above or below, and from the search box
+            and the buttons at the top to the cards. True once handled."""
+            if key not in (Qt.Key.Key_Up, Qt.Key.Key_Down): return False
+            card = widget.parentWidget()
+            if isinstance(card, Card): self.move_focus(card.app["package"], 0, 1 if key == Qt.Key.Key_Down else -1); return True
+            return widget in self.header_stops and key == Qt.Key.Key_Down and self.focus_card()
 
         def closeEvent(self, event):
             self.settings.setValue("geometry", self.saveGeometry())
@@ -3254,7 +3270,11 @@ def build(state, application, settings=None, pads=None, *, emu=None):
 
         def move_focus(self, package, dx, dy):
             if package not in self.order: return
-            index = self.order.index(package) + dx + dy * self.columns
+            now = self.order.index(package); index = now + dx + dy * self.columns
+            if not self.big:
+                if index < 0 and dy: self.search.setFocus(); return
+                # Down to a last row that is shorter than this one.
+                if index >= len(self.order) and dy and now // self.columns < (len(self.order) - 1) // self.columns: index = len(self.order) - 1
             if 0 <= index < len(self.order):
                 card = self.cards[self.order[index]]; card.setFocus(); self.reveal(card)
 
