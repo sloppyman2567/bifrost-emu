@@ -815,8 +815,11 @@ public final class ManagedServiceBatch {
         Uri downloads = android.provider.MediaStore.Downloads.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY);
         String name = android.provider.MediaStore.MediaColumns.DISPLAY_NAME, path = android.provider.MediaStore.MediaColumns.RELATIVE_PATH;
         String pending = android.provider.MediaStore.MediaColumns.IS_PENDING;
-        check(resolver.query(downloads, new String[] {name}, name + " = ?", new String[] {"bifrost-probe.zip"}, null) == null,
-                "a collection query is still unmodelled");
+        String byName = name + " = ?";
+        try (android.database.Cursor none = resolver.query(downloads, new String[] {name}, byName, new String[] {"bifrost-probe.zip"}, null)) {
+            check(none.getCount() == 0, "a file was found before it was saved");
+        }
+        check(resolver.query(downloads, new String[] {name}, name + " LIKE ?", new String[] {"%"}, null) == null, "another selection was answered");
         android.content.ContentValues values = new android.content.ContentValues();
         values.put(name, "bifrost-probe.zip");
         values.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream");
@@ -845,6 +848,33 @@ public final class ManagedServiceBatch {
         android.content.ContentValues picture = new android.content.ContentValues(values);
         picture.put(path, "Pictures/");
         invalid(() -> resolver.insert(downloads, picture));
+
+        // Deleting: the file is looked up by name, pending ones only when asked for, and goes on the host too.
+        values.put(name, "bifrost-deleted.zip");
+        Uri gone = resolver.insert(downloads, values);
+        try (java.io.OutputStream out = resolver.openOutputStream(gone)) { out.write(PICTURE); }
+        String[] id = {android.provider.MediaStore.MediaColumns._ID}, wanted = {"bifrost-deleted.zip"};
+        try (android.database.Cursor row = resolver.query(downloads, id, byName, wanted, null)) {
+            check(row.getCount() == 0, "a pending item was found");
+        }
+        android.os.Bundle withPending = new android.os.Bundle();
+        withPending.putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, byName);
+        withPending.putStringArray(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, wanted);
+        withPending.putInt(android.provider.MediaStore.QUERY_ARG_MATCH_PENDING, android.provider.MediaStore.MATCH_INCLUDE);
+        try (android.database.Cursor row = resolver.query(downloads, id, withPending, null)) {
+            check(row.moveToFirst() && row.getLong(0) == android.content.ContentUris.parseId(gone), "a pending item was not found when asked for");
+        }
+        check(resolver.update(gone, done, null, null) == 1, "clearing IS_PENDING updated nothing");
+        check(resolver.delete(gone, null, null) == 1 && !new File("/storage/emulated/0/Download/bifrost-deleted.zip").exists(), "the download is still there");
+        // A file of an earlier launch: no item of this process stands for it.
+        File earlier = new File("/storage/emulated/0/Download/folder/bifrost-earlier.zip");
+        check(earlier.getParentFile().mkdirs(), "no folder");
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(earlier)) { out.write(PICTURE); }
+        try (android.database.Cursor row = resolver.query(downloads, new String[] {id[0], path, pending}, byName, new String[] {earlier.getName()}, null)) {
+            check(row.moveToFirst() && row.getCount() == 1 && "Download/folder/".equals(row.getString(1)) && row.getInt(2) == 0, "an earlier file was not found");
+            check(resolver.delete(android.content.ContentUris.withAppendedId(downloads, row.getLong(0)), null, null) == 1 && !earlier.exists(),
+                    "an earlier file was not deleted");
+        }
     }
     private static void check(boolean value, String message) {
         if (!value) throw new AssertionError(message);

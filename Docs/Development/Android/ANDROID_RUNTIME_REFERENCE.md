@@ -1037,27 +1037,30 @@ provider info for media" before. A browser saves a download through the download
   `name (1).ext` up to `(31)`, as MediaProvider's `FileUtils.splitFileName` and `buildUniqueFile` do. Descriptive
   `MediaColumns`/`ImageColumns` values are kept; provider-owned ones (`_id`, `_size`, dates) are recomputed.
 - The app writes through `openOutputStream`/`openFileDescriptor`. `query`, `update` (`IS_PENDING`, `DATE_EXPIRES`,
-  descriptive columns), `delete` and `getType` answer for the items this process inserted.
+  descriptive columns), `delete` and `getType` answer for the items this process inserted and for those a search found.
+- A collection answers one search, `_display_name = ?` with `QUERY_ARG_MATCH_PENDING` (Firefox looks a download up that way
+  before it opens, renames or deletes it). It covers the files of earlier launches too: an item's id is its file's inode number.
 - An item is finished when its `IS_PENDING` is cleared, or, inserted without it, when a writable descriptor closes (a
   wrapping `ParcelFileDescriptor`, so this happens before the app's own `close` returns). A finished, non-empty item is
   sent to the supervisor (`publish_media`), which hard-links it into `~/Bifrost/Pictures/<app label>/` or
-  `~/Bifrost/Downloads/<app label>/` and logs `APP_MEDIA_PUBLISHED <name>`. The file takes no second space, and deleting it
-  on one side (or removing the app) leaves the other; until then both are one file, so a later write by the app shows in
-  both. Where the filesystem refuses the link (another disk, a Btrfs subvolume), the supervisor copies the file, sharing
+  `~/Bifrost/Downloads/<app label>/` and logs `APP_MEDIA_PUBLISHED <name>`. The file takes no second space, and both are one
+  file, so a later write by the app shows in both. When the app deletes the item, the supervisor (`remove_media`) first takes away
+  every name of that same inode in the app's host folder, as a phone has one file; a copy, a replaced file and one moved to
+  another folder stay. Removing the app, clearing its data, or a plain `File.delete` leaves the host's name. Where the filesystem refuses the link (another disk, a Btrfs subvolume), the supervisor copies the file, sharing
   its blocks when it can. This runs on a worker thread, so the supervisor keeps serving other requests. A failure logs
   `APP_MEDIA_PUBLISH_FAILED` and leaves the app's item as it is.
 - The app is untrusted: only regular files below `DCIM/`, `Pictures/` or `Download/` of its shared storage are published,
   opened one folder at a time without following a symlink, at most 256 MiB (16 GiB for a download), with mode 0644, under the
   first free `name.ext`, `name (1).ext`, ..., so no host file is ever replaced. A symlink would not do: the app could point
   it at any host file.
-- Everything else (video, audio and files collections, collection queries and selections, extras, unknown
+- Everything else (video, audio and files collections, other selections, extras, unknown
   columns, renames, `call`, batch operations) is answered exactly as `ContentResolver` answers when no provider exists
   (`query` and `getType` return null, an open throws "No content provider", `insert`/`update`/`delete` "Unknown URL"),
   which is what apps saw before, and logs `SERVICE_CALL_UNSUPPORTED media <call>`. Ad SDKs in Battle Cats, Hungry Shark
   World and other games ask the provider for something else and survive its absence.
 
-Rows live as long as the process: a later launch does not see earlier items (their files remain), pending items do not
-expire, and other apps' items are not visible. `ManagedServiceBatch` (`MANAGED_MEDIA_STORE_OK`, both engines) drives
+A row's descriptive columns and its pending state live as long as the process, pending items do not expire, and other apps'
+items are not visible. `ManagedServiceBatch` (`MANAGED_MEDIA_STORE_OK`, both engines) drives
 the whole path through `ContentResolver`, and `test_android_framework.py` checks the published files;
 `Scripts/Android/test_media_publish.py` covers the host side, its copy fallback and its refusals. A user's Firefox saved a
 picture this way on 2026-12-22, as a hard link. Not yet run in Umamusume.

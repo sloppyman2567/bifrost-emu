@@ -21,6 +21,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - **The library fits apps that aren't games.** It says **Open**, "Running" and "Recently opened" instead of **Play**, "Playing" and
   "Recently played".
 - **Notifications work both ways.** Click one to open the app at the right place, use its buttons, or dismiss it, and the app knows.
+- **Deleting a download in Firefox works.** The download left the list, but its file stayed. Now it goes from your Bifrost folder too,
+  unless you moved or copied it somewhere else.
 - An app that opens a page it already has open goes back to it, instead of opening a second copy.
 - **You can open the JIT disk cache from the library.** An app's **Settings → Performance** shows how much it stores and has a button for
   its folder. **Library menu → Disk cache limit** opens the folder of all apps.

@@ -5,10 +5,11 @@
 // buildUniqueFile name it, and returns the item's Uri; the app writes it through openAssetFile/openFile; an item is
 // published when its IS_PENDING is cleared, or, inserted without IS_PENDING, when a writable descriptor of it closes.
 // Publishing asks the supervisor (`publish_media`) to hard-link the finished file into the host's shared folder
-// (~/Bifrost/Pictures/<app>/, ~/Bifrost/Downloads/<app>/), or to copy it there. Rows live as long as the process:
-// query, update, delete and getType answer for items it inserted.
+// (~/Bifrost/Pictures/<app>/, ~/Bifrost/Downloads/<app>/), or to copy it there; deleting the item takes the linked file away
+// there too (`remove_media`). A collection answers one search, by display name. The files of earlier launches are items as
+// well: an item's id is its file's inode number, the same in every process and launch.
 //
-// Everything else (other collections, collection queries, selections, extras, unknown columns, renames, call, batch
+// Everything else (other collections, other selections, extras, unknown columns, renames, call, batch
 // operations) is answered exactly as ContentResolver answers when no "media" provider exists, which is what every app
 // saw before this provider: ad SDKs ask for other collections and survive a missing provider, so a strict refusal here
 // would end them. Those requests log SERVICE_CALL_UNSUPPORTED media <call>.
@@ -23,6 +24,10 @@ import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.provider.MediaStore;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
+import android.system.StructStat;
 import android.webkit.MimeTypeMap;
 import java.io.File;
 import java.io.FileNotFoundException;
@@ -35,6 +40,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.json.JSONObject;
 
 final class FrameworkMediaStore implements FrameworkServices.Call {
@@ -73,14 +79,16 @@ final class FrameworkMediaStore implements FrameworkServices.Call {
     private static final Set<String> METADATA = metadataColumns();
 
     private final Map<Long, Item> items = new HashMap<>();
-    private long nextId = 1;
+    // The one search of a collection that is answered: how Firefox looks up a download it saved.
+    private static final Pattern BY_NAME = Pattern.compile("\\s*" + MediaStore.MediaColumns.DISPLAY_NAME + "\\s*=\\s*\\?\\s*");
+    private static final int MAX_DEPTH = 8;   // folders below a primary directory that are searched for files
 
     private static final class Item {
         final long id;
         final Collection collection;
         final String volume, displayName, mimeType, relativePath, owner;
         final File file;
-        final long added = System.currentTimeMillis() / 1000;
+        long added = System.currentTimeMillis() / 1000;
         final Map<String, Object> metadata = new HashMap<>();
         boolean pending, published;
         Long expires;
@@ -120,7 +128,9 @@ final class FrameworkMediaStore implements FrameworkServices.Call {
                         caller.getPackageName());
                 case update: return update(uri, (ContentValues) arguments[2], (Bundle) arguments[3]);
                 case delete: return delete(uri, (Bundle) arguments[2]);
-                case query: return query(uri, (String[]) arguments[2], (Bundle) arguments[3]);
+                case query: return isCollection(uri)
+                        ? search(uri, (String[]) arguments[2], (Bundle) arguments[3], caller.getPackageName())
+                        : query(uri, (String[]) arguments[2], (Bundle) arguments[3]);
                 case getType: return type(uri);
                 case getTypeAsync: return reply(arguments[2], true, () -> type(uri));
                 // MediaProvider has canonical forms; without one, ContentResolver.canonicalize answers null.
@@ -208,7 +218,7 @@ final class FrameworkMediaStore implements FrameworkServices.Call {
             throw new IllegalStateException("Failed to create directory " + directory);
         File file = uniqueFile(directory, displayName, mimeType);
         String volume = uri.getPathSegments().get(0);
-        Item item = new Item(nextId++, collection, volume, file, file.getName(), mimeType, relativePath, owner);
+        Item item = new Item(inode(file), collection, volume, file, file.getName(), mimeType, relativePath, owner);
         Integer pending = own.getAsInteger(MediaStore.MediaColumns.IS_PENDING);
         item.pending = pending != null && pending != 0;
         item.expires = own.getAsLong(MediaStore.MediaColumns.DATE_EXPIRES);
@@ -244,12 +254,93 @@ final class FrameworkMediaStore implements FrameworkServices.Call {
         return 1;
     }
 
-    private synchronized int delete(Uri uri, Bundle extras) {
-        Item item = item(uri, "delete");
-        if (extras != null && !extras.isEmpty()) throw new Unmodelled("delete extras");
-        items.remove(item.id);
+    private int delete(Uri uri, Bundle extras) {
+        Item item;
+        synchronized (this) {
+            item = item(uri, "delete");
+            if (extras != null && !extras.isEmpty()) throw new Unmodelled("delete extras");
+            items.remove(item.id);
+        }
+        // First, while the app's file still says which one is meant. An app has one file on a phone, so it goes everywhere.
+        if (item.published) {
+            try {
+                JSONObject response = FrameworkProcessRuntime.host(new JSONObject().put("operation", "remove_media")
+                        .put("path", item.file.getPath()));
+                System.out.println("APP_MEDIA_REMOVED " + response.optInt("removed"));
+            } catch (Exception error) {
+                System.out.println("APP_MEDIA_REMOVE_FAILED " + item.displayName + ": " + error.getMessage());
+            }
+        }
         item.file.delete();
         return 1;
+    }
+
+    private static long inode(File file) throws IOException {
+        try { return Os.stat(file.getPath()).st_ino; }
+        catch (ErrnoException error) { throw new IOException(error); }
+    }
+
+    // The collection's files that no item of this process stands for: from an earlier launch, or saved without the provider.
+    private void adopt(Collection collection, String volume, String owner) {
+        items.values().removeIf(item -> !item.file.exists());
+        for (String directory : collection.directories) adopt(collection, volume, owner, new File(STORAGE, directory), directory + "/", 0);
+    }
+
+    private void adopt(Collection collection, String volume, String owner, File directory, String relativePath, int depth) {
+        File[] files = directory.listFiles();
+        if (files == null) return;
+        for (File file : files) {
+            String name = file.getName();
+            if (name.startsWith(".")) continue;
+            try {
+                StructStat stat = Os.lstat(file.getPath());
+                if (OsConstants.S_ISDIR(stat.st_mode) && depth < MAX_DEPTH)
+                    adopt(collection, volume, owner, file, relativePath + name + "/", depth + 1);
+                if (!OsConstants.S_ISREG(stat.st_mode) || items.containsKey(stat.st_ino)) continue;
+                String mimeType = mimeFromName(name);
+                if (mimeType == null) mimeType = UNKNOWN_TYPE;
+                if (collection == Collection.IMAGES && !mimeType.startsWith("image/")) continue;
+                Item item = new Item(stat.st_ino, collection, volume, file, name, mimeType, relativePath, owner);
+                item.added = stat.st_mtime;
+                item.published = true;     // when it was saved, if at all: what is written to it now shows on both sides
+                items.put(item.id, item);
+            } catch (ErrnoException gone) { }
+        }
+    }
+
+    // The items of a collection with one display name. A pending one is left out unless the app asks for it (MATCH_DEFAULT).
+    private synchronized MatrixCursor search(Uri uri, String[] projection, Bundle queryArgs, String owner) {
+        Bundle left = queryArgs == null ? new Bundle() : new Bundle(queryArgs);
+        String selection = left.getString(ContentResolver.QUERY_ARG_SQL_SELECTION);
+        String[] arguments = left.getStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS);
+        int pending = left.getInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_DEFAULT);
+        for (String known : new String[] {ContentResolver.QUERY_ARG_SQL_SELECTION, ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,
+                MediaStore.QUERY_ARG_MATCH_PENDING}) left.remove(known);
+        if (!left.isEmpty() || selection == null || !BY_NAME.matcher(selection).matches() || arguments == null || arguments.length != 1)
+            throw new Unmodelled("query " + uri.getPath());
+        Collection collection = collection(uri);
+        adopt(collection, uri.getPathSegments().get(0), owner);
+        String[] columns = columns(projection);
+        MatrixCursor cursor = new MatrixCursor(columns);
+        for (Item item : items.values())
+            if (item.collection == collection && item.displayName.equals(arguments[0])
+                    && (item.pending ? pending == MediaStore.MATCH_INCLUDE || pending == MediaStore.MATCH_ONLY : pending != MediaStore.MATCH_ONLY))
+                cursor.addRow(row(item, columns));
+        return cursor;
+    }
+
+    private static String[] columns(String[] projection) {
+        return projection != null ? projection : new String[] {
+                MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE,
+                MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.IS_PENDING,
+                MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_ADDED,
+                MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.VOLUME_NAME };
+    }
+
+    private Object[] row(Item item, String[] columns) {
+        Object[] row = new Object[columns.length];
+        for (int i = 0; i < columns.length; i++) row[i] = column(item, columns[i]);
+        return row;
     }
 
     private MatrixCursor query(Uri uri, String[] projection, Bundle queryArgs) {
@@ -258,17 +349,9 @@ final class FrameworkMediaStore implements FrameworkServices.Call {
             item = item(uri, "query");
             if (queryArgs != null && !queryArgs.isEmpty()) throw new Unmodelled("query arguments");
         }
-        String[] columns = projection != null ? projection : new String[] {
-                MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE,
-                MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.IS_PENDING,
-                MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_ADDED,
-                MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.VOLUME_NAME };
+        String[] columns = columns(projection);
         MatrixCursor cursor = new MatrixCursor(columns, 1);
-        Object[] row = new Object[columns.length];
-        synchronized (this) {
-            for (int i = 0; i < columns.length; i++) row[i] = column(item, columns[i]);
-        }
-        cursor.addRow(row);
+        synchronized (this) { cursor.addRow(row(item, columns)); }
         return cursor;
     }
 
@@ -411,8 +494,7 @@ final class FrameworkMediaStore implements FrameworkServices.Call {
         }
     }
 
-    // An item this process inserted. Another id may be another app's item or one from an earlier process, which
-    // this provider does not know: it is answered as a missing provider would answer it.
+    // An item this process inserted or a search found. Another id is answered as a missing provider would answer it.
     private Item item(Uri uri, String call) {
         Item item = find(uri);
         if (item == null) throw new Unmodelled(call + " " + uri.getPath());

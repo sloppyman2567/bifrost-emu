@@ -194,6 +194,39 @@ def copy_file(source, target, limit):
         target.write(chunk)
 
 
+def _media_path(guest_path):
+    """The parts of a guest path below DCIM, Pictures or Download of shared storage; anything else is refused."""
+    if not isinstance(guest_path, str) or len(guest_path) > 4096 or '\x00' in guest_path:
+        raise ValueError('Invalid media path')
+    parts = guest_path.split('/')
+    if parts[:4] != ['', *MEDIA_STORAGE] or len(parts) < 6 or parts[4] not in MEDIA_DIRECTORIES \
+            or any(part in ('', '.', '..') for part in parts[4:]):
+        raise ValueError('Only files in DCIM/, Pictures/ or Download/ of shared storage are published')
+    return parts
+
+
+def remove_media(root, guest_path, destinations):
+    """The app deletes a file that publish_media linked: take its name in the app's host folder away too, as a phone has one
+    file. Only the very same file goes: a copy, one the user replaced or one moved to another folder stays."""
+    parts, removed = _media_path(guest_path), 0
+    with _open_guest_file(root, [*MEDIA_STORAGE, *parts[4:]], 1 << 62) as source:
+        saved = os.fstat(source.fileno())
+        try:
+            directory = os.open(destinations[parts[4]], os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        except FileNotFoundError:
+            return dict(removed=0)
+        try:
+            for name in os.listdir(directory):
+                try:
+                    if os.path.samestat(saved, os.stat(name, dir_fd=directory, follow_symlinks=False)):
+                        os.unlink(name, dir_fd=directory); removed += 1
+                except FileNotFoundError:
+                    pass
+        finally:
+            os.close(directory)
+    return dict(removed=removed)
+
+
 def publish_media(root, guest_path, destinations):
     """Put a finished MediaStore picture or download of an app's shared storage into the host folder `destinations`
     (media_destinations) names for its directory.
@@ -202,12 +235,7 @@ def publish_media(root, guest_path, destinations):
     disk), a copy. The app is untrusted: only regular files below DCIM, Pictures and Download of /storage/emulated/0 are
     published, never through a symlink, and never over a host file. Until one side deletes it, a linked file is the app's
     file too: the app can still write to it. Returns the response for the guest."""
-    if not isinstance(guest_path, str) or len(guest_path) > 4096 or '\x00' in guest_path:
-        raise ValueError('Invalid media path')
-    parts = guest_path.split('/')
-    if parts[:4] != ['', *MEDIA_STORAGE] or len(parts) < 6 or parts[4] not in MEDIA_DIRECTORIES \
-            or any(part in ('', '.', '..') for part in parts[4:]):
-        raise ValueError('Only files in DCIM/, Pictures/ or Download/ of shared storage are published')
+    parts = _media_path(guest_path)
     name = parts[-1]
     if name.startswith('.') or len(name.encode()) > 200:
         raise ValueError('Invalid media file name')
@@ -671,6 +699,10 @@ class ProcessHost:
                     raise ValueError('Saving files to the host is unavailable')
                 self.publisher.submit(self.publish, client.dup(), request['path'])
                 return
+            elif request['operation'] == 'remove_media':
+                if self.media_destinations is None:
+                    raise ValueError('Saving files to the host is unavailable')
+                response = remove_media(self.root, request['path'], self.media_destinations)
             elif request['operation'] in ('document_begin', 'document_poll', 'document_abandon',
                                            'document_open', 'document_commit', 'document_poll_commit',
                                            'document_cancel_commit', 'document_cancel'):

@@ -51,6 +51,22 @@ class PublishMediaTests(unittest.TestCase):
         saved.unlink()
         self.assertEqual((self.destination / "photo.png").read_bytes(), PNG)
 
+    def test_deleting_in_the_app_takes_only_the_same_file_away(self):
+        path = "/storage/emulated/0/Pictures/photo.png"
+        remove = lambda: android_processes.remove_media(self.root, path, self.destinations)
+        saved = self.pictures / "photo.png"; saved.write_bytes(PNG)
+        self.assertEqual(remove(), {"removed": 0})                              # nothing was published yet
+        self.publish(path)
+        (self.destination / "photo.png").rename(self.destination / "holiday.png")          # renamed there, still the same file
+        (self.destination / "photo.png").write_bytes(b"mine")
+        moved = self.destination.parent / "kept.png"; os.link(saved, moved)
+        (self.destination / "link.png").symlink_to(saved)
+        self.assertEqual(remove(), {"removed": 1})
+        self.assertEqual(sorted(p.name for p in self.destination.iterdir()), ["link.png", "photo.png"])
+        self.assertEqual(((self.destination / "photo.png").read_bytes(), moved.read_bytes()), (b"mine", PNG))
+        for outside in ("/data/secret", "/storage/emulated/0/Pictures/../../../../etc/passwd", "/storage/emulated/0/Pictures/missing.png"):
+            with self.assertRaises((ValueError, OSError)): android_processes.remove_media(self.root, outside, self.destinations)
+
     def test_a_folder_on_another_disk_gets_a_copy(self):
         saved, link = self.pictures / "photo.png", os.link
         saved.write_bytes(PNG)
