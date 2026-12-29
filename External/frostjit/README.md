@@ -60,13 +60,13 @@ the day before:
 | 128×128 matrix products | 95.3 | 219.8 | **160.5** | 43% | 59% |
 
 Frames of a tiny made-up game, with floating point, integers, NEON, a script, memory work and hot loops
-([source](https://github.com/sloppyman2567/bifrost-emu/blob/main/Tests/Apps/bench_game.c)), FrostJIT 1.5.4, December 29, 2026:
+([source](https://github.com/sloppyman2567/bifrost-emu/blob/main/Tests/Apps/bench_game.c)), FrostJIT 1.5.4, December 29, 2026.
+Microseconds a frame (lower is better) and the share of native speed:
 
-| | Microseconds a frame | Share of native |
-|---|---:|---:|
-| Native x86-64 | 357.6 | 100% |
-| FrostJIT | 973.8 | 37% |
-| QEMU 11.2.0 | 8,314.1 | 4% |
+| | Native x86-64 | FrostJIT | The other one |
+|---|---:|---:|---:|
+| Built for Linux, against QEMU 11.2.0 | 357.6 | **973.8** (37%) | 8,314.1 (4%) |
+| Built for Android, in Bifrost, against Waydroid | 345.0 | **836.1** (41%) | 1,117.4 (31%) |
 
 Bifrost's [performance page](https://github.com/sloppyman2567/bifrost-emu/blob/main/Docs/Development/PERFORMANCE.md) has more tests.
 

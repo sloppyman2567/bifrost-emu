@@ -245,6 +245,23 @@ built both sides, and all 20 runs gave the same checksum.
 That's 8.5 times as fast as QEMU. Regions made no difference to the whole frame (974.6). The first frame, which includes translating the code, took 3.4 ms
 against 0.3 ms natively. The sound and pixel loops are the weak spot. It isn't a real game: it says nothing about FPS.
 
+Built for Android, in Bifrost 2.6.0 and in Waydroid (Android 13, `libndk_translation`), the same day and in the same way. The native build ran inside
+Waydroid:
+
+| Part | Native x86-64 | Bifrost | Waydroid | Bifrost's share of native | Waydroid's |
+|---|---:|---:|---:|---:|---:|
+| Objects | 34.2 | 74.7 | 85.6 | 46% | 40% |
+| Collisions | 141.5 | 339.9 | 365.5 | 42% | 39% |
+| Animation | 31.7 | 73.5 | 76.9 | 43% | 41% |
+| Script | 54.9 | 97.0 | 145.8 | 57% | 38% |
+| Draw list | 66.3 | 121.7 | 134.1 | 54% | 49% |
+| Sound and pixels | 16.8 | 127.4 | 310.2 | 13% | 5% |
+| **Whole frame** | **345.0** | **836.1** | **1,117.4** | **41%** | **31%** |
+
+Bifrost is 34% faster over the whole frame and ahead in every part, most in the hot loops (2.4 times) and the script (1.5 times). The first frame took
+2.4 ms against 3.9. With regions on, the whole frame took 830.7. The two use different loaders and Bionic libraries, NDK r30 built the programs at `-O2`,
+and Bifrost's disk cache was off.
+
 To run it: `make cross SRC=Tests/Apps/bench_game.c OUT=Tests/Apps/bench_game.elf`, then `Scripts/Bench/run_benchmarks.py --bench game`. That builds
 it with GCC 11, which writes much slower pixel code than Clang, so don't compare it with this table.
 
