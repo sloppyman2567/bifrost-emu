@@ -13,6 +13,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - **Firefox works.** Pages, videos, downloads, uploads and signing in to a Google account have all been tried. It has the new label
   **Works**, for apps that aren't games. **Family Island** runs smoothly now, tried with a newer version
   of the game.
+- **Smash Hit is playable**, with very good performance. It keeps the shape it opened at, because the game closes itself when its window
+  changes size.
 - **Firefox tabs no longer turn dark.** A page that opened after its window could stay hidden until you resized the window. Other apps
   that show a video or a web page in part of their window could have the same problem.
 - **Firefox needs less processor time to show a page.** Putting a finished picture into the window takes about 1.3 ms instead of 3.1 ms

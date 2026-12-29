@@ -147,6 +147,16 @@
         "window_mode": "keep"
       }
     },
+    "com.mediocre.smashhit": {
+      "name": "Smash Hit",
+      "tested_version": "1.5.15",
+      "status": "playable",
+      "checked": "2026-12-29",
+      "evidence": "Played up to a checkpoint, with very good performance.",
+      "settings": {
+        "window_mode": "keep"
+      }
+    },
     "com.studio27.MelonPlayground": {
       "name": "Melon Sandbox",
       "tested_version": "38.666.2",

@@ -1,6 +1,6 @@
 # What has been run
 
-**24 Android games recorded (2026-12-25): 21 playable** on bifrost-emu. Animal Revolt Battle Simulator **starts**, and
+**25 Android games recorded (2026-12-29): 22 playable** on bifrost-emu. Animal Revolt Battle Simulator **starts**, and
 **2 are blocked** (Roblox, TrickCal).
 Of the Linux games, **4 of 5 are playable**; Teeworlds only reaches its menu. Umamusume counts once, through its Global
 client; its JP client is blocked. Apps such as YouTube and Firefox are not counted.
@@ -23,6 +23,7 @@ and a picture or a video if you can. Its version and your graphics card help too
 | Subway Surfers 3.72.10 | Android, Unity/IL2CPP | Playable and stable, with very good performance; ads work. On a Steam Deck in Desktop mode it runs well too, in landscape across the 16:10 screen with no black bars, a little stretched at that shape. It works in Game Mode as well. The JIT disk cache is on for this game unless you turn it off; it can take up to 1 GB. |
 | World of Tanks Blitz 11.22.0.925 | Android, OpenGL ES | Playable and stable: connected to a server and won a battle, with no graphical errors. It needs 2.2.2 or newer; older versions close at the opening screen. |
 | Geometry Dash Lite 2.2.148 | Android, Cocos2d-x | Playable and stable, with very good performance. It keeps the shape it opened at, because a later resize keeps the old layout until the next scene. |
+| Smash Hit 1.5.15 | Android, OpenGL ES | Playable up to a checkpoint so far, with very good performance. It keeps the shape it opened at, because the game closes itself when its window changes size. |
 | Melon Sandbox 38.666.2 | Android, Unity/IL2CPP | Playable and stable, with good performance. Startup can be slow. In offline tests, the first frame took about 17 seconds with an empty JIT disk cache and 13 seconds with a populated one. |
 | Zenless Zone Zero 3.4.0 | Android, Unity/IL2CPP, Vulkan | Playable and stable: the city, puzzles and battles work. Performance can be good, but it depends on your PC, and we've only run it on an AMD card. Use 2.4.0 or newer and turn on the JIT disk cache for fewer hitches. Don't set **Graphics** to OpenGL only. If the picture is blurry, it's sharper with [**Graphics card name**](ANDROID_APK.md#per-app-settings) set to `Adreno (TM) 750`. |
 | Honkai: Star Rail 4.8.0 | Android, Unity/IL2CPP, OpenGL ES | Playable: battles work, with good performance. That depends on your PC, and we've only run it on an AMD card. Tested with 2.3.0. |
