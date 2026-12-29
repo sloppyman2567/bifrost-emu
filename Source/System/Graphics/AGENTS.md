@@ -275,7 +275,8 @@
   the GPU and of the session's own processes, only when an Android EGL or `Android Vulkan` window's current NVIDIA rendering
   device yields an exact PCI identity.
   A name, first adapter, generic Surface pixel upload or inferred DRM client must not select an NVML device.
-  Keep driver calls in the optional worker and missing readings unavailable; the fixtures use fake EGL and NVML DSOs. Session RAM and swap
+  Keep driver calls in the optional worker and missing readings unavailable; the fixtures use fake EGL and NVML DSOs. A session is one app: its Binder realm's processes with the
+  same `--rootfs` (`session_members`), never the whole realm, which all open Asgard apps share. Session RAM and swap
   (`session_memory`) walks page tables, so it runs on its own signal-blocking thread every 5 seconds, never in a benchmark, and the render
   path only loads the atomic result. Between full readings `session_memory_estimate` adds what each process's `VmRSS`/`VmSwap` moved. The same thread reads the session's GPU load and VRAM (`session_drm_clients`) every
   second; what it reads must outlive static destruction. The overlay panel

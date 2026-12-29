@@ -124,9 +124,12 @@ bool parse_parent_pid(const std::string &stat, long &parent);
 bool parse_kb_field(const std::string &text, const char *field, uint64_t &bytes);
 // The Binder realm socket named by a /proc/PID/cmdline (NUL-separated arguments); empty outside a realm.
 std::string realm_socket(const std::string &cmdline);
+// The `--rootfs` in a cmdline. The launcher makes one for each app it starts, and the app's helpers run in the same one.
+std::string app_rootfs(const std::string &cmdline);
 }  // namespace detail
-// The processes of the emulator session `self` belongs to: its Binder realm (broker, services, every app and helper)
-// when it has one, and each member's descendants.
+// The processes of the app `self` belongs to: those of its Binder realm in the same root filesystem (its helpers), and each
+// member's descendants. Every app Asgard runs shares one realm, so the realm alone would count the other open apps too; its
+// broker belongs to none of them.
 std::set<long> session_members(const std::string &proc_root, long self);
 // Their memory in bytes: what is in RAM, and what the kernel moved out to swap. Each process counts its proportional
 // share (PSS, SwapPss), so pages they share are counted once; VmRSS and VmSwap stand in where smaps_rollup cannot be

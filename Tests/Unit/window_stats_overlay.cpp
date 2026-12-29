@@ -98,6 +98,17 @@ int main() {
     assert(session_memory(session.string(), session_members(session.string(), 11)).ram == uint64_t(50 + 5) * 1024);
     assert(session_members((session / "missing").string(), 10).empty() && session_memory(session.string(), {}).ram == 0);
     {
+      // Two apps open in one realm: each counts its own helpers, not the other app and not the broker they share.
+      const auto app_process = [&](int pid, int ppid, const std::string &rootfs, int pss_kb) {
+        process(pid, ppid, "emu\0--android-binder-broker\0/t\0--rootfs\0"s + rootfs + "\0/system/bin/app\0--rootfs\0/guest\0"s, pss_kb);
+      };
+      process(60, 1, "emu\0--asgard-broker\0/t\0"s, 9);
+      app_process(61, 5, "/a/rootfs", 100); app_process(62, 5, "/a/rootfs", 20); process(63, 62, "helper\0"s, 3);
+      app_process(71, 6, "/b/rootfs", 7000); app_process(72, 6, "/b/rootfs", 500);
+      assert((session_members(session.string(), 61) == std::set<long>{61, 62, 63}));
+      assert((session_members(session.string(), 71) == std::set<long>{71, 72}));
+    }
+    {
       // Between full readings each process moves with its own counters; one that came since counts in full, one that left not at all.
       const auto status = [&](int pid, int rss_kb, int swap_kb) {
         put(session / std::to_string(pid) / "status", "VmRSS: " + std::to_string(rss_kb) + " kB\nVmSwap: " + std::to_string(swap_kb) + " kB\n");

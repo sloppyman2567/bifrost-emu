@@ -37,12 +37,13 @@ memory fitted to the card. System RAM comes from Linux MemTotal, so it may be lo
 than installed capacity.
 
 Session RAM is the memory the whole emulator session holds, not only the windowed
-process. An Android app counts its Binder realm (the broker, its services, every app
-and helper using the same broker socket); anything else counts itself. Descendants of
+process. An Android app counts the processes of its Binder realm that run in its own root filesystem (`--rootfs`,
+which the launcher makes anew for each app it starts): the app and its helpers. Anything else counts itself. Descendants of
 those processes are included, and the launcher script is not. Each process contributes
 its proportional share from `/proc/PID/smaps_rollup` (PSS), so pages they share count
 once, and it covers emulator and guest allocations but not the guest's reserved
-address space. Two apps in one realm therefore both show the realm's total. What
+address space. Asgard's apps share one realm, so two open apps each show their own memory, GPU load and VRAM; the broker
+they share (about 50 MB) is in neither figure. What
 the kernel moved out to swap is no longer in that figure and follows it from 50 MB on
 (`RAM 5000/33567 MB + 2700 MB swap` in the title), counted by the same shares (`SwapPss`).
 The kernel leaves swapped-out shared memory (memfds, tmpfs) out of it. With compressed swap

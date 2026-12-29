@@ -365,18 +365,23 @@ bool parse_kb_field(const std::string &text, const char *field, uint64_t &bytes)
   }
   return false;
 }
-std::string realm_socket(const std::string &cmdline) {
-  bool next_is_socket = false;
+// The value of the first of these options in a /proc/PID/cmdline; empty without one.
+static std::string option_value(const std::string &cmdline, std::initializer_list<const char *> options) {
+  bool next_is_value = false;
   for (size_t at = 0; at < cmdline.size();) {
     auto end = cmdline.find('\0', at);
     if (end == std::string::npos) end = cmdline.size();
     const std::string argument = cmdline.substr(at, end - at);
-    if (next_is_socket) return argument;
-    next_is_socket = argument == "--android-binder-broker" || argument == "--asgard-broker";
+    if (next_is_value) return argument;
+    next_is_value = std::find(options.begin(), options.end(), argument) != options.end();
     at = end + 1;
   }
   return {};
 }
+std::string realm_socket(const std::string &cmdline) {
+  return option_value(cmdline, {"--android-binder-broker", "--asgard-broker"});
+}
+std::string app_rootfs(const std::string &cmdline) { return option_value(cmdline, {"--rootfs"}); }
 }  // namespace detail
 
 // Plain read(2): the sampler thread may still be running while the process's static objects are destroyed, and a
@@ -400,7 +405,7 @@ std::set<long> session_members(const std::string &proc_root, long self) {
   const auto file = [&](long pid, const char *name) { return read_member_file(proc_root, pid, name); };
   DIR *dir = opendir(proc_root.c_str());
   if (!dir) return {};
-  const std::string realm = detail::realm_socket(file(self, "cmdline"));
+  const std::string own = file(self, "cmdline"), realm = detail::realm_socket(own), rootfs = detail::app_rootfs(own);
   std::set<long> members{self};
   std::map<long, long> parents;
   while (const dirent *entry = readdir(dir)) {
@@ -409,7 +414,9 @@ std::set<long> session_members(const std::string &proc_root, long self) {
     const long pid = strtol(name.c_str(), nullptr, 10);
     long parent = 0;
     if (detail::parse_parent_pid(file(pid, "stat"), parent)) parents[pid] = parent;
-    if (!realm.empty() && detail::realm_socket(file(pid, "cmdline")) == realm) members.insert(pid);
+    if (realm.empty()) continue;
+    const std::string cmdline = file(pid, "cmdline");
+    if (detail::realm_socket(cmdline) == realm && detail::app_rootfs(cmdline) == rootfs) members.insert(pid);
   }
   closedir(dir);
   for (bool grew = true; grew;) {
