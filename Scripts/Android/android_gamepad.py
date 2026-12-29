@@ -217,6 +217,9 @@ def open_backend(bundled=None):
     return backend
 
 
+PAD_PRESS = "padpress"      # the application's property with the time of the last pad press, for focus_ring
+
+
 def focus_step(widget, forward):
     """Give the focus to the next (or previous) widget in the focus chain that takes it, leaving `widget` and everything inside
     it. Public API only: focusNextChild is protected, and PyQt cannot call it on a window that Qt created, such as the file
@@ -318,6 +321,7 @@ def connect(window, application, backend):
             if front[0] is not True: trace("a window is in front: reading the pad")
             front[0] = True
             for action in reader.poll():
+                application.setProperty(PAD_PRESS, time.monotonic())
                 try: handle(action)
                 except Exception:
                     # Something this press did failed (a window Qt made, a widget that went away): say so, and keep the pad.
@@ -343,7 +347,8 @@ def connect(window, application, backend):
 def focus_ring(dialog):
     """Draw a ring around the widget that has the focus inside `dialog`. Check boxes and combo boxes show no focus of their
     own under the library's stylesheet, and someone steering with a pad cannot tell where they are. The stylesheet turns off
-    Qt's own mark on the buttons of a dialog with the `focusring` property: Fusion draws a second box inside the ring."""
+    Qt's own mark on the buttons of a dialog with the `focusring` property: Fusion draws a second box inside the ring.
+    Only for someone who steers: it appears with the first Tab, arrow or pad press, and a click hides it again."""
     from qt_binding.QtCore import QEvent, QObject, QPoint, QRect, QTimer, Qt
     from qt_binding.QtGui import QRegion
     from qt_binding.QtWidgets import QAbstractScrollArea, QApplication, QFrame, QScrollBar
@@ -354,6 +359,9 @@ def focus_ring(dialog):
     ring.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     ring.setStyleSheet("QFrame#focusring { border: 3px solid palette(highlight); border-radius: 9px; background: transparent; }")
     ring.hide()
+    steering = [time.monotonic() - (application.property(PAD_PRESS) or -1) < 1]      # a pad has just opened this dialog
+    keys = (Qt.Key.Key_Tab, Qt.Key.Key_Backtab, Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Left, Qt.Key.Key_Right)
+    by_key = (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason, Qt.FocusReason.ShortcutFocusReason)
 
     def release(*_):
         """Stop following the focus. Safe to repeat: QDialog emits `finished` on every accept() or reject()."""
@@ -366,6 +374,8 @@ def focus_ring(dialog):
             if widget is None or widget is ring or not dialog.isAncestorOf(widget) or not widget.isVisible():
                 ring.hide(); return
             follow.watch(widget)
+            if not steering[0]:
+                ring.hide(); return
             around = lambda inner: QRect(inner.mapTo(dialog, QPoint(0, 0)), inner.size()).adjusted(-4, -3, 4, 3)
             frame = seen = around(widget)
             parent = widget.parentWidget()
@@ -390,7 +400,13 @@ def focus_ring(dialog):
             self.widget = widget; widget.installEventFilter(self)
 
         def eventFilter(self, watched, event):
-            if event.type() in (QEvent.Type.Resize, QEvent.Type.Move, QEvent.Type.LayoutRequest, QEvent.Type.Show):
+            kind, was = event.type(), steering[0]
+            if kind == QEvent.Type.KeyPress and event.key() in keys: steering[0] = True
+            elif kind == QEvent.Type.MouseButtonPress: steering[0] = False
+            elif kind == QEvent.Type.FocusOut:      # why the focus moves on; focusChanged, which comes next, doesn't say
+                if event.reason() in by_key: steering[0] = True
+                elif event.reason() == Qt.FocusReason.MouseFocusReason: steering[0] = False
+            if steering[0] != was or kind in (QEvent.Type.Resize, QEvent.Type.Move, QEvent.Type.LayoutRequest, QEvent.Type.Show):
                 QTimer.singleShot(0, place)
             return False
 

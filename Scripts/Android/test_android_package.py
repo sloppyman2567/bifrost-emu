@@ -2498,7 +2498,26 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertIs(self.qt.focusWidget(), second)
         self.assertEqual(second.grab().toImage(), resting)
 
+    def test_the_focus_ring_is_only_for_keys_and_the_pad(self):
+        import android_gamepad as pads
+        from qt_binding.QtCore import QPoint, Qt
+        from qt_binding.QtTest import QTest
+        from qt_binding.QtWidgets import QFrame, QTabWidget
+        window = self.pad_window(layout="desktop")
+        def ring(dialog): return dialog.findChild(QFrame, "focusring").isVisible()
+        def click(widget): QTest.mouseClick(widget, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(8, 8)); self.settle()
+        self.qt.setProperty(pads.PAD_PRESS, None)                                                # by the test before this one
+        dialog = self.settings_dialog(window); tabs = dialog.findChild(QTabWidget).tabBar()
+        self.assertIsNotNone(self.qt.focusWidget()); self.assertFalse(ring(dialog))              # opened with the mouse
+        click(tabs); self.assertFalse(ring(dialog))
+        QTest.keyClick(self.qt.focusWidget(), Qt.Key.Key_Tab); self.settle(); self.assertTrue(ring(dialog))
+        click(dialog.stats); self.assertFalse(ring(dialog))
+        self.press(window, pads.DPAD_DOWN); self.assertTrue(ring(dialog))
+        dialog.reject(); self.settle()
+        self.assertTrue(ring(self.settings_dialog(window)))                                      # opened right after a pad press
+
     def test_the_focus_ring_follows_a_scrolled_page(self):
+        import android_gamepad as pads
         from qt_binding.QtWidgets import QFrame, QScrollArea, QTabWidget
         window = self.pad_window(layout="desktop")
         dialog = self.settings_dialog(window)
@@ -2508,6 +2527,7 @@ class LauncherLibraryTests(unittest.TestCase):
         bar = area.verticalScrollBar()
         self.assertGreater(bar.maximum(), 60)
         ring = dialog.findChild(QFrame, "focusring")
+        self.press(window, pads.DPAD_DOWN)                          # steering shows the ring
         dialog.window_mode.setFocus(); bar.setValue(0); self.settle()
         before, whole = ring.geometry(), ring.mask().boundingRect().height()
         bar.setValue(12)
@@ -3046,6 +3066,7 @@ echo "$2" | tr -d , > {limit}; echo "saved"; echo "Note: something overrides thi
         self.assertEqual(rows(), rows()[:1] + ["Close"]); self.assertFalse((folder / "benchmarks/2.json").exists())
 
     def test_the_settings_hold_an_apps_benchmarks_in_both_layouts(self):
+        from qt_binding.QtCore import Qt
         from qt_binding.QtWidgets import QTabWidget
         from test_android_benchmark import write
         window = self.pad_window(layout="desktop"); app = window.apps[0]; folder = window.state / app["package"]
@@ -3061,7 +3082,7 @@ echo "$2" | tr -d , > {limit}; echo "saved"; echo "Note: something overrides thi
         from qt_binding.QtWidgets import QFrame
         ring, button = dialog.findChild(QFrame, "focusring"), dialog.benchmark_copy
         fits = lambda: ring.isVisible() and ring.width() == button.width() + 8
-        dialog.benchmark.setCurrentIndex(1); button.setFocus(); self.settle(); self.settle(fits); wide = button.width()
+        dialog.benchmark.setCurrentIndex(1); button.setFocus(Qt.FocusReason.TabFocusReason); self.settle(); self.settle(fits); wide = button.width()
         dialog.benchmark.setCurrentIndex(0); self.settle(); self.settle(fits)
         button.click(); self.assertEqual(button.text(), "Copied"); self.settle(lambda: button.width() < wide); self.settle(fits)
         dialog.benchmark.setCurrentIndex(2); self.assertEqual(dialog.benchmark.currentText(), "Compare 2.3.0 with 2.4.0")

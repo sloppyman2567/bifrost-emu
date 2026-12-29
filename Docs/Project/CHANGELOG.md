@@ -26,6 +26,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   its folder. **Library menu → Disk cache limit** opens the folder of all apps.
 - **The statistics show each app on its own.** With Firefox open, a game's memory, GPU load and video memory used to include
   Firefox's too.
+- The blue outline in settings windows only shows when you use the keyboard or a gamepad. It used to sit around the tabs as soon as a
+  window opened.
 - See-through pictures from apps like Firefox have the right colors now. They came out too dark.
 - **Encrypted data no longer comes out wrong once in a while.** In a program with several threads, a short piece could be scrambled, and
   a game could lose its connection over it.
