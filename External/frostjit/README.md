@@ -35,9 +35,22 @@ second of all threads together:
 | 8 | 285,066 | 151,903 | 153,893 | 68,232 | 53% |
 | 16 | 364,217 | 167,858 | 171,446 | 73,384 | 46% |
 
-That's 2.2 to 2.3 times QEMU. In Bifrost, 1.3.0 was also 19% ahead of Waydroid's translator on Android CoreMark. Bifrost's
+That's 2.2 to 2.3 times QEMU. The [JIT history](Docs/archive/JIT-history.md#coremark-on-frost-run-in-several-threads-2026-12-29) says how
+this was run.
+
+Android CoreMark on the same PC, one thread, against the ARM translator in Waydroid (`libndk_translation`). This was FrostJIT 1.3.0 in Bifrost
+2.4.0, December 25, 2026:
+
+| | Iterations per second | Share of native |
+|---|---:|---:|
+| Native x86-64 | 33,638 | 100% |
+| FrostJIT, regions on | 24,385 | 72% |
+| FrostJIT | 22,934 | 68% |
+| Waydroid | 19,327 | 57% |
+
+The two tables use different builds of CoreMark, so don't compare one with the other. Bifrost's
 [performance page](https://github.com/sloppyman2567/bifrost-emu/blob/main/Docs/Development/PERFORMANCE.md) has more tests, including the ones
-where others are faster, and the [JIT history](Docs/archive/JIT-history.md#coremark-on-frost-run-in-several-threads-2026-12-29) says how this one was run.
+where Waydroid is faster.
 
 ## Build and test
 
