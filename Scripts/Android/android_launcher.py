@@ -168,7 +168,7 @@ def activity_line(app, now=None):
     now = time.time() if now is None else now
     session = app["session"]; state = session.get("state", "stopped"); started = session.get("started_at")
     if state == "running" and started and not session.get("stop_requested"):
-        return "Playing for " + playing_span(now - started), ""
+        return "Running for " + playing_span(now - started), ""
     if state in ACTIVE: return STATES["stopping" if session.get("stop_requested") else state], ""
     if state in FAILED + ("exited",) and (ending := session_ending(session)): return ending[0], "problem"
     if started: return "Played " + clock(started, now), ""

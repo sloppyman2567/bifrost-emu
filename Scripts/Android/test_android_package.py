@@ -1610,7 +1610,7 @@ class LauncherLibraryTests(unittest.TestCase):
         now = 1792800000
         self.assertEqual(activity_line(self.app(1), now), ("Not played yet", ""))
         self.assertEqual(activity_line(self.app(1, state="failed", started_at=now - 60), now), ("Last run failed", "problem"))
-        self.assertEqual(activity_line(self.app(1, state="running", started_at=now - 1500), now), ("Playing for 25:00", ""))
+        self.assertEqual(activity_line(self.app(1, state="running", started_at=now - 1500), now), ("Running for 25:00", ""))
         self.assertEqual(activity_line(self.app(1, state="preparing"), now), ("Starting", ""))
         self.assertTrue(activity_line(self.app(1, state="exited", started_at=now - 90000), now)[0].startswith("Played "))
         self.fill(2)
@@ -1934,13 +1934,13 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertFalse(hasattr(window, "hero_badge"))
         app["session"].update({"state": "running", "started_at": time.time() - 75})
         window.show_hero()
-        self.assertEqual(window.hero_line.text(), "Playing for 1:15")
+        self.assertEqual(window.hero_line.text(), "Running for 1:15")
         app["session"]["started_at"] = time.time() - 76
         window.tick_hero()
-        self.assertEqual(window.hero_line.text(), "Playing for 1:16")      # counts without waiting for the next poll
+        self.assertEqual(window.hero_line.text(), "Running for 1:16")      # counts without waiting for the next poll
         app["session"].update({"state": "stopped", "started_at": time.time() - 3600})
         window.tick_hero()
-        self.assertEqual(window.hero_line.text(), "Playing for 1:16")      # nothing to count while it is not running
+        self.assertEqual(window.hero_line.text(), "Running for 1:16")      # nothing to count while it is not running
 
     def test_a_cards_playing_time_counts_in_seconds_only_while_an_app_runs(self):
         self.settle(lambda: not self.window.refreshing)
@@ -1950,7 +1950,7 @@ class LauncherLibraryTests(unittest.TestCase):
         app = self.window.apps[0]; card = self.window.cards[app["package"]]
         app["session"].update({"state": "running", "started_at": time.time() - 75})
         self.window.render(); self.settle()
-        self.assertIn(card.line.text(), ("Playing for 1:15", "Playing for 1:16"))
+        self.assertIn(card.line.text(), ("Running for 1:15", "Running for 1:16"))
         self.assertTrue(self.window.play_timer.isActive())
         shown = card.line.text()
         self.settle(lambda: card.line.text() != shown, timeout=3)          # counts by itself, without a poll

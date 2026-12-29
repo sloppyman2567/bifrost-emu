@@ -521,7 +521,7 @@ grid of cards described here; in Steam's Game Mode it opens full screen in the g
 menu switches between the two and remembers the choice.
 
 In the desktop layout each card shows a rounded icon tile, the label, a compatibility pill, version and install date, and one line about
-the latest session ("Played Today 1:08 PM", "Playing for 25:07", which counts while the app runs, or in red what went wrong, such as "Crashed in native
+the latest session ("Played Today 1:08 PM", "Running for 25:07", which counts while the app runs, or in red what went wrong, such as "Crashed in native
 code"), with Play/Stop, per-app settings and last-session buttons. Colors come from the desktop
 palette and the icons are drawn by the launcher, so the look does not depend on an icon
 theme. A padded launcher bitmap is cropped to its visible pixels so every tile fills; an app
@@ -587,7 +587,7 @@ control that has the focus, since check boxes and combo boxes show none of their
 property name or value needs a keyboard: on SteamOS, Steam's on-screen keyboard types into the focused cell.
 
 In Steam's Game Mode, or once it is chosen in the library menu, the library opens full screen in the **gamepad layout**. The
-focused app is shown large: its name, compatibility pill, one status line (which counts the playing time in seconds while it
+focused app is shown large: its name, compatibility pill, one status line (which counts the running time in seconds while it
 runs), and Play and Settings buttons, over its own icon blurred and darkened to fill the window. All apps sit in one row of
 icon tiles along the bottom; Left and Right move along it, and the focused tile grows and gets a white ring with a dark edge,
 so it shows over a pale icon; the ring is faint while the pad is on Play or Settings. The row fades out at an end that has more
