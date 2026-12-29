@@ -472,7 +472,8 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   present. Hardware-accelerated Activity windows
   draw through their ViewRootImpl's own ThreadedRenderer into a host layer
   (`FrameworkWindows.drawHardware`); each window's SurfaceViews are restacked
-  directly below it (host op 19). A host surface is owned only by its
+  directly below it (host op 19). A layer's opacity is fixed when it is made: compare `opaque` before keeping one, since a
+  window's first SurfaceView makes it translucent, and an opaque layer hides that view. A host surface is owned only by its
   preparation (released with `bifrost_surface_release`) and its host EGL
   surfaces. Never mirror app `ANativeWindow` references to it, because HWUI
   releases its windows through libnativewindow. A window that has a renderer (dialogs and popup menus

@@ -7157,7 +7157,10 @@ class PackageTests(unittest.TestCase):
         position = 0
         for marker in markers:
             position = text.index(marker, position) + len(marker)
-        self.assertRegex(text, r"APP_WINDOW_GPU \d+ \[0,0\]\[\d+,\d+\] opaque=\w+ text=Overlay button")
+        # The window starts opaque. The SurfaceView shows through a hole in it, so its arrival makes the window's layer again
+        # with alpha (Firefox's pages stayed dark until the window was resized), once: the format stays when the view goes.
+        self.assertEqual(re.findall(r"APP_WINDOW_GPU \d+ \[0,0\]\[\d+,\d+\] opaque=(\w+) text=Overlay button", text),
+                         ["true", "false"])
         # The SurfaceView sits 100 px above the window: its host layer is clipped to the visible 200 rows.
         self.assertRegex(text, r"APP_SURFACE android.view.SurfaceView 400x300 at \d+,-100 format=\d+ clip=0,100,400,300")
         # SurfaceHolder.setFixedSize(200, 150): the 400x300 frame shows a 200x150 buffer (SurfaceView.updateSurface).

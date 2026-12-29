@@ -601,7 +601,8 @@ final class FrameworkWindows {
             // Android: a software canvas refuses the hardware bitmaps an image loader hands out (YouTube's popup menus).
             if (renderer != null) {
                 if (popup.reader != null) closeSoftware(popup);
-                drawHardware(popup, root, viewRoot, attachInfo, renderer, w, h, !dirty.isEmpty() || root.isDirty());
+                if (drawHardware(popup, root, viewRoot, attachInfo, renderer, w, h, !dirty.isEmpty() || root.isDirty()))
+                    restackAbove(stack, index);
                 continue;
             }
             releaseLayer(popup);
@@ -816,7 +817,8 @@ final class FrameworkWindows {
     // ViewRootImpl's own Surface stays invalid (no SurfaceFlinger), so it
     // never initializes or draws with the renderer itself; this compositor
     // makes ViewRootImpl's hardware draw call (ThreadedRenderer.draw) for it.
-    private void drawHardware(Popup popup, View root, Object viewRoot, Object attachInfo, Object renderer,
+    // Returns whether the layer is a new one, above every layer there was.
+    private boolean drawHardware(Popup popup, View root, Object viewRoot, Object attachInfo, Object renderer,
             int w, int h, boolean dirty) throws Exception {
         if (popup.onHost) { removePopup(popup.id); popup.onHost = false; }
         boolean created = false;
@@ -824,9 +826,16 @@ final class FrameworkWindows {
         int alpha = Math.round(Math.max(0f, Math.min(1f, popup.attrs.dimAmount)) * 255);
         // The dim changed (or went away): rebuild, so the dim stays directly below the window.
         if (popup.layer != null && (dimmed != (popup.dimLayer != null) || (dimmed && alpha != popup.dimLayerAlpha))) releaseLayer(popup);
-        if (popup.layer == null || popup.layer.width != w || popup.layer.height != h || popup.renderer != renderer) {
+        WindowManager.LayoutParams attrs = popup.attrs;
+        Rect insets = (Rect) hiddenField(attrs, "surfaceInsets");
+        // As ViewRootImpl.updateOpacity. The first SurfaceView of a window turns its format from OPAQUE to TRANSLUCENT, and an
+        // opaque layer hides what is below it even where the window has a hole. The host fixes a layer's opacity when it is made.
+        boolean opaque = attrs.format == android.graphics.PixelFormat.OPAQUE
+                && insets.left == 0 && insets.top == 0 && insets.right == 0 && insets.bottom == 0;
+        if (popup.layer != null && popup.layer.opaque != opaque) popup.announced = false;  // logged again
+        if (popup.layer == null || popup.layer.width != w || popup.layer.height != h || popup.layer.opaque != opaque
+                || popup.renderer != renderer) {
             releaseLayer(popup);
-            WindowManager.LayoutParams attrs = popup.attrs;
             if (dimmed) {
                 Rect display = displays.bounds();
                 popup.dimLayer = surfaces.createLayer(display.width(), display.height(), false);
@@ -834,9 +843,6 @@ final class FrameworkWindows {
                 surfaces.fillLayer(popup.dimLayer, alpha << 24);
                 popup.dimLayerAlpha = alpha;
             }
-            Rect insets = (Rect) hiddenField(attrs, "surfaceInsets");
-            boolean opaque = attrs.format == android.graphics.PixelFormat.OPAQUE
-                    && insets.left == 0 && insets.top == 0 && insets.right == 0 && insets.bottom == 0;
             popup.layer = surfaces.createLayer(w, h, opaque);
             popup.renderer = renderer;
             RENDERER_INITIALIZE.invoke(renderer, popup.layer.surface);
@@ -844,7 +850,7 @@ final class FrameworkWindows {
             created = true;
         }
         surfaces.positionLayer(popup.layer, popup.frame.left, popup.frame.top);
-        if (!dirty && !created) return;
+        if (!dirty && !created) return false;
         advanceDrawingTime(attachInfo);
         RENDERER_DRAW.invoke(renderer, root, attachInfo, viewRoot);
         popup.shown.set(popup.frame);
@@ -856,6 +862,7 @@ final class FrameworkWindows {
                     + (text.length() > 0 ? " text=" + text : ""));
             popup.announced = true;
         }
+        return created;
     }
 
     private void releaseLayer(Popup popup) {

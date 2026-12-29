@@ -176,6 +176,11 @@ The window's renderer determines how the view tree reaches the host.
   `destroySurface` only clears the renderer's SurfaceControl. Host layers
   restack (op 19, Wayland `place_below`/`X11Layers::below`) so each window's
   SurfaceViews sit directly below it, windows in stacking order.
+- A layer's opacity is fixed when it is made (`EGL_EXT_present_opaque`, or an X11 window without alpha). A window without a
+  SurfaceView is `OPAQUE`; its first one makes
+  [ViewRootImpl](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-15.0.0_r1/core/java/android/view/ViewRootImpl.java)
+  turn the format to `TRANSLUCENT` and update the surface's opacity (`updateOpacity`). `drawHardware` makes the layer again
+  then, and logs `APP_WINDOW_GPU` a second time with `opaque=false`. Otherwise the opaque window hides the SurfaceView below it.
 - Both draw paths set `AttachInfo.mDrawingTime` (uptime milliseconds) before
   drawing, as `ViewRootImpl.draw` does. Legacy view animations read it through
   `drawChild`; left at zero, a fragment's enter fade stayed at its first frame
