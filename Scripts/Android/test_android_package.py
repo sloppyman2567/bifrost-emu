@@ -2385,6 +2385,27 @@ class LauncherLibraryTests(unittest.TestCase):
         widget = self.qt.focusWidget()
         return type(widget).__name__ + (":" + widget.text() if type(widget).__name__ == "QPushButton" else "")
 
+    def test_the_compatibility_page_starts_with_the_test_result_and_cuts_nothing_off(self):
+        from qt_binding.QtWidgets import QComboBox, QLabel, QTabWidget
+        window = self.pad_window(layout="desktop"); package = window.apps[0]["package"]
+        notes = ["A tip that is long enough to need a second line in this window. " * 2] * 4
+        data = {"schema_version": 1, "apps": {package: {"name": "x", "status": "playable", "evidence": "Plays.", "checked": "2026-12", "notes": notes}}}
+        for entries, tested in ((data, True), ({"schema_version": 1, "apps": {}}, False)):
+            with patch("android_compat.load", return_value=entries), patch("android_compat.DATA", self.compat_file(tested)):
+                dialog = self.settings_dialog(window); tabs = dialog.findChild(QTabWidget); tabs.setCurrentIndex(2); self.settle()
+            page = tabs.currentWidget().widget(); labels = [label for label in page.findChildren(QLabel) if label.isVisible()]
+            words = [label.text() for label in labels]
+            self.assertEqual("Playable" in words and "Plays." in words and words.count(notes[0]) == 4, tested)
+            self.assertFalse([word for word in words if word.startswith("Untested")])
+            for label in labels:
+                if label.wordWrap(): self.assertGreaterEqual(label.height(), label.heightForWidth(label.width()), label.text())
+            for box in page.findChildren(QComboBox): self.assertGreaterEqual(box.height(), box.minimumSizeHint().height())
+            dialog.reject(); self.settle()
+
+    def compat_file(self, tested):
+        """A file whose time makes the library read its compatibility list again."""
+        path = self.root / f"compat-{tested}"; path.touch(); os.utime(path, (1 + tested, 1 + tested)); return path
+
     def test_the_jit_cache_folder_opens_from_the_settings_and_the_limit(self):
         window, opened = self.pad_window(layout="desktop"), []
         cache = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -2444,7 +2465,7 @@ class LauncherLibraryTests(unittest.TestCase):
         table = dialog.properties
         table.setFocus(); table.setCurrentCell(0, 0); self.settle()
         self.press(window, pads.DPAD_DOWN)
-        self.assertEqual((self.focused(), table.currentRow()), ("QTableWidget", 1))     # inside the table first
+        self.assertEqual((self.focused(), table.currentRow()), ("Properties", 1))     # inside the table first
         self.press(window, pads.DPAD_DOWN)
         self.assertEqual(self.focused(), "QPushButton:Add property")                    # then out of it
         ring = dialog.findChild(QFrame, "focusring")
@@ -2453,7 +2474,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertTrue(ring.geometry().contains(focus.mapTo(dialog, focus.rect().center())))   # drawn around it
         table.setFocus(); table.setCurrentCell(0, 0); self.settle()
         self.press(window, pads.DPAD_UP)
-        self.assertNotEqual(self.focused(), "QTableWidget")                              # up from the first row leaves too
+        self.assertNotEqual(self.focused(), "Properties")                                # up from the first row leaves too
 
     def test_a_dialogs_buttons_have_the_ring_and_not_qts_focus_box_too(self):
         import android_gamepad as pads

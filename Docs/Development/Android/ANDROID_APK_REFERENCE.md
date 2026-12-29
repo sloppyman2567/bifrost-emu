@@ -530,7 +530,8 @@ between 208 and 280 px to fill the row, and the column count follows the viewpor
 A running or starting app carries a status chip and its Open button becomes a red Stop.
 The compatibility pill shows the app's status from `Scripts/Android/compatibility.json` with an icon and a color:
 Playable (green), Flaky (amber), Blocked (red), Starts or Unknown (gray, for an app with no
-entry). Hovering it shows the recorded notes.
+entry). Hovering it shows the recorded notes. An app's **Settings → Compatibility** starts with the pill and
+those notes in the desktop layout.
 
 Double-click, Enter or Space plays (or stops) the focused card, arrow keys move between
 cards, and the context menu or Menu key offers Open/Stop, app settings, last session,

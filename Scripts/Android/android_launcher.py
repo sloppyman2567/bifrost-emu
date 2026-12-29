@@ -684,6 +684,10 @@ def settings_dialog(window, app, settings):
         """The wheel scrolls the page, and never changes a setting that passes under the pointer."""
         def wheelEvent(self, event): event.ignore()
 
+    class Properties(QTableWidget):
+        """It takes the room the page has left; the usual height of an empty table would make the page scroll."""
+        def sizeHint(self): return QSize(super().sizeHint().width(), self.minimumHeight())
+
     class Settings(QDialog):
         def __init__(self):
             # In the gamepad layout the page is drawn inside the library window (a child widget over a dimmed backdrop), not
@@ -809,6 +813,8 @@ def settings_dialog(window, app, settings):
             tabs.addTab(Page(general), "General")
 
             compatibility = QWidget(); compat = QVBoxLayout(compatibility); compat.setContentsMargins(14, 14, 14, 14); compat.setSpacing(10)
+            report = getattr(window, "compat_report", lambda package: None)(app["package"])
+            if report is not None: compat.addWidget(report); compat.addSpacing(6)
             policy = QFormLayout()
             speed = QFormLayout(); speed.setVerticalSpacing(10); speed.setHorizontalSpacing(14)
             self.graphics_api = Choice()
@@ -910,13 +916,12 @@ def settings_dialog(window, app, settings):
             note.setWordWrap(True); compat.addWidget(note)
             advanced = QLabel("Advanced device properties")
             compat.addWidget(advanced)
-            self.properties = QTableWidget(0, 2)
+            self.properties = Properties(0, 2)
             self.properties.setHorizontalHeaderLabels(("Property", "Value"))
             self.properties.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
             self.properties.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
             self.properties.setAccessibleName("Device property overrides")
-            # It takes the room the page has left; its usual height, empty, would make the page scroll.
-            self.properties.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
+            self.properties.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
             self.properties.setMinimumHeight(110)
             for name, value in sorted(android_settings.properties(settings).items()):
                 if name != "ro.kernel.qemu": self.add_property(name, value)
@@ -946,14 +951,6 @@ def settings_dialog(window, app, settings):
             hint = dim(QLabel("Remove an override to use the runtime default. Values may be empty. "
                               "Properties are preserved when the runtime is rebuilt; changing them may require rebuilding it."))
             hint.setWordWrap(True); compat.addWidget(hint)
-            try:
-                import android_compat
-                data = android_compat.load(); value = android_compat.entry(data, app["package"])
-                text = value["status"].capitalize() + (f" ({value['checked']})" if value.get("checked") else "") + ". " + value["evidence"]
-            except (OSError, ValueError, KeyError):
-                text = "Compatibility report unavailable"
-            report = QLabel(text); report.setWordWrap(True)
-            report.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse); compat.addWidget(report)
             performance = QWidget(); fast = QVBoxLayout(performance); fast.setContentsMargins(14, 14, 14, 14); fast.setSpacing(12)
             fast.addLayout(speed)
             shared = dim(QLabel("The disk cache limit for all apps together is in the Library menu.")); shared.setWordWrap(True)
@@ -2482,6 +2479,19 @@ def build(state, application, settings=None, pads=None, *, emu=None):
         def app_artwork(self, app, side):
             """An app's rounded tile at `side` pixels, as the console's row draws it, for the pages drawn inside this window."""
             return artwork(app, side, max(2.0, application.devicePixelRatio()), self.palette())
+
+        def compat_report(self, package):
+            """The app's compatibility pill beside what the test found, and its tips below; None for an app nobody has tested."""
+            entry = compat_entry(package)
+            if compat_mark(entry) is None: return None
+            pill, icon, text = compat_pill(); show_compat(pill, icon, text, package, 14); pill.setToolTip("")
+            report = QWidget(); row = QHBoxLayout(report); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(10)
+            words = QVBoxLayout(); words.setSpacing(4); words.setContentsMargins(0, 3, 0, 0)
+            for line in (entry["evidence"], *entry.get("notes", ())):
+                label = QLabel(line); label.setWordWrap(True); label.setForegroundRole(QPalette.ColorRole.PlaceholderText)
+                label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse); words.addWidget(label)
+            row.addWidget(pill, 0, Qt.AlignmentFlag.AlignTop); row.addLayout(words, 1)
+            return report
 
         def hero_status(self, app):
             """The hero's one status line: what the app is doing, with the time it has been playing. One line, not a badge and
