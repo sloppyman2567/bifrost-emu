@@ -48,6 +48,7 @@ static constexpr uint8_t THUNK_GET_PROC      = 1u << 3;
 static constexpr uint8_t THUNK_TF_VARYINGS   = 1u << 4;
 static constexpr uint8_t THUNK_DOUBLE        = 1u << 5;
 static constexpr uint8_t THUNK_STRING_ARRAY  = 1u << 6;
+static constexpr uint8_t THUNK_NOT_ON_HOST   = 1u << 7;  // a GL, GLES or EGL function the host's driver does not have
 struct GraphicThunkImpl {
     bool   enabled = false;
     Memory* mem    = nullptr;

@@ -529,6 +529,7 @@ void GraphicThunk::register_known_symbols_() {
         // dispatch() before the host-fn path (the guest callback is
         // AArch64), so their host_fn is never used for the callback.
         void* host_fn = nullptr;
+        bool not_on_host = false;
         if (spec.lib == thunk::LibFamily::SDL) {
             host_fn = sdl_handle ? dlsym(sdl_handle, spec.name) : nullptr;
         } else if (fd.have) {
@@ -544,6 +545,9 @@ void GraphicThunk::register_known_symbols_() {
             static const auto egl_get_proc = reinterpret_cast<GetProc>(
                 dlsym(RTLD_DEFAULT, "eglGetProcAddress"));
             if (egl_get_proc) host_fn = egl_get_proc(spec.name);
+            // Buffer maps go through glMapBufferRange, whichever name the guest uses.
+            not_on_host = !host_fn && spec.policy != thunk::Policy::GET_PROC && spec.policy != thunk::Policy::MAP_BUFFER &&
+                          spec.policy != thunk::Policy::UNMAP_BUFFER && spec.policy != thunk::Policy::FLUSH_BUFFER;
         }
         if (spec.policy == thunk::Policy::GET_PROC && !host_fn) {
             host_fn = reinterpret_cast<void*>(1);
@@ -595,6 +599,7 @@ void GraphicThunk::register_known_symbols_() {
         if (spec.policy == thunk::Policy::TF_VARYINGS) flags |= THUNK_TF_VARYINGS;
         if (spec.policy == thunk::Policy::STRING_ARRAY) flags |= THUNK_STRING_ARRAY;
         if (spec.policy == thunk::Policy::GET_PROC)   flags |= THUNK_GET_PROC;
+        if (not_on_host) flags |= THUNK_NOT_ON_HOST;
 
         for (uint32_t i = 0; i < fd.n; i++) {
             if (!seen[fd.sonames[i]].insert(spec.name).second) continue;

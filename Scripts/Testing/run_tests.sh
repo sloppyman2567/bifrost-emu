@@ -813,6 +813,8 @@ INTEGRATION_TESTS=(
     # hidden, common extensions' entry points resolve and alias rows run.
     # Needs host EGL + GLES 3; exit 77 = skip.
     "gles_extensions|Tests/Apps/test_gles_extensions.elf||60|ALL PASS"
+    # A function the driver lacks: NULL for a Linux program, still there for an Android app.
+    "gl_proc_address|Scripts/Testing/test_gl_proc_address.sh||60|gl proc address: ALL PASS|HOST_JIT"
     # VAO + EBO + multidraw + indirect draws with readback pins
     # (needs DISPLAY + host GL). Exit 77 = skip when SDL/GL unavailable.
     "sdl_gl_vao|Tests/Apps/test_sdl_gl_vao.elf||60|ALL PASS"

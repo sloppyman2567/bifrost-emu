@@ -20,6 +20,9 @@
   `make opgen-thunk`; host symbols fall back from `dlsym` to `eglGetProcAddress`. `dlsym(RTLD_DEFAULT)` finds GL only because
   `register_known_symbols_` loads libGL `RTLD_GLOBAL`: nothing names GL at link time, so a toolchain that defaults to
   `--as-needed` (Ubuntu's) drops `-lGL`, and raw lookups then miss (`glMapBuffer` returned NULL).
+- GL and EGL lookups are also NULL for a function the driver lacks (`THUNK_NOT_ON_HOST`), except the EGL ones in an Android
+  app: Android's libEGL has them whatever the driver does, and WebView calls `eglDupNativeFenceFDANDROID` unchecked.
+  `dlsym` still finds every row, so a program that links them loads. `gl_proc_address` covers this.
 - Vulkan commands come from `vk.xml`, not from hand lists. `vkmarshalgen.py` derives for each one what every pointer
   argument is (`VkPlanRef`), and for each struct where its pointers are (`VkFieldDesc`, with 8,089 of the registry's sizes
   and offsets once checked against `vulkan_core.h`); it also emits the alias, `sType` and hidden-extension tables.

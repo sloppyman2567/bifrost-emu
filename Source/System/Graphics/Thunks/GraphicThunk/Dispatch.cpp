@@ -611,6 +611,10 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
 
     // GetProcAddress(name): return guest trampoline for a registered
     // GL/EGL/SDL symbol, or 0 if unknown. Games resolve most GL via this.
+    // A function the driver lacks is 0 too, since a program checks the pointer
+    // to choose its path. Android's own libEGL answers for EGL functions
+    // whatever the driver has (sExtensionMap in egl_platform_entries.cpp), and
+    // apps rely on it: WebView calls eglDupNativeFenceFDANDROID unchecked.
     if (entry.flags & THUNK_GET_PROC) {
         char namebuf[256];
         const char* name = nullptr;
@@ -640,6 +644,10 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 name = namebuf;
             }
         }
+        const auto absent = [](const SymbolEntry& e) {
+            return (e.flags & THUNK_NOT_ON_HOST) &&
+                   !(e.spec->lib == thunk::LibFamily::EGL && frost::AndroidSurfaceManager::instance().android_runtime());
+        };
         uint64_t found = 0;
         if (name && name[0]) {
             // ARB-suffixed aliases (glBindBufferARB, glActiveTextureARB,
@@ -659,7 +667,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 if (!try_names[ti]) break;
                 for (const auto& lib : impl_->libs_) {
                     for (const auto& e : lib.entries) {
-                        if (e.name == try_names[ti]) {
+                        if (e.name == try_names[ti] && !absent(e)) {
                             found = e.guest_addr;
                             break;
                         }
