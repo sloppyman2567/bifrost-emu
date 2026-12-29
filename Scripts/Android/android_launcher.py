@@ -438,7 +438,8 @@ CAUSES = (
     ("window", "Couldn't open a window", None),     # its advice depends on the log line: window_advice
     ("crash", "Crashed in native code", NATIVE_ADVICE),
     ("signal", "Crashed in native code", NATIVE_ADVICE),
-    ("missing", "Hit a missing feature", None),     # android_crash.finding says which
+    # Which one is in the report (android_crash.finding), not here: the person can't do anything with it.
+    ("missing", "Needs something Bifrost can't do yet", "The app closed because of it, and trying again won't help. Copy the report and send it in, so it can be added."),
     ("java", "Crashed in Java code", "The app hit an error it didn't handle. Try again; if it keeps happening, copy the report and send it in."),
     ("anr", "Stopped responding", "The app stopped responding and was ended. Try again; slow first launches can do this."),
     ("license", "Play licence check failed",
@@ -478,8 +479,7 @@ def explain_ending(session, findings=(), self_killed=False):
     for key, line, advice in CAUSES:
         if key not in found: continue
         item = next(item for item in findings if item.get("key") == key)
-        if item.get("what"): advice = f"{item['what']} {item['next']}"
-        elif advice is None: advice = window_advice(item.get("example"))
+        if advice is None: advice = window_advice(item.get("example"))
         return line, advice
     if session.get("error"): return "Couldn't start", "The app did not get as far as opening. Try again; the log shows why."
     if self_killed: return None
@@ -3708,7 +3708,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 parts.append("<p>Preparing Android runtime or optimizing app code. The app window has not opened yet.</p>")
             if described["error"] or app.get("error"):
                 parts.append(f"<p>{html.escape(str(described['error'] or app['error']))}</p>")
-            if info:
+            if info and self.developer_mode():       # log lines help whoever fixes the crash; the report has them for that too
                 try: findings = read_findings(log)
                 except OSError: findings = []
                 if findings:
@@ -3723,9 +3723,9 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                                      "in place of Google Play services, and it doesn't have every feature.</small></p>")
                 else:
                     parts.append("<p>No known problem signatures in the log.</p>")
-            elif session.get("session_id"):
+            elif not info and session.get("session_id"):
                 parts.append("<p>This session has no log.</p>")
-            else:
+            elif not info:
                 parts.append("<p>This app hasn't been opened yet.</p>")
             if self.developer_mode() and session.get("session_id"):
                 parts.append(f"<p><small>Session {html.escape(session['session_id'])} · PID {session.get('pid') or '—'}"

@@ -674,10 +674,11 @@ failed". Ad and Play services errors never count as the cause.
 
 `android_crash.py` reads an uncaught Java error from the log: the trace that `ManagedLauncher.main` printed directly before
 the exit, or Android's own `FATAL EXCEPTION` lines. A trace an app printed earlier and went on after doesn't count. The error at
-the bottom of the trace decides. "Hit a missing feature" is a service call Bifrost refuses (`UnsupportedOperationException:
+the bottom of the trace decides. "Needs something Bifrost can't do yet" is a service call Bifrost refuses (`UnsupportedOperationException:
 <service>.<method>` thrown by a `Framework*` class), an Intent no Activity answers, or a call on a system service that is null;
-`SERVICES` and `ACTIONS` hold the plain words for them. Anything else is "Crashed in Java code". The terminal prints the same
-sentence. After a failed run the drawer has **Copy report**: app, version, system, CPU, every graphics card with its kernel driver and the Mesa
+`SERVICES` and `ACTIONS` hold the plain words for them. Anything else is "Crashed in Java code". The library says it in general words
+only (`CAUSES`): the exact feature or error is in the report and the terminal, and the drawer lists the log's lines with the developer
+options open. After a failed run the drawer has **Copy report**: app, version, system, CPU, every graphics card with its kernel driver and the Mesa
 or NVIDIA version (read from `/proc`, `/sys` and the installed libraries when the button is pressed, so not from the run itself),
 what the app was spoofed as and the device names it read (`android_settings.device_facts`, from the settings the launch kept in the session's `device`;
 other changed properties by name only, since a value can be a serial number),

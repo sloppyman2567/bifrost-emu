@@ -3370,9 +3370,13 @@ echo "$2" | tr -d , > {limit}; echo "saved"; echo "Note: something overrides thi
         log = self.root / "session/stdout.log"; log.parent.mkdir(); log.write_text("\n".join(ended(*PICKER)))
         app = self.app(1, state="failed", exit_code=1, session_id="crash", log=str(log), started_at=time.time() - 90, ended_at=time.time())
         with patch.object(self.launcher, "session_log", return_value=str(log)):
-            self.assertEqual(self.launcher.session_ending(app["session"])[0], "Hit a missing feature")
+            self.assertEqual(self.launcher.session_ending(app["session"])[0], "Needs something Bifrost can't do yet")
             self.window.apps = [app]; self.window.render(True); self.window.open_drawer(app["package"]); self.settle()
-            self.assertIn("tried to pick a photo", self.window.drawer_body.text())
+            # In general words. What it was is in the report, and the log's lines are for the developer options.
+            shown = self.window.drawer_body.text(); self.assertIn("trying again won't help", shown.replace("&#x27;", "'"))
+            for detail in ("pick a photo", "What the log shows", "ActivityNotFoundException"): self.assertNotIn(detail, shown)
+            self.window.developer_toggle.setChecked(True); self.settle(); self.assertIn("ActivityNotFoundException", self.window.drawer_body.text())
+            self.window.developer_toggle.setChecked(False); self.settle(); self.assertNotIn("What the log shows", self.window.drawer_body.text())
             self.assertTrue(self.window.copy_report.isVisible())
             self.window.copy_report.click()
             report = self.qt.clipboard().text()

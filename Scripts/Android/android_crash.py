@@ -88,7 +88,8 @@ def missing_feature(trace):
 
 
 def finding(lines):
-    """The crash as a log finding (android_launcher.log_findings) with `what` happened and what to do `next`, or None."""
+    """The crash as a log finding (android_launcher.log_findings) with `what` happened, for the report and the
+    terminal, or None. The library itself says it in general words (android_launcher.CAUSES)."""
     trace = uncaught(lines)
     if trace is None: return None
     name, message, _ = root_error(trace)
@@ -97,10 +98,8 @@ def finding(lines):
     crash = {"count": 1, "example": error, "sources": []}
     if missing := missing_feature(trace):
         return {**crash, "key": "missing", "title": "Something Bifrost can't do yet",
-                "what": f"The app tried to {missing}, and Bifrost can't do that yet.",
-                "next": "Trying again won't help. Copy the report and send it in, so it can be added."}
-    return {**crash, "key": "java", "title": "Error the app didn't handle", "what": f"The app hit an error it didn't handle: {error}",
-            "next": "Try again; if it keeps happening, copy the report and send it in."}
+                "what": f"The app tried to {missing}, and Bifrost can't do that yet."}
+    return {**crash, "key": "java", "title": "Error the app didn't handle", "what": f"The app hit an error it didn't handle: {error}"}
 
 
 def private(text, home=None):

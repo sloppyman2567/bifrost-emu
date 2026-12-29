@@ -33,7 +33,6 @@ class CrashTests(unittest.TestCase):
     def test_a_missing_feature_is_named_by_what_the_app_tried(self):
         found = crash.finding(ended(*PICKER))
         self.assertEqual((found["key"], found["what"]), ("missing", "The app tried to pick a photo, and Bifrost can't do that yet."))
-        self.assertIn("won't help", found["next"])
         unsupported = "java.lang.UnsupportedOperationException: "
         self.assertEqual(self.what(unsupported + "package.queryIntentActivityOptions", FRAMEWORK, *MAIN),
                          "The app tried to read details about installed apps (package.queryIntentActivityOptions), and Bifrost can't do that yet.")
