@@ -38,6 +38,7 @@ struct CoreDebugFlags {
     uint64_t jit_memfull_end = 0x14000000ULL;  // BIFROST_MEMFULL_END: end (exclusive) of that range
     bool verify_untracked = false;  // BIFROST_VERIFY_UNTRACKED: also verify blocks with unresolved stores
     bool verify_trace = false;  // BIFROST_VERIFY_TRACE: print each verified block's entry state
+    uint32_t jit_stop_steps = 0;  // BIFROST_JIT_STOP_STEPS=N: about one interpreter step in N that a block makes returns without running its instruction, as a stop request does (0: off)
     // ── JIT toggles and diagnostics (presence of the variable turns each on) ──
     bool carry = true;  // Carry, on unless BIFROST_CARRY=0: a block continues past a forward conditional branch along its fall-through (the taken side is a mid-block exit)
     bool no_reg_pass = false;  // BIFROST_NO_REG_PASS: with Carry, chain edges enter the successor through its normal entry (no guest registers passed in host registers)
@@ -226,6 +227,7 @@ struct CoreDebugFlags {
         if (const char* end = std::getenv("BIFROST_MEMFULL_END")) f.jit_memfull_end = std::strtoull(end, nullptr, 0);
         f.verify_untracked = env("BIFROST_VERIFY_UNTRACKED");
         f.verify_trace = env("BIFROST_VERIFY_TRACE");
+        if (const char* n = std::getenv("BIFROST_JIT_STOP_STEPS")) f.jit_stop_steps = static_cast<uint32_t>(std::min<unsigned long>(std::strtoul(n, nullptr, 10), 1u << 30));
         if (const char* carry = std::getenv("BIFROST_CARRY")) f.carry = std::strcmp(carry, "0") != 0;
         f.no_reg_pass = env("BIFROST_NO_REG_PASS");
         f.reg_pass_through = env("BIFROST_REG_PASS_THROUGH");

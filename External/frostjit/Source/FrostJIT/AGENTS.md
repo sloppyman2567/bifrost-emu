@@ -802,7 +802,8 @@ A new history section can make an older "not measured" or "next section" line wr
   `make verify`, the `jit` tests and `sequence_fuzz.py`.
 - After a change to loop pins, block exits, chaining, Carry or guarded accesses run `sequence_fuzz.py --programs`: only that mode
   has loops, branches, calls and memory, and runs a block often enough to promote it. It also covers indirect branches, the state a handler sees
-  at a fault, rewritten code and two threads on shared cells (`--extras`), so run it after a change to those too. `--adb` compares with an Arm
+  at a fault, rewritten code and two threads on shared cells (`--extras`), stops at interpreter steps, regions, signals and code from the disk
+  cache, so run it after a change to those too. A new way to leave a block needs a way to reach it there. `--adb` compares with an Arm
   phone, which shows for the programs of two threads that a mismatch is ours.
 - A bare `0x40` REX selects SIL/DIL over DH/BH: `emit_rex_if_needed` is only for operations
   with no byte register.

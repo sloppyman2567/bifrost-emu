@@ -533,6 +533,7 @@ bash Scripts/Testing/run_tests.sh --no-jit --strict --filter 'jit|simd|fp'
 `BIFROST_IR_VALIDATE=1` checks each IR op against its row in `Ops.def` and its parameters. `BIFROST_JIT_VERIFY=1` compares eligible
 single-threaded blocks against the interpreter on their first dispatch by default; it
 disables some optimizations and stops replay when a second thread starts. Run threaded
-and active-optimization fixtures normally, and confirm the changed path is hit. For
+and active-optimization fixtures normally, and confirm the changed path is hit. `BIFROST_JIT_STOP_STEPS=N` makes about one interpreter
+step in N return without running its instruction, as a stop request does, so a block that leaves there with the wrong state shows. For
 the core's own checks, see the [README](../README.md#build-and-test); for instruction comparisons, IR and x86 dumps
 and timing controls, see Bifrost's `Docs/Development/TESTS.md` and `PROFILING.md`.

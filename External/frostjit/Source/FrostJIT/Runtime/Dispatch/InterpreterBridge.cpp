@@ -35,6 +35,14 @@ extern "C" {
     void     jit_store_mem_slow(ExecutionContext* emu, CPU* cpu, uint64_t addr, uint64_t val, int width);
 }
 } // namespace arm64emu
+// BIFROST_JIT_STOP_STEPS: whether this step is one that a stop request meets. The block must then leave with the state it has here.
+static bool stopped_at_step() {
+    static const uint32_t one_in = dbg().jit_stop_steps;
+    if (!one_in) return false;
+    static thread_local uint32_t random = 0x9e3779b9u;
+    random ^= random << 13; random ^= random >> 17; random ^= random << 5;
+    return random % one_in == 0;
+}
 // ── jit_interp_step — called from JIT-compiled code ────────────────────
 // Invalidates the CPU's page cache before stepping, then dispatches to
 // the interpreter. Optional BIFROST_STEP_TRACE env var logs each step.
@@ -44,6 +52,7 @@ extern "C" {
 // catch it here and translate to SIGSEGV delivery.
 static void interp_step(arm64emu::ExecutionContext* emu, arm64emu::CPU* cpu,
                         arm64emu::InterpretedProfileReason reason) {
+    if (stopped_at_step()) return;
     const arm64emu::HostFloatCall host_float(*cpu);
     // Cache the env lookup — this runs on every CALL_INTERP fallback.
     static const bool step_trace_ = dbg().step_trace;
