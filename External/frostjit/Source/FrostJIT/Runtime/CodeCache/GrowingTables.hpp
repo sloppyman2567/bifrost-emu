@@ -98,75 +98,136 @@ public:
     void swap(Sharded& other) { std::swap_ranges(shards_, shards_ + kShards, other.shards_); }
 };
 
-// A map by guest pc whose values keep their address until clear(), split as Sharded is, each shard behind a lock of its own: a
-// thread that translates looks a value up, or makes it, without the table lock.
+// A map by guest pc whose values keep their address until they are erased, split as Sharded is, each shard behind a lock of its own:
+// a thread that translates looks a value up, or makes it, without the table lock. A shard is an open-addressing array of keys and
+// value pointers with the values in blocks behind it. Blocks look their neighbours up together and mostly find them out of the
+// CPU's caches, where a std::unordered_map waits for its bucket, its nodes and the next one in turn: the keys of one guest page
+// lie side by side here, in the order of their addresses. An erased value's memory is used again, and given back by clear().
 template <class Value> class LockedMap {
-    static constexpr size_t kShards = 64;
+    static constexpr size_t kShards = 64, kFirstSlots = 64, kValuesPerBlock = 64;
+    struct Slot { uint64_t key = 0; Value* value = nullptr; };  // null: free
     struct alignas(64) Shard {
         std::mutex mutex;
-        std::unordered_map<uint64_t, Value> map;
+        std::unique_ptr<Slot[]> slots;
+        size_t mask = 0, used = 0;  // slots less one, a power of two
+        std::vector<std::unique_ptr<Value[]>> blocks;
+        std::vector<Value*> free;
+
+        size_t slots_count() const { return slots ? mask + 1 : 0; }
+        size_t home(uint64_t key) const { return ((((key >> 12) * 0xD6E8FEB86659FD93ull) >> 32) + (key >> 2)) & mask; }
+        Slot* find(uint64_t key) const {
+            if (!slots) return nullptr;
+            for (size_t i = home(key);; i = (i + 1) & mask) {
+                if (!slots[i].value) return nullptr;
+                if (slots[i].key == key) return &slots[i];
+            }
+        }
+        void put(const Slot& slot) {
+            size_t i = home(slot.key);
+            while (slots[i].value) i = (i + 1) & mask;
+            slots[i] = slot;
+        }
+        void grow() {
+            const std::unique_ptr<Slot[]> old = std::move(slots);
+            const size_t count = old ? mask + 1 : 0;
+            mask = count ? count * 2 - 1 : kFirstSlots - 1;
+            slots.reset(new Slot[mask + 1]);
+            for (size_t i = 0; i < count; ++i) if (old[i].value) put(old[i]);
+        }
+        Value& get(uint64_t key) {
+            if (Slot* slot = find(key)) return *slot->value;
+            if (free.empty()) {
+                blocks.emplace_back(new Value[kValuesPerBlock]);
+                for (size_t i = kValuesPerBlock; i--;) free.push_back(&blocks.back()[i]);
+            }
+            if ((used + 1) * 2 > slots_count()) grow();  // at most half full
+            Value* const value = free.back();
+            free.pop_back();
+            put({key, value});
+            ++used;
+            return *value;
+        }
+        // The slots after the hole move back to where a search still finds them, so none is marked as deleted.
+        void erase(size_t hole) {
+            *slots[hole].value = Value();
+            free.push_back(slots[hole].value);
+            for (size_t i = (hole + 1) & mask; slots[i].value; i = (i + 1) & mask) {
+                if (((i - home(slots[i].key)) & mask) < ((i - hole) & mask)) continue;
+                slots[hole] = slots[i];
+                hole = i;
+            }
+            slots[hole] = Slot();
+            --used;
+        }
     };
     Shard shards_[kShards];
     Shard& shard_of(uint64_t key) { return shards_[((key >> 12) * 0x9E3779B97F4A7C15ull) >> 58]; }
 public:
-    using value_type = typename std::unordered_map<uint64_t, Value>::value_type;
     std::mutex& mutex_of(uint64_t key) { return shard_of(key).mutex; }
-    Value& at(uint64_t key) {
-        Shard& shard = shard_of(key);
-        std::lock_guard<std::mutex> lock(shard.mutex);
-        return shard.map[key];
-    }
-    // As at(key), calling fn(value) under the shard's lock first.
+    // The value of key, made if missing, after fn(value) under the shard's lock.
     template <class Fn> Value& at(uint64_t key, Fn&& fn) {
         Shard& shard = shard_of(key);
         std::lock_guard<std::mutex> lock(shard.mutex);
-        Value& value = shard.map[key];
+        Value& value = shard.get(key);
         fn(value);
         return value;
     }
+    Value& at(uint64_t key) { return at(key, [](Value&) {}); }
     // fn(value) under the shard's lock, if there is one.
     template <class Fn> void with(uint64_t key, Fn&& fn) {
         Shard& shard = shard_of(key);
         std::lock_guard<std::mutex> lock(shard.mutex);
-        const auto it = shard.map.find(key);
-        if (it != shard.map.end()) fn(it->second);
+        if (const Slot* slot = shard.find(key)) fn(*slot->value);
     }
     // Sets every value to `empty`; they keep their addresses.
     void reset(const Value& empty = Value()) {
         for (Shard& shard : shards_) {
             std::lock_guard<std::mutex> lock(shard.mutex);
-            for (auto& kv : shard.map) kv.second = empty;
+            for (size_t i = 0; i < shard.slots_count(); ++i) if (shard.slots[i].value) *shard.slots[i].value = empty;
         }
     }
-    void clear() { for (Shard& shard : shards_) std::unordered_map<uint64_t, Value>().swap(shard.map); }
-    // Erases the values drop(key, value) answers true for; returns how many. It goes round the shards, kEraseBuckets of one under its
+    void clear() {
+        for (Shard& shard : shards_) {
+            shard.slots.reset();
+            shard.mask = shard.used = 0;
+            std::vector<Value*>().swap(shard.free);
+            std::vector<std::unique_ptr<Value[]>>().swap(shard.blocks);
+        }
+    }
+    // Erases the values drop(key, value) answers true for; returns how many. It goes round the shards, kEraseSlots of one under its
     // lock at a time, so that a thread that waits for a shard gets it during the others' turns. A shard that grew starts over, so
     // drop must tolerate repeats.
     template <class Drop> size_t erase_if(Drop&& drop) {
-        constexpr size_t kEraseBuckets = 128;
-        struct Cursor { size_t bucket = 0, count = 0; bool done = false; } cursors[kShards];
-        std::vector<uint64_t> dropped;
+        constexpr size_t kEraseSlots = 256;
+        struct Cursor { size_t slot = 0, count = 0; bool done = false; } cursors[kShards];
         size_t erased = 0;
         for (size_t left = kShards; left;)
             for (size_t s = 0; s < kShards; ++s) {
                 Cursor& at = cursors[s];
                 if (at.done) continue;
-                std::lock_guard<std::mutex> lock(shards_[s].mutex);
-                auto& map = shards_[s].map;
-                if (at.count != map.bucket_count()) at = {0, map.bucket_count(), false};
-                dropped.clear();
-                for (const size_t end = std::min(at.bucket + kEraseBuckets, at.count); at.bucket < end; ++at.bucket)
-                    for (auto it = map.begin(at.bucket); it != map.end(at.bucket); ++it)
-                        if (drop(it->first, it->second)) dropped.push_back(it->first);
-                for (uint64_t key : dropped) map.erase(key);
-                erased += dropped.size();
-                if (at.bucket >= at.count) { at.done = true; --left; }
+                Shard& shard = shards_[s];
+                std::lock_guard<std::mutex> lock(shard.mutex);
+                if (at.count != shard.slots_count()) at = {0, shard.slots_count(), false};
+                for (const size_t end = std::min(at.slot + kEraseSlots, at.count); at.slot < end;) {
+                    const Slot& slot = shard.slots[at.slot];
+                    if (slot.value && drop(slot.key, *slot.value)) { shard.erase(at.slot); ++erased; }  // the slot has another entry now, or none
+                    else ++at.slot;
+                }
+                if (at.slot >= at.count) { at.done = true; --left; }
             }
         return erased;
     }
     void renew_locks() { for (Shard& shard : shards_) new (&shard.mutex) std::mutex(); }  // in a fork child
-    size_t size() { size_t n = 0; for (Shard& s : shards_) { std::lock_guard<std::mutex> lock(s.mutex); n += s.map.size(); } return n; }
-    size_t bucket_count() { size_t n = 0; for (Shard& s : shards_) { std::lock_guard<std::mutex> lock(s.mutex); n += s.map.bucket_count(); } return n; }
+    size_t size() { size_t n = 0; for (Shard& s : shards_) { std::lock_guard<std::mutex> lock(s.mutex); n += s.used; } return n; }
+    // The arrays, the values and the list of free ones, without the allocator's overhead.
+    size_t bytes() {
+        size_t n = 0;
+        for (Shard& s : shards_) {
+            std::lock_guard<std::mutex> lock(s.mutex);
+            n += s.slots_count() * sizeof(Slot) + s.blocks.size() * kValuesPerBlock * sizeof(Value) + s.free.capacity() * sizeof(Value*);
+        }
+        return n;
+    }
 };
 
 // An append-only array in segments: an element keeps its address and its index, and growing copies nothing.

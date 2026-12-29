@@ -65,7 +65,7 @@ void FrostJIT::dump_memory_stats() {
     const size_t edges = vector_bytes(mt_edges_) + mt_edges_.size() * chunk(sizeof(MtEdge))
                          + mt_edge_slabs_.load(std::memory_order_relaxed)
                          * chunk(sizeof(MtEdgeSlab) + alignof(MtEdgeSlab));
-    const size_t edge_maps = hash_bytes(mt_targets_);
+    const size_t edge_maps = mt_targets_.bytes();
     const size_t words = vector_bytes(code_words_) + vector_bytes(flag_dep_table_) + vector_bytes(reg_pass_) + vector_bytes(reg_stubs_) + carry_profiled.load(std::memory_order_relaxed) * sizeof(CarryProfile) + hash_bytes(carry_follow_taken_) + hash_bytes(carry_done_) +
                          lean_budgeted.load(std::memory_order_relaxed) * sizeof(int32_t) + hash_bytes(carry_hot_);
     const size_t retired = hash_bytes(retired_pcs_);
