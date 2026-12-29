@@ -2506,6 +2506,9 @@ class LauncherLibraryTests(unittest.TestCase):
         from qt_binding.QtTest import QTest
         from qt_binding.QtWidgets import QFrame
         window = self.pad_window(layout="desktop"); window.refresh = lambda *_: None      # it would find no installed apps
+        deadline = time.monotonic() + 20                                          # and so would the listing under way
+        while window.refreshing and time.monotonic() < deadline: self.settle(); time.sleep(0.01)
+        self.assertFalse(window.refreshing)
         self.fill(window.columns * 2 + 1, window); names, columns = window.order, window.columns
         def press(*keys):
             for key in keys: QTest.keyClick(self.qt.focusWidget(), getattr(Qt.Key, "Key_" + key)); self.settle()
