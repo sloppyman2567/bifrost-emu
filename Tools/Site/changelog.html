@@ -10,39 +10,67 @@
       <h2 id="version-2-6-0-title">Bifrost 2.6.0</h2>
       <time datetime="2026-12-29">Dec 29, 2026</time>
     </summary>
-    <p>Firefox gets the most out of this update: its pages stay visible, and showing them takes less work. Encrypted connections are more reliable too.</p>
-    <h3>Firefox and other apps</h3>
+    <p>Firefox has come a long way in this update: its pages stay visible, its notifications and downloads work with the desktop, and signing in works. The app library can be used without a mouse, Asgard downloads a third of what it used to, and encrypted connections are more reliable.</p>
+    <h3>Firefox</h3>
     <ul>
+      <li><strong>Firefox works.</strong> Pages, videos, downloads, uploads and signing in to a Google account have all been tried. It’s on the <a href="$repo/blob/main/Docs/Players/COMPATIBILITY.md">compatibility list</a> as <strong>Works</strong>, a new label for apps that aren’t games.</li>
       <li><strong>No more dark tabs.</strong> A page that opened after its window could stay hidden until the window was resized. Now it shows right away.</li>
-      <li><strong>Pages take less work to show.</strong> Putting a finished picture into the window takes about 1.3 ms instead of 3.1 ms on a wide screen.</li>
-      <li><strong>Firefox no longer counts as playing a game.</strong> The PC may turn off its screen while Firefox is just open. A video in it still keeps the screen on, and so does a game.</li>
-      <li><strong>Notifications work both ways.</strong> Click one to open the app at the right place, use its buttons, or dismiss it, and the app knows.</li>
-      <li><strong>Deleting a download in Firefox works.</strong> Its file used to stay. Now it goes from your Bifrost folder too, unless you moved or copied it somewhere else.</li>
-      <li><strong>A finished download opens on your PC.</strong> Click its notification, or the file in Firefox’s list. For a zip or a program, its folder opens instead.</li>
-      <li>See-through pictures from apps like Firefox have the right colors now. They came out too dark.</li>
+      <li><strong>Pages take less work to show.</strong> Putting a finished picture into the window takes about 1.3 ms instead of 3.1 ms on a wide screen. Other apps that draw the way Firefox does gain too.</li>
+      <li><strong>It no longer counts as playing a game.</strong> The PC may turn off its screen while Firefox is just open. A video in it still keeps the screen on, and so does a game.</li>
+      <li>See-through pictures have the right colors now. They came out too dark, in other apps like Firefox as well.</li>
+    </ul>
+    <h3>Notifications and downloads</h3>
+    <ul>
+      <li><strong>Notifications work both ways.</strong> Click one to open the app at the right place, use its buttons, or dismiss it, and the app knows. A YouTube video in Firefox can be paused right from its notification.</li>
+      <li><strong>A finished download opens on the PC.</strong> Click its notification, or the file in Firefox’s list. Pictures, videos, music, PDFs and text open in the usual program. For a zip or anything else, its folder opens instead.</li>
+      <li><strong>Deleting a download in Firefox works.</strong> Its file used to stay. Now it goes from the Bifrost folder too, unless it was moved or copied somewhere else.</li>
       <li>An app that opens a page it already has open goes back to it, instead of opening a second copy.</li>
+      <li>A maximized window stays maximized when its app comes to the front.</li>
     </ul>
     <h3>App library</h3>
     <ul>
       <li><strong>The library fits apps that aren’t games.</strong> It says <strong>Open</strong>, "Running" and "Recently opened" instead of <strong>Play</strong>, "Playing" and "Recently played".</li>
-      <li><strong>Asgard has its own icon.</strong> The entry in your application menu is called <strong>Asgard</strong> now, too.</li>
-      <li><strong>You can use the whole desktop layout with a keyboard or a gamepad.</strong> Every app and button is in reach, and an outline shows where you are.</li>
-      <li>With a gamepad you can now read how an app runs and its tips: <strong>Settings → Compatibility → How it runs</strong>.</li>
-      <li><strong>The statistics show each app on its own.</strong> With Firefox open, a game’s memory, GPU load and VRAM used to include Firefox’s too. They also just say <strong>OpenGL ES</strong> or <strong>Vulkan</strong> now, where it used to be "Android EGL (OpenGL ES)".</li>
-      <li><strong>You can open the JIT disk cache from the library.</strong> An app’s <strong>Settings → Performance</strong> shows how much it stores and has a button for its folder. The cache starts empty after this update and fills up again the first time each app runs.</li>
+      <li><strong>Asgard has its own icon.</strong> The entry in the application menu is called <strong>Asgard</strong> now, too.</li>
+      <li><strong>The JIT disk cache is easy to find.</strong> An app’s <strong>Settings → Performance</strong> shows how much it stores and has a button for its folder. <strong>Library menu → Disk cache limit</strong> opens the folder of all apps.</li>
       <li>When an app crashes, the library says so in a few plain words. The details are in <strong>Copy report</strong>.</li>
+      <li>An app’s compatibility result is one short line in the desktop layout. Hover over it for the rest.</li>
+      <li>The last session button closes its panel again, and the <strong>Open</strong> button no longer changes its size.</li>
+    </ul>
+    <h3>Keyboard and gamepad</h3>
+    <ul>
+      <li><strong>The whole desktop layout works without a mouse.</strong> The arrow keys and the D-pad reach every app, every button, the notices and the last session.</li>
+      <li>Enter or <strong>A</strong> presses the chosen button. Esc leaves the search box, <strong>B</strong> goes back to the apps, and Shift+F10 opens an app’s menu.</li>
+      <li>In a settings window, Up and Down go to the next setting. They used to change the one that was chosen.</li>
+      <li>An outline shows what’s chosen. It only appears for a keyboard or gamepad, so it stays out of the way with a mouse.</li>
+      <li>In the gamepad layout, <strong>Settings → Compatibility → How it runs</strong> shows how an app runs and its tips, and <strong>Open app folder</strong> is on the <strong>App</strong> tab.</li>
+    </ul>
+    <h3>Statistics</h3>
+    <ul>
+      <li><strong>Each app is counted on its own.</strong> With Firefox open, a game’s memory, GPU load and VRAM used to include Firefox’s too.</li>
+      <li>The panel just says <strong>OpenGL ES</strong> or <strong>Vulkan</strong> now, where it used to be "Android EGL (OpenGL ES)". That makes it narrower, too.</li>
     </ul>
     <h3>The CPU core</h3>
     <ul>
+      <li><strong>34% faster than Waydroid in a new test.</strong> It plays frames of a small made-up game: moving objects, collisions, animation, a script, a draw list and sound. Bifrost is ahead in all six parts. It isn’t a real game, so it doesn’t promise a frame rate. <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#a-made-up-game">All results</a>.</li>
       <li><strong>Encrypted data no longer gets scrambled.</strong> Once in a while, a short piece came out wrong in a program with several threads, and a game could lose its connection over it.</li>
       <li><strong>A rare freeze is gone.</strong> In a program with several threads, two of them could each miss what the other had just done, and wait forever.</li>
-      <li><strong>Newer Arm instructions work</strong>, such as those for SHA-3, SHA-512 and half-precision math. Programs that used them without asking first crashed.</li>
-      <li>The CPU core is now <strong>FrostJIT 1.5.4</strong>.</li>
+      <li><strong>Newer Arm instructions work</strong>, such as those for SHA-3, SHA-512, dot products and half-precision math. Programs that used them without asking first crashed.</li>
+      <li>Translating new code takes a little less work, because Bifrost finds the pieces that belong together faster.</li>
+      <li>The CPU core is now <strong>FrostJIT 1.5.4</strong>. Programs that build it in can ask which Arm features it has, and can start a copy of themselves while other threads run.</li>
+    </ul>
+    <h3>Graphics</h3>
+    <ul>
+      <li>On systems with older graphics software, such as Ubuntu 24.04, Bifrost could tell a game that a Vulkan function was there when it wasn’t. It gives the right answer now, for OpenGL functions in Linux programs as well.</li>
+    </ul>
+    <h3>Games</h3>
+    <ul>
+      <li><strong>Family Island runs smoothly now.</strong> It was tried again with a newer version of the game. Before, its frame rate went up and down.</li>
     </ul>
     <h3>Installing</h3>
     <ul>
       <li><strong>A much smaller Android download.</strong> Setting up Asgard downloads about 350 MB instead of 1.1 GB, because it leaves out the parts of Android it never uses.</li>
       <li>Two apps opened at the same moment both start. Right after an update, the second one could refuse to.</li>
+      <li>The JIT disk cache starts empty after this update and fills up again the first time each app runs.</li>
       <li>After an update with <code>install.sh</code>, the <strong>About</strong> page shows the current license texts, even if Bifrost first came from the AppImage.</li>
     </ul>
   </details>

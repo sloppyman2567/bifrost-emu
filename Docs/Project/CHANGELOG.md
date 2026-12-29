@@ -10,6 +10,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ## [2.6.0] — Firefox pages stay visible, and secure connections hold (2026-12-29)
 
+- **Firefox works.** Pages, videos, downloads, uploads and signing in to a Google account have all been tried. It has the new label
+  **Works**, for apps that aren't games. **Family Island** runs smoothly now, tried with a newer version
+  of the game.
 - **Firefox tabs no longer turn dark.** A page that opened after its window could stay hidden until you resized the window. Other apps
   that show a video or a web page in part of their window could have the same problem.
 - **Firefox needs less processor time to show a page.** Putting a finished picture into the window takes about 1.3 ms instead of 3.1 ms
@@ -17,18 +20,21 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - **Firefox no longer counts as playing a game.** Your PC may turn off its screen and go to sleep while Firefox or another app that isn't a
   game is just open. A video in it still keeps the screen on, and so does a game while it runs.
 - **Notifications work both ways.** Click one to open the app at the right place, use its buttons, or dismiss it, and the app knows.
+  You can pause a YouTube video in Firefox right from its notification.
 - **Deleting a download in Firefox works.** The download left the list, but its file stayed. Now it goes from your Bifrost folder too,
   unless you moved or copied it somewhere else.
 - **A finished download opens on your PC.** Click its notification, or the file in Firefox's list. Pictures, videos, music, PDFs and text open
   in your usual program; for anything else, its folder opens.
 - See-through pictures from apps like Firefox have the right colors now. They came out too dark.
-- An app that opens a page it already has open goes back to it, instead of opening a second copy.
+- An app that opens a page it already has open goes back to it, instead of opening a second copy. A maximized window stays
+  maximized when its app comes to the front.
 - **The library fits apps that aren't games.** It says **Open**, "Running" and "Recently opened" instead of **Play**, "Playing" and
   "Recently played".
 - **Asgard has its own icon**, in the library window and the application menu. The menu entry is now called **Asgard** instead of
   "Bifrost Android apps".
 - **You can use the whole desktop layout with a keyboard or a gamepad.** The arrow keys and the D-pad reach every app and button, an
-  outline shows where you are, and Enter or **A** presses it. In a settings window, Up and Down go to the next setting instead of changing the one you're on.
+  outline shows where you are, and Enter or **A** presses it. In a settings window, Up and Down go to the next
+  setting instead of changing the one you're on. The outline only shows for a keyboard or gamepad, not for a mouse.
 - With a gamepad you can now read how an app runs and its tips: **Settings → Compatibility → How it runs**. **Open app folder** is on the
   **App** tab.
 - **The statistics show each app on its own.** With Firefox open, a game's memory, GPU load and video memory used to include
@@ -43,7 +49,12 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - **A rare freeze is gone.** In a program with several threads, two of them could each miss what the other had just done, and wait forever.
 - **Newer Arm instructions work**, such as those for SHA-3, SHA-512 and half-precision math. Programs that use them without asking first
   used to crash.
-- The CPU core is now **FrostJIT 1.5.4**.
+- The CPU core is now **FrostJIT 1.5.4**. Translating new code takes a little less work, and programs that build it in can ask which Arm
+  features it has and fork while other threads run.
+- **34% faster than Waydroid in a new test** that plays frames of a small made-up game, and ahead in all six parts. It isn't a real game, so
+  it doesn't promise a frame rate ([results](../Development/PERFORMANCE.md#a-made-up-game)).
+- On systems with older graphics software, such as Ubuntu 24.04, Bifrost no longer tells a game that a Vulkan function is there when it
+  isn't. The same goes for OpenGL functions in Linux programs.
 - **Setting up Android games downloads about 350 MB instead of 1.1 GB.** Setup now gets only the Android files that Asgard uses, from
   our GitHub. If that doesn't work, it takes the whole image from SourceForge, as before.
 - Two apps opened at the same moment both start. Right after an update, the second one could stop with "Media routing changed".
