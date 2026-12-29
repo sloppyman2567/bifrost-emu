@@ -3472,6 +3472,11 @@ Activities, which open in a window of their own (see
 A web link, and a Play Store link, opens in the host's default browser when the
 user pressed or touched the window in the last 5 seconds (see
 [web links](#web-links-and-play-store-links-2026-10-20)).
+An `ACTION_VIEW` of a file the app saved through MediaStore (Firefox's finished download, from its notification or its list) opens in the
+desktop's program for it under the same rule (`open_media`), logged as `APP_ACTIVITY_DESKTOP_FILE`. The app is untrusted: only the kinds
+in `OPENED_FILES` (pictures, video, sound, PDF, plain text) open, by the name the file has in the host folder; for any other the folder
+opens. After a notification's click the program gets the desktop's activation token, and the app's window stays where it is
+(`FrameworkActivities.openFromDesktop`).
 Other implicit Intents and other packages (browser, Play Store) return `START_INTENT_NOT_RESOLVED`
 and an unknown class `START_CLASS_NOT_FOUND` (Android 15 values -91 and -92),
 so apps receive `ActivityNotFoundException` as on a device without a handler.

@@ -11,6 +11,7 @@
 import android.app.Activity;
 import android.app.Application;
 import android.app.Instrumentation;
+import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -137,6 +138,24 @@ final class FrameworkActivities {
         userInput();
         if (background) taskVisible(true, true, activation);
         else showWindow(true, activation);
+    }
+
+    private String desktopToken;   // of the desktop click whose Intent is being sent
+
+    // The user chose the app's PendingIntent on the desktop. What it opens comes to the front: the app, or the desktop's own
+    // program for a web link or a file the app saved, which then gets the click's token.
+    void openFromDesktop(PendingIntent intent, String activation) throws Exception {
+        Intent target = intent != null && intent.isActivity() ? (Intent) PendingIntent.class.getMethod("getIntent").invoke(intent) : null;
+        if (target == null || target.getComponent() != null || browserLink(target) == null && FrameworkMediaStore.shown(target) == null) {
+            comeForward(activation);
+            if (intent != null) intent.send();
+            return;
+        }
+        userInput();
+        desktopToken = activation;
+        try { intent.send(); }
+        catch (PendingIntent.CanceledException refused) { comeForward(activation); }
+        finally { desktopToken = null; }
     }
 
     private void taskVisible(boolean visible, boolean changeWindow, String activation) throws Exception {
@@ -288,11 +307,23 @@ final class FrameworkActivities {
         String link = component == null ? browserLink(intent) : null;
         if (link != null && android.os.SystemClock.elapsedRealtime() - lastInput <= BROWSER_INPUT_WINDOW_MS) {
             try {
-                FrameworkProcessRuntime.host(new org.json.JSONObject().put("operation", "open_url").put("url", link));
+                FrameworkProcessRuntime.host(new org.json.JSONObject().put("operation", "open_url").put("url", link)
+                        .put("activation", desktopToken));
                 System.out.println("APP_ACTIVITY_BROWSER " + link);
                 return START_SUCCESS;
             } catch (Exception refused) {
                 System.out.println("APP_ACTIVITY_BROWSER_REFUSED " + refused.getMessage());
+            }
+        }
+        java.io.File saved = FrameworkMediaStore.shown(intent);
+        if (saved != null && android.os.SystemClock.elapsedRealtime() - lastInput <= BROWSER_INPUT_WINDOW_MS) {
+            try {
+                FrameworkProcessRuntime.host(new org.json.JSONObject().put("operation", "open_media").put("path", saved.getPath())
+                        .put("activation", desktopToken));
+                System.out.println("APP_ACTIVITY_DESKTOP_FILE");
+                return START_SUCCESS;
+            } catch (Exception refused) {
+                System.out.println("APP_ACTIVITY_DESKTOP_FILE_REFUSED " + refused.getMessage());
             }
         }
         if (component == null) {

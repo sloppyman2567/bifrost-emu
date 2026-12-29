@@ -27,6 +27,10 @@ from android_sessions import BoundedLog, CHILD_LOG_LIMIT, COMPLETED_CHILD_LOGS, 
 URL = re.compile(r'https?://[^\s\x00-\x1f\x7f]{1,2000}\Z')
 OPEN_INTERVAL = 1.0
 SAME_LINK_WINDOW = 30.0
+# Saved files an app may have opened in the desktop's program for them: pictures, video, sound, PDF and plain text. For any
+# other kind (a program, a .desktop file, a web page) only the folder opens.
+OPENED_FILES = frozenset('png jpg jpeg gif webp avif bmp heic heif mp4 m4v webm mkv mov avi 3gp mp3 m4a ogg oga opus flac wav aac pdf txt'.split())
+ACTIVATION = re.compile(r'[\x21-\x7e]{1,512}')
 PROCESS_NAME = re.compile(r'[A-Za-z0-9_.:-]{1,63}\Z')
 NOTIFICATION_PACKAGE = re.compile(r'[A-Za-z0-9_.]{1,255}\Z')
 TRACE_OPTION = '-Dbifrost.apk.trace.dir='
@@ -111,7 +115,7 @@ def drop_foreign_preloads(environment):
         del environment['LD_PRELOAD']
 
 
-def open_url(url, last, opener=None, popen=subprocess.Popen, clock=time.monotonic, which=shutil.which):
+def open_url(url, last, opener=None, popen=subprocess.Popen, clock=time.monotonic, which=shutil.which, activation=None):
     """Open an http(s) link from a guest app in the host's default browser.
 
     The app is untrusted: only well-formed http/https URLs (never an option, file, javascript or
@@ -120,17 +124,26 @@ def open_url(url, last, opener=None, popen=subprocess.Popen, clock=time.monotoni
     `last` is [time, url] of the previous open. Returns the response for the guest."""
     if not isinstance(url, str) or not URL.match(url):
         raise ValueError('Only http and https links open in the host browser')
-    now = clock()
-    if last[1] == url and now - last[0] < SAME_LINK_WINDOW:
+    if last[1] == url and clock() - last[0] < SAME_LINK_WINDOW:
         return dict(opened=True, repeated=True)
+    return _open_on_desktop(url, last, opener, popen, clock, which, activation)
+
+
+def _open_on_desktop(target, last, opener, popen, clock, which, activation):
+    """Start xdg-open for a target the caller has checked. `activation` is the desktop's token of the click that asked for it,
+    which lets the program's window come to the front."""
+    now = clock()
     if now - last[0] < OPEN_INTERVAL:
         raise RuntimeError('Links open too quickly')
     program = opener or which('xdg-open')
     if program is None:
-        raise RuntimeError('No host browser launcher (xdg-open) is installed')
-    last[:] = [now, url]
-    popen([program, url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-          stderr=subprocess.DEVNULL, start_new_session=True)
+        raise RuntimeError('No host launcher (xdg-open) is installed')
+    environment = dict(os.environ)
+    if isinstance(activation, str) and ACTIVATION.fullmatch(activation):
+        environment.update(XDG_ACTIVATION_TOKEN=activation, DESKTOP_STARTUP_ID=activation)
+    last[:] = [now, target]
+    popen([program, target], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+          stderr=subprocess.DEVNULL, start_new_session=True, env=environment)
     return dict(opened=True)
 
 
@@ -208,23 +221,47 @@ def _media_path(guest_path):
 def remove_media(root, guest_path, destinations):
     """The app deletes a file that publish_media linked: take its name in the app's host folder away too, as a phone has one
     file. Only the very same file goes: a copy, one the user replaced or one moved to another folder stays."""
-    parts, removed = _media_path(guest_path), 0
+    parts = _media_path(guest_path)
+    try:
+        directory = os.open(destinations[parts[4]], os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return dict(removed=0)
+    try:
+        names = _saved_names(root, parts, directory)
+        for name in names: os.unlink(name, dir_fd=directory)
+    finally:
+        os.close(directory)
+    return dict(removed=len(names))
+
+
+def _saved_names(root, parts, directory):
+    """What the app's file is called in the open host folder `directory`: the names of the same inode."""
+    names = []
     with _open_guest_file(root, [*MEDIA_STORAGE, *parts[4:]], 1 << 62) as source:
         saved = os.fstat(source.fileno())
-        try:
-            directory = os.open(destinations[parts[4]], os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-        except FileNotFoundError:
-            return dict(removed=0)
-        try:
-            for name in os.listdir(directory):
-                try:
-                    if os.path.samestat(saved, os.stat(name, dir_fd=directory, follow_symlinks=False)):
-                        os.unlink(name, dir_fd=directory); removed += 1
-                except FileNotFoundError:
-                    pass
-        finally:
-            os.close(directory)
-    return dict(removed=removed)
+        for name in sorted(os.listdir(directory)):
+            try:
+                if os.path.samestat(saved, os.stat(name, dir_fd=directory, follow_symlinks=False)): names.append(name)
+            except FileNotFoundError:
+                pass
+    return names
+
+
+def open_media(root, guest_path, destinations, last, opener=None, popen=subprocess.Popen, clock=time.monotonic,
+               which=shutil.which, activation=None):
+    """The user opens a file the app saved (ACTION_VIEW): show it in the desktop's own program, as a phone's gallery would.
+
+    The app is untrusted, and so is its file: only the kinds in OPENED_FILES open, by the name the file has in the host
+    folder. For anything else, and for a file that was copied there or is gone, the folder opens. Returns the response."""
+    parts = _media_path(guest_path)
+    folder = Path(destinations[parts[4]])
+    directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        names = _saved_names(root, parts, directory)
+    finally:
+        os.close(directory)
+    shown = next((name for name in names if name.rpartition('.')[2].lower() in OPENED_FILES), None)
+    return _open_on_desktop(str(folder / shown if shown else folder), last, opener, popen, clock, which, activation)
 
 
 def publish_media(root, guest_path, destinations):
@@ -693,7 +730,12 @@ class ProcessHost:
                     raise ValueError('No remote Activity request is active')
                 response = self.activity_finished()
             elif request['operation'] == 'open_url':
-                response = open_url(request['url'], self.last_url)
+                response = open_url(request['url'], self.last_url, activation=request.get('activation'))
+            elif request['operation'] == 'open_media':
+                if self.media_destinations is None:
+                    raise ValueError('Saving files to the host is unavailable')
+                response = open_media(self.root, request['path'], self.media_destinations, self.last_url,
+                                      activation=request.get('activation'))
             elif request['operation'] == 'publish_media':
                 if self.media_destinations is None:
                     raise ValueError('Saving files to the host is unavailable')

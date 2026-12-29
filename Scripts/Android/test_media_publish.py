@@ -23,6 +23,11 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import android_processes
 
+def patch_environment(name):
+    """The environment without `name`."""
+    return mock.patch.dict(os.environ, {key: value for key, value in os.environ.items() if key != name}, clear=True)
+
+
 PNG = b"\x89PNG\r\n\x1a\nbifrost"
 
 
@@ -66,6 +71,24 @@ class PublishMediaTests(unittest.TestCase):
         self.assertEqual(((self.destination / "photo.png").read_bytes(), moved.read_bytes()), (b"mine", PNG))
         for outside in ("/data/secret", "/storage/emulated/0/Pictures/../../../../etc/passwd", "/storage/emulated/0/Pictures/missing.png"):
             with self.assertRaises((ValueError, OSError)): android_processes.remove_media(self.root, outside, self.destinations)
+
+    def test_a_saved_file_opens_on_the_desktop_and_a_program_only_shows_its_folder(self):
+        calls = []
+        def show(name, activation=None):
+            return android_processes.open_media(self.root, f"/storage/emulated/0/Pictures/{name}", self.destinations, [-100.0, None],
+                                                opener="/bin/open", popen=lambda command, **o: calls.append((command, o["env"])), activation=activation)
+        for name in ("photo.PNG", "tool.desktop", "run.sh", "page.html", "drawing.svg", "photo.png.desktop"):
+            (self.pictures / name).write_bytes(name.encode()); self.publish(f"/storage/emulated/0/Pictures/{name}")
+            self.assertEqual(show(name), {"opened": True})
+        folder = str(self.destination)
+        self.assertEqual([command for command, _ in calls], [["/bin/open", folder + "/photo.PNG"], *[["/bin/open", folder]] * 5])
+        (self.destination / "photo.PNG").rename(self.destination / "photo.desktop")          # it opens by the name it has there
+        show("photo.PNG"); self.assertEqual(calls[-1][0][1], folder)
+        show("photo.PNG", "a-token"); self.assertEqual(calls[-1][1]["XDG_ACTIVATION_TOKEN"], "a-token")
+        with patch_environment("XDG_ACTIVATION_TOKEN"):
+            for bad in ("two words", "x" * 513, "new\nline", 7): show("photo.PNG", bad); self.assertNotIn("XDG_ACTIVATION_TOKEN", calls[-1][1])
+        with self.assertRaises(ValueError): show("../../../../../etc/passwd")
+        with self.assertRaises(OSError): show("missing.png")
 
     def test_a_folder_on_another_disk_gets_a_copy(self):
         saved, link = self.pictures / "photo.png", os.link

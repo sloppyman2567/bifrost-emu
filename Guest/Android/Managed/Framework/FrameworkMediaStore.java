@@ -17,6 +17,7 @@ import android.content.AttributionSource;
 import android.content.ClipDescription;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.Intent;
 import android.content.res.AssetFileDescriptor;
 import android.database.MatrixCursor;
 import android.net.Uri;
@@ -102,6 +103,22 @@ final class FrameworkMediaStore implements FrameworkServices.Call {
     // A request this provider does not model; invoke answers it as a missing provider would.
     private static final class Unmodelled extends RuntimeException {
         Unmodelled(String detail) { super(detail, null, false, false); }
+    }
+
+    private static volatile FrameworkMediaStore installed;
+
+    FrameworkMediaStore() { installed = this; }
+
+    // The file of a saved item that the app asks another app to show (ACTION_VIEW of its content Uri), or null.
+    static File shown(Intent intent) {
+        Uri uri = intent.getData();
+        FrameworkMediaStore media = installed;
+        if (media == null || uri == null || !Intent.ACTION_VIEW.equals(intent.getAction()) || intent.getComponent() != null
+                || intent.getPackage() != null) return null;
+        synchronized (media) {
+            Item item = media.find(uri);
+            return item != null && item.published && item.file.exists() ? item.file : null;
+        }
     }
 
     @Override public String[] methods() { return names(Contract.values()); }

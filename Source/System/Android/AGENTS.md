@@ -219,7 +219,8 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   only (`Collection`): an inserted, finished item goes to the supervisor (`publish_media`), which hard-links it into
   `~/Bifrost/Pictures/<app>/` or `~/Bifrost/Downloads/<app>/` (`MEDIA_DIRECTORIES`), or copies it to another disk, on a
   worker: the supervisor's request loop starts processes and must never wait for a copy. When the app deletes the item,
-  `remove_media` unlinks that same inode there, and nothing else. Never a symlink: the app owns its
+  `remove_media` unlinks that same inode there, and nothing else. `open_media` shows a saved file on the desktop: never add a kind
+  to `OPENED_FILES` that a desktop runs or that can hold scripts (`.desktop`, `.html`, `.svg`). Never a symlink: the app owns its
   target. Treat the file as untrusted as the app: below `DCIM/`, `Pictures/` or `Download/` of its shared storage, every folder opened with
   `O_NOFOLLOW` from the root, regular files only, bounded size, linked to a free name so no host file is ever replaced.
   Anything it does not model must keep answering as a missing provider does (null query and type, "Unknown URL",

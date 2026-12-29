@@ -7334,11 +7334,17 @@ class PackageTests(unittest.TestCase):
                 time.sleep(1.5)     # the app hides its window meanwhile
                 desktop.user("ActivationToken", "us", number, "not-a-real-token")
                 desktop.user("ActionInvoked", "us", number, "default")
+            elif sent[3] == "Saved":
+                desktop.user("ActivationToken", "us", number, "viewer-token")
+                desktop.user("ActionInvoked", "us", number, "default")
             else:
                 desktop.user("NotificationClosed", "uu", number, 2)
 
         # The app hides itself, and HOME would open the library on the desktop.
         self.enterContext(patch("android_launcher.activate_launcher"))
+        # What the app saves goes to a folder of the test, and the desktop's picture viewer stays closed.
+        self.enterContext(patch("android_processes.shared_folder", return_value=self.work / "Bifrost"))
+        viewer = self.enterContext(patch("android_processes._open_on_desktop", return_value=dict(opened=True)))
         environment = test_android_notify.private_bus(self)
         desktop = test_android_notify.FakeDesktop(environment, user)
         self.addCleanup(desktop.close)
@@ -7350,13 +7356,15 @@ class PackageTests(unittest.TestCase):
         self.assertNotRegex(text, r"FATAL EXCEPTION|APP_NOTIFICATION_\w+_FAILED")
         # Android's buttons without the reply, which needs a text; the click takes only the auto-cancel notification away.
         self.assertEqual([(sent[3], sent[5]) for _, sent in desktop.shown],
-                         [("First", ["default", "Open", "0", "Mark read"]), ("Second", ["default", "Open"])])
+                         [("First", ["default", "Open", "0", "Mark read"]), ("Saved", ["default", "Open"]), ("Second", ["default", "Open"])])
+        opened = viewer.call_args.args; self.assertEqual(viewer.call_count, 1)
+        self.assertEqual((Path(opened[0]).name, Path(opened[0]).read_bytes(), opened[-1]), ("picture.png", b"\1\2\3", "viewer-token"))
         self.assertEqual(re.findall(r"NOTE_.*|APP_TASK_\w+", text),
                          ["NOTE_CREATED", "NOTE_READ active=1", "APP_TASK_BACKGROUND", "APP_TASK_FOREGROUND",
                           "NOTE_OPENED page=5 active=0", "NOTE_DISMISSED active=0",
                           # FrameworkActivities.reuse: the Activity that is there answers, and the one above it goes.
                           "NOTE_DETAIL_DESTROYED finishing=true", "NOTE_OPENED page=6 active=0"])
-        self.assertEqual(desktop.closed, [desktop.shown[0][0]])
+        self.assertEqual(desktop.closed, [desktop.shown[0][0], desktop.shown[1][0]])
 
     def test_managed_surface_view_takes_every_producer_format(self):
         # A SurfaceView's queue is an opaque ImageReader read through the HardwareBuffer, so a producer that changes format

@@ -503,8 +503,8 @@ final class FrameworkNotifications implements FrameworkServices.Call {
                 }
             }
             System.out.println("APP_NOTIFICATION_" + did.toUpperCase(java.util.Locale.ROOT));
-            if (opens) activities.comeForward(answer.optString("activation", null));
-            if (intent != null) intent.send();
+            if (opens) activities.openFromDesktop(intent, answer.optString("activation", null));
+            else if (intent != null) intent.send();
         } catch (Exception failure) {
             System.out.println("APP_NOTIFICATION_ANSWER_FAILED " + failure);
         }

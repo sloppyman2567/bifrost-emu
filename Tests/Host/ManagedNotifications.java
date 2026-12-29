@@ -1,7 +1,7 @@
 package org.bifrost.fixture;
 // A notification whose button, click and dismissal come back from the desktop (test_android_package.py plays the desktop). The
 // button leaves the notification, the click opens the Activity from the background and takes the auto-cancel notification away,
-// and the dismissal sends the delete intent.
+// and the dismissal sends the delete intent. A click that opens a file the app saved goes to the desktop's program, not to the app.
 // Then a start that clears the Activity above and one with the app's launcher Intent: both reach the Activity that is there.
 import android.app.Activity;
 import android.app.Notification;
@@ -10,11 +10,15 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.RemoteInput;
 import android.content.BroadcastReceiver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
+import android.provider.MediaStore;
+import java.io.OutputStream;
 
 public class ManagedNotifications extends Activity {
     private NotificationManager manager;
@@ -58,7 +62,25 @@ public class ManagedNotifications extends Activity {
             new Handler().postDelayed(this::finish, 500);
             return;
         }
-        manager.notify("tag", 2, note("Second").setDeleteIntent(broadcast("DISMISSED", PendingIntent.FLAG_IMMUTABLE)).build());
+        try { saved(); } catch (Exception error) { throw new AssertionError(error); }
+    }
+
+    private void saved() throws Exception {
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, "picture.png");
+        values.put(MediaStore.MediaColumns.MIME_TYPE, "image/png");
+        Uri picture = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+        try (OutputStream out = getContentResolver().openOutputStream(picture)) { out.write(new byte[] {1, 2, 3}); }
+        Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(picture, "image/png")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        manager.notify(3, note("Saved").setAutoCancel(true).setContentIntent(PendingIntent.getActivity(this, 0, view, PendingIntent.FLAG_IMMUTABLE)).build());
+        Handler handler = new Handler();
+        handler.post(new Runnable() {
+            @Override public void run() {
+                if (manager.getActiveNotifications().length != 0) { handler.postDelayed(this, 50); return; }
+                manager.notify("tag", 2, note("Second").setDeleteIntent(broadcast("DISMISSED", PendingIntent.FLAG_IMMUTABLE)).build());
+            }
+        });
     }
 
     public static final class Detail extends Activity {

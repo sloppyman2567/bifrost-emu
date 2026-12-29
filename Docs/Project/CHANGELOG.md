@@ -23,6 +23,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - **Notifications work both ways.** Click one to open the app at the right place, use its buttons, or dismiss it, and the app knows.
 - **Deleting a download in Firefox works.** The download left the list, but its file stayed. Now it goes from your Bifrost folder too,
   unless you moved or copied it somewhere else.
+- **A finished download opens on your PC.** Click its notification, or the file in Firefox's list. Pictures, videos, music, PDFs and text open
+  in your usual program; for anything else, its folder opens.
 - An app that opens a page it already has open goes back to it, instead of opening a second copy.
 - **You can open the JIT disk cache from the library.** An app's **Settings → Performance** shows how much it stores and has a button for
   its folder. **Library menu → Disk cache limit** opens the folder of all apps.
