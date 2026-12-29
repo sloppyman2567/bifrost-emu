@@ -521,21 +521,21 @@ grid of cards described here; in Steam's Game Mode it opens full screen in the g
 menu switches between the two and remembers the choice.
 
 In the desktop layout each card shows a rounded icon tile, the label, a compatibility pill, version and install date, and one line about
-the latest session ("Played Today 1:08 PM", "Running for 25:07", which counts while the app runs, or in red what went wrong, such as "Crashed in native
-code"), with Play/Stop, per-app settings and last-session buttons. Colors come from the desktop
+the latest session ("Opened Today 1:08 PM", "Running for 25:07", which counts while the app runs, or in red what went wrong, such as "Crashed in native
+code"), with Open/Stop, per-app settings and last-session buttons. Colors come from the desktop
 palette and the icons are drawn by the launcher, so the look does not depend on an icon
 theme. A padded launcher bitmap is cropped to its visible pixels so every tile fills; an app
 without an icon gets a tile in one of ten fixed colors with its initial. Cards stretch
 between 208 and 280 px to fill the row, and the column count follows the viewport width.
-A running or starting app carries a status chip and its Play button becomes a red Stop.
+A running or starting app carries a status chip and its Open button becomes a red Stop.
 The compatibility pill shows the app's status from `Scripts/Android/compatibility.json` with an icon and a color:
 Playable (green), Flaky (amber), Blocked (red), Starts or Unknown (gray, for an app with no
 entry). Hovering it shows the recorded notes.
 
 Double-click, Enter or Space plays (or stops) the focused card, arrow keys move between
-cards, and the context menu or Menu key offers Play/Stop, app settings, last session,
+cards, and the context menu or Menu key offers Open/Stop, app settings, last session,
 clear data and uninstall (the last two are disabled while the app runs). Search matches the
-label or package ID, and Sort offers Name or Recently played. Dropping `.apk`, `.apkm`,
+label or package ID, and Sort offers Name or Recently opened. Dropping `.apk`, `.apkm`,
 `.apks` or `.xapk` files anywhere on the window installs them one at a time (the Install
 button accepts several files too), and a failure in one does not stop the rest. The window
 size and sort order are remembered (Qt settings, `Asgard/Library`). The library refreshes every 1.5 s
@@ -588,17 +588,17 @@ property name or value needs a keyboard: on SteamOS, Steam's on-screen keyboard 
 
 In Steam's Game Mode, or once it is chosen in the library menu, the library opens full screen in the **gamepad layout**. The
 focused app is shown large: its name, compatibility pill, one status line (which counts the running time in seconds while it
-runs), and Play and Settings buttons, over its own icon blurred and darkened to fill the window. All apps sit in one row of
+runs), and Open and Settings buttons, over its own icon blurred and darkened to fill the window. All apps sit in one row of
 icon tiles along the bottom; Left and Right move along it, and the focused tile grows and gets a white ring with a dark edge,
-so it shows over a pale icon; the ring is faint while the pad is on Play or Settings. The row fades out at an end that has more
+so it shows over a pale icon; the ring is faint while the pad is on Open or Settings. The row fades out at an end that has more
 tiles beyond it. A dot on a tile
 means the app is running (green) or starting (amber). A small icon on a dark disc in the corner says what the compatibility list records
 about the app: the same icon the compatibility pill shows (a check for playable, a warning triangle for flaky, a struck-through circle for
 blocked, and so on). An app with no recorded
 status has no badge. The layout has its own dark colors whatever the desktop theme, a clock
-at the top right, and a bar of button hints at the bottom (A reads Play, Stop or Return to app). Tile and type sizes follow
+at the top right, and a bar of button hints at the bottom (A reads Open, Stop or Return to app). Tile and type sizes follow
 the window's height, the hints, menus, settings page and clock included, so it also works in a window. Its caps for Start and Select show the three-line and two-screen symbols
-the pads print on those buttons, not the words. Up from the row moves the pad to the focused app's Play button, Down to
+the pads print on those buttons, not the words. Up from the row moves the pad to the focused app's Open button, Down to
 Settings and Down again back to the row, and A presses the one it is on (the A hint names it, and the button under the pad
 draws a ring in the desktop accent colour). A click on a hint does what its
 button does, which is how a mouse reaches the Start menu; a double click on a tile plays the app that its first click selected, though

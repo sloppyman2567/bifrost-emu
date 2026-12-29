@@ -10,8 +10,8 @@ asgard launcher
 ```
 
 1. Drop your APK into the library or choose **Install APK…**. On a gamepad, press **Start** for the **Library menu**.
-2. Select the game and choose **Play**.
-3. Next time, open the library and choose **Play** again. You don't need the original file.
+2. Select the game and choose **Open**.
+3. Next time, open the library and choose **Open** again. You don't need the original file.
 
 Need Asgard? [Install Bifrost with Android support](INSTALL.md#install). You don't need a Linux rootfs.
 

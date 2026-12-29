@@ -52,7 +52,7 @@ Choose **2** for Android games, or **1** for ARM64 Linux programs only. It insta
 there are any), builds Bifrost, downloads Android and installs it all under `~/.local`. If a download stops, run it again
 and it carries on. At the end it prints the commands to start Bifrost and Asgard.
 
-**Drop your game into the library**, select it and choose **Play**. Or run
+**Drop your game into the library**, select it and choose **Open**. Or run
 `bifrost-emu "$HOME/Downloads/My Game.apk"` with your own file path.
 See [APK files, updates and settings](ANDROID_APK.md). On SteamOS, Asgard can
 [add itself or a game to Steam](ANDROID_APK.md#steam-shortcuts).

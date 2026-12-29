@@ -1556,7 +1556,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.window.set_sort("played")
         self.assertEqual([self.window.cards[p].app["label"] for p in self.window.order],
                          ["Delta", "Charlie", "alpha", "Bravo"])        # never played last, then by name
-        self.assertEqual(self.window.sort_button.text(), "Sort: Recently played")
+        self.assertEqual(self.window.sort_button.text(), "Sort: Recently opened")
         self.window.resize(760, 520); self.window.close(); self.settings.sync()      # inside the 800 x 600 offscreen screen
         reopened = self.open_window(size=None)
         self.assertEqual(reopened.sort_mode, "played")
@@ -1608,11 +1608,11 @@ class LauncherLibraryTests(unittest.TestCase):
     def test_card_text_says_what_happened_last(self):
         from android_launcher import activity_line
         now = 1792800000
-        self.assertEqual(activity_line(self.app(1), now), ("Not played yet", ""))
+        self.assertEqual(activity_line(self.app(1), now), ("Not opened yet", ""))
         self.assertEqual(activity_line(self.app(1, state="failed", started_at=now - 60), now), ("Last run failed", "problem"))
         self.assertEqual(activity_line(self.app(1, state="running", started_at=now - 1500), now), ("Running for 25:00", ""))
         self.assertEqual(activity_line(self.app(1, state="preparing"), now), ("Starting", ""))
-        self.assertTrue(activity_line(self.app(1, state="exited", started_at=now - 90000), now)[0].startswith("Played "))
+        self.assertTrue(activity_line(self.app(1, state="exited", started_at=now - 90000), now)[0].startswith("Opened "))
         self.fill(2)
         failed = dict(self.app(7, "Broken"), session={"state": "failed", "started_at": 1792700000})
         self.window.apps = [failed]; self.window.render()
@@ -1640,7 +1640,7 @@ class LauncherLibraryTests(unittest.TestCase):
         card = self.window.cards[self.window.apps[0]["package"]]
         self.window.resize(1100, 700); self.window.show(); self.settle(lambda: card.line.width() > 100)
         texts = {line for _, line, _ in self.launcher.CAUSES} | {"Ended unexpectedly", "Couldn't start", "Ended from outside",
-                                                                   "Last run failed", "Not played yet"}
+                                                                   "Last run failed", "Not opened yet"}
         for text in sorted(texts):
             card.line.setText(text)
             self.assertLessEqual(card.line.sizeHint().width(), card.line.width(), text)
@@ -1866,7 +1866,7 @@ class LauncherLibraryTests(unittest.TestCase):
         window.hint_parts[0][1].on_click()
         self.assertEqual(clicked, [True])
         self.fill(1, window)
-        self.assertEqual(shown(), [("A", "Play"), ("X", "Sort"), ("Y", "Menu"), ("Start", "Library menu")])
+        self.assertEqual(shown(), [("A", "Open"), ("X", "Sort"), ("Y", "Menu"), ("Start", "Library menu")])
 
     def test_the_gamepad_layout_shows_the_focused_app_large(self):
         import android_gamepad as pads
@@ -1959,14 +1959,14 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertFalse(self.window.play_timer.isActive())
 
     def test_the_hero_buttons_draw_a_ring_when_the_pad_is_on_them(self):
-        """A styled QPushButton draws no focus of its own: without a :focus border the pad sat on Play or Settings invisibly."""
+        """A styled QPushButton draws no focus of its own: without a :focus border the pad sat on Open or Settings invisibly."""
         import android_gamepad as pads
         window = self.pad_window(layout="big")
         self.press(window, pads.DPAD_DOWN)                              # the tile wakes and takes the focus
         settings_resting = window.hero_settings.grab().toImage()
         play_resting = window.hero_play.grab().toImage()
         tile = window.cards[window.selected]; tile_focused = tile.grab().toImage()
-        self.press(window, pads.DPAD_UP); self.press(window, pads.DPAD_DOWN)   # Play, then Settings
+        self.press(window, pads.DPAD_UP); self.press(window, pads.DPAD_DOWN)   # Open, then Settings
         self.assertIs(self.qt.focusWidget(), window.hero_settings)
         self.settle()
         self.assertNotEqual(window.hero_settings.grab().toImage(), settings_resting)   # the focus ring is drawn
@@ -1979,7 +1979,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertEqual(tile.grab().toImage(), tile_focused)
 
     def test_up_from_the_row_reaches_the_hero_buttons_and_chooses_them(self):
-        """The large Play and Settings are buttons a pad can reach: Up from the row, A to press, Down back."""
+        """The large Open and Settings are buttons a pad can reach: Up from the row, A to press, Down back."""
         import android_gamepad as pads
         window = self.pad_window(layout="big")
         self.press(window, pads.DPAD_DOWN)                          # wakes the library: the selected tile takes the focus
@@ -1991,7 +1991,7 @@ class LauncherLibraryTests(unittest.TestCase):
         with patch.object(window, "act", lambda app: played.append(app["package"])):
             self.press(window, pads.SOUTH)
         self.assertEqual(played, [window.selected])
-        self.press(window, pads.DPAD_DOWN)                          # Play -> Settings
+        self.press(window, pads.DPAD_DOWN)                          # Open -> Settings
         self.assertIs(self.qt.focusWidget(), window.hero_settings)
         self.assertEqual(window.hint_parts[0][1].text(), "Settings")
         opened = []
@@ -2020,7 +2020,7 @@ class LauncherLibraryTests(unittest.TestCase):
         key, text = window.hint_parts[1]
         self.assertEqual(text.text(), "Sort")
         QTest.mouseClick(text, Qt.MouseButton.LeftButton)
-        self.assertEqual(window.sort_mode, "name")                  # from recently played, which this layout starts with
+        self.assertEqual(window.sort_mode, "name")                  # from recently opened, which this layout starts with
 
     def test_the_pad_moves_between_cards_and_launches_the_focused_one(self):
         import android_gamepad as pads
@@ -2090,11 +2090,11 @@ class LauncherLibraryTests(unittest.TestCase):
         self.press(window, pads.NORTH)                              # Y
         self.assertIsNotNone(window.sheet)
         self.assertEqual([row.name.text() for row in window.sheet.rows],
-                         ["Play", "App settings…", "Last session", "Benchmarks…", "Clear data…", "Uninstall…"])
+                         ["Open", "App settings…", "Last session", "Benchmarks…", "Clear data…", "Uninstall…"])
         self.assertIsNone(self.qt.activePopupWidget())
         self.assertEqual(self.visible_windows(), [window])          # nothing opened as a window of its own
         self.assertFalse(window.pages.isEnabled())                  # the cards underneath cannot take the focus
-        self.assertEqual(self.row(), "Play")
+        self.assertEqual(self.row(), "Open")
         self.assertFalse(window.sheet.rows[2].isEnabled())          # nothing recorded: Last session is dimmed
         self.press(window, pads.DPAD_DOWN)
         self.assertEqual(self.row(), "App settings…")
@@ -2781,7 +2781,7 @@ class LauncherLibraryTests(unittest.TestCase):
         window = self.pad_window(layout="big")
         self.press(window, pads.DPAD_DOWN)
         shown = lambda: [(key.accessibleName() or key.text(), text.text()) for key, text in window.hint_parts if key.isVisible()]
-        self.assertEqual(shown(), [("A", "Play"), ("X", "Sort"), ("Y", "Menu"), ("Start", "Library menu")])
+        self.assertEqual(shown(), [("A", "Open"), ("X", "Sort"), ("Y", "Menu"), ("Start", "Library menu")])
         window.apps[0] = dict(window.apps[0], session={"state": "running"})
         window.render(); self.settle()
         self.assertEqual(shown()[0], ("A", "Stop"))                 # the first card is the one focused
@@ -2827,12 +2827,12 @@ class LauncherLibraryTests(unittest.TestCase):
     def test_context_menu_follows_the_card_state(self):
         def items(app):
             return {a.text(): a.isEnabled() for a in self.window.build_menu(app).actions() if a.text()}
-        self.assertEqual(items(self.app(1)), {"Play": True, "App settings…": True, "Last session": False,
+        self.assertEqual(items(self.app(1)), {"Open": True, "App settings…": True, "Last session": False,
                                               "Benchmarks…": True, "Clear data…": True, "Uninstall…": True})
         running = items(self.app(1, state="running", session_id="s"))
         self.assertEqual((running["Stop"], running["Last session"], running["Clear data…"], running["Uninstall…"]),
                          (True, True, False, False))
-        self.assertFalse(items(dict(self.app(1), error="damaged"))["Play"])
+        self.assertFalse(items(dict(self.app(1), error="damaged"))["Open"])
 
     def test_saved_files_open_from_the_apps_menu_and_the_library_menu(self):
         import android_gamepad
@@ -3067,12 +3067,12 @@ echo "$2" | tr -d , > {limit}; echo "saved"; echo "Note: something overrides thi
         self.assertEqual((card.action.text(), card.action.isEnabled(), card.line.text()), ("Stopping…", False, "Stopping"))
         self.assertEqual([args for args, _ in ran], [["list", "--json"], ["stop", "org.fixture.g1", "--wait", "--json"]])
         ran[1][1](0, json.dumps(self.app(1, state="stopped", session_id="a" * 32)["session"]) + "\n")
-        self.assertEqual((card.action.text(), card.action.isEnabled()), ("Play", True))
+        self.assertEqual((card.action.text(), card.action.isEnabled()), ("Open", True))
         ran[0][1](0, json.dumps([self.app(1, state="preparing", session_id="a" * 32)]))      # older than the stop: dropped
-        self.assertEqual(card.action.text(), "Play")
+        self.assertEqual(card.action.text(), "Open")
         self.assertEqual(ran[2][0], ["list", "--json"])                     # and asked again
         ran[2][1](0, json.dumps([self.app(1, state="stopped", session_id="a" * 32)]))
-        self.assertEqual((card.action.text(), len(ran)), ("Play", 3))
+        self.assertEqual((card.action.text(), len(ran)), ("Open", 3))
         for state in ("preparing", "running", "stopping"):                  # stopped from a terminal, or slow to end
             rule = card_state(self.app(1, state=state, stop_requested=True))
             self.assertEqual((rule["text"], rule["enabled"]), ("Stopping…", False), state)
@@ -3087,10 +3087,10 @@ echo "$2" | tr -d , > {limit}; echo "saved"; echo "Note: something overrides thi
         def updates(parent, root, blocker, installing):
             self.window.refresh(); self.assertEqual(asked[0][0], ["list", "--json"])
             asked[0][1](0, json.dumps([self.app(1, state="stopped", session_id="a" * 32)]))
-            self.assertEqual(card.action.text(), "Play")
+            self.assertEqual(card.action.text(), "Open")
             self.window.refresh(); installing(True)                         # a listing under way as the installer opens
             asked[1][1](0, json.dumps([self.app(1, state="running", session_id="a" * 32)]))
-            self.assertEqual(card.action.text(), "Play")                    # is dropped
+            self.assertEqual(card.action.text(), "Open")                    # is dropped
             self.window.refresh(); self.assertEqual(len(asked), 2)          # and no command runs beside the installer
             installing(False); self.window.refresh(); self.assertEqual(len(asked), 3)
             asked[2][1](0, json.dumps([self.app(1, state="stopped", session_id="a" * 32)]))

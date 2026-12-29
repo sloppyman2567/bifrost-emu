@@ -108,16 +108,16 @@ def card_state(app, pending=None):
     if state == "stopping":
         return {"action": "stop", "enabled": False, "badge": "Running", "text": "Stopping…"}
     if app.get("error") or state == "invalid":
-        return {"action": "play", "enabled": False, "badge": None, "text": "Play",
+        return {"action": "play", "enabled": False, "badge": None, "text": "Open",
                 "reason": "This install is damaged. Install the APK again."}
     if app.get("launcher") not in LAUNCHABLE:
-        return {"action": "play", "enabled": False, "badge": None, "text": "Play",
+        return {"action": "play", "enabled": False, "badge": None, "text": "Open",
                 "reason": "This APK has no launchable Activity."}
-    return {"action": "play", "enabled": True, "badge": None, "text": "Play"}
+    return {"action": "play", "enabled": True, "badge": None, "text": "Open"}
 
 
 def launch_request(app, trace=False):
-    """CLI arguments for one Play click; the saved per-app settings are applied by the command."""
+    """CLI arguments for one Open click; the saved per-app settings are applied by the command."""
     args = ["start", app["package"]]
     # Call tracing follows ART methods, so NativeActivity apps launch without it.
     if trace and app.get("launcher") == "managed_activity": args += ["--trace-apk", "calls"]
@@ -125,7 +125,7 @@ def launch_request(app, trace=False):
 
 
 INSTALLABLE = (".apk", ".apkm", ".apks", ".xapk")
-SORTS = (("name", "Name"), ("played", "Recently played"))
+SORTS = (("name", "Name"), ("played", "Recently opened"))
 FAILED = ("failed", "timed_out", "interrupted")
 MIN_CARD, MAX_CARD, GAP = 208, 280, 18
 GUTTER = 10  # between the cards and the scrollbar
@@ -171,8 +171,8 @@ def activity_line(app, now=None):
         return "Running for " + playing_span(now - started), ""
     if state in ACTIVE: return STATES["stopping" if session.get("stop_requested") else state], ""
     if state in FAILED + ("exited",) and (ending := session_ending(session)): return ending[0], "problem"
-    if started: return "Played " + clock(started, now), ""
-    return "Not played yet", ""
+    if started: return "Opened " + clock(started, now), ""
+    return "Not opened yet", ""
 
 
 # A card's compatibility pill for each status in compatibility.json: label, glyph and theme tone. An app with no entry (or a
@@ -1578,7 +1578,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                           "good": (colors["good"], QColor("white")),
                           "warn": (colors["warn"], colors["warn"]),
                           "onaccent": (colors["on_accent"], colors["on_accent"]),
-                          "ink": (QColor("#111418"), QColor("#111418"))}[kind]   # on the gamepad layout's white Play
+                          "ink": (QColor("#111418"), QColor("#111418"))}[kind]   # on the gamepad layout's white Open
         ratio = max(2.0, application.devicePixelRatio())
         icon = QIcon()
         for mode, color in ((QIcon.Mode.Normal, normal), (QIcon.Mode.Active, active),
@@ -1840,7 +1840,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             key, package = event.key(), self.app["package"]
             moves = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
             if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space): self.window.activate_card(self.app)
-            elif key == Qt.Key.Key_Up and self.window.big: self.window.focus_hero()     # the app's own Play, just above
+            elif key == Qt.Key.Key_Up and self.window.big: self.window.focus_hero()     # the app's own Open, just above
             elif key in moves: self.window.move_focus(package, *moves[key])
             elif key == Qt.Key.Key_Menu: self.window.card_menu(self.app, self.mapToGlobal(self.rect().center()), keyboard=True)
             else: super().keyPressEvent(event)
@@ -1849,7 +1849,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.window.select(self.app["package"]); self.window.card_menu(self.app, event.globalPos())
 
     class HeroButton(QPushButton):
-        """The gamepad layout's Play and Settings buttons. A pad walks between them with Up and Down, so the two large buttons
+        """The gamepad layout's Open and Settings buttons. A pad walks between them with Up and Down, so the two large buttons
         a mouse clicks are buttons it can choose too; Space and Return press them as they press any QPushButton."""
         def __init__(self, window, text=""):
             super().__init__(text)
@@ -2342,14 +2342,14 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 size = QSize(1080, 720); self.resize(size.boundedTo(screen))
                 if size.boundedTo(screen) != size: self.setWindowState(Qt.WindowState.WindowMaximized)
             self.timer = QTimer(self); self.timer.timeout.connect(self.tick); self.timer.start(1500)
-            # Playing times count in seconds, so they get a tick of their own while an app runs (render starts and stops it).
+            # Running times count in seconds, so they get a tick of their own while an app runs (render starts and stops it).
             # Four a second: at one, a tick that comes late skips a second.
             self.play_timer = QTimer(self); self.play_timer.setInterval(250); self.play_timer.timeout.connect(self.tick_playing)
             if self.pad_layout == "big": self.set_big(True)
             self.render(True); self.refresh()
 
         def build_cinema(self):
-            """The gamepad layout's page: the focused app large (name, compatibility, last play, Play and Settings) over one
+            """The gamepad layout's page: the focused app large (name, compatibility, last session, Open and Settings) over one
             row of tiles. The pad lives in the row and steps up to the two buttons with Up."""
             page = QWidget(); column = QVBoxLayout(page); column.setContentsMargins(8, 0, 0, 0); column.setSpacing(0)
             self.hero_title = QLabel(); self.hero_title.setObjectName("herotitle")
@@ -2440,7 +2440,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             return fade
 
         def show_hero(self):
-            """The focused app, large: its name, compatibility, last session, and its Play and Settings buttons."""
+            """The focused app, large: its name, compatibility, last session, and its Open and Settings buttons."""
             app = self.app(self.selected)
             if not self.big: return
             self.backdrop.set_app(app)
@@ -2475,7 +2475,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             return activity_line(app)
 
         def tick_playing(self):
-            """Keep the playing times counting between polls."""
+            """Keep the running times counting between polls."""
             if self.isMinimized() or not self.isVisible(): return
             if self.big: self.tick_hero(); return
             for card in self.cards.values():
@@ -2484,7 +2484,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 if text != card.line.text(): card.line.setText(text)
 
         def tick_hero(self):
-            """Keep the hero's playing time counting between polls; nothing else about the app changes every second."""
+            """Keep the hero's running time counting between polls; nothing else about the app changes every second."""
             if not self.big or self.sheet_active(): return
             app = self.app(self.selected)
             if app is None or app["session"].get("state") not in ACTIVE: return
@@ -2529,7 +2529,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 # On the hero's buttons A presses the one it is on; on a tile it plays or stops the app. An empty library has only
                 # its Install button, and nothing to sort or open a menu for.
                 if app is None: primary, run = "Install APK…", self.empty_install.click
-                elif self.hero_play.hasFocus(): primary, run = (self.hero_play.text() or "Play"), self.hero_play.click
+                elif self.hero_play.hasFocus(): primary, run = (self.hero_play.text() or "Open"), self.hero_play.click
                 elif self.hero_settings.hasFocus(): primary, run = "Settings", self.hero_settings.click
                 else: primary, run = rule["text"], lambda: self.on_selected(self.activate_card)
                 shown = ((label(android_gamepad.SOUTH, "A"), primary, True, run),
@@ -2697,7 +2697,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 *([] if android_gamepad.in_game_mode() else      # Game Mode shows no file manager
                   [("Open saved files", lambda: self.open_path(shared_folder()), shared_folder().is_dir(), "")]),
                 *([("Steam shortcut…", self.prepare_steam, True, "")] if self.steamos else []),
-                ("Sort by " + ("recently played" if self.sort_mode == "name" else "name"), lambda: self.pad_action("sort"), True, ""),
+                ("Sort by " + ("recently opened" if self.sort_mode == "name" else "name"), lambda: self.pad_action("sort"), True, ""),
                 ("Desktop layout" if self.big else "Gamepad layout", lambda: self.choose_layout(not self.big), True, ""),
                 ("Leave full screen" if self.isFullScreen() else "Full screen",
                  lambda: self.set_fullscreen(not self.isFullScreen()), True, ""),
@@ -3065,7 +3065,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             focused = application.focusWidget()
             keep = focused.app["package"] if focused is not None and focused.objectName() == "card" else None
             hero = focused if focused in (self.hero_play, self.hero_settings) else None
-            # Hiding a focused Play button moves focus to the next card. Hiding every
+            # Hiding a focused Open button moves focus to the next card. Hiding every
             # card in turn scrolls the desktop grid to the bottom when a launch reorders it.
             visible = set(self.order)
             for package, card in self.cards.items():
@@ -3087,7 +3087,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 previous = card
             if keep in self.order: self.cards[keep].setFocus()
             elif hero is not None: hero.setFocus()
-            if self.big: QTimer.singleShot(0, self.reveal_selected)      # a game started from Play moves to the front of the row
+            if self.big: QTimer.singleShot(0, self.reveal_selected)      # an app started from Open moves to the front of the row
 
         def eventFilter(self, watched, event):
             # The viewport gets its size after the window's own resize event, so only
@@ -3390,7 +3390,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                     listed = self.app(package)
                     if listed and isinstance(ended, dict): listed["session"] = ended; self.render(); self.update_drawer()
                 self.refresh()
-            # It returns once the app has stopped, so the card says "Stopping…" until then and Play right after.
+            # It returns once the app has stopped, so the card says "Stopping…" until then and Open right after.
             self.command(["stop", package, "--wait", "--json"], stopped)
 
         def configure(self, app):
@@ -3516,7 +3516,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             elif session.get("session_id"):
                 parts.append("<p>This session has no log.</p>")
             else:
-                parts.append("<p>This app hasn't been played yet.</p>")
+                parts.append("<p>This app hasn't been opened yet.</p>")
             if self.developer_mode() and session.get("session_id"):
                 parts.append(f"<p><small>Session {html.escape(session['session_id'])} · PID {session.get('pid') or '—'}"
                              f" · exit {session.get('exit_code') if session.get('exit_code') is not None else '—'}</small></p>")

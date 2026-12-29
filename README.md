@@ -36,7 +36,7 @@ Download the installer (the file that ends in `x86_64.AppImage`) from the
 You'll need x86_64 Linux with glibc 2.38 or newer, a CPU with SSE4.1 and FMA3, and about 7 GB of free space for Android.
 [Check requirements or choose another install method](Docs/Players/INSTALL.md).
 
-Drop an APK, APKM, APKS or XAPK into the library, select the game and choose **Play**.
+Drop an APK, APKM, APKS or XAPK into the library, select the game and choose **Open**.
 To install and play directly, run `bifrost-emu "$HOME/Downloads/My Game.apk"` with your own file path.
 
 ### Build from source
