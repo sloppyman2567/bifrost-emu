@@ -48,9 +48,18 @@ Android CoreMark on the same PC, one thread, against the ARM translator in Waydr
 | FrostJIT | 22,934 | 68% |
 | Waydroid | 19,327 | 57% |
 
-The two tables use different builds of CoreMark, so don't compare one with the other. Bifrost's
-[performance page](https://github.com/sloppyman2567/bifrost-emu/blob/main/Docs/Development/PERFORMANCE.md) has more tests, including the ones
-where Waydroid is faster.
+The two tables use different builds of CoreMark, so don't compare one with the other.
+
+Three C programs built for Android, in milliseconds (lower is better), December 15, 2026, with an older FrostJIT:
+
+| | FrostJIT | Waydroid |
+|---|---:|---:|
+| Mixed: hashing, memory, floating point and vectors | **144.3** | 313.5 |
+| 64×64 matrix products | 239.4 | **231.1** |
+| 128×128 matrix products | 219.8 | **160.5** |
+
+A native x86-64 build of the mixed program took 41.9 ms a day later, against 148.2 for FrostJIT. Bifrost's
+[performance page](https://github.com/sloppyman2567/bifrost-emu/blob/main/Docs/Development/PERFORMANCE.md) has more tests.
 
 ## Build and test
 
