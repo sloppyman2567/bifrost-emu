@@ -72,8 +72,9 @@ a mouse, a keyboard, a touchscreen or a gamepad. Linux games run too; you start 
 ### Android
 
 - Settings screens and network discovery.
-- A notification's own picture isn't shown yet, and you can't type a reply in it. One that stays up while something runs, such as music controls
-  or a download, isn't shown at all, and neither is one from a service in another process.
+- A notification's own picture isn't shown yet, and you can't type a reply in it. One that an app marks as ongoing, such as a download
+  that is still running, isn't shown at all, and neither is one from a service in another process.
+- A window to choose a folder, which Firefox needs to change where downloads go.
 - Alarms and jobs that survive a restart, and a question for each permission other than notifications.
 - More of Bionic and Android's linker namespaces.
 - Audio effects, video playback to a Surface, and longer media sessions.

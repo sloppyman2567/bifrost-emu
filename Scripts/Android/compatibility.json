@@ -165,7 +165,7 @@
       "tested_version": "159.0",
       "status": "works",
       "checked": "2026-12-29",
-      "evidence": "Web pages open and scroll in short sessions. Downloads, picking a picture to upload, and copying and pasting pictures work. Videos play, and signing in to a Google account works.",
+      "evidence": "Web pages open and scroll in short sessions. Downloads, picking a picture to upload, and copying and pasting pictures work. Videos play, and signing in to a Google account works. So do notifications, such as the pause button of a video.",
       "notes": [
         "Firefox sends telemetry to Mozilla. It only sends crash reports if you agree."
       ]
