@@ -189,7 +189,9 @@ ship NVML or require the CUDA toolkit.
 
 Identity checks are rate-limited. A single host worker samples NVML up to once per second per selected
 GPU and keeps only the latest pending request. The window reads a recent snapshot without waiting for
-the driver. The NVIDIA path has offline fixture coverage but has not been checked on NVIDIA hardware.
+the driver. The NVIDIA path has offline fixture coverage, and a player
+reports that the stats work on an NVIDIA card in an OpenGL ES game (2.4.1). The emulator's own GPU load has not been compared with
+`nvidia-smi pmon`, and Vulkan windows have not been checked on NVIDIA hardware.
 
 **Other windows** (SDL, GLFW, Vulkan and framebuffer windows of Linux guests) do not get the embedded panel. For
 them `--window-stats-overlay` is a desktop HUD in a separate process that shows the same panel, positioned over

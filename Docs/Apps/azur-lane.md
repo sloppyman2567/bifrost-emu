@@ -4,6 +4,7 @@ Package: `com.YoStarEN.AzurLane` (installed package version 9.3.7).
 Status: **playable**, online, from the user's report on November 1, 2026: home screen, story, campaign map, formation
 and a finished battle, with working audio and pause/resume. It also runs on the LineageOS
 image, where it crashed once on a first launch; see [known problems](#known-problems).
+A player reports that it also works on an NVIDIA card, on 2.4.1.
 
 ## Measurements (2026-11-01, 2.0.0-alpha.3)
 
