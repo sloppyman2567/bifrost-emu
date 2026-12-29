@@ -6351,6 +6351,8 @@ class PackageTests(unittest.TestCase):
             component = component.replace('android:value="fixture"', 'android:value="nativewindow"')
         if managed == "ManagedSplash" and not split:
             component += f'<activity android:name="{activity}$Main" android:exported="false"/>'
+        if managed == "ManagedNotifications" and not split:
+            component += f'<activity android:name="{activity}$Detail" android:exported="false"/>'
         if managed == "ManagedActivities" and not split:
             component += f'<activity android:name="{activity}$Second" android:exported="false"/>'
             component += (f'<activity android:name="{activity}$Translucent" android:exported="false" '
@@ -6371,6 +6373,8 @@ class PackageTests(unittest.TestCase):
             job_permission = '<uses-permission android:name="com.google.android.providers.gsf.permission.READ_GSERVICES"/>'
         if managed == "ManagedViews":
             job_permission = '<uses-permission android:name="android.permission.WAKE_LOCK"/>'
+        if managed == "ManagedNotifications":
+            job_permission = '<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>'
         if managed == "ManagedGeometry":
             job_permission = '<uses-permission android:name="android.permission.INTERNET"/>'
         if managed == "ManagedActivities":
@@ -7213,6 +7217,47 @@ class PackageTests(unittest.TestCase):
         # holds a screen wake lock.
         self.assertEqual(re.findall(r"APP_AWAKE (.*)", text), ["screen on", "no"] * 3)
         self.assert_kept_awake(calls, "Keeping the screen on")
+
+    @unittest.skipUnless(shutil.which("busctl") and shutil.which("dbus-daemon"), "needs busctl and dbus-daemon")
+    def test_managed_notification_answers_reach_the_app(self):
+        """The desktop's button, click and dismissal, from a stand-in notification service to the app and back."""
+        import test_android_notify
+        state = self.work / "notifications-state"
+        bundle = self.work / "notifications.apkm"
+        with zipfile.ZipFile(bundle, "w") as archive:
+            archive.write(self.apk("notifications", managed="ManagedNotifications"), "base.apk")
+            archive.write(self.split, "split.apk")
+        self.install(bundle, state)
+        android_settings.save(state / "org.bifrost.fixture", {"notifications": "allow"})
+
+        def user(desktop, number, sent):
+            time.sleep(0.5)
+            if sent[3] == "First":
+                desktop.user("ActionInvoked", "us", number, "0")
+                time.sleep(1.5)     # the app hides its window meanwhile
+                desktop.user("ActivationToken", "us", number, "not-a-real-token")
+                desktop.user("ActionInvoked", "us", number, "default")
+            else:
+                desktop.user("NotificationClosed", "uu", number, 2)
+
+        environment = test_android_notify.private_bus(self)
+        desktop = test_android_notify.FakeDesktop(environment, user)
+        self.addCleanup(desktop.close)
+        with patch.dict(os.environ, DBUS_SESSION_BUS_ADDRESS=environment["DBUS_SESSION_BUS_ADDRESS"],
+                        BIFROST_ANDROID_NOTIFICATIONS="allow"):
+            status = package.launch("org.bifrost.fixture", state, ARGS.emu.resolve(), timeout=60)
+        text = (state / "org.bifrost.fixture/managed/last-run.log").read_text()
+        self.assertEqual(status, 0, text[-30000:])
+        self.assertNotRegex(text, r"FATAL EXCEPTION|APP_NOTIFICATION_\w+_FAILED")
+        # Android's buttons without the reply, which needs a text; the click takes only the auto-cancel notification away.
+        self.assertEqual([(sent[3], sent[5]) for _, sent in desktop.shown],
+                         [("First", ["default", "Open", "0", "Mark read"]), ("Second", ["default", "Open"])])
+        self.assertEqual(re.findall(r"NOTE_.*|APP_TASK_\w+", text),
+                         ["NOTE_CREATED", "NOTE_READ active=1", "APP_TASK_BACKGROUND", "APP_TASK_FOREGROUND",
+                          "NOTE_OPENED page=5 active=0", "NOTE_DISMISSED active=0",
+                          # FrameworkActivities.reuse: the Activity that is there answers, and the one above it goes.
+                          "NOTE_DETAIL_DESTROYED finishing=true", "NOTE_OPENED page=6 active=0"])
+        self.assertEqual(desktop.closed, [desktop.shown[0][0]])
 
     def test_managed_surface_view_takes_every_producer_format(self):
         # A SurfaceView's queue is an opaque ImageReader read through the HardwareBuffer, so a producer that changes format

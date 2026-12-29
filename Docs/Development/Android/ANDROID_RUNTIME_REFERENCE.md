@@ -1525,8 +1525,7 @@ cross-app delivery are unsupported. There is no broadcast timeout/ANR policy.
 Sender records and alarms live in the current process; they do not survive
 process exit or implement system-server background/wakeup policies.
 Notifications are posted and listed in memory, and an allowed app's are shown on the desktop
-([Desktop notifications](#desktop-notifications-2026-12-09)), but a tap on one does not reach the app, so supporting
-PendingIntent tokens does not make notification taps available.
+([Desktop notifications](#desktop-notifications-2026-12-09)), whose clicks send the app's PendingIntents.
 
 ### Software Gralloc5 (2026-10-13)
 
@@ -3001,44 +3000,57 @@ allow and Back, a launch that starts with `allow` saved, the older-target path (
 An allowed app's notifications show on the desktop. `FrameworkNotifications.post` (after Android's channel and permission rules)
 hands each one to `FrameworkNotificationRelay`, which sends it to the supervisor (`ProcessHost` operations `notify` and
 `notify_cancel`) from a daemon thread, never under the store lock. `android_notify.Notifier` shows it through
-`org.freedesktop.Notifications` with `busctl --user call`.
+`org.freedesktop.Notifications` over one connection to the session bus that lasts for the session (`desktop_bus.Bus`). GNOME
+closes an app's notifications when the connection that sent them ends, and GNOME and dunst send a click only to that connection.
 
-- **What is sent.** The title, the text (the big text when there is one), the channel's importance and the `setTimeoutAfter`
-  time. Ongoing, no-clear, foreground-service and group-summary notifications are not sent: they are a service's standing state.
+- **What is sent.** The title, the text (the big text when there is one), the channel's importance, the `setTimeoutAfter`
+  time and the labels of up to three buttons. A button that needs a typed answer (a reply) is left out. Ongoing, no-clear,
+  foreground-service and group-summary notifications are not sent: they are a service's standing state.
   An update that makes a notification ongoing, and every cancel, takes it off the desktop. Titles are cut to 128 characters and
   text to 1024, so a request stays under the supervisor's 8192 bytes.
 - **What the desktop gets.** `Notify` with the app's name, its `desktop-icon.png` as the icon when that exists, `desktop-entry`
   set to the app's menu entry id (`asgard-<package>`, so a desktop that has the entry shows its icon), urgency low for
   importance MIN and LOW and normal otherwise (never critical, which a server may never expire), and the app's timeout.
-  An update replaces the earlier notification (`replaces_id`).
+  An update replaces the earlier notification (`replaces_id`). It is `resident`, so a click or a button leaves it there, as
+  Android does. A service without the `actions` capability gets no buttons and no click.
+- **What the user does.** The service's `ActionInvoked` and `NotificationClosed` signals, taken only from the service itself, wait
+  in the notifier until the app's next `poll_task` (every 100 ms). `FrameworkNotifications.fromDesktop` then does what Android's
+  notification manager does. A click brings the window forward, sends the content intent, and takes the notification away only
+  when it is auto-cancel. A button sends its own intent, and brings the window forward only when that opens an Activity. Taking the
+  notification away (reason 2) sends the delete intent; running out (reason 1) sends nothing. A button counts only while the
+  notification still has that label in that place.
+- **Coming forward.** The desktop's `ActivationToken` goes with the click to `FrameworkActivities.comeForward` and down to
+  `set_task_visible` (window op 22). On Wayland it is used with `xdg_activation_v1`; without it a compositor may only mark the
+  window. On X11 the window is raised without it.
 - **The host decides.** The app is untrusted. The supervisor validates every field, and `Notifier` removes control, format and
-  surrogate characters (a right-to-left override can spoof), escapes `&`, `<` and `>` in the body (the specification's markup),
-  and gives `busctl` each value as one argument after `--`, never through a shell. It shows a notification only while the
+  surrogate characters (a right-to-left override can spoof), escapes `&`, `<` and `>` in the body (the specification's markup).
+  It shows a notification only while the
   app's saved Notifications setting is `allow`, read each time, so blocking in the library stops new ones at once. It sends at
   most one update a second per notification (the latest wins, and an unchanged one is not sent again), shows ten at a time (the
   oldest is closed) and sends thirty a minute. A session's notifications are closed when it ends.
-- **Failure.** No `busctl`, no notification service or no session bus logs `ASGARD_NOTIFY_UNAVAILABLE <reason>` once in the
+- **Failure.** No notification service or no session bus logs `ASGARD_NOTIFY_UNAVAILABLE <reason>` once in the
   session log, and three failures in a row turn the notifier off for the session (`ASGARD_NOTIFY_OFF`). The guest relay stops
   after three failed requests too (`APP_NOTIFICATION_RELAY_FAILED`). A system app's session has no notifier.
 - **Scheduled.** An alarm or job that posts a notification goes through the same path while the app runs, minimised or not
   (by the code; no alarm-to-notification run has been made). Alarms live in the app's process and never start a stopped one,
   and `FrameworkJobs` saves its jobs but runs them only at the next launch (`FrameworkAlarms`, `FrameworkJobs`), so a reminder
   an app set for after it was closed does not fire. Alarms and jobs that outlive the process are on the roadmap.
-- **Not done.** A click on the notification, its action buttons and dismissing it on the desktop do not reach the app; the
+- **Not done.** Typing a reply in the notification; the
   notification's own icons are not carried; the store and `getActiveNotifications` stay per process. A notification posted
   from a child process (a service in another process, a push service for one) is not shown: only the session's own process
   holds the supervisor's token.
 
-Checked: `Scripts/Android/test_android_notify.py` (the notifier with a stand-in for `busctl`: the call, cleaning, limits, updates,
-cancels, the setting and failures; the two operations over their real socket; and a real `busctl` against a private bus daemon,
-read back with `busctl monitor`); `HOST_NOTIFICATIONS_RELAYED` in `test_android_framework.py` (`ManagedServiceBatch`, JIT and
+Checked: `Scripts/Android/test_android_notify.py` (the notifier with a stand-in for the bus: the call, cleaning, limits, updates,
+cancels, the setting, failures and answers; the operations over their real socket; and a private bus daemon with a stand-in
+service, the call read back with `busctl monitor`); `test_managed_notification_answers_reach_the_app` (a real app on such a bus:
+a button, a click that brings back its hidden window, a dismissal); `HOST_NOTIFICATIONS_RELAYED` in `test_android_framework.py` (`ManagedServiceBatch`, JIT and
 interpreter): the supervisor received exactly the posts and cancels of an allowed app, in order, with the ongoing one left out and
-the long one cut; and by hand, the real notifier and `busctl` against a fake notification service on a private bus (reply
+the long one cut; and by hand on 2026-12-09, when the notifier used `busctl`, against a fake notification service on a private bus (reply
 parsing, an update by `replaces_id`, close). Also by hand (2026-12-09, KDE Plasma 6.8.3, the same throwaway app, allowed in
 the question): the notifier and the relay logged no failure; KDE kept one id for the post and its update (the update replaced
 the popup in place) and reported it closed by the app's cancel (`NotificationClosed`, reason 3); the ongoing notification
-never reached the desktop. What the popup looked like was not seen by the tester. Not checked: GNOME or dunst, a game that
-posts a notification, and a notification over a fullscreen game.
+never reached the desktop. What the popup looked like was not seen by the tester. Not checked: GNOME or dunst (their rules above are
+from their source), X11, a game that posts a notification, and a notification over a fullscreen game.
 
 ### Window visibility (2026-11-07)
 
@@ -3353,7 +3365,7 @@ setting), an app's own `notify()` is blocked, as on a device where they are off.
 Not modelled (checked against the source only): the 10 s deadline after which an app that did not call `startForeground`
 after `startForegroundService` is crashed, background-start restrictions, the `OP_START_FOREGROUND` app op, the short
 service's 3 minute timeout and `onTimeout`, foreground service time limits, the deferred display of a foreground
-service's notification, a tap on a notification (a foreground service's is not shown on the desktop at all), and
+service's notification (it is not shown on the desktop at all), and
 `getRunningServices` from a child process. The notification store is per process: a notification an app posts from a child process is listed only there,
 while a foreground service's notification is always the session's. `ManagedServices` (`foreground`: a service in the app
 process and one in `:remote`, with the stray `stopForeground`, a type missing from the manifest, detach and remove) and
@@ -3503,7 +3515,10 @@ and keeps its window and surfaces. The stop happens at once rather than after
 the new Activity is idle, and `onSaveInstanceState` is not called on it
 (there is no process death to restore from). Stacked Activities draw only in
 software. Their topmost orientation request now controls the display in play
-mode; launch flags, task affinities and `onNewIntent` are not modelled.
+mode. A start that wants no result follows `ActivityStarter` in this one task (`reuse`): `singleTop`, `singleTask` and
+`singleInstance`, `FLAG_ACTIVITY_SINGLE_TOP`, `_CLEAR_TOP` and `_REORDER_TO_FRONT` reach the Activity that is already there
+(`onNewIntent`), and the app's own launcher Intent starts nothing. Task affinities, `FLAG_ACTIVITY_CLEAR_TASK` and the same rules
+for `startActivityForResult` are not modelled.
 A mouse's back/forward buttons send `KEYCODE_BACK`/`KEYCODE_FORWARD`, as
 Android's InputReader synthesizes them. The mouse wheel, a trackpad pinch and a
 held middle button reach apps as two-finger pinch and pan gestures (see

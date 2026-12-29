@@ -1,4 +1,5 @@
 /* SDL3 DSO oracle, built against real public headers; no compositor needed. */
+#define _DEFAULT_SOURCE  /* setenv */
 /* Its list of types gained a const between SDL 3.2 and 3.4; the fixture defines it below for either header. */
 #define SDL_SetClipboardData declared_SDL_SetClipboardData
 #include <SDL3/SDL.h>
@@ -99,6 +100,11 @@ static struct fake_window *windows[16];
 bool SDL_HideWindow(SDL_Window *window) { return window != NULL; }
 bool SDL_ShowWindow(SDL_Window *window) { return window != NULL; }
 bool SDL_RaiseWindow(SDL_Window *window) { return window != NULL; }
+SDL_Environment *SDL_GetEnvironment(void) { return NULL; }
+bool SDL_SetEnvironmentVariable(SDL_Environment *environment, const char *name, const char *value, bool overwrite) {
+    (void)environment;
+    return !setenv(name, value, overwrite);
+}
 bool SDL_RestoreWindow(SDL_Window *window) { return window != NULL; }
 Uint64 SDL_GetTicksNS(void) { return 123000000; }
 bool SDL_StartTextInput(SDL_Window *window) { return window != NULL; }

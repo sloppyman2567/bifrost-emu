@@ -71,7 +71,7 @@ Select a game, open **Settings**, save your changes and restart the game. **F11*
 - **Want a shortcut?** Enable the desktop application menu option.
 - **Want to see FPS?** Turn on **Show FPS, load and temperatures** and choose a **Stats layout**.
 - **Too many notifications, or none?** An app asks before it shows notifications on your desktop. To change your answer, use
-  **Notifications**. Clicking one doesn't open the app yet.
+  **Notifications**.
 
 [All settings and defaults](../Development/Android/ANDROID_APK_REFERENCE.md#per-app-settings) · [Gamepad controls](../Development/Android/ANDROID_APK_REFERENCE.md#gamepad) · [Desktop shortcuts](../Development/Android/ANDROID_APK_REFERENCE.md#menu-entries-2026-11-04)
 

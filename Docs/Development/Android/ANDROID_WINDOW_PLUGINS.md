@@ -50,8 +50,8 @@ compositor. SDL scales its own surface; Bifrost's Wayland subsurfaces (extra
 SurfaceViews and popup layers) map their pixel buffers to desktop coordinates
 with `wp_viewporter.set_destination`, or the core integer buffer scale when the
 compositor lacks the viewporter. Client glue is `wayland-scanner` output from
-the vendored stable `ThirdParty/WaylandXML/viewporter.xml` (wayland-protocols
-1.36), committed under `Include/Generated/` and checked by `make generated-check`.
+the vendored `ThirdParty/WaylandXML/viewporter.xml` and `xdg-activation-v1.xml` (wayland-protocols
+1.36 and 1.45; `make wlclient`), committed under `Include/Generated/` and checked by `make generated-check`.
 Loadable plugins keep the default (one pixel per desktop unit).
 Negative geometry is rejected; both dimensions must be zero or both positive.
 Zeros restore the window's own pixel size, as Android's default buffer size

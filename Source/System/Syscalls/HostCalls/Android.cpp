@@ -461,9 +461,17 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                 ret_host(manager.set_fixed_window(static_cast<int32_t>(cpu.regs[1]),
                                                   static_cast<int32_t>(cpu.regs[2])));
             }
-            else if (cpu.regs[0] == 22) { // HOME/task return: retain the host window and surfaces.
-                if (cpu.regs[1] > 1) ret_host(-EINVAL);
-                else ret_host(manager.set_task_visible(cpu.regs[1] != 0));
+            else if (cpu.regs[0] == 22) { // HOME/task return: retain the host window and surfaces. x2: activation token, or 0.
+                try {
+                    std::string activation;
+                    for (uint64_t at = cpu.regs[2]; at && activation.size() < 1024; ++at) {
+                        const char c = emu.mem().load<uint8_t>(at);
+                        if (!c) break;
+                        activation.push_back(c);
+                    }
+                    if (cpu.regs[1] > 1 || activation.size() == 1024) ret_host(-EINVAL);
+                    else ret_host(manager.set_task_visible(cpu.regs[1] != 0, activation));
+                } catch (const EmuError&) { ret_host(-EFAULT); }
             }
             else if (cpu.regs[0] == 23) { // Managed orientation: release, portrait, landscape.
                 if (cpu.regs[1] > 2) ret_host(-EINVAL);

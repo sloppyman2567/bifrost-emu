@@ -18,6 +18,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   game is just open. A video in it still keeps the screen on, and so does any game while it runs.
 - **The library fits apps that aren't games.** It says **Open**, "Running" and "Recently opened" instead of **Play**, "Playing" and
   "Recently played".
+- **Notifications work both ways.** Click one to open the app at the right place, use its buttons, or dismiss it, and the app knows.
+- An app that opens a page it already has open goes back to it, instead of opening a second copy.
 - **The statistics show each app on its own.** With Firefox open, a game's memory, GPU load and video memory used to include
   Firefox's too.
 - See-through pictures from apps like Firefox have the right colors now. They came out too dark.

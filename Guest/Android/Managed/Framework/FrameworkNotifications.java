@@ -4,6 +4,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationChannelGroup;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
@@ -26,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import org.json.JSONObject;
 
 final class FrameworkNotifications implements FrameworkServices.Call {
     private enum Contract {
@@ -465,6 +467,46 @@ final class FrameworkNotifications implements FrameworkServices.Call {
         if (value != null && (value.getNotification().flags & Notification.FLAG_FOREGROUND_SERVICE) == 0) {
             posted.remove(key);
             if (relayed.remove(key)) FrameworkNotificationRelay.cancel(packageName, id, tag);
+        }
+    }
+
+    // What the user did with a notification on the desktop (ProcessHost `poll_task`), as NotificationManagerService handles
+    // its shade: a click sends the content intent and takes away only an auto-cancel notification, a button sends its own
+    // intent and takes nothing away, and a dismissal sends the delete intent. Runs on the main thread, and never throws: it
+    // is the desktop's request, not the app's.
+    void fromDesktop(JSONObject answer, FrameworkActivities activities) {
+        try {
+            String packageName = answer.getString("package"), tag = answer.isNull("tag") ? null : answer.getString("tag");
+            String did = answer.getString("action"), key = key(packageName, tag, answer.getInt("id"));
+            PendingIntent intent = null;
+            boolean opens = false;
+            synchronized (this) {
+                StatusBarNotification value = posted.get(key);
+                if (value == null) return;   // the app took it back meanwhile
+                Notification notification = value.getNotification();
+                if (did.equals("dismiss")) {
+                    posted.remove(key);
+                    relayed.remove(key);
+                    intent = notification.deleteIntent;
+                } else if (did.equals("open")) {
+                    intent = notification.contentIntent;
+                    opens = true;   // also for a broadcast or a service, which may start an Activity itself
+                    if ((notification.flags & Notification.FLAG_AUTO_CANCEL) != 0) cancel(packageName, tag, answer.getInt("id"));
+                } else {
+                    List<Notification.Action> buttons = FrameworkNotificationRelay.buttons(notification);
+                    int index = answer.getInt("index");
+                    // An update may have changed the buttons since the desktop drew them.
+                    if (index >= buttons.size() || !FrameworkNotificationRelay.label(buttons.get(index)).equals(answer.getString("label")))
+                        return;
+                    intent = buttons.get(index).actionIntent;
+                    opens = intent.isActivity();
+                }
+            }
+            System.out.println("APP_NOTIFICATION_" + did.toUpperCase(java.util.Locale.ROOT));
+            if (opens) activities.comeForward(answer.optString("activation", null));
+            if (intent != null) intent.send();
+        } catch (Exception failure) {
+            System.out.println("APP_NOTIFICATION_ANSWER_FAILED " + failure);
         }
     }
 

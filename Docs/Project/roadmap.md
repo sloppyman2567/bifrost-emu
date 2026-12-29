@@ -69,8 +69,8 @@ a mouse, a keyboard, a touchscreen or a gamepad. Linux games run too; you start 
 ### Android
 
 - Settings screens and network discovery.
-- Clicking a notification on the desktop, its buttons, and dismissing it there don't reach the app yet, a notification's own icon isn't shown,
-  and a notification posted by a service in another process isn't shown at all.
+- A notification's own picture isn't shown yet, you can't type a reply in it, and one posted by a service in another process isn't
+  shown at all.
 - Alarms and jobs that survive a restart, and a question for each permission other than notifications.
 - More of Bionic and Android's linker namespaces.
 - Audio effects, video playback to a Surface, and longer media sessions.

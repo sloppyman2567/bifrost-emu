@@ -46,8 +46,11 @@ class RecordingNotifier:
     def __init__(self):
         self.events = []
 
-    def post(self, key, title, text, importance, timeout):
+    def post(self, key, title, text, importance, timeout, actions):
         self.events.append(("post", key, title, text, importance, timeout))
+
+    def answers(self):
+        return []
 
     def cancel(self, key):
         self.events.append(("cancel", key))

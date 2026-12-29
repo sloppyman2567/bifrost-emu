@@ -609,10 +609,12 @@ class ProcessHost:
         key = self.notification_key(request)
         title, text = request.get('title', ''), request.get('text', '')
         importance, timeout = request.get('importance', 3), request.get('timeout', 0)
+        actions = request.get('actions', [])
         if (not isinstance(title, str) or not isinstance(text, str) or type(importance) is not int
-                or type(timeout) is not int or not 0 <= importance <= 5 or timeout < 0):
+                or type(timeout) is not int or not 0 <= importance <= 5 or timeout < 0
+                or not isinstance(actions, list) or len(actions) > 3 or not all(isinstance(each, str) and len(each) <= 40 for each in actions)):
             raise ValueError('Invalid notification')
-        self.notifier.post(key, title, text, importance, timeout)
+        self.notifier.post(key, title, text, importance, timeout, actions)
         return {}
 
     def notify_cancel(self, request):
@@ -724,6 +726,8 @@ class ProcessHost:
                 with self.lock:
                     response = {} if self.task_visible is None else dict(visible=self.task_visible)
                     self.task_visible = None
+                # What the user did with the app's notifications on the desktop.
+                if self.notifier is not None and (answers := self.notifier.answers()): response['notifications'] = answers
             elif request['operation'] == 'task_state':
                 background = request.get('background')
                 if type(background) is not bool: raise ValueError('Invalid task state')

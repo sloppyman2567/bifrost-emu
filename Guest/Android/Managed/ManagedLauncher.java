@@ -104,7 +104,7 @@ public final class ManagedLauncher {
                 @Override public void release(long window) { releaseSurface(window); }
             }));
     private static final FrameworkActivities activities =
-            new FrameworkActivities(orientations, displays, packages, serviceRuntime.processes());
+            new FrameworkActivities(orientations, displays, packages, serviceRuntime.processes(), notifications);
     private static boolean play;
     private static FrameworkRemoteActivities.Request remoteRequest;
     private static final FrameworkJobs jobs = new FrameworkJobs(packages, () -> windowOpen);
@@ -173,7 +173,7 @@ public final class ManagedLauncher {
     private static native int connectedGamepad(long[] event);
     // Op 20: starts or stops the host's text input; the rectangle anchors its composition.
     private static native int setTextInput(boolean active, int x, int y, int width, int height);
-    static native int setTaskVisible(boolean visible);
+    static native int setTaskVisible(boolean visible, String activation);
 
     // An Activity stopped or visible again: its dialogs and popups follow.
     static void appVisible(IBinder token, boolean visible) throws Exception { windows.appVisible(token, visible); }

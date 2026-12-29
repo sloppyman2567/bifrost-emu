@@ -42,11 +42,13 @@
 #include <atomic>
 #include <cmath>
 #include "Generated/ViewporterClient.h"
+#include "Generated/XdgActivationClient.h"
 // wayland-scanner's interface tables; this translation unit is their only user.
 // C++ ignores WL_PRIVATE's visibility on definitions the header declared.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wattributes"
 #include "Generated/ViewporterProtocol.inc"
+#include "Generated/XdgActivationProtocol.inc"
 #pragma GCC diagnostic pop
 #endif
 namespace frost {
@@ -76,7 +78,7 @@ PadCursorMode current_pad_cursor_mode() {
   X(StartTextInput) X(StopTextInput) X(SetTextInputArea) X(PeepEvents) \
   X(PushEvent) X(GetScancodeFromName) X(GetKeyFromScancode) X(SetWindowAspectRatio) X(GetModState) X(SetWindowFullscreen) \
   X(AddEventWatch) X(RemoveEventWatch) X(SetX11EventHook) \
-  X(EnableScreenSaver) X(DisableScreenSaver) X(CreateSystemCursor) X(SetCursor) X(DestroyCursor) X(ShowCursor) X(HideCursor) \
+  X(GetEnvironment) X(SetEnvironmentVariable) X(EnableScreenSaver) X(DisableScreenSaver) X(CreateSystemCursor) X(SetCursor) X(DestroyCursor) X(ShowCursor) X(HideCursor) \
   X(OpenGamepad) X(CloseGamepad) X(GetGamepadName) X(GetGamepadVendor) X(GetGamepadProduct) \
   X(GetGamepadProperties) X(GetBooleanProperty) X(RumbleGamepad) \
   X(GetClipboardText) X(SetClipboardText) X(HasClipboardData) X(GetClipboardData) X(SetClipboardData) X(free)
@@ -802,18 +804,55 @@ SDL_SystemCursor system_cursor(int cursor) {
   }
 }
 #endif
+#if defined(BIFROST_USE_SDL3)
+// Bring a shown Wayland window to the front with the token of the click that asked for it. SDL uses a token only when it shows
+// a hidden window, and its RaiseWindow asks for a new one, which a compositor refuses a window without the focus.
+bool activate_wayland(wl_display *display, wl_surface *surface, const std::string &token) {
+  wl_event_queue *queue = wl_display_create_queue(display);
+  auto *wrapper = static_cast<wl_display *>(wl_proxy_create_wrapper(display));
+  wl_proxy_set_queue(reinterpret_cast<wl_proxy *>(wrapper), queue);
+  wl_registry *registry = wl_display_get_registry(wrapper);
+  wl_proxy_wrapper_destroy(wrapper);
+  xdg_activation_v1 *activation = nullptr;
+  static const wl_registry_listener listener = {
+    [](void *data, wl_registry *from, uint32_t id, const char *name, uint32_t) {
+      if (!std::strcmp(name, xdg_activation_v1_interface.name))
+        *static_cast<xdg_activation_v1 **>(data) =
+            static_cast<xdg_activation_v1 *>(wl_registry_bind(from, id, &xdg_activation_v1_interface, 1));
+    }, [](void *, wl_registry *, uint32_t) {}};
+  wl_registry_add_listener(registry, &listener, &activation);
+  wl_display_roundtrip_queue(display, queue);
+  if (activation) {
+    xdg_activation_v1_activate(activation, token.c_str(), surface);
+    xdg_activation_v1_destroy(activation);
+  }
+  wl_registry_destroy(registry);
+  wl_display_flush(display);
+  wl_event_queue_destroy(queue);
+  return activation != nullptr;
+}
+#endif
 class SdlAndroidWindowBackend final : public AndroidWindowBackend {
 public:
-  int set_task_visible(bool visible) override {
+  int set_task_visible(bool visible, const std::string &activation) override {
 #if defined(BIFROST_USE_SDL3)
     if (!window_) return -ENODEV;
     if (!visible) return sdl_.HideWindow(window_) ? 0 : -EIO;
+    const auto flags = sdl_.GetWindowFlags(window_);
+    const auto props = sdl_.GetWindowProperties(window_);
+    auto display = static_cast<wl_display *>(sdl_.GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr));
+    auto surface = static_cast<wl_surface *>(sdl_.GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr));
+    const bool wayland = display && surface, hidden = flags & SDL_WINDOW_HIDDEN;
+    // SDL takes the token from here when it shows the window, and removes it.
+    if (wayland && hidden && !activation.empty())
+      sdl_.SetEnvironmentVariable(sdl_.GetEnvironment(), "XDG_ACTIVATION_TOKEN", activation.c_str(), true);
     if (!sdl_.ShowWindow(window_)) return -EIO;
-    sdl_.RestoreWindow(window_);
+    if (flags & SDL_WINDOW_MINIMIZED) sdl_.RestoreWindow(window_);  // it would make a maximized window smaller
+    if (wayland && !activation.empty() && (hidden || activate_wayland(display, surface, activation))) return 0;
     sdl_.RaiseWindow(window_);
     return 0;
 #else
-    (void)visible;
+    (void)visible; (void)activation;
     return -ENOTSUP;
 #endif
   }

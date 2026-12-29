@@ -224,9 +224,13 @@ JNIEXPORT jint JNICALL Java_ActivityProbe_openWindow(JNIEnv *env, jclass type, j
     return (jint)bifrost_window(2, width, height);
 }
 
-JNIEXPORT jint JNICALL Java_ManagedLauncher_setTaskVisible(JNIEnv *env, jclass type, jboolean visible) {
-    (void)env; (void)type;
-    return (jint)bifrost_window(22, visible != JNI_FALSE, 0);
+// `activation`, or null: the desktop's token that lets the window come to the front.
+JNIEXPORT jint JNICALL Java_ManagedLauncher_setTaskVisible(JNIEnv *env, jclass type, jboolean visible, jstring activation) {
+    (void)type;
+    const char *token = activation ? (*env)->GetStringUTFChars(env, activation, NULL) : NULL;
+    long result = bifrost_window(22, visible != JNI_FALSE, (long)token);
+    if (token) (*env)->ReleaseStringUTFChars(env, activation, token);
+    return (jint)result;
 }
 
 // The pointer shape over the window (op 24): a BIFROST_WINDOW_CURSOR_* value.

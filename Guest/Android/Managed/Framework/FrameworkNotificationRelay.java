@@ -7,13 +7,18 @@
 // A process that fails three requests in a row stops sending (a system app's session has no notifier, for one). Only the
 // session's own process holds the supervisor's token, so a child process sends nothing: its notifications are not shown.
 import android.app.Notification;
+import android.app.RemoteInput;
 import android.os.Bundle;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 final class FrameworkNotificationRelay {
     private static final int TITLE_MAX = 128, TEXT_MAX = 1024, TAG_MAX = 128, QUEUE_MAX = 64;
+    private static final int LABEL_MAX = 40, MAX_BUTTONS = 3;   // Notification.MAX_ACTION_BUTTONS, which is hidden
     private static final long TIMEOUT_MAX_MILLIS = 3600000;
 
     // Static initializers stay constants (the Zygote initializes every Framework class): all state is created on first use.
@@ -41,6 +46,21 @@ final class FrameworkNotificationRelay {
         return value.length() > max ? value.substring(0, max) : value;
     }
 
+    // The buttons the desktop shows: Android's first three, without those that need a typed answer (a reply) or that a
+    // helper suggested. The desktop's answer names a button by its place in this list.
+    static List<Notification.Action> buttons(Notification notification) {
+        List<Notification.Action> buttons = new ArrayList<>();
+        if (notification.actions == null) return buttons;
+        for (Notification.Action action : notification.actions) {
+            RemoteInput[] inputs = action.getRemoteInputs();
+            if (action.actionIntent != null && action.title != null && (inputs == null || inputs.length == 0)
+                    && !action.isContextual() && buttons.size() < MAX_BUTTONS) buttons.add(action);
+        }
+        return buttons;
+    }
+
+    static String label(Notification.Action action) { return cut(action.title, LABEL_MAX); }
+
     // A notification that was posted or updated; `importance` is its channel's.
     static void post(String packageName, int id, String tag, Notification notification, int importance) {
         Bundle extras = notification.extras;
@@ -52,6 +72,9 @@ final class FrameworkNotificationRelay {
             JSONObject request = key("notify", packageName, id, tag)
                     .put("title", cut(title, TITLE_MAX)).put("text", cut(text, TEXT_MAX)).put("importance", importance)
                     .put("timeout", (int) Math.min(Math.max(notification.getTimeoutAfter(), 0), TIMEOUT_MAX_MILLIS));
+            JSONArray actions = new JSONArray();
+            for (Notification.Action action : buttons(notification)) actions.put(label(action));
+            if (actions.length() > 0) request.put("actions", actions);
             enqueue(request);
         } catch (JSONException failure) {
             System.out.println("APP_NOTIFICATION_RELAY_FAILED " + failure);

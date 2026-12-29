@@ -49,7 +49,7 @@ public:
     }
     // module_ is closed after the plugin's last callback returns.
   }
-  int set_task_visible(bool visible) override {
+  int set_task_visible(bool visible, const std::string &) override {
     if (api_.struct_size < offsetof(bifrost_android_window_plugin_v2, set_task_visible)
                               + sizeof(api_.set_task_visible) || !api_.set_task_visible)
       return -ENOTSUP;

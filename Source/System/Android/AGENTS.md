@@ -187,11 +187,13 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
 - Desktop notifications (`FrameworkNotificationRelay`, `ProcessHost` operations `notify` and `notify_cancel`,
   `Scripts/Android/android_notify.py`): the guest only queues, from a daemon thread (never under `FrameworkNotifications`'
   store lock or on a binder thread), and `ProcessHost.serve` handles one client at a time, so `notify` validates and queues and
-  never waits for the desktop. The app is untrusted: `Notifier` is the only code that runs `busctl`, and it owns the cleaning
+  never waits for the desktop. The app is untrusted: `Notifier` is the only code that talks to the desktop's service, and it owns the cleaning
   (control, format and surrogate characters, markup, lengths), the flood limits and the check that the saved Notifications
-  setting is `allow`; keep those in the host, never in Java. `busctl` gets each value as one argument after `--`, never through
-  a shell. A request stays under the supervisor's 8192 bytes (the relay's caps). Ongoing, no-clear, foreground-service and
-  group-summary notifications stay off the desktop, and a child process (no supervisor token) sends none. `test_android_notify.py` and `HOST_NOTIFICATIONS_RELAYED`
+  setting is `allow`; keep those in the host, never in Java. Its connection (`desktop_bus.Bus`) lasts for the session:
+  GNOME drops an app's notifications with it, and answers go only to it. Answers reach the app with `poll_task` and are handled as
+  Android's notification manager does (`FrameworkNotifications.fromDesktop`), which must never throw: `pollTask` runs in the UI loop. A request stays under the supervisor's 8192 bytes (the relay's caps). Ongoing, no-clear, foreground-service and
+  group-summary notifications stay off the desktop, and a child process (no supervisor token) sends none. `test_android_notify.py`,
+  `test_managed_notification_answers_reach_the_app` and `HOST_NOTIFICATIONS_RELAYED`
   (`test_android_framework.py`, `ManagedServiceBatch`) cover it; no test reaches a real desktop notification service.
 - The emulator passes no `BIFROST_*` variable on to a guest: a switch the Java launcher reads is added to the guest
   environment in `android_managed.launch_managed`.

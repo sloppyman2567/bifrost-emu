@@ -86,6 +86,7 @@ final class FrameworkActivities {
     private final Map<IBinder, Integer> orientations;
     private final FrameworkDisplay displays;
     private final FrameworkPackages packages;
+    private final FrameworkNotifications notifications;
     private final FrameworkRemoteActivities remote;
     private final List<Record> stack = new ArrayList<>();  // root first; main thread
     private Handler main;
@@ -117,7 +118,7 @@ final class FrameworkActivities {
     void windowVisible(boolean visible, long eventNanos) throws Exception {
         boolean before = background;
         long start = System.nanoTime();
-        taskVisible(visible, false);
+        taskVisible(visible, false, null);
         if (background == before) return;
         long end = System.nanoTime();
         System.out.println("APP_WINDOW_VISIBILITY visible=" + visible
@@ -127,12 +128,20 @@ final class FrameworkActivities {
     private long transitionNanos;
 
     private void taskVisible(boolean visible) throws Exception {
-        taskVisible(visible, true);
+        taskVisible(visible, true, null);
     }
 
-    private void taskVisible(boolean visible, boolean changeWindow) throws Exception {
+    // The user chose the app somewhere else on the desktop (a notification): its window comes to the front, also when it only
+    // lies behind others. `activation` is the desktop's token that allows it, or null.
+    void comeForward(String activation) throws Exception {
+        userInput();
+        if (background) taskVisible(true, true, activation);
+        else showWindow(true, activation);
+    }
+
+    private void taskVisible(boolean visible, boolean changeWindow, String activation) throws Exception {
         if (background == !visible) return;
-        if (changeWindow && visible) showWindow(true);
+        if (changeWindow && visible) showWindow(true, activation);
         background = !visible;
         if (background) {
             List<Record> records;
@@ -140,7 +149,7 @@ final class FrameworkActivities {
             for (int i = records.size() - 1; i >= 0; --i) stop(records.get(i).activity);
             // The window goes last, as on Android. eglSwapBuffers on a hidden Wayland window can wait until it is shown again, and a
             // GLSurfaceView's onPause waits for the thread that swaps.
-            if (changeWindow) showWindow(false);
+            if (changeWindow) showWindow(false, null);
         } else {
             List<Record> revealed = ensureVisibility();
             Record record = top();
@@ -156,8 +165,8 @@ final class FrameworkActivities {
         System.out.println(background ? "APP_TASK_BACKGROUND" : "APP_TASK_FOREGROUND");
     }
 
-    private static void showWindow(boolean visible) {
-        int error = ManagedLauncher.setTaskVisible(visible);
+    private static void showWindow(boolean visible, String activation) {
+        int error = ManagedLauncher.setTaskVisible(visible, activation);
         if (error != 0) throw new IllegalStateException("host task visibility: " + error);
     }
 
@@ -168,13 +177,17 @@ final class FrameworkActivities {
         org.json.JSONObject command = FrameworkProcessRuntime.host(
                 new org.json.JSONObject().put("operation", "poll_task"));
         if (command.has("visible")) taskVisible(command.getBoolean("visible"));
+        org.json.JSONArray answers = command.optJSONArray("notifications");
+        for (int i = 0; answers != null && i < answers.length(); i++)
+            notifications.fromDesktop(answers.getJSONObject(i), this);
     }
 
     FrameworkActivities(Map<IBinder, Integer> orientations, FrameworkDisplay displays,
-            FrameworkPackages packages, FrameworkProcessRuntime processes) {
+            FrameworkPackages packages, FrameworkProcessRuntime processes, FrameworkNotifications notifications) {
         this.orientations = orientations;
         this.displays = displays;
         this.packages = packages;
+        this.notifications = notifications;
         this.remote = new FrameworkRemoteActivities(packages, processes, this::deliverRemote);
     }
 
@@ -452,6 +465,8 @@ final class FrameworkActivities {
             if (caller != null) deliverRemote(resultTo, resultWho, requestCode, Activity.RESULT_CANCELED, null);
             return;
         }
+        List<Record> replaced = new ArrayList<>();
+        if (requestCode < 0 && reuse(info, intent, replaced)) return;
         Record below = top();
         // The caller pauses before the new Activity is created.
         if (below != null && resumedState(below.activity)) pause(below.activity);
@@ -490,6 +505,74 @@ final class FrameworkActivities {
             for (Record revealed : ensureVisibility()) setVisible(revealed.activity, true);
         }
         // An Activity finishing during creation is torn down by update().
+        for (Record old : replaced) clear(old);
+    }
+
+    // ActivityInfo.name, or for an <activity-alias> the Activity it stands for (ActivityRecord.mActivityComponent).
+    private static String realName(ActivityInfo info) { return info.targetActivity != null ? info.targetActivity : info.name; }
+
+    // ActivityStarter.deliverToCurrentTopIfNeeded and complyActivityFlags in this one task, for a start that wants no result:
+    // whether an Activity that is already there answers it instead of a new one. `replaced` receives the ones a new Activity
+    // takes the place of (FLAG_ACTIVITY_CLEAR_TOP to a standard Activity). Task affinities and FLAG_ACTIVITY_CLEAR_TASK are not
+    // modelled.
+    private boolean reuse(ActivityInfo info, Intent intent, List<Record> replaced) throws Exception {
+        List<Record> live = liveRecords();
+        if (live.isEmpty()) return false;
+        int flags = intent.getFlags(), mode = info.launchMode, at = live.size() - 1;
+        String name = realName(info);
+        boolean singleTop = mode == ActivityInfo.LAUNCH_SINGLE_TOP || (flags & Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0;
+        boolean single = mode == ActivityInfo.LAUNCH_SINGLE_TASK || mode == ActivityInfo.LAUNCH_SINGLE_INSTANCE
+                || mode == ActivityInfo.LAUNCH_SINGLE_INSTANCE_PER_TASK;
+        boolean clearTop = single || (flags & Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0;
+        while (at >= 0 && !realName(live.get(at).info).equals(name)) at--;
+        if (at >= 0 && (singleTop && at == live.size() - 1 || clearTop)) {
+            Record target = live.get(at);
+            if (!single && !singleTop) {
+                replaced.addAll(live.subList(at, live.size()));
+                return false;
+            }
+            for (int i = live.size() - 1; i > at; i--) clear(live.get(i));
+            deliver(target, intent);
+            return true;
+        }
+        if (at >= 0 && (flags & Intent.FLAG_ACTIVITY_REORDER_TO_FRONT) != 0) {
+            Record target = live.get(at), top = live.get(live.size() - 1);
+            if (target != top && resumedState(top.activity)) pause(top.activity);
+            synchronized (this) { stack.remove(target); stack.add(target); }
+            deliver(target, intent);
+            return true;
+        }
+        // The app's own launcher Intent: its task is in front already, as when its icon is tapped again.
+        Record root = live.get(0);
+        if ((flags & Intent.FLAG_ACTIVITY_NEW_TASK) == 0 || !realName(root.info).equals(name)) return false;
+        // Task.isSameIntentFilter: only one of the two may name the package or go through an alias.
+        return new Intent(intent).setComponent(root.intent.getComponent()).setPackage(root.intent.getPackage()).filterEquals(root.intent);
+    }
+
+    // Task.performClearTop: the Activity ends though it did not call finish().
+    private void clear(Record record) throws Exception {
+        Field finished = Activity.class.getDeclaredField("mFinished");
+        finished.setAccessible(true);
+        finished.setBoolean(record.activity, true);
+        destroy(record, false);
+    }
+
+    // ActivityThread.handleNewIntent: the Activity is started and paused when it receives the Intent, then resumes.
+    private void deliver(Record target, Intent intent) throws Exception {
+        Activity activity = target.activity;
+        if (resumedState(activity)) pause(activity);
+        List<Record> revealed = background ? new ArrayList<>() : ensureVisibility();
+        intent.setExtrasClassLoader(activity.getClassLoader());
+        Field fragments = Activity.class.getDeclaredField("mFragments");
+        fragments.setAccessible(true);
+        Object controller = fragments.get(activity);
+        method(controller.getClass(), "noteStateNotSaved").invoke(controller);
+        System.out.println("APP_ACTIVITY_NEW_INTENT " + activity.getClass().getName());
+        instrumentation.callActivityOnNewIntent(activity, intent);
+        if (background || activity.isFinishing()) return;
+        resume(activity);
+        System.out.println("APP_ACTIVITY_RESUMED " + activity.getClass().getName());
+        for (Record uncovered : revealed) setVisible(uncovered.activity, true);
     }
 
     // ActivityRecord: an Activity occludes those beneath it unless its theme is

@@ -116,7 +116,9 @@ public:
   // answers 0 exactly when the pad can vibrate. Any thread. The backend stops them when the window closes or loses focus.
   virtual int rumble_gamepad(uint32_t, uint8_t, uint8_t, uint32_t) { return -ENOTSUP; }
   virtual void set_visible(bool) {}
-  virtual int set_task_visible(bool) { return -ENOTSUP; }
+  // Hide the window, or show it and bring it to the front. `activation` is the token (xdg-activation or X11 startup ID) of the
+  // click that asked for it, or empty: without one a desktop may only mark the window.
+  virtual int set_task_visible(bool, const std::string & = {}) { return -ENOTSUP; }
   // The pointer shape over the window, a BIFROST_WINDOW_CURSOR_* value (-EINVAL for any other).
   // The host calls it only when the shape changes.
   virtual int set_cursor(int) { return -ENOTSUP; }

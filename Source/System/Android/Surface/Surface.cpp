@@ -152,8 +152,8 @@ int AndroidSurfaceManager::system_theme() const {
     return window_backend_ ? window_backend_->system_theme() : 0;
 }
 
-int AndroidSurfaceManager::set_task_visible(bool visible) {
-    return window_backend_->set_task_visible(visible);
+int AndroidSurfaceManager::set_task_visible(bool visible, const std::string& activation) {
+    return window_backend_->set_task_visible(visible, activation);
 }
 
 int AndroidSurfaceManager::set_cursor(int cursor) {
