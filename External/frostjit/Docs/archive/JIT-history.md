@@ -263,7 +263,7 @@ No game was run.
 
 ## CoreMark on frost-run (2026-12-25)
 
-The table in the README. CoreMark 1.0, GCC 16.2 at `-O2` for both architectures, static; the ARM64 file's own code is from `aarch64-linux-gnu-gcc`, linked
+The README had this table until 1.5.4. CoreMark 1.0, GCC 16.2 at `-O2` for both architectures, static; the ARM64 file's own code is from `aarch64-linux-gnu-gcc`, linked
 against musl because `frost-run` doesn't provide the system calls glibc's start-up needs. Three rounds, taking turns, CPU 3, governor `performance`, desktop in use
 (load 1.2 to 1.5). Every run took over ten seconds, validated, and gave the same CRCs.
 
@@ -8949,3 +8949,20 @@ exit 9.6% / shared stubs 6.3%, over 2,963 samples on 149 threads (65 lost).
 So the allocator is not under pressure in CoreMark (0.9%) and is in the game (15.2%), and block
 entry costs 18.1% in the game against 10.4% in CoreMark. Any claim that spills do not matter,
 made from CoreMark, is wrong for the game.
+
+## CoreMark on frost-run in several threads (2026-12-29)
+
+The table in the README, for FrostJIT 1.5.4. CoreMark from EEMBC's repository (96a71e4743), `-O2 -DPERFORMANCE_RUN=1 -DUSE_PTHREAD -DMULTITHREAD=N`, static, seeds
+`0 0 0x66`: native with gcc 16.2.1, the ARM64 objects with `aarch64-linux-gnu-gcc` 16.2.0 against musl's headers, linked with the musl toolchain. Ryzen 7
+5800X3D, governor and energy preference on `performance`; one thread pinned to CPU 3, more threads not pinned. Three rounds, taking turns, each run 12 to 17
+seconds, all validated. The desktop was in use: other programs took 1.1 to 1.7 CPUs.
+
+| Threads | Native | FrostJIT | With `BIFROST_REGIONS=1` | QEMU 11.2.0 |
+|---|---|---|---|---|
+| 1 | 37,703 / 38,026 / 38,261 | 20,579 / 20,618 / 20,818 | 21,485 / 21,666 / 21,698 | 9,264 / 9,286 / 9,329 |
+| 4 | 149,340 / 150,477 / 150,716 | 77,610 / 82,163 / 83,333 | 83,193 / 83,635 / 84,156 | 37,330 / 37,356 / 37,371 |
+| 8 | 282,232 / 285,066 / 288,052 | 150,169 / 151,903 / 152,553 | 120,774 / 153,893 / 154,897 | 67,756 / 68,232 / 68,683 |
+| 16 | 353,735 / 364,217 / 364,305 | 166,667 / 167,858 / 169,157 | 167,824 / 171,446 / 174,340 | 73,139 / 73,384 / 73,400 |
+
+The 120,774 has no explanation; files were being edited on the PC then. A fourth round of 8 threads gave 283,140, 140,130, 152,159 and 66,111. Don't read a gain
+over 1.3.0 into it: that table used another build of CoreMark, and the versions were not run in turns.

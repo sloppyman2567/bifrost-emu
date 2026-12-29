@@ -25,18 +25,19 @@ New code starts in quick start or Lean, so a piece of code goes through three of
 
 ## Performance
 
-CoreMark on one core of a Ryzen 7 5800X3D, FrostJIT 1.3.0 on its own runner (`frost-run`), December 25, 2026:
+CoreMark on a Ryzen 7 5800X3D (8 cores, 16 threads), FrostJIT 1.5.4 on its own runner (`frost-run`), December 29, 2026. Iterations per
+second of all threads together:
 
-| | Iterations per second | Share of native |
-|---|---:|---:|
-| Native x86-64 | 37,752 | 100% |
-| FrostJIT, regions on | 20,974 | 56% |
-| FrostJIT | 20,430 | 54% |
-| QEMU 11.2.0 | 9,211 | 24% |
+| Threads | Native x86-64 | FrostJIT | FrostJIT, regions on | QEMU 11.2.0 | FrostJIT's share of native |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 38,026 | 20,618 | 21,666 | 9,286 | 54% |
+| 4 | 150,477 | 82,163 | 83,635 | 37,356 | 55% |
+| 8 | 285,066 | 151,903 | 153,893 | 68,232 | 53% |
+| 16 | 364,217 | 167,858 | 171,446 | 73,384 | 46% |
 
-That's 2.2 times QEMU. In Bifrost it's also 19% ahead of Waydroid's translator on Android CoreMark. Bifrost's
+That's 2.2 to 2.3 times QEMU. In Bifrost, 1.3.0 was also 19% ahead of Waydroid's translator on Android CoreMark. Bifrost's
 [performance page](https://github.com/sloppyman2567/bifrost-emu/blob/main/Docs/Development/PERFORMANCE.md) has more tests, including the ones
-where others are faster, and the [JIT history](Docs/archive/JIT-history.md#coremark-on-frost-run-2026-12-25) says how this one was run.
+where others are faster, and the [JIT history](Docs/archive/JIT-history.md#coremark-on-frost-run-in-several-threads-2026-12-29) says how this one was run.
 
 ## Build and test
 
