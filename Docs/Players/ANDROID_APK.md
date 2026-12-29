@@ -70,7 +70,6 @@ Select a game, open **Settings**, save your changes and restart the game. **F11*
   Subway Surfers request the [optional faster version](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#managed-time-conversion) by default.
 - **Want a shortcut?** Enable the desktop application menu option.
 - **Want to see FPS?** Turn on **Show FPS, load and temperatures** and choose a **Stats layout**.
-  The **RAM** and **VRAM** rows are for your whole PC. What the game itself uses is in the small text below them.
 - **Too many notifications, or none?** An app asks before it shows notifications on your desktop. To change your answer, use
   **Notifications**. Clicking one doesn't open the app yet.
 
