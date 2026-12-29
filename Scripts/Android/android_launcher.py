@@ -15,6 +15,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 
 import android_benchmark
@@ -192,7 +193,8 @@ def compat_badge(entry):
     """Label, glyph, tone and tooltip of a card's compatibility pill, from the app's compatibility.json entry."""
     status = entry.get("status")
     label, icon, tone = COMPAT_BADGES.get(status if status in COMPAT_BADGES else "untested")
-    tip = "\n".join([entry.get("evidence") or "No test is recorded for this app."] + ["• " + note for note in entry.get("notes", [])])
+    lines = [entry.get("evidence") or "No test is recorded for this app.", *("• " + note for note in entry.get("notes", []))]
+    tip = "\n".join(textwrap.fill(line, 80) for line in lines)      # Qt doesn't wrap a plain tooltip
     return {"label": label, "glyph": icon, "tone": tone, "tip": tip}
 
 
@@ -2484,16 +2486,16 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             return artwork(app, side, max(2.0, application.devicePixelRatio()), self.palette())
 
         def compat_report(self, package):
-            """The app's compatibility pill beside what the test found, and its tips below; None for an app nobody has tested."""
+            """The app's compatibility pill beside the first sentence of what the test found; hovering says all of it. None for an
+            app nobody has tested."""
             entry = compat_entry(package)
             if compat_mark(entry) is None: return None
-            pill, icon, text = compat_pill(); show_compat(pill, icon, text, package, 14); pill.setToolTip("")
-            report = QWidget(); row = QHBoxLayout(report); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(10)
-            words = QVBoxLayout(); words.setSpacing(4); words.setContentsMargins(0, 3, 0, 0)
-            for line in (entry["evidence"], *entry.get("notes", ())):
-                label = QLabel(line); label.setWordWrap(True); label.setForegroundRole(QPalette.ColorRole.PlaceholderText)
-                label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse); words.addWidget(label)
-            row.addWidget(pill, 0, Qt.AlignmentFlag.AlignTop); row.addLayout(words, 1)
+            pill, icon, text = compat_pill(); show_compat(pill, icon, text, package, 14)
+            report = QWidget(); report.setToolTip(pill.toolTip())
+            row = QHBoxLayout(report); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(10)
+            line = QLabel(re.split(r"(?<=[.!?])\s", entry["evidence"])[0]); line.setWordWrap(True)
+            line.setForegroundRole(QPalette.ColorRole.PlaceholderText)
+            row.addWidget(pill); row.addWidget(line, 1)
             return report
 
         def hero_status(self, app):

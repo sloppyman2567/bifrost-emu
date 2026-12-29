@@ -2390,13 +2390,18 @@ class LauncherLibraryTests(unittest.TestCase):
         from qt_binding.QtWidgets import QComboBox, QLabel, QTabWidget
         window = self.pad_window(layout="desktop"); package = window.apps[0]["package"]
         notes = ["A tip that is long enough to need a second line in this window. " * 2] * 4
-        data = {"schema_version": 1, "apps": {package: {"name": "x", "status": "playable", "evidence": "Plays.", "checked": "2026-12", "notes": notes}}}
+        data = {"schema_version": 1, "apps": {package: {"name": "x", "status": "playable", "evidence": "Version 1.2 plays. Ads work.", "checked": "2026-12", "notes": notes}}}
         for entries, tested in ((data, True), ({"schema_version": 1, "apps": {}}, False)):
             with patch("android_compat.load", return_value=entries), patch("android_compat.DATA", self.compat_file(tested)):
                 dialog = self.settings_dialog(window); tabs = dialog.findChild(QTabWidget); tabs.setCurrentIndex(2); self.settle()
             page = tabs.currentWidget().widget(); labels = [label for label in page.findChildren(QLabel) if label.isVisible()]
             words = [label.text() for label in labels]
-            self.assertEqual("Playable" in words and "Plays." in words and words.count(notes[0]) == 4, tested)
+            self.assertEqual("Playable" in words and "Version 1.2 plays." in words, tested)
+            self.assertFalse(notes[0] in words)
+            if tested:                                             # hovering the pill says the rest, on lines of a readable length
+                tip = labels[words.index("Playable")].parent().toolTip()
+                self.assertTrue(tip.startswith("Version 1.2 plays. Ads work.\n• A tip")); self.assertEqual(tip.count("•"), 4)
+                self.assertLessEqual(max(map(len, tip.splitlines())), 80)
             self.assertFalse([word for word in words if word.startswith("Untested")])
             for label in labels:
                 if label.wordWrap(): self.assertGreaterEqual(label.height(), label.heightForWidth(label.width()), label.text())
