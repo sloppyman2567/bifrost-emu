@@ -12,6 +12,7 @@
     <summary>What do the ratings mean?</summary>
     <div class="legend">
       <p><span class="pill playable">Playable</span><br>Someone played the game on Bifrost.</p>
+      <p><span class="pill works">Works</span><br>An app that isn’t a game. Someone used it, and it works.</p>
       <p><span class="pill starts">Starts</span><br>It opens. We haven’t confirmed gameplay or full app support.</p>
       <p><span class="pill flaky">Flaky</span><br>It runs, but crashes too often to count as playable.</p>
       <p><span class="pill blocked">Blocked</span><br>The app or server ends the session.</p>
@@ -23,7 +24,7 @@
     <label>Search by name<input type="search" placeholder="Game or app" name="query"></label>
     <label>Platform<select name="platform"><option value="">All</option><option>Android</option><option>Linux</option></select></label>
     <label>Status<select name="status"><option value="">All</option><option value="playable">Playable</option>
-      <option value="starts">Starts</option><option value="flaky">Flaky</option><option value="blocked">Blocked</option>
+      <option value="works">Works</option><option value="starts">Starts</option><option value="flaky">Flaky</option><option value="blocked">Blocked</option>
       <option value="tested">Tested</option></select></label>
     <button type="reset">Reset</button>
   </form>

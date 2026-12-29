@@ -1594,6 +1594,7 @@ class LauncherLibraryTests(unittest.TestCase):
         from android_launcher import compat_badge
         self.assertEqual(compat_badge({"status": "playable", "evidence": "Plays.", "notes": ["A note."]}),
                          {"label": "Playable", "glyph": "check", "tone": "good", "tip": "Plays.\n• A note."})
+        works = compat_badge({"status": "works", "evidence": "x"}); self.assertEqual((works["label"], works["tone"]), ("Works", "good"))
         self.assertEqual(compat_badge({"status": "flaky", "evidence": "x"})["tone"], "warn")
         self.assertEqual(compat_badge({"status": "blocked", "evidence": "x"})["glyph"], "block")
         for unknown in ({"status": "untested", "evidence": "No test is recorded for this app."}, {"status": "new-word"}, {}):

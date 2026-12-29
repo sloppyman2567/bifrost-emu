@@ -72,10 +72,12 @@ def normalized(name):
 
 
 def status_of(text):
-    """The row's status class: playable, flaky, blocked, tested (test suites) or starts."""
+    """The row's status class: playable, works (an app that isn't a game), flaky, blocked, tested (test suites) or starts."""
     lowered = text.lower()
     if lowered.startswith("blocked"):
         return "blocked"
+    if lowered.startswith("works"):
+        return "works"
     if lowered.startswith("flaky"):  # played once, but not counted: the row may still say maintainer-confirmed further on
         return "flaky"
     if re.search(r"maintainer-(confirmed|reported)( stable)? (gameplay|playable|play|cooking|extended)", lowered):
@@ -91,7 +93,7 @@ def readable(date):
     return f"{day:%b} {day.day}, {day.year}"
 
 
-LABELS = {"playable": "Playable", "flaky": "Flaky", "blocked": "Blocked", "tested": "Tested", "starts": "Starts"}
+LABELS = {"playable": "Playable", "works": "Works", "flaky": "Flaky", "blocked": "Blocked", "tested": "Tested", "starts": "Starts"}
 
 
 TABLE = re.compile(r"^\| Program \| Kind \| Status \|\n\|[-|]+\|\n((?:\|.*\|\n)+)", re.M)
@@ -140,7 +142,7 @@ def games(compat):
     # Playable ones come first, then by name; the Linux programs keep the guide's order.
     linux_rows = rows
     rows = []
-    order = ("playable", "flaky", "starts", "blocked")
+    order = ("playable", "works", "flaky", "starts", "blocked")
     for app in sorted(compat["apps"].values(), key=lambda app: (order.index(app["status"]) if app["status"] in order else len(order),
                                                                 app["name"].casefold())):
         name = html.escape(app["name"])
@@ -154,9 +156,9 @@ def games(compat):
         state = app["status"] if app["status"] in LABELS else "starts"
         add_row(name, "Android", state, metadata, result)
     rows.extend(linux_rows)
-    # Every playable, flaky or blocked app on record has a row, and the row agrees with it.
+    # Every playable, working, flaky or blocked app on record has a row, and the row agrees with it.
     for package, app in compat["apps"].items():
-        if app["status"] not in ("playable", "flaky", "blocked"):
+        if app["status"] not in ("playable", "works", "flaky", "blocked"):
             continue
         name = normalized(app["name"])
         found = [state for row, state in statuses if name in row]
@@ -164,6 +166,8 @@ def games(compat):
             raise SystemExit(f"Docs/Players/COMPATIBILITY.md has no row for {app['name']} ({package}, {app['status']})")
         if app["status"] == "playable" and "playable" not in found:
             raise SystemExit(f"Docs/Players/COMPATIBILITY.md marks {app['name']} {found[0]}, compatibility.json playable")
+        if app["status"] == "works" and "works" not in found:
+            raise SystemExit(f"Docs/Players/COMPATIBILITY.md marks {app['name']} {found[0]}, compatibility.json works")
         if app["status"] == "flaky" and "flaky" not in found:
             raise SystemExit(f"Docs/Players/COMPATIBILITY.md marks {app['name']} {found[0]}, compatibility.json flaky")
         if app["status"] == "blocked" and found[0] not in ("blocked", "playable"):

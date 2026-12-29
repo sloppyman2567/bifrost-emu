@@ -2,6 +2,7 @@
   "schema_version": 1,
   "statuses": {
     "playable": "Played and confirmed by a person.",
+    "works": "An app that isn't a game, used and confirmed by a person.",
     "starts": "Starts and runs, but nobody has confirmed it as fully playable.",
     "blocked": "The app itself ends the session, for example at an integrity check.",
     "flaky": "Played, but it crashes too often to count as playable."
@@ -162,7 +163,7 @@
     "org.mozilla.firefox": {
       "name": "Firefox",
       "tested_version": "159.0",
-      "status": "starts",
+      "status": "works",
       "checked": "2026-12-29",
       "evidence": "Web pages open and scroll in short sessions. Downloads, picking a picture to upload, and copying and pasting pictures work. Videos play, and signing in to a Google account works.",
       "notes": [
