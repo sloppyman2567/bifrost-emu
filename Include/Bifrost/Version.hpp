@@ -277,6 +277,8 @@ namespace arm64emu {
 // 2.4.1 (2026-12-25): Plants vs. Zombies FREE starts, takes touches and goes to the background without freezing.
 // 2.5.0 (2026-12-26): JIT quick start is on by default, busy code is translated once instead of two or three times, and JIT regions
 //   choose their code better and keep the host's return predictor in step; see CHANGELOG.md.
-constexpr const char* VERSION  = "2.5.0";
+// 2.6.0 (2026-12-29): Firefox's pages stay visible and reach the window in one copy, values survive a stop at an interpreted
+//   instruction such as AES, and the optional instructions of Apple's M1; see CHANGELOG.md.
+constexpr const char* VERSION  = "2.6.0";
 constexpr const char* CODENAME = "bifrost-emu";
 } // namespace arm64emu

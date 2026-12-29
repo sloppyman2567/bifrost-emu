@@ -2,10 +2,36 @@
   <header class="page-head">
     <h1>Changelog</h1>
     <nav class="jump" aria-label="Versions">
-      <a href="#v2-5-0">2.5.0</a><a href="#v2-4-1">2.4.1</a><a href="#v2-4-0">2.4.0</a><a href="#v2-3-0">2.3.0</a><a href="#v2-2-5">2.2.5</a><a href="#v2-2-4">2.2.4</a><a href="#v2-2-3">2.2.3</a><a href="#v2-2-2">2.2.2</a><a href="#v2-2-1">2.2.1</a><a href="#v2-2-0">2.2.0</a><a href="#v2-1-0">2.1.0</a><a href="#v2-0-1">2.0.1</a><a href="#v2-0-0">2.0.0</a><a href="#release-candidates">Earlier</a>
+      <a href="#v2-6-0">2.6.0</a><a href="#v2-5-0">2.5.0</a><a href="#v2-4-1">2.4.1</a><a href="#v2-4-0">2.4.0</a><a href="#v2-3-0">2.3.0</a><a href="#v2-2-5">2.2.5</a><a href="#v2-2-4">2.2.4</a><a href="#v2-2-3">2.2.3</a><a href="#v2-2-2">2.2.2</a><a href="#v2-2-1">2.2.1</a><a href="#v2-2-0">2.2.0</a><a href="#v2-1-0">2.1.0</a><a href="#v2-0-1">2.0.1</a><a href="#v2-0-0">2.0.0</a><a href="#release-candidates">Earlier</a>
     </nav>
   </header>
-  <details class="release" id="v2-5-0" open>
+  <details class="release" id="v2-6-0" open>
+    <summary>
+      <h2 id="version-2-6-0-title">Bifrost 2.6.0</h2>
+      <time datetime="2026-12-29">Dec 29, 2026</time>
+    </summary>
+    <p>Firefox gets the most out of this update: its pages stay visible, and showing them takes less work. Encrypted connections are more reliable too.</p>
+    <h3>Firefox and other apps</h3>
+    <ul>
+      <li><strong>No more dark tabs.</strong> A page that opened after its window could stay hidden until the window was resized. Now it shows right away.</li>
+      <li><strong>Pages take less work to show.</strong> Putting a finished picture into the window takes about 1.3 ms instead of 3.1 ms on a wide screen.</li>
+      <li>See-through pictures from apps like Firefox have the right colors now. They came out too dark.</li>
+      <li>An app that changes the kind of picture it draws while it runs gets a new surface for it, as on a phone.</li>
+    </ul>
+    <h3>The CPU core</h3>
+    <ul>
+      <li><strong>Encrypted data no longer gets scrambled.</strong> Once in a while, a short piece came out wrong in a program with several threads, and a game could lose its connection over it.</li>
+      <li><strong>Newer Arm instructions work</strong>, such as those for SHA-3, SHA-512 and half-precision math. Programs that used them without asking first crashed.</li>
+      <li>New code finds its neighbors with less waiting, which saves about 0.5% of the processor time in Android’s app compiler.</li>
+      <li>Two more rare mistakes in programs with several threads are gone.</li>
+      <li>The CPU core is now <strong>FrostJIT 1.5.3</strong>.</li>
+    </ul>
+    <h3>Installing</h3>
+    <ul>
+      <li>After an update with <code>install.sh</code>, the <strong>About</strong> page shows the current license texts, even if Bifrost first came from the AppImage.</li>
+    </ul>
+  </details>
+  <details class="release" id="v2-5-0">
     <summary>
       <h2 id="version-2-5-0-title">Bifrost 2.5.0</h2>
       <time datetime="2026-12-26">Dec 26, 2026</time>

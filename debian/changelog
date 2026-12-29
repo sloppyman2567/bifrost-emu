@@ -1,3 +1,15 @@
+bifrost-emu (2.6.0) UNRELEASED; urgency=medium
+
+  * Make a window's layer again when its opacity changes, so that pages that open late show.
+  * Convert a frame's pixels straight into the window's buffer.
+  * Keep register values when a stop request meets an interpreted instruction such as AES.
+  * Order a load-acquire behind an earlier store-release, and always write in a loop that sets bits.
+  * Run SHA3, SHA512, FP16 and other optional Arm instructions.
+  * Find the blocks a new block links to in a flat table.
+  * Update Bifrost's license texts beside an AppImage's in make install.
+
+ -- sloppyman2567 <sloppyman2567@users.noreply.github.com>  Tue, 29 Dec 2026 13:10:00 -0500
+
 bifrost-emu (2.5.0) UNRELEASED; urgency=medium
 
   * Turn JIT quick start on by default, for games, their helpers and Linux programs.

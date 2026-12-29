@@ -8,6 +8,25 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
+## [2.6.0] — Firefox pages stay visible, and secure connections hold (2026-12-29)
+
+- **Firefox tabs no longer turn dark.** A page that opened after its window could stay hidden until you resized the window. Other apps
+  that show a video or a web page in part of their window could have the same problem.
+- **Firefox needs less processor time to show a page.** Putting a finished picture into the window takes about 1.3 ms instead of 3.1 ms
+  on a wide screen. Other apps that draw the way Firefox does gain too.
+- See-through pictures from such apps have the right colors now. They came out too dark.
+- **Encrypted data no longer comes out wrong once in a while.** In a program with several threads, a short piece could be scrambled, and
+  a game could lose its connection over it.
+- Two more rare mistakes in programs with several threads are fixed: a value could be read too early, and a loop that marks things
+  as done could skip a write.
+- **Newer Arm instructions work**, such as those for SHA-3, SHA-512 and half-precision math. Programs that use them without asking first
+  used to crash.
+- New code is connected to the code around it with less waiting. It saves about 0.5% of the processor time in Android's app compiler.
+- The CPU core is now **FrostJIT 1.5.3**.
+- An app that changes the kind of picture it draws while it runs gets a new surface for it, as on a phone.
+- After an update with `install.sh`, the **About** page shows the current license texts, also if you first installed Bifrost with the
+  AppImage.
+
 ## [2.5.0] — games and programs start sooner (2026-12-26)
 
 - **JIT quick start** is on by default, for games, their helpers and Linux programs. Subway Surfers loads about 13% sooner with it,

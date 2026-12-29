@@ -1,6 +1,6 @@
 # Roadmap
 
-Source version: **2.5.0**.
+Source version: **2.6.0**.
 
 What we want to work on next. Nothing here is a promise or a release date. What already changed is in the [changelog](CHANGELOG.md), and older plans
 are in the [archive](../archive/roadmap-2026-11-25.md).
