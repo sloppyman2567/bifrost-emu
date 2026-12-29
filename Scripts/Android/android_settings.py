@@ -329,12 +329,17 @@ WINDOW_ENVIRONMENT = ("BIFROST_ANDROID_WINDOW_STATE", "BIFROST_ANDROID_WINDOW_MO
                       "BIFROST_ANDROID_AMD_ETC2", "BIFROST_GPU_NAME", "BIFROST_ANDROID_NOTIFICATIONS")
 
 
-def disk_cache_used(environment):
-    """Bytes of stored translations of every app (PersistentCache::init picks the folder)."""
+def disk_cache_folder(environment, package=""):
+    """Where the translations of every app, or of one, are stored (PersistentCache::init picks the same folder)."""
     folder = environment.get("BIFROST_JIT_DISK_CACHE_DIR", "")
     if not folder.startswith("/"):
         cache = environment.get("XDG_CACHE_HOME", "")
         folder = os.path.join(cache if cache.startswith("/") else os.path.expanduser("~/.cache"), "bifrost/jit")
+    return os.path.join(folder, package)
+
+
+def disk_cache_used(folder):
+    """Bytes of the stored translations in a folder; 0 without one."""
     total = 0
     for path, _, names in os.walk(folder):
         for name in names:

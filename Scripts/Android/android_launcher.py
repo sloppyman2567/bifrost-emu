@@ -23,7 +23,7 @@ import android_gamepad
 import android_paths
 import android_updates
 from android_package import PACKAGE, ROOT
-from android_settings import (BACK_KEYS, DEVICE_PROPERTIES, DISK_CACHE_LIMIT, DISK_CACHE_LIMITS, disk_cache_used, ENTER_KEYS, GPU_NAMES, GRAPHICS_APIS, GRAPHICS_CARDS, JIT_CARRIES, JIT_DISK_CACHE_SIZES, JIT_DISK_CACHES, JIT_QUICK_STARTS, JIT_REGIONS, NETWORKS, PHONES, RESOLUTIONS, ROTATIONS, FRAME_RATES, STATS_MODES, WINDOW_MODES,
+from android_settings import (BACK_KEYS, DEVICE_PROPERTIES, DISK_CACHE_LIMIT, DISK_CACHE_LIMITS, disk_cache_folder, disk_cache_used, ENTER_KEYS, GPU_NAMES, GRAPHICS_APIS, GRAPHICS_CARDS, JIT_CARRIES, JIT_DISK_CACHE_SIZES, JIT_DISK_CACHES, JIT_QUICK_STARTS, JIT_REGIONS, NETWORKS, PHONES, RESOLUTIONS, ROTATIONS, FRAME_RATES, STATS_MODES, WINDOW_MODES,
                               CONTROLLERS, NOTIFICATIONS,
                               device_facts, load as load_settings, save as save_settings)
 from android_processes import media_destinations, shared_folder
@@ -154,6 +154,12 @@ def grid_metrics(width, minimum=MIN_CARD, maximum=MAX_CARD):
     """Columns and card width that fill `width`: cards stretch between `minimum` and `maximum`."""
     columns = max(1, (width + GAP) // (minimum + GAP))
     return columns, min(maximum, (width - (columns - 1) * GAP) // columns)
+
+
+def stored_size(size):
+    """How much translated code an app has stored, in words."""
+    if not size: return "Nothing saved yet"
+    return f"{size / (1 << 30):.1f} GiB" if size >= 1 << 30 else f"{max(1, round(size / (1 << 20)))} MiB"
 
 
 def poll_wait(minimized, active, busy):
@@ -854,6 +860,13 @@ def settings_dialog(window, app, settings):
                                           "Default follows [jit] disk_cache_mb in bifrost.toml, normally 1 GB. "
                                           "The limit for all apps is in the Library menu under Disk cache limit.")
             speed.addRow("JIT disk cache size", self.disk_cache_mb)
+            stored = disk_cache_folder(os.environ, app["package"]); used = self.cache_used = disk_cache_used(stored)
+            self.cache_folder = QPushButton("Open folder"); self.cache_folder.setEnabled(used > 0)
+            self.cache_folder.setToolTip("This app's saved code. You can delete it while the app isn't running: the next start is only slower.")
+            self.cache_folder.clicked.connect(lambda: window.open_path(stored))
+            cache_row = QHBoxLayout(); cache_row.setSpacing(8)
+            cache_row.addWidget(self.cache_folder); cache_row.addWidget(dim(QLabel(stored_size(used)))); cache_row.addStretch(1)
+            speed.addRow("Cache folder", cache_row)
             self.carry = Choice()
             for name, text in JIT_CARRIES: self.carry.addItem(text, name)
             self.carry.setCurrentIndex(max(0, self.carry.findData(settings.get("jit_carry", "default"))))
@@ -1071,6 +1084,9 @@ def settings_dialog(window, app, settings):
                 "Performance": [
                     choice("Graphics card", self.graphics_card),
                     choice("JIT disk cache", self.disk_cache), choice("JIT disk cache size", self.disk_cache_mb), limit,
+                    *([] if android_gamepad.in_game_mode() else      # Game Mode shows no file manager
+                      [PadRow("Open JIT cache folder", lambda: stored_size(self.cache_used), lambda d: self.cache_folder.click() if d > 0 else None,
+                              self.cache_folder.isEnabled)]),
                     choice("JIT Carry", self.carry), choice("JIT regions", self.regions), choice("JIT quick start", self.quick_start),
                     action("Benchmarks…", lambda: window.show_benchmarks(app))],
                 "Compatibility": [
@@ -2741,12 +2757,15 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 return size + (f" ({', '.join(words)})" if words else "")
             own, unit = self.cache_limit, now.split(" ", 1)[1]
             offered = now in DISK_CACHE_LIMITS
+            folder = disk_cache_folder(os.environ); used = disk_cache_used(folder)
             sheet = self.show_sheet("Disk cache limit", [
                 *[(tags(size), functools.partial(self.set_disk_cache_limit, size), True, "") for size in DISK_CACHE_LIMITS],
                 ("Custom…" if offered else f"Custom ({own}, current)…", lambda: self.ask_disk_cache_limit(own if unit == "MB" else ""), True, ""),
+                *([] if android_gamepad.in_game_mode() else      # Game Mode shows no file manager
+                  [("Open folder", lambda: self.open_path(folder), used > 0, "")]),
                 ("Cancel", None, True, "")],
                 "Saved code helps apps start faster. All apps share this space, and the least recently used is removed first.\n"
-                f"In use: {disk_cache_used(os.environ) / (1 << 30):.1f} GiB")
+                f"In use: {used / (1 << 30):.1f} GiB")
             sheet.rows[DISK_CACHE_LIMITS.index(now) if offered else len(DISK_CACHE_LIMITS)].setFocus()      # a stray press changes nothing
 
         def ask_disk_cache_limit(self, size=""):

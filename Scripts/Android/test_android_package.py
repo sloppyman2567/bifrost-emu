@@ -2385,6 +2385,28 @@ class LauncherLibraryTests(unittest.TestCase):
         widget = self.qt.focusWidget()
         return type(widget).__name__ + (":" + widget.text() if type(widget).__name__ == "QPushButton" else "")
 
+    def test_the_jit_cache_folder_opens_from_the_settings_and_the_limit(self):
+        window, opened = self.pad_window(layout="desktop"), []
+        cache = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        window.open_path = opened.append
+        app = window.apps[0]; folder = cache / app["package"]; (folder / "build").mkdir(parents=True)
+        self.assertEqual([self.launcher.stored_size(size) for size in (0, 5, 300 << 20, 3 << 29)],
+                         ["Nothing saved yet", "1 MiB", "300 MiB", "1.5 GiB"])
+        with patch.dict(os.environ, {"BIFROST_JIT_DISK_CACHE_DIR": str(cache)}):
+            self.assertFalse(self.settings_dialog(window).cache_folder.isEnabled())        # a folder with nothing in it
+            with open(folder / "build/main.bin", "wb") as file: file.truncate(300 << 20)
+            self.settings_dialog(window).cache_folder.click()
+            window.cache_limit = "8 GiB"; window.read_disk_cache_limit = lambda: "8 GiB"
+            window.disk_cache_limit(); self.settle()
+            next(row for row in window.sheet.rows if row.name.text() == "Open folder").step(1); self.settle(lambda: len(opened) > 1)
+            window = self.pad_window(layout="big"); window.open_path = opened.append
+            row = next(row for row in self.settings_dialog(window).pad_rows if row.name.text() == "Open JIT cache folder")
+            self.assertEqual(row.shown.text(), "300 MiB")
+            row.step(1)
+            with patch.object(self.launcher.android_gamepad, "in_game_mode", return_value=True):        # it has no file manager
+                self.assertNotIn("Open JIT cache folder", [row.name.text() for row in self.settings_dialog(window).pad_rows])
+        self.assertEqual([str(path).rstrip("/") for path in opened], [str(folder), str(cache), str(folder)])
+
     def test_the_pad_edits_the_desktop_settings_dialog_a_check_box_a_combo_box_and_the_tabs(self):
         import android_gamepad as pads
         from qt_binding.QtWidgets import QTabWidget
@@ -2695,8 +2717,8 @@ class LauncherLibraryTests(unittest.TestCase):
         seen = set(shown())
         self.press(window, pads.RIGHT_SHOULDER)
         self.assertEqual((dialog.pad_tab, self.row()), ("Performance", "Graphics card"))
-        self.assertEqual(shown(), ["Graphics card", "JIT disk cache", "JIT disk cache size", "Disk cache limit for all apps…", "JIT Carry", "JIT regions",
-                                   "JIT quick start", "Benchmarks…", "Save", "Cancel"])
+        self.assertEqual(shown(), ["Graphics card", "JIT disk cache", "JIT disk cache size", "Disk cache limit for all apps…", "Open JIT cache folder", "JIT Carry",
+                                   "JIT regions", "JIT quick start", "Benchmarks…", "Save", "Cancel"])
         self.assertEqual(dialog.pad_rows[[row.name.text() for row in dialog.pad_rows].index("Disk cache limit for all apps…")].shown.text(), "20,000 MB")
         self.press(window, pads.DPAD_UP); self.press(window, pads.DPAD_DOWN)
         self.assertIn(self.row(), shown())                                               # Up and Down stay on the tab
@@ -2895,7 +2917,7 @@ echo "$2" | tr -d , > {limit}; echo "saved"; echo "Note: something overrides thi
         with patch.dict(os.environ, {"BIFROST_JIT_DISK_CACHE_DIR": str(cache)}):
             window.launcher_menu(); self.settle()
             next(row for row in window.sheet.rows if row.name.text() == "Disk cache limit…").step(1); self.settle(lambda: window.sheet)
-            self.assertEqual(names(), ["2 GiB", "4 GiB", "8 GiB (default, current)", "16 GiB", "32 GiB", "64 GiB", "Custom…", "Cancel"])
+            self.assertEqual(names(), ["2 GiB", "4 GiB", "8 GiB (default, current)", "16 GiB", "32 GiB", "64 GiB", "Custom…", "Open folder", "Cancel"])
             self.assertTrue(window.sheet.rows[2].hasFocus())                 # a stray press changes nothing
             self.assertIn("In use: 1.5 GiB", window.sheet.note.text())
             window.sheet.rows[3].step(1); self.settle(saved("16 GiB"))
@@ -7240,6 +7262,8 @@ class PackageTests(unittest.TestCase):
             else:
                 desktop.user("NotificationClosed", "uu", number, 2)
 
+        # The app hides itself, and HOME would open the library on the desktop.
+        self.enterContext(patch("android_launcher.activate_launcher"))
         environment = test_android_notify.private_bus(self)
         desktop = test_android_notify.FakeDesktop(environment, user)
         self.addCleanup(desktop.close)

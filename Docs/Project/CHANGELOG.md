@@ -20,6 +20,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   "Recently played".
 - **Notifications work both ways.** Click one to open the app at the right place, use its buttons, or dismiss it, and the app knows.
 - An app that opens a page it already has open goes back to it, instead of opening a second copy.
+- **You can open the JIT disk cache from the library.** An app's **Settings → Performance** shows how much it stores and has a button for
+  its folder. **Library menu → Disk cache limit** opens the folder of all apps.
 - **The statistics show each app on its own.** With Firefox open, a game's memory, GPU load and video memory used to include
   Firefox's too.
 - See-through pictures from apps like Firefox have the right colors now. They came out too dark.
