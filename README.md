@@ -4,7 +4,7 @@
 
 # bifrost-emu
 
-Play Android games and run ARM64 Linux programs on an ordinary x86_64 Linux PC.
+Play Android games, use Android apps and run ARM64 Linux programs on an ordinary x86_64 Linux PC.
 
 [Website](https://sloppyman2567.github.io/bifrost-emu/) · [Install](Docs/Players/INSTALL.md) · [Play an APK](Docs/Players/ANDROID_APK.md) · [What has been run](Docs/Players/COMPATIBILITY.md) · [Screenshots](Docs/Players/SCREENSHOTS.md) · [Changelog](Docs/Project/CHANGELOG.md)
 
@@ -70,7 +70,7 @@ runs, and a picture or a video if you can.
 | Some phone features are missing | Sound and video work, but there's no camera, GPS or motion sensor, so you can't steer a game by tilting. |
 | Google sign-in | It works in several games, such as Zenless Zone Zero and Arknights, but can fail in others. |
 | ARM64 only | An app that ships only 32-bit ARM or x86 code cannot start. |
-| x86_64 Linux only | Other distributions should work, but only Ubuntu 24.04 is tested in CI; see the [support matrix](Docs/Players/SUPPORT.md). |
+| Linux distributions | Most newer ones should work. Our automatic tests run on Ubuntu 24.04; see the [support page](Docs/Players/SUPPORT.md). |
 
 > [!WARNING]
 > Read the [security model](Docs/Project/SECURITY.md) before running a program you do not trust.
