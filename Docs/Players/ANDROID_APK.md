@@ -1,7 +1,9 @@
-# Play Android games with Asgard
+# Use Android games and apps with Asgard
 
 <a name="setup-and-use"></a>
 <a name="installing-asgard"></a>
+
+This page says "game", but it all works the same for other apps, such as Firefox.
 
 Already installed Bifrost with Asgard? Open a terminal and run:
 
@@ -23,7 +25,9 @@ text or picture you copied, even a password. To prevent that, turn off **Share t
 
 <a name="the-asgard-command"></a>
 
-## Play from the terminal
+<a name="play-from-the-terminal"></a>
+
+## Start a game from the terminal
 
 Replace the path with yours. Keep the quotes if the name contains spaces.
 
@@ -66,6 +70,9 @@ Select a game, open **Settings**, save your changes and restart the game. **F11*
   Subway Surfers request the [optional faster version](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#managed-time-conversion) by default.
 - **Want a shortcut?** Enable the desktop application menu option.
 - **Want to see FPS?** Turn on **Show FPS, load and temperatures** and choose a **Stats layout**.
+  The **RAM** and **VRAM** rows are for your whole PC. What the game itself uses is in the small text below them.
+- **Too many notifications, or none?** An app asks before it shows notifications on your desktop. To change your answer, use
+  **Notifications**. Clicking one doesn't open the app yet.
 
 [All settings and defaults](../Development/Android/ANDROID_APK_REFERENCE.md#per-app-settings) · [Gamepad controls](../Development/Android/ANDROID_APK_REFERENCE.md#gamepad) · [Desktop shortcuts](../Development/Android/ANDROID_APK_REFERENCE.md#menu-entries-2026-11-04)
 

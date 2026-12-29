@@ -32,7 +32,7 @@ The terminal options are `--cli` and `--uninstall`. Linux libraries are separate
 ### Build from source
 
 For Android games, use an x86_64 Linux desktop with working graphics drivers. You need Git and Python 3.12 or newer.
-Expect a 1.3 GB Android download. Allow several GB of free space for setup, plus room for your games.
+Expect about 550 MB of downloads. Allow several GB of free space for setup, plus room for your games.
 On Bazzite, [start in a container](#an-immutable-fedora-such-as-bazzite).
 
 Check your CPU. This should print both `fma` and `sse4_1`:
@@ -204,7 +204,7 @@ the method you installed with:
 - **Debian packages:** rebuild and install the new packages [as below](#debian-and-ubuntu-packages), including `asgard-setup` for Android.
 - **AppImage:** skip Git. Run the newer installer.
 
-Keep Bifrost and Asgard together. An update can download the Android image again if the old one is incompatible.
+Keep Bifrost and Asgard together. An update can download the Android files again if the old ones no longer fit.
 To update a game instead, [install the new file over it](ANDROID_APK.md#which-file-do-i-need).
 
 ## Remove

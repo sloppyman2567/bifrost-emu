@@ -16,22 +16,21 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   on a wide screen. Other apps that draw the way Firefox does gain too.
 - **Firefox no longer counts as playing a game.** Your PC may turn off its screen and go to sleep while Firefox or another app that isn't a
   game is just open. A video in it still keeps the screen on, and so does any game while it runs.
-  The library no longer calls every app a game either: it says **Open**, "Running" and "Recently opened" instead of **Play**,
-  "Playing" and "Recently played".
+- **The library fits apps that aren't games.** It says **Open**, "Running" and "Recently opened" instead of **Play**, "Playing" and
+  "Recently played".
 - **The statistics show each app on its own.** With Firefox open, a game's memory, GPU load and video memory used to include
   Firefox's too.
-- See-through pictures from such apps have the right colors now. They came out too dark.
+- See-through pictures from apps like Firefox have the right colors now. They came out too dark.
 - **Encrypted data no longer comes out wrong once in a while.** In a program with several threads, a short piece could be scrambled, and
   a game could lose its connection over it.
-- Two more rare mistakes in programs with several threads are fixed: a value could be read too early, and a loop that marks things
-  as done could skip a write.
+- Two more rare mistakes in programs with several threads are gone.
 - **Newer Arm instructions work**, such as those for SHA-3, SHA-512 and half-precision math. Programs that use them without asking first
   used to crash.
-- New code is connected to the code around it with less waiting, which saves a little processor time while something loads.
+- Loading takes a little less processor time.
 - The CPU core is now **FrostJIT 1.5.3**.
 - **Setting up Android games downloads about 350 MB instead of 1.1 GB.** Setup now gets only the Android files that Asgard uses, from
   our GitHub. If that doesn't work, it takes the whole image from SourceForge, as before.
-- An app that changes the kind of picture it draws while it runs gets a new surface for it, as on a phone.
+- An app can switch to another picture format while it runs, as on a phone.
 - Two apps opened at the same moment both start. Right after an update, the second one could stop with "Media routing changed".
 - After an update with `install.sh`, the **About** page shows the current license texts, also if you first installed Bifrost with the
   AppImage.

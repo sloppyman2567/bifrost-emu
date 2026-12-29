@@ -172,7 +172,7 @@ if [ -z "$MODE" ] && [ "$REUSE_BUILD" = 0 ]; then
     say "${BOLD}What would you like to install?${RESET}"
     say "Everything goes under $PREFIX."
     say "  1) bifrost-emu              run ARM64 Linux programs (default)"
-    say "  2) bifrost-emu + Asgard     also Android games and apps (about 1.3 GB of downloads)"
+    say "  2) bifrost-emu + Asgard     also Android games and apps (about 550 MB of downloads)"
     say "  3) reuse existing build     install Bifrost + Asgard from what is already built"
     while :; do
         printf 'Choice [1/2/3, Enter = 1]: '
@@ -306,7 +306,7 @@ run make install PREFIX="$PREFIX" || die "installing to $PREFIX failed (is it wr
 # ── Asgard ─────────────────────────────────────────────────────────────
 if [ "$MODE" = asgard ]; then
     step "Installing Asgard (the Android layer)"
-    note "about 1.3 GB of pinned downloads the first time; an interrupted run resumes"
+    note "about 550 MB of downloads the first time; an interrupted run resumes"
     run make provision-asgard PREFIX="$PREFIX" || die "Asgard setup failed; run this again to resume the downloads"
 fi
 

@@ -37,7 +37,7 @@ You'll need x86_64 Linux with glibc 2.38 or newer, a CPU with SSE4.1 and FMA3, a
 [Check requirements or choose another install method](Docs/Players/INSTALL.md).
 
 Drop an APK, APKM, APKS or XAPK into the library, select the game and choose **Open**.
-To install and play directly, run `bifrost-emu "$HOME/Downloads/My Game.apk"` with your own file path.
+To install and start it from a terminal, run `bifrost-emu "$HOME/Downloads/My Game.apk"` with your own file path.
 
 ### Build from source
 
@@ -90,5 +90,5 @@ runs, and a picture or a video if you can.
 
 ## License
 
-The original code is under the [0BSD license](LICENSE): use it for anything, no credit needed. Reused Android material keeps its own licence, and so do third-party
+The original code is under the [0BSD license](LICENSE): use it for anything, no credit needed. Reused Android material keeps its own license, and so do third-party
 fixtures and game assets: see [LICENSES/](LICENSES/README.md) and the [third-party notes](Docs/Project/THIRD_PARTY.md).
