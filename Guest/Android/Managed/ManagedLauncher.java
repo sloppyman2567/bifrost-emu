@@ -152,6 +152,22 @@ public final class ManagedLauncher {
     static { windows.hoverIcons(cursors::hover); }
     // Guest/Android/Adapters/activity_window.c: Bifrost syscall 0x100E ops 2 and 3.
     private static native int openWindow(int width, int height);
+    // BIFROST_WINDOW_AWAKE_* (Include/Bifrost/AndroidWindowPlugin.h).
+    private static final int AWAKE_NO = 0, AWAKE_GAME = 1, AWAKE_SCREEN_ON = 2;
+    private static int awake = AWAKE_NO;  // what the desktop was last told
+
+    // A phone turns its screen off when nobody touches it, unless an app keeps it on. The desktop does not see a gamepad as
+    // somebody there, so a game keeps it on by itself; any other app does so when it asks for it, as for a video.
+    private static void syncAwake() {
+        ApplicationInfo app = installed.applicationInfo;
+        boolean game = app.category == ApplicationInfo.CATEGORY_GAME || (app.flags & ApplicationInfo.FLAG_IS_GAME) != 0;
+        int now = game ? AWAKE_GAME : windows.keepScreenOn() || power.screenOn() ? AWAKE_SCREEN_ON : AWAKE_NO;
+        if (now == awake) return;
+        awake = now;
+        int error = setAwake(now);
+        System.out.println("APP_AWAKE " + (now == AWAKE_GAME ? "game" : now == AWAKE_SCREEN_ON ? "screen on" : "no")
+                + (error != 0 ? " (" + error + ")" : ""));
+    }
     private static native int setWindowIdentity(byte[] titleUtf8, int[] argb, int width, int height);
     private static native int pollWindow(long[] event);
     private static native int connectedGamepad(long[] event);
@@ -164,6 +180,7 @@ public final class ManagedLauncher {
     // Op 24: the pointer shape over the window, a BIFROST_WINDOW_CURSOR_* value.
     private static native int setCursor(int cursor);
     private static native int windowMetrics(long[] metrics); // pixel width, height, density dpi
+    private static native int setAwake(int reason);
     private static native int systemTheme(); // the desktop's colour scheme: 2 dark, 1 light, 0 unknown
     // Ops 31 and 32: new desktop clipboard text into out (its length, 0 none), and the app's copy ("" takes it back).
     private static native int takeClipboard(byte[] out);
@@ -2197,6 +2214,7 @@ public final class ManagedLauncher {
                     activities.pollTask();
                     traceWebViews(activities.all());
                     dumpViews(activities.all());
+                    syncAwake();
                     windows.render();
                 } catch (Exception error) {
                     error.printStackTrace();

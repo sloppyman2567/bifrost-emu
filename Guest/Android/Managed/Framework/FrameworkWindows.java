@@ -419,6 +419,13 @@ final class FrameworkWindows {
     }
 
     // ActivityRecord.isClientVisible for the window's Activity.
+    /** Whether a window on the screen asks to keep it on (RootWindowContainer.handleNotObscuredLocked's mHoldScreen). */
+    synchronized boolean keepScreenOn() {
+        for (Popup popup : popups)
+            if ((popup.attrs.flags & WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0 && visible(popup)) return true;
+        return false;
+    }
+
     private synchronized boolean activityVisible(Popup popup) {
         for (Popup each = popup; each != null; each = each.parent)
             if (each.attrs.token != null && stoppedApps.contains(each.attrs.token)) return false;

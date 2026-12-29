@@ -125,6 +125,8 @@ public:
 
     // Backend owns its host window; no SDL pointer crosses this interface.
     bool open_host_window();
+    // The same for a native app without the managed launcher. Nothing says what it is, so it keeps the screen on as a game does.
+    bool open_native_app_window();
     // Android density for the window: 160 dpi per host pixel per desktop unit.
     int32_t density_dpi() const;
     // Pixel size of the display holding the window (Android's max bounds),
@@ -267,6 +269,8 @@ public:
     // The pointer shape over the window (a BIFROST_WINDOW_CURSOR_* value), sent when the app's view
     // under the mouse resolves a different pointer icon.
     int set_cursor(int cursor);
+    // Whether the desktop's screen must stay on (a BIFROST_WINDOW_AWAKE_* reason), sent when it changes.
+    int set_awake(int reason);
 
     // ── NativeActivity lifecycle (v2) ──────────────────────────────────
     // ANativeActivityCallbacks slots (MODERN NDK layout — the first five

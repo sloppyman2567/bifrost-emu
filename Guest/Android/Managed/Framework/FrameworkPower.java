@@ -72,6 +72,15 @@ final class FrameworkPower implements FrameworkServices.Call {
         return level == 1 || level == 6 || level == 10 || level == 26;
     }
 
+    /** Whether the app holds a wake lock that keeps the screen on, bright or dim. */
+    synchronized boolean screenOn() {
+        for (Lock lock : locks.values()) {
+            int level = lock.flags & 0xffff;
+            if (level == 6 || level == 10 || level == 26) return true;  // SCREEN_DIM, SCREEN_BRIGHT, FULL
+        }
+        return false;
+    }
+
     private static void workSource(Object value) throws Exception {
         if (value != null && !(Boolean) WorkSource.class.getMethod("isEmpty").invoke(value))
             throw new SecurityException("Wake lock attribution requires UPDATE_DEVICE_STATS");

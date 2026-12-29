@@ -437,6 +437,11 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   never break input delivery. An app's own bitmap cursor is not carried. Keep `FrameworkCursors`, the C enum and
   the SDL mapping together; `MANAGED_CURSORS_OK` (`ManagedServiceBatch`), `test_managed_dialog_and_popup_windows`,
   `make test-android-sdl-backend` and `make test-android-window-plugin` cover it.
+- Staying awake: only a game (`CATEGORY_GAME` or `FLAG_IS_GAME`) keeps the desktop's screen on by itself, since a gamepad does not
+  count as activity there. Other apps follow Android: `FrameworkWindows.keepScreenOn` or `FrameworkPower.screenOn`.
+  `ManagedLauncher.syncAwake` sends changes (op 39, `APP_AWAKE` in the log). Covered by
+  `test_managed_view_window_and_surface_lifecycle`, `test_managed_surface_view_takes_every_producer_format` and
+  `make test-android-sdl-backend`.
 - Shared libraries: the jars come from the pinned image (`SHARED_LIBRARIES` digests in `android_framework.py`, added in
   place to an existing runtime like the shell) and must stay read-only in every managed root, or ART refuses them. An
   app's `<uses-library>` is resolved in `FrameworkSharedLibraries` into `sharedLibraryInfos`; setting `sharedLibraryFiles`

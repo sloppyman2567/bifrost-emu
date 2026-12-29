@@ -6360,6 +6360,7 @@ class PackageTests(unittest.TestCase):
                           '<action android:name="org.bifrost.fixture.FILES"/></intent-filter></provider>')
         required = ' android:isSplitRequired="true"' if not split else ""
         application_class = f' android:name="{activity}$App"' if managed is True and not split else ""
+        if managed == "ManagedSurfaceFormats" and not split: application_class = ' android:appCategory="game"'
         job_permission = ('<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>'
                           '<uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>'
                           '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>'
@@ -6368,6 +6369,8 @@ class PackageTests(unittest.TestCase):
         if managed == "ManagedPlayServices":
             # microG's GServicesProvider checks that its caller requests this.
             job_permission = '<uses-permission android:name="com.google.android.providers.gsf.permission.READ_GSERVICES"/>'
+        if managed == "ManagedViews":
+            job_permission = '<uses-permission android:name="android.permission.WAKE_LOCK"/>'
         if managed == "ManagedGeometry":
             job_permission = '<uses-permission android:name="android.permission.INTERNET"/>'
         if managed == "ManagedActivities":
@@ -7171,6 +7174,9 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(text.count("MANAGED_VIEWS_SURFACE_DESTROYED"), 3)
         # A legacy view animation ends: the window's draw time advances with each draw.
         self.assertIn("MANAGED_VIEWS_ANIMATION_END", text)
+        # The app is no game: the desktop may turn its screen off, but not while the view that asks for it shows or the app
+        # holds a screen wake lock.
+        self.assertEqual(re.findall(r"APP_AWAKE (.*)", text), ["screen on", "no"] * 3)
 
     def test_managed_surface_view_takes_every_producer_format(self):
         # A SurfaceView's queue is an opaque ImageReader read through the HardwareBuffer, so a producer that changes format
@@ -7189,6 +7195,8 @@ class PackageTests(unittest.TestCase):
         self.assertNotRegex(text, r"FATAL EXCEPTION|AssertionError")
         self.assertIn("SURFACE_FORMATS_DONE", text, text[-30000:])
         self.assertNotIn("SURFACE_FORMATS_FAILED", text)
+        # Its manifest says it is a game: the desktop's screen stays on from its first frame.
+        self.assertEqual(re.findall(r"APP_AWAKE (.*)", text), ["game"])
         # The first producer is a real VP9 decoder, as in a video app: it decoded and rendered frames into the view.
         self.assertRegex(text, r"SURFACE_FORMATS_CODEC frames=[1-9]", text[-30000:])
         for marker in ("APP_SURFACE_REARM", "APP_SURFACE_UNREADABLE", "has been abandoned"):

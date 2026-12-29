@@ -256,6 +256,13 @@ static int32_t set_cursor(void *instance, int32_t cursor) {
     record(line);
     return 0;
 }
+static int32_t set_awake(void *instance, int32_t reason) {
+    (void)instance;
+    char line[32];
+    snprintf(line, sizeof(line), "awake %d", reason);
+    record(line);
+    return 0;
+}
 static int32_t poll_clipboard(void *instance, const char **utf8, uint32_t *length) {
     (void)instance;
     if (mode("clipboard")) { *utf8 = "from plugin"; *length = 11; return 1; }
@@ -311,7 +318,9 @@ const bifrost_android_window_plugin_v2 *bifrost_android_window_plugin_get_api(ui
         create, destroy, open_window, close_window, resize, binding, poll_window,
         show_popup, remove_popup, set_text_input, poll_text, set_task_visible, set_cursor, poll_gamepad,
         poll_clipboard, set_clipboard, clipboard_image_offered, read_clipboard_image, set_clipboard_image,
-        rumble_gamepad};
+        rumble_gamepad, set_awake};
+    // Everything but staying awake (before set_awake was appended).
+    if (mode("no-awake")) api.struct_size = offsetof(bifrost_android_window_plugin_v2, set_awake);
     // Everything but the motors (before rumble_gamepad was appended).
     if (mode("no-rumble")) api.struct_size = offsetof(bifrost_android_window_plugin_v2, rumble_gamepad);
     // The clipboard's text without its picture (before clipboard_image_offered was appended).

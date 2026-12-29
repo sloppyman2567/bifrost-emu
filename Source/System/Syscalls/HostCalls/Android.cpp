@@ -207,7 +207,7 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                 } catch (const EmuError&) { ret_host(-EFAULT); }
             }
             else if (cpu.regs[0] == 7) { // Native-only launcher: acquire its owned window.
-                ret_host(manager.open_host_window() ? manager.from_surface() : 0);
+                ret_host(manager.open_native_app_window() ? manager.from_surface() : 0);
             }
             else if (cpu.regs[0] == 8) { // Managed audio: started host output streams.
                 ret_host(static_cast<int64_t>(emu.audio().active_streams()));
@@ -472,6 +472,10 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
             else if (cpu.regs[0] == 24) { // Managed pointer shape: a BIFROST_WINDOW_CURSOR_* value.
                 if (cpu.regs[1] > INT32_MAX) ret_host(-EINVAL);
                 else ret_host(manager.set_cursor(static_cast<int>(cpu.regs[1])));
+            }
+            else if (cpu.regs[0] == 39) { // Managed display: keep the desktop's screen on, a BIFROST_WINDOW_AWAKE_* reason.
+                if (cpu.regs[1] > INT32_MAX) ret_host(-EINVAL);
+                else ret_host(manager.set_awake(static_cast<int>(cpu.regs[1])));
             }
             else if (cpu.regs[0] == 25) { // Acquired YUV_420_888 image: convert the visible region to ARGB and present it.
                 try {

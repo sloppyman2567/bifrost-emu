@@ -72,7 +72,7 @@ bool DisplayThunk::ensure_android_window() {
     if (!impl_ || !impl_->mem) return false;
     auto& mgr = frost::AndroidSurfaceManager::instance();
     mgr.set_memory(impl_->mem);
-    if (!mgr.open_host_window()) return false;
+    if (!mgr.open_native_app_window()) return false;
     return mgr.host_native_window() != 0;
 }
 // One trampoline per table row, found under every soname of its family.

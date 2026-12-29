@@ -223,6 +223,15 @@ The SDL3 backend asks `SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN` when it opens a pad 
 257). SDL ends a rumble by itself when its time is up, at the next event poll and after 65.5 seconds at most, and when the pad is
 closed. The guest side is in [rumble](ANDROID_RUNTIME_REFERENCE.md#rumble-2026-12-24).
 
+### Staying awake (2026-12-29)
+
+V2 descriptors may append `set_awake(instance, reason)` after `rumble_gamepad`. `reason` is a `bifrost_android_window_awake` value:
+no, a game runs, or the app asked to keep the screen on. Any other value is `-EINVAL` before it reaches a plugin, and a plugin
+without the callback reports `-ENOTSUP`. A window opens with "no", and the host sends changes only. The SDL3 backend turns off
+SDL's own request at the start (`SDL_HINT_VIDEO_ALLOW_SCREENSAVER`) and calls `SDL_DisableScreenSaver` with the reason as its text
+(`SDL_HINT_SCREENSAVER_INHIBIT_ACTIVITY_NAME`). The managed launcher decides (`syncAwake`, op 39); a native app without it counts
+as a game.
+
 ### Visibility (2026-11-07)
 
 A plugin may report `BIFROST_WINDOW_VISIBILITY` (no payload, no new callback): `action` 1 when the window became visible

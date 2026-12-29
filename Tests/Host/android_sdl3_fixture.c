@@ -123,10 +123,14 @@ static void record(const char *event) {
     FILE *file = path ? fopen(path, "a") : NULL;
     if (file) { fprintf(file, "%s\n", event); fclose(file); }
 }
-/* The application name is logged where SDL would hand it to the desktop: each subsystem's start, while it is set. */
-static char app_name[64];
+/* The application name is logged where SDL would hand it to the desktop: each subsystem's start and each request to keep the
+ * screen on, while it is set. */
+static char app_name[64], awake_reason[64];
+static bool allow_screensaver, kept_on;
 bool SDL_SetHint(const char *name, const char *value) {
     if (!strcmp(name, SDL_HINT_APP_NAME)) snprintf(app_name, sizeof(app_name), "app-name %s", value);
+    if (!strcmp(name, SDL_HINT_SCREENSAVER_INHIBIT_ACTIVITY_NAME)) snprintf(awake_reason, sizeof(awake_reason), "awake %s", value);
+    if (!strcmp(name, SDL_HINT_VIDEO_ALLOW_SCREENSAVER)) allow_screensaver = !strcmp(value, "1");
     return true;
 }
 bool SDL_ResetHint(const char *name) {
@@ -141,6 +145,19 @@ bool SDL_InitSubSystem(SDL_InitFlags flags) {
         return true;
     }
     record("video-init");
+    if (!allow_screensaver) record("awake by itself");
+    return true;
+}
+bool SDL_DisableScreenSaver(void) {
+    if (kept_on) return true;  /* as SDL: the first request and its reason stay */
+    kept_on = true;
+    if (app_name[0]) record(app_name);
+    record(awake_reason);
+    return true;
+}
+bool SDL_EnableScreenSaver(void) {
+    if (kept_on) record("awake-end");
+    kept_on = false;
     return true;
 }
 void SDL_QuitSubSystem(SDL_InitFlags flags) { record(flags & SDL_INIT_GAMEPAD ? "gamepad-quit" : "video-quit"); }

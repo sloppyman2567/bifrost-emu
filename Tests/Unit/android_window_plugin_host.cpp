@@ -283,6 +283,10 @@ int main(int argc, char **argv) {
       CHECK(no_picture && no_picture->set_clipboard("x") == 0 && !no_picture->clipboard_image_offered());
       CHECK(no_picture->read_clipboard_image(clip) == -ENOTSUP && no_picture->set_clipboard_image("x") == -ENOTSUP);
     }
+    mode("no-awake");
+    auto no_awake = frost::load_android_window_backend(argv[1], error);
+    CHECK(no_awake && no_awake->set_awake(BIFROST_WINDOW_AWAKE_GAME) == -ENOTSUP && no_awake->set_cursor(0) == 0);
+    CHECK(no_awake->set_awake(BIFROST_WINDOW_AWAKE_COUNT) == -EINVAL);
     // A plugin from before set_cursor still loads and everything else works.
     mode("no-cursor");
     auto no_cursor = frost::load_android_window_backend(argv[1], error);

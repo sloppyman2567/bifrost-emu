@@ -40,6 +40,12 @@ enum bifrost_android_window_text_kind {
 #define BIFROST_WINDOW_CLIPBOARD_MAX (256u * 1024u)
 /* The largest picture (a PNG) carried either way (read_clipboard_image, set_clipboard_image). */
 #define BIFROST_WINDOW_CLIPBOARD_IMAGE_MAX (64u * 1024u * 1024u)
+/* Reasons for set_awake: a game is running, or the app asked to keep the
+ * screen on (a video, for example). */
+enum bifrost_android_window_awake {
+    BIFROST_WINDOW_AWAKE_NO = 0, BIFROST_WINDOW_AWAKE_GAME = 1, BIFROST_WINDOW_AWAKE_SCREEN_ON = 2,
+    BIFROST_WINDOW_AWAKE_COUNT
+};
 /* Pointer shapes for set_cursor: the nearest of the host toolkit's own system
  * cursors; an app's own bitmap cursor is not carried. */
 enum bifrost_android_window_cursor {
@@ -186,6 +192,11 @@ typedef struct bifrost_android_window_plugin_v2 {
      * a motor on without focus, or another negative errno. */
     int32_t (*rumble_gamepad)(void *instance, uint32_t device, uint32_t strong, uint32_t weak,
                               uint32_t duration_ms);
+    /* Optional. Whether the desktop's screen must stay on, and why: a
+     * bifrost_android_window_awake value (anything else is -EINVAL). A window
+     * opens with BIFROST_WINDOW_AWAKE_NO, and the host sends changes only.
+     * 0=success, negative errno=failure. */
+    int32_t (*set_awake)(void *instance, int32_t reason);
 } bifrost_android_window_plugin_v2;
 /* Smallest valid v2 descriptor: every required callback, no optional ones. */
 #define BIFROST_ANDROID_WINDOW_PLUGIN_V2_MIN_SIZE \

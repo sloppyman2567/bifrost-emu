@@ -133,6 +133,13 @@ int32_t AndroidSurfaceManager::density_dpi() const {
     return ratio > 0 ? static_cast<int32_t>(std::lround(160.0 * ratio)) : 160;
 }
 
+bool AndroidSurfaceManager::open_native_app_window() {
+    if (ready()) return true;
+    if (!open_host_window()) return false;
+    window_backend_->set_awake(BIFROST_WINDOW_AWAKE_GAME);
+    return true;
+}
+
 void AndroidSurfaceManager::display_size(int32_t& width, int32_t& height) const {
     int32_t display_w = 0, display_h = 0;
     const bool known = window_backend_->display_pixel_size(display_w, display_h);
@@ -151,6 +158,10 @@ int AndroidSurfaceManager::set_task_visible(bool visible) {
 
 int AndroidSurfaceManager::set_cursor(int cursor) {
     return window_backend_->set_cursor(cursor);
+}
+
+int AndroidSurfaceManager::set_awake(int reason) {
+    return window_backend_->set_awake(reason);
 }
 
 int AndroidSurfaceManager::set_window_identity(const std::string& title, const uint8_t* rgba,

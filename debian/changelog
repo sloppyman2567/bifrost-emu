@@ -2,6 +2,7 @@ bifrost-emu (2.6.0) UNRELEASED; urgency=medium
 
   * Make a window's layer again when its opacity changes, so that pages that open late show.
   * Convert a frame's pixels straight into the window's buffer.
+  * Keep the desktop awake for games, and for other apps only when they ask for it.
   * Keep register values when a stop request meets an interpreted instruction such as AES.
   * Order a load-acquire behind an earlier store-release, and always write in a loop that sets bits.
   * Run SHA3, SHA512, FP16 and other optional Arm instructions.

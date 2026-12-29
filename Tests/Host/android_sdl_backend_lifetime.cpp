@@ -738,16 +738,21 @@ int main() {
     CHECK(first->resize(320, 240, true) == 0);
     first->close(); first->close(); first.reset();
   }
-  // The desktop is asked to stay awake in the name of the app's menu entry; what starts later has SDL's own name again.
+  // The desktop is asked to stay awake only when told, in the name of the app's menu entry and with the reason of the moment.
   {
     std::ofstream(log, std::ios::trunc).close();
     setenv("SDL_APP_ID", "asgard-org.example.game", 1);
     auto named = frost::make_sdl_android_window_backend();
+    CHECK(named->set_awake(BIFROST_WINDOW_AWAKE_GAME) == -ENODEV);  // no window yet
     CHECK(named->open("named", 800, 600) == 0);
+    CHECK(contents(log) == "video-init\nwindow-create\ngamepad-init\n");
+    std::ofstream(log, std::ios::trunc).close();
+    CHECK(named->set_awake(BIFROST_WINDOW_AWAKE_SCREEN_ON) == 0 && named->set_awake(BIFROST_WINDOW_AWAKE_GAME) == 0);
+    CHECK(named->set_awake(BIFROST_WINDOW_AWAKE_NO) == 0 && named->set_awake(BIFROST_WINDOW_AWAKE_NO) == 0);
+    CHECK(named->set_awake(-1) == -EINVAL && named->set_awake(BIFROST_WINDOW_AWAKE_COUNT) == -EINVAL);
     unsetenv("SDL_APP_ID");
-    const std::string calls = contents(log), name = "app-name asgard-org.example.game\n";
-    CHECK(calls.find(name + "video-init\n") == 0 && calls.find(name, name.size()) == std::string::npos);
-    CHECK(calls.find("gamepad-init\n") != std::string::npos);
+    const std::string name = "app-name asgard-org.example.game\n";
+    CHECK(contents(log) == name + "awake Keeping the screen on\nawake-end\n" + name + "awake Playing a game\nawake-end\n");
   }
   std::puts("android_sdl_backend_lifetime: SDL3 checks and 256 teardown cycles passed");
 }

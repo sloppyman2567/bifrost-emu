@@ -14,6 +14,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   that show a video or a web page in part of their window could have the same problem.
 - **Firefox needs less processor time to show a page.** Putting a finished picture into the window takes about 1.3 ms instead of 3.1 ms
   on a wide screen. Other apps that draw the way Firefox does gain too.
+- **Firefox no longer counts as playing a game.** Your PC may turn off its screen and go to sleep while Firefox or another app that isn't a
+  game is just open. A video in it still keeps the screen on, and so does any game while it runs.
 - See-through pictures from such apps have the right colors now. They came out too dark.
 - **Encrypted data no longer comes out wrong once in a while.** In a program with several threads, a short piece could be scrambled, and
   a game could lose its connection over it.

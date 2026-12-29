@@ -698,7 +698,9 @@ The window, systemd scope and desktop record all use `asgard-PACKAGE`. The recor
 `NoDisplay=true` hides it from the menu. The game uses its own PNG, or Asgard converts an adaptive, JPEG
 or WebP icon to `desktop-icon.png` with Qt. If there’s no usable icon, the desktop can use a generic one.
 An explicit `SDL_APP_ID` overrides the window ID.
-While a game runs, SDL asks the desktop to stay awake. That request carries the same ID, so KDE's power widget
+A game keeps the desktop's screen on while it runs. An app is a game when its manifest says so (`appCategory="game"` or
+`isGame`). Any other app keeps it on only while it asks Android to, with `FLAG_KEEP_SCREEN_ON` on a visible window or a screen wake
+lock, as for a video. The request carries the same ID, so KDE's power widget
 shows the record's name and icon. Set `SDL_APP_NAME` to use another name there.
 
 Install and icon refresh update the record. Uninstall removes it. Older installs get a missing record on their

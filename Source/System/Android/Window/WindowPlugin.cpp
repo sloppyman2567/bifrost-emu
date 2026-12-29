@@ -62,6 +62,13 @@ public:
       return -ENOTSUP;
     return status(api_.set_cursor(instance_, cursor));
   }
+  int set_awake(int reason) override {
+    if (reason < 0 || reason >= BIFROST_WINDOW_AWAKE_COUNT) return -EINVAL;
+    if (api_.struct_size < offsetof(bifrost_android_window_plugin_v2, set_awake)
+                              + sizeof(api_.set_awake) || !api_.set_awake)
+      return -ENOTSUP;
+    return status(api_.set_awake(instance_, reason));
+  }
   int poll_clipboard(std::string &text) override {
     if (!api_.poll_clipboard) return -ENOTSUP;
     const char *utf8 = nullptr;

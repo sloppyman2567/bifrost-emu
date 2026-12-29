@@ -67,6 +67,10 @@ int32_t set_cursor(void *instance, int32_t cursor) {
   try { return static_cast<AndroidWindowBackend *>(instance)->set_cursor(cursor); }
   catch (...) { return -EIO; }
 }
+int32_t set_awake(void *instance, int32_t reason) {
+  try { return static_cast<AndroidWindowBackend *>(instance)->set_awake(reason); }
+  catch (...) { return -EIO; }
+}
 int32_t poll_clipboard(void *instance, const char **utf8, uint32_t *length) {
   static std::string text;  // valid until the next call, as the ABI allows
   try {
@@ -107,7 +111,8 @@ const bifrost_android_window_plugin_v2 api = {
     BIFROST_ANDROID_WINDOW_ABI_V2, sizeof(api), "sdl3-egl-plugin",
     create, destroy, open, close, resize, binding, poll, show_popup, remove_popup,
     set_text_input, poll_text, set_task_visible, set_cursor, nullptr,
-    poll_clipboard, set_clipboard, clipboard_image_offered, read_clipboard_image, set_clipboard_image};
+    poll_clipboard, set_clipboard, clipboard_image_offered, read_clipboard_image, set_clipboard_image,
+    nullptr, set_awake};
 }
 extern "C" __attribute__((visibility("default")))
 const bifrost_android_window_plugin_v2 *bifrost_android_window_plugin_get_api(uint32_t host_abi) {

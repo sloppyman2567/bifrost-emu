@@ -76,7 +76,7 @@ PadCursorMode current_pad_cursor_mode() {
   X(StartTextInput) X(StopTextInput) X(SetTextInputArea) X(PeepEvents) \
   X(PushEvent) X(GetScancodeFromName) X(GetKeyFromScancode) X(SetWindowAspectRatio) X(GetModState) X(SetWindowFullscreen) \
   X(AddEventWatch) X(RemoveEventWatch) X(SetX11EventHook) \
-  X(CreateSystemCursor) X(SetCursor) X(DestroyCursor) X(ShowCursor) X(HideCursor) \
+  X(EnableScreenSaver) X(DisableScreenSaver) X(CreateSystemCursor) X(SetCursor) X(DestroyCursor) X(ShowCursor) X(HideCursor) \
   X(OpenGamepad) X(CloseGamepad) X(GetGamepadName) X(GetGamepadVendor) X(GetGamepadProduct) \
   X(GetGamepadProperties) X(GetBooleanProperty) X(RumbleGamepad) \
   X(GetClipboardText) X(SetClipboardText) X(HasClipboardData) X(GetClipboardData) X(SetClipboardData) X(free)
@@ -840,6 +840,28 @@ public:
     return -ENOTSUP;
 #endif
   }
+  int set_awake(int reason) override {
+#if defined(BIFROST_USE_SDL3)
+    if (reason < 0 || reason >= BIFROST_WINDOW_AWAKE_COUNT) return -EINVAL;
+    if (!window_) return -ENODEV;
+    // SDL keeps the request it made, with its reason: another reason needs a new one.
+    if (!sdl_.EnableScreenSaver()) return fail("EnableScreenSaver");
+    if (reason == BIFROST_WINDOW_AWAKE_NO) return 0;
+    // The request carries the application's name: this program's file name unless told otherwise. A desktop looks that name
+    // up as a menu entry to show the app's own name and icon, so meanwhile it is the app's entry (SDL_APP_ID). Afterwards it
+    // is not: the sound mixer shows the name as it is.
+    const char *entry = std::getenv("SDL_APP_ID");
+    if (entry && *entry) sdl_.SetHint(SDL_HINT_APP_NAME, entry);  // SDL_APP_NAME, if set, wins
+    sdl_.SetHint(SDL_HINT_SCREENSAVER_INHIBIT_ACTIVITY_NAME,
+                 reason == BIFROST_WINDOW_AWAKE_GAME ? "Playing a game" : "Keeping the screen on");
+    const bool kept = sdl_.DisableScreenSaver();
+    sdl_.ResetHint(SDL_HINT_APP_NAME);
+    return kept ? 0 : fail("DisableScreenSaver");
+#else
+    (void)reason;
+    return -ENOTSUP;
+#endif
+  }
   int poll_clipboard(std::string &text) override {
 #if defined(BIFROST_USE_SDL3)
     if (!window_ || !clipboard_stale_ || !(sdl_.GetWindowFlags(window_) & SDL_WINDOW_INPUT_FOCUS)) return 0;
@@ -1079,14 +1101,8 @@ public:
     if (window_) return -EBUSY;
     if (!sdl_.load()) return -ENOSYS;
     sdl_.SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
-    // Starting video makes SDL ask the desktop to stay awake, in the name of the application: this program's file name
-    // unless told otherwise. A desktop looks that name up as a menu entry to show the app's own name and icon, so
-    // meanwhile it is the app's entry (SDL_APP_ID). Afterwards it is not: the sound mixer shows the name as it is.
-    const char *entry = std::getenv("SDL_APP_ID");
-    if (entry && *entry) sdl_.SetHint(SDL_HINT_APP_NAME, entry);  // SDL_APP_NAME, if set, wins
-    const bool video = sdl_.InitSubSystem(SDL_INIT_VIDEO);
-    sdl_.ResetHint(SDL_HINT_APP_NAME);
-    if (!video) return fail("video initialization");
+    sdl_.SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1");  // not every app is a game: set_awake asks when it must stay on
+    if (!sdl_.InitSubSystem(SDL_INIT_VIDEO)) return fail("video initialization");
     // How this app's window was when it last closed. A maximised one opens maximised, before the app starts, so the app's
     // first size is the one it keeps: a game that lays out its first screen once (Cocos2d-x) or is not resizable (its panel
     // is the opening size) is never told a second one. A portrait window opens in its own shape and is maximised afterwards
