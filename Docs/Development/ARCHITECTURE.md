@@ -475,7 +475,7 @@ decoder or syscall dispatch table can reasonably remain large.
 | `Tools/CodeGen/` | Table specifications, generators and consistency checks |
 | `Tools/Fetch/` | Toolchain/header fetchers, and the SDL3 source build (`fetch-sdl3.py`) |
 | `Tools/Reference/` | Independent instruction and reference implementation utilities |
-| `Assets/Branding/` | The project icon (`bifrost-emu-icon.svg`) and the 1280×640 GitHub social preview card |
+| `Assets/Branding/` | The project icon (`bifrost-emu-icon.svg`; the library has its own, `Scripts/Android/asgard-icon.svg`) and the 1280×640 GitHub social preview card |
 | `Tools/Site/` | The project site (home, install, games, screenshots, changelog and JIT pages, with a collapsible sidebar): `build-site.py` builds it from `Docs/Players/COMPATIBILITY.md`, `Docs/Development/PERFORMANCE.md`, `Docs/Players/SCREENSHOTS.md`, `compatibility.json` and the version into `layout.html` (sidebar) with `home.html`, `install.html`, `games.html`, `screenshots.html`, `changelog.html` and `jit.html` (`.github/workflows/pages.yml` deploys it) |
 | `Tests/Unit/`, `Tests/Apps/`, `Tests/Asm/` | Guest fixtures, application probes and assembly tests |
 | `Tests/Host/` | Native host checks and Java framework probe sources |

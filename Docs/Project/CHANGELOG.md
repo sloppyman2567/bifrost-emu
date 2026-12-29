@@ -16,6 +16,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   on a wide screen. Other apps that draw the way Firefox does gain too.
 - **Firefox no longer counts as playing a game.** Your PC may turn off its screen and go to sleep while Firefox or another app that isn't a
   game is just open. A video in it still keeps the screen on, and so does any game while it runs.
+- **Asgard has its own icon**, in the library window and the application menu. The menu entry is now called **Asgard** instead of
+  "Bifrost Android apps".
 - **The library fits apps that aren't games.** It says **Open**, "Running" and "Recently opened" instead of **Play**, "Playing" and
   "Recently played".
 - **Notifications work both ways.** Click one to open the app at the right place, use its buttons, or dismiss it, and the app knows.

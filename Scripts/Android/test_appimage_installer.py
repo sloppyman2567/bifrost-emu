@@ -42,7 +42,8 @@ class InstallerStepTests(unittest.TestCase):
         self.prefix, app = self.root / "prefix", self.root / "app"
         files = {"payload/bin/bifrost-emu": "", "payload/bin/bifrost-app": "", "payload/lib/bifrost/library.so": "",
                  "payload/linux-setup/setup.sh": "", "runtime/java/release": "", "runtime/tools/bin/debugfs": "",
-                 "licenses/README.txt": "", "licenses/common-licenses/GPL-3": "", "bifrost-emu-icon.svg": "", "payload/asgard/Tools/Android/android_framework.py": FRAMEWORK,
+                 "licenses/README.txt": "", "licenses/common-licenses/GPL-3": "", "bifrost-emu-icon.svg": "", "payload/asgard/Scripts/Android/asgard-icon.svg": "<svg/>",
+                 "payload/asgard/Tools/Android/android_framework.py": FRAMEWORK,
                  "payload/asgard/Tools/Android/android_art.py": "", "payload/asgard/Tools/Android/android_microg.py": "",
                  "payload/asgard/Scripts/Setup/install-asgard.py": INSTALL}
         for name, text in files.items():
@@ -78,6 +79,18 @@ class InstallerStepTests(unittest.TestCase):
         shutil.rmtree(self.prefix / "share/bifrost/asgard")         # the real install-asgard.py removes it
         installer.Installer(self.prefix, True, log=self.log.append).uninstall()
         self.assertFalse(licenses.exists())
+
+    def test_the_menu_entry_has_asgards_name_and_icon_and_leaves_with_it(self):
+        entry, icons = self.root / "data/applications" / installer.ENTRY, self.prefix / installer.ICONS
+        icons.mkdir(parents=True); (icons / "bifrost-emu.svg").touch()          # what versions before 2.6.0 used
+        self.install()
+        lines = entry.read_text().splitlines()
+        self.assertIn("Name=Asgard", lines)
+        self.assertIn(f"Icon={icons / 'bifrost-asgard.svg'}", lines)
+        self.assertEqual([path.name for path in icons.iterdir()], ["bifrost-asgard.svg"])
+        shutil.rmtree(self.prefix / "share/bifrost/asgard")         # the real install-asgard.py removes it
+        installer.Installer(self.prefix, True, log=self.log.append).uninstall()
+        self.assertEqual((entry.exists(), list(icons.iterdir())), (False, []))
 
     def test_an_update_names_android_only_when_its_files_change(self):
         self.install()

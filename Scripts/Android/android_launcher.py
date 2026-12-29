@@ -1387,6 +1387,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
     except ImportError as error:
         raise ValueError("The desktop launcher requires PySide6 or PyQt6; the CLI works without it") from error
     application.setApplicationName("Asgard")
+    application.setDesktopFileName("bifrost-asgard")      # its menu entry (Tools/AppImage/installer.py): Wayland takes the taskbar icon from there
     icon_size, spacing = 88, GAP
     base_font, base_palette = QFont(application.font()), QPalette(application.palette())
 
@@ -1606,7 +1607,9 @@ def build(state, application, settings=None, pads=None, *, emu=None):
         glyph_cache[key] = icon
         return icon
 
-    application.setWindowIcon(glyph("play", "accent"))
+    own_icon = QIcon(str(Path(__file__).with_name("asgard-icon.svg")))
+    # Some distributions package Qt's SVG support apart from PyQt6.
+    application.setWindowIcon(glyph("play", "accent") if own_icon.pixmap(64, 64).isNull() else own_icon)
 
     compat_data = {"stamp": None, "data": None}
 

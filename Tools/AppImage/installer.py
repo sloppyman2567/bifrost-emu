@@ -48,6 +48,7 @@ def load_json(path, default):
 BUILD = load_json(APPDIR / "BUILD.json", {})
 VERSION = BUILD.get("version") or "unknown"
 ENTRY = "bifrost-asgard.desktop"
+ICONS = "share/icons/hicolor/scalable/apps"
 RECORD = "share/bifrost/appimage-install.json"
 ASGARD_MARKER = "share/bifrost/asgard/.asgard-install"
 LICENSES = "share/bifrost/licenses"      # of everything this AppImage carries; the library's About page opens it
@@ -452,12 +453,13 @@ class Installer:
         self.write_entry()
 
     def write_entry(self):
-        icon = self.prefix / "share/icons/hicolor/scalable/apps/bifrost-emu.svg"
-        replace_file(APPDIR / "bifrost-emu-icon.svg", icon)
+        icon = self.prefix / ICONS / "bifrost-asgard.svg"
+        replace_file(PAYLOAD / "asgard/Scripts/Android/asgard-icon.svg", icon)
+        (self.prefix / ICONS / "bifrost-emu.svg").unlink(missing_ok=True)      # the entry's icon before 2.6.0
         entry = data_home() / "applications" / ENTRY
         entry.parent.mkdir(parents=True, exist_ok=True)
-        entry.write_text("[Desktop Entry]\nType=Application\nName=Bifrost Android apps\n"
-                         "Comment=Install and play Android apps with bifrost-emu\n"
+        entry.write_text("[Desktop Entry]\nType=Application\nName=Asgard\n"
+                         "Comment=Install and open Android apps with Bifrost\n"
                          f"Exec={self.prefix / 'bin/asgard'} launcher\nIcon={icon}\nTerminal=false\n"
                          "Categories=Game;Emulator;\n")
         self.log(f"Added '{entry.stem}' to the application menu")
@@ -498,7 +500,7 @@ class Installer:
                      "--prefix", self.prefix, "--uninstall", cwd=PAYLOAD / "asgard")
         for path in (self.prefix / "bin/bifrost-emu", self.prefix / "bin/bifrost-app",
                      data_home() / "applications" / ENTRY, self.prefix / RECORD,
-                     self.prefix / "share/icons/hicolor/scalable/apps/bifrost-emu.svg"):
+                     self.prefix / ICONS / "bifrost-asgard.svg", self.prefix / ICONS / "bifrost-emu.svg"):
             path.unlink(missing_ok=True)
         for library in (PAYLOAD / "lib/bifrost").iterdir():
             (self.prefix / "lib/bifrost" / library.name).unlink(missing_ok=True)
