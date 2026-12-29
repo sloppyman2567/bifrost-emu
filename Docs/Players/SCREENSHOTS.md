@@ -4,7 +4,7 @@ User-supplied captures, not benchmarks, from October to December 2026. More are 
 [SpongeBob](../Apps/spongebob.md#screenshots-2026-11-01), [Azur Lane](../Apps/azur-lane.md#screenshots-2026-10-14) and
 [Umamusume](../Apps/umamusume.md#screenshots-2026-11-01) galleries. The project site shows the same pictures.
 
-<img src="../Images/SubwaySurfers-2026-12-22/gameplay-tv.webp" alt="Subway Surfers gameplay" width="800"><br><sub>Subway Surfers at over 160 FPS (Android)</sub>
+<img src="../Images/SubwaySurfers-2026-12-29/gameplay-tv.webp" alt="Subway Surfers gameplay" width="800"><br><sub>Subway Surfers at about 165 FPS (Android)</sub>
 
 <table>
 <tr>

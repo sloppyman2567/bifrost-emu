@@ -13,7 +13,7 @@ Play Android games, use Android apps and run ARM64 Linux programs on an ordinary
 [![Android games: 21 of 24 playable](https://img.shields.io/badge/Android%20games-21%20of%2024%20playable-brightgreen.svg)](Docs/Players/COMPATIBILITY.md)
 [![License: 0BSD](https://img.shields.io/badge/license-0BSD-blue.svg)](LICENSE)
 
-<img src="Docs/Images/SubwaySurfers-2026-12-22/gameplay-tv.webp" alt="Subway Surfers at over 160 FPS on a desktop PC (Android)" width="800">
+<img src="Docs/Images/SubwaySurfers-2026-12-29/gameplay-tv.webp" alt="Subway Surfers at about 165 FPS on a desktop PC (Android)" width="800">
 <br>
 <img src="Docs/Images/AzurLane-2026-11-01/home.png" alt="Azur Lane home screen (Android)" width="32%">
 <img src="Docs/Images/Neverball-2026-10-04/gameplay.png" alt="Neverball gameplay (Linux)" width="32%">
