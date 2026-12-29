@@ -30,7 +30,7 @@ and a picture or a video if you can. Its version and your graphics card help too
 | Plants vs. Zombies FREE 3.19.0 | Android, Cocos2d-x, OpenGL ES | Maintainer-reported playable, and works fine. Use 2.4.1 or newer: older versions ignore clicks and touches in this game. |
 | Doki Doki Literature Club 1.3.11.1 | Android, Ren'Py (SDL2, GLES) | Maintainer-confirmed play into the story, with clean sound. It keeps the shape it opened at, because resizing turns images black (the game's own resize code). |
 | Hungry Shark Evolution 14.5.0, Hungry Shark World 8.2.6 | Android | Maintainer-reported stable gameplay in both. Hungry Shark World has good performance, signs in to Google Play Games, keeps its progress and mostly gets through ads without trouble. |
-| Firefox 159.0 | Android | Web pages open and scroll in short sessions. Downloads, picking a picture to upload, and copying and pasting pictures work. Videos play. Signing in hasn’t been tried. |
+| Firefox 159.0 | Android | Web pages open and scroll in short sessions. Downloads, picking a picture to upload, and copying and pasting pictures work. Videos play, and signing in to a Google account works. |
 | YouTube 21.42.247 | Android | Shows the home screen, searches and plays video; not confirmed as fully working. |
 | [Oddmar](../Apps/oddmar.md) | Android, Unity/IL2CPP | Maintainer-confirmed gameplay, very stable, with very good performance. |
 | Family Island 2026440.1.95596 | Android, Defold | Maintainer-reported playable: stable and smooth. Performance depends on your PC. It keeps the shape it opened at, because a later resize keeps the old layout until the next scene. |

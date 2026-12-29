@@ -47,7 +47,7 @@ a mouse, a keyboard, a touchscreen or a gamepad. Linux games run too; you start 
 ### More games
 
 - Zenless Zone Zero: find a way to draw its picture at full size.
-- Firefox and YouTube: try signing in, narrow windows and longer sessions.
+- Firefox and YouTube: try narrow windows and longer sessions, and signing in to YouTube.
 - Try more game engines, with resizing and pausing.
 
 ### Setup and the app library
