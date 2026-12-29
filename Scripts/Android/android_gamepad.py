@@ -349,16 +349,18 @@ def connect(window, application, backend):
     return reader
 
 
-def focus_ring(dialog, only=None):
+def focus_ring(dialog, only=None, moved=None):
     """Draw a ring around the widget that has the focus inside `dialog`. Check boxes and combo boxes show no focus of their
     own under the library's stylesheet, and someone steering with a pad cannot tell where they are. The stylesheet turns off
     Qt's own mark on the buttons of a dialog with the `focusring` property: Fusion draws a second box inside the ring.
     Only for someone who steers: it appears with the first Tab, arrow or pad press, and a click hides it again.
     Up and Down walk the dialog, as the pad's do. Qt would change a closed combo box with them, and do nothing on the tabs.
-    The library window has it too, for the widgets `only` says yes to: its cards show the focus themselves, and it moves it itself."""
+    Return does what Space does on a button, check box or list. Qt hands it on to what the widget is in: a dialog saved and closed.
+    The library window has it too, for the widgets `only` says yes to: its cards show the focus themselves, and it moves it itself.
+    `moved` is told the widget the ring is around, or None."""
     from qt_binding.QtCore import QEvent, QObject, QPoint, QRect, QTimer, Qt
     from qt_binding.QtGui import QKeyEvent, QRegion
-    from qt_binding.QtWidgets import QAbstractItemView, QAbstractScrollArea, QApplication, QFrame, QScrollBar
+    from qt_binding.QtWidgets import QAbstractButton, QAbstractItemView, QAbstractScrollArea, QApplication, QComboBox, QFrame, QScrollBar
 
     application = QApplication.instance()
     dialog.setProperty("focusring", True)
@@ -375,6 +377,18 @@ def focus_ring(dialog, only=None):
         try: application.focusChanged.disconnect(place)
         except (TypeError, RuntimeError): pass
 
+    def around_now(widget):
+        ring.setVisible(widget is not None)
+        if moved is not None: moved(widget)
+
+    def press(widget, event):
+        """Return or Enter on a button, check box or list. True once handled; a key held down presses it once."""
+        opens = isinstance(widget, QComboBox) and not widget.isEditable()
+        if event.key() not in (Qt.Key.Key_Return, Qt.Key.Key_Enter) or event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier \
+                or not opens and not isinstance(widget, QAbstractButton): return False
+        if not event.isAutoRepeat(): widget.showPopup() if opens else widget.click()
+        return True
+
     def walk(widget, event):
         """Up or Down on the widget with the focus: on to the previous or next one. True once handled."""
         down = event.key() == Qt.Key.Key_Down
@@ -390,10 +404,10 @@ def focus_ring(dialog, only=None):
         try:
             widget = application.focusWidget()
             if widget is None or widget is ring or not dialog.isAncestorOf(widget) or not widget.isVisible():
-                ring.hide(); return
+                around_now(None); return
             follow.watch(widget)
             if not steering[0] or only is not None and not only(widget):
-                ring.hide(); return
+                around_now(None); return
             around = lambda inner: QRect(inner.mapTo(dialog, QPoint(0, 0)), inner.size()).adjusted(-4, -3, 4, 3)
             frame = seen = around(widget)
             parent = widget.parentWidget()
@@ -401,8 +415,8 @@ def focus_ring(dialog, only=None):
                 if isinstance(parent, QAbstractScrollArea): seen = seen.intersected(around(parent.viewport()))
                 parent = parent.parentWidget()
             if seen.isEmpty():
-                ring.hide(); return
-            ring.setGeometry(frame); ring.setMask(QRegion(seen.translated(-frame.topLeft()))); ring.show(); ring.raise_()
+                around_now(None); return
+            ring.setGeometry(frame); ring.setMask(QRegion(seen.translated(-frame.topLeft()))); around_now(widget); ring.raise_()
         except RuntimeError:
             release()    # the dialog was deleted without finishing: its slot must not outlive it (PyQt aborts on a slot's exception)
 
@@ -426,7 +440,8 @@ def focus_ring(dialog, only=None):
                 elif event.reason() == Qt.FocusReason.MouseFocusReason: steering[0] = False
             if steering[0] != was or kind in (QEvent.Type.Resize, QEvent.Type.Move, QEvent.Type.LayoutRequest, QEvent.Type.Show):
                 QTimer.singleShot(0, place)
-            return kind == QEvent.Type.KeyPress and only is None and watched is self.widget and walk(watched, event)
+            if kind != QEvent.Type.KeyPress or watched is not self.widget: return False
+            return press(watched, event) or only is None and walk(watched, event)
 
     follow = Follow(dialog); dialog.installEventFilter(follow)
     application.focusChanged.connect(place)

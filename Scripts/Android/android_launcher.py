@@ -1458,6 +1458,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
         QFrame#card {{ background: palette(base); border: 2px solid transparent; border-radius: 14px; }}
         QFrame#card:hover {{ border-color: palette(mid); }}
         QFrame#card:focus, QFrame#card[selected="true"] {{ border-color: palette(highlight); }}
+        QFrame#card[selected="true"][inside="true"] {{ border-color: transparent; }}
         QLabel#badge {{ background: palette(mid); color: white; border-radius: 9px; padding: 2px 10px; font-weight: 600; }}
         QLabel#badge[state="running"] {{ background: #1f9d55; }}
         QLabel#badge[state="starting"] {{ background: #d9730d; }}
@@ -1871,7 +1872,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
         def keyPressEvent(self, event):
             key, package = event.key(), self.app["package"]
             moves = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
-            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space): self.window.activate_card(self.app)
+            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+                if application.focusWidget() in (self, None): self.window.activate_card(self.app)       # not for something in it
             elif key == Qt.Key.Key_Up and self.window.big: self.window.focus_hero()     # the app's own Open, just above
             elif key == Qt.Key.Key_Down and not self.window.big and not android_gamepad.pad_pressing(application):
                 self.window.focus_card_button(self)                                     # a pad has Y for what these do
@@ -2018,6 +2020,10 @@ def build(state, application, settings=None, pads=None, *, emu=None):
 
         def set_selected(self, value):
             self.setProperty("selected", value); restyle(self)
+
+        def set_inside(self, value):
+            """Whether the focus ring is around one of its buttons: the card shows no outline of its own then."""
+            if bool(self.property("inside")) != value: self.setProperty("inside", value); restyle(self)
 
     class Tile(CardInput, QWidget):
         """An app in the gamepad layout's row: its icon alone, larger and ringed while it is the focused app, with a dot while
@@ -2377,7 +2383,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.developer_box = self.build_developer(); outer.addWidget(self.developer_box)
             outer.addWidget(self.build_hints())
             self.setCentralWidget(body)
-            android_gamepad.focus_ring(self, lambda widget: not self.big and isinstance(widget, (QPushButton, QToolButton)))
+            android_gamepad.focus_ring(self, lambda widget: not self.big and isinstance(widget, (QPushButton, QToolButton)), self.ring_moved)
             # Nothing is selected on launch, and clicking empty space leaves the search box.
             body.setFocusPolicy(Qt.FocusPolicy.ClickFocus); body.setFocus()
             self.drop_hint = QLabel("<div style='font-size: 22pt; font-weight: 600'>Drop to install</div>"
@@ -3239,6 +3245,10 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                     or self.search.cursorPosition() != (0 if step < 0 else len(self.search.text()))): return False      # within the text
             stops[max(0, min(len(stops) - 1, stops.index(widget) + step))].setFocus()
             return True
+
+        def ring_moved(self, widget):
+            for card in self.cards.values():
+                if isinstance(card, Card): card.set_inside(widget is not None and widget.parentWidget() is card)
 
         def focus_card_button(self, card):
             stops = card.stops()

@@ -2536,10 +2536,35 @@ class LauncherLibraryTests(unittest.TestCase):
         # The pad goes from row to row: it has a button for the app's menu.
         window.cards[names[0]].setFocus(); self.press(window, pads.DPAD_DOWN); self.assertEqual(self.qt.focusWidget().app["package"], names[columns])
 
+    def test_enter_presses_the_button_with_the_focus_and_nothing_else(self):
+        from qt_binding.QtCore import QEvent, Qt
+        from qt_binding.QtGui import QKeyEvent
+        from qt_binding.QtTest import QTest
+        for layout in ("desktop", "gamepad"):
+            window = self.pad_window(layout=layout); played, pressed = [], []
+            window.act = lambda app: played.append(app["package"]); card = window.cards[window.order[0]]
+            for button in (window.hero_settings,) if window.big else (*(stop for stop in window.header_stops if stop is not window.search), card.gear, card.history):
+                button.setEnabled(True); button.blockSignals(True)          # its own window stays closed
+                with patch.object(type(button), "click", lambda self: pressed.append(self)):
+                    for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                        button.setFocus(); QTest.keyClick(button, key); self.settle()
+                    self.qt.sendEvent(button, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier, "", True))     # held
+                button.blockSignals(False); self.assertEqual((pressed, played), ([button] * 2, []), button.text()); pressed.clear()
+            button = window.hero_play if window.big else card.action
+            button.setFocus(); QTest.keyClick(button, Qt.Key.Key_Return); self.assertEqual(len(played), 1)
+        window = self.pad_window(layout="desktop"); card = window.cards[window.order[0]]
+        with patch.object(window, "configure") as configure:
+            card.gear.setFocus(); QTest.keyClick(card.gear, Qt.Key.Key_Return); configure.assert_called_once_with(card.app)
+        # The card has no outline of its own while the ring is around one of its buttons.
+        outline = lambda: card.grab().toImage().pixelColor(card.width() // 2, 0).name()
+        card.setFocus(); self.settle(); shown = outline()
+        QTest.keyClick(card, Qt.Key.Key_Down); self.settle(); self.assertTrue(card.action.hasFocus()); self.assertNotEqual(outline(), shown)
+        QTest.keyClick(card.action, Qt.Key.Key_Up); self.settle(); self.assertEqual(outline(), shown)
+
     def test_up_and_down_walk_a_settings_dialog_and_change_nothing(self):
         from qt_binding.QtCore import Qt
         from qt_binding.QtTest import QTest
-        from qt_binding.QtWidgets import QComboBox, QTabWidget
+        from qt_binding.QtWidgets import QComboBox, QPushButton, QTabWidget
         window = self.pad_window(layout="desktop"); window.apps[0]["launcher"] = "managed_activity"
         dialog = self.settings_dialog(window); tabs = dialog.findChild(QTabWidget)
         def press(key): QTest.keyClick(self.qt.focusWidget(), key); self.settle(); return self.qt.focusWidget()
@@ -2555,6 +2580,12 @@ class LauncherLibraryTests(unittest.TestCase):
         press(Qt.Key.Key_Left); self.assertIs(press(Qt.Key.Key_Down), dialog.window_mode)
         press(Qt.Key.Key_Space); popup = self.qt.activePopupWidget(); self.assertIsNotNone(popup)      # Space opens a list, where they choose
         press(Qt.Key.Key_Down); press(Qt.Key.Key_Return); self.assertEqual(dialog.window_mode.currentIndex(), 1)
+        # So does Enter, and it ticks a check box: neither saves and closes the dialog. On Save it does.
+        dialog.window_mode.setFocus(); press(Qt.Key.Key_Return); popup = self.qt.activePopupWidget(); self.assertIsNotNone(popup); popup.close()
+        ticked = dialog.stats.isChecked(); dialog.stats.setFocus(); press(Qt.Key.Key_Return)
+        self.assertEqual(dialog.stats.isChecked(), not ticked); self.assertTrue(dialog.isVisible())
+        save = next(button for button in dialog.findChildren(QPushButton) if button.text().replace("&", "") == "Save")
+        save.setFocus(); press(Qt.Key.Key_Return); self.assertFalse(dialog.isVisible())
 
     def test_the_focus_ring_is_only_for_keys_and_the_pad(self):
         import android_gamepad as pads
