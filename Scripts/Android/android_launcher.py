@@ -1462,7 +1462,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
         QFrame#card {{ background: palette(base); border: 2px solid transparent; border-radius: 14px; }}
         QFrame#card:hover {{ border-color: palette(mid); }}
         QFrame#card:focus, QFrame#card[selected="true"] {{ border-color: palette(highlight); }}
-        QFrame#card[selected="true"][inside="true"] {{ border-color: transparent; }}
+        QFrame#card[selected="true"][away="true"] {{ border-color: transparent; }}
         QLabel#badge {{ background: palette(mid); color: white; border-radius: 9px; padding: 2px 10px; font-weight: 600; }}
         QLabel#badge[state="running"] {{ background: #1f9d55; }}
         QLabel#badge[state="starting"] {{ background: #d9730d; }}
@@ -2035,9 +2035,9 @@ def build(state, application, settings=None, pads=None, *, emu=None):
         def set_selected(self, value):
             self.setProperty("selected", value); restyle(self)
 
-        def set_inside(self, value):
-            """Whether the focus ring is around one of its buttons: the card shows no outline of its own then."""
-            if bool(self.property("inside")) != value: self.setProperty("inside", value); restyle(self)
+        def set_away(self, value):
+            """Whether the focus is on something other than a card: the selected card shows no outline then."""
+            if bool(self.property("away")) != value: self.setProperty("away", value); restyle(self)
 
     class Tile(CardInput, QWidget):
         """An app in the gamepad layout's row: its icon alone, larger and ringed while it is the focused app, with a dot while
@@ -2397,7 +2397,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.developer_box = self.build_developer(); outer.addWidget(self.developer_box)
             outer.addWidget(self.build_hints())
             self.setCentralWidget(body)
-            android_gamepad.focus_ring(self, lambda widget: not self.big and isinstance(widget, (QPushButton, QToolButton)), self.ring_moved)
+            android_gamepad.focus_ring(self, lambda widget: not self.big and isinstance(widget, (QPushButton, QToolButton)), self.mark_cards)
             # Nothing is selected on launch, and clicking empty space leaves the search box.
             body.setFocusPolicy(Qt.FocusPolicy.ClickFocus); body.setFocus()
             self.drop_hint = QLabel("<div style='font-size: 22pt; font-weight: 600'>Drop to install</div>"
@@ -3179,6 +3179,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             if keep in self.order: self.cards[keep].setFocus()
             elif hero is not None: hero.setFocus()
             if self.big: QTimer.singleShot(0, self.reveal_selected)      # an app started from Open moves to the front of the row
+            self.mark_cards()                                              # cards made just now know nothing of the focus
 
         def eventFilter(self, watched, event):
             if event.type() == QEvent.Type.KeyPress and not self.big and self.arrow_from(watched, event.key()): return True
@@ -3283,9 +3284,13 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             if card is None or not card.isVisible(): self.focus_card(); return
             (card.history if isinstance(card, Card) and card.history.isEnabled() else card).setFocus(); self.reveal(card)
 
-        def ring_moved(self, widget):
+        def mark_cards(self, *_):
+            """Outline the selected card only while the focus is on a card: not on a button, in the drawer or in a dialog. A menu
+            over a card, and another program's window in front, change nothing."""
+            focused = application.focusWidget()
+            if self.big or focused is None or application.activePopupWidget() is not None: return
             for card in self.cards.values():
-                if isinstance(card, Card): card.set_inside(widget is not None and widget.parentWidget() is card)
+                if isinstance(card, Card): card.set_away(not isinstance(focused, Card))
 
         def focus_card_button(self, card):
             stops = card.stops()

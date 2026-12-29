@@ -2602,6 +2602,7 @@ class LauncherLibraryTests(unittest.TestCase):
         from qt_binding.QtCore import QEvent, Qt
         from qt_binding.QtGui import QKeyEvent
         from qt_binding.QtTest import QTest
+        from qt_binding.QtWidgets import QMenu
         for layout in ("desktop", "gamepad"):
             window = self.pad_window(layout=layout); played, pressed = [], []
             window.act = lambda app: played.append(app["package"]); card = window.cards[window.order[0]]
@@ -2622,6 +2623,15 @@ class LauncherLibraryTests(unittest.TestCase):
         card.setFocus(); self.settle(); shown = outline()
         QTest.keyClick(card, Qt.Key.Key_Down); self.settle(); self.assertTrue(card.action.hasFocus()); self.assertNotEqual(outline(), shown)
         QTest.keyClick(card.action, Qt.Key.Key_Up); self.settle(); self.assertEqual(outline(), shown)
+        # Nor while the focus is in the last session's drawer or in a dialog. A menu over the card leaves it.
+        window.open_drawer(card.app["package"]); self.settle(); self.assertEqual(outline(), shown)
+        window.enter_drawer(); self.settle(); self.assertNotEqual(outline(), shown)
+        window.close_drawer(); card.setFocus(); self.settle(); self.assertEqual(outline(), shown)
+        dialog = self.settings_dialog(window); self.settle(); self.assertNotEqual(outline(), shown)
+        window.render(True); self.settle(); self.assertNotEqual(outline(), shown)
+        dialog.reject(); window.activateWindow(); card.setFocus(); self.settle(); self.assertEqual(outline(), shown)
+        menu = QMenu(window); menu.addAction("One"); menu.popup(card.mapToGlobal(card.rect().center())); self.settle()
+        self.assertEqual(outline(), shown); menu.close()
 
     def test_up_and_down_walk_a_settings_dialog_and_change_nothing(self):
         from qt_binding.QtCore import Qt

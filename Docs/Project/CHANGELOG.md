@@ -33,7 +33,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - With a gamepad you can now read how an app runs and its tips: **Settings → Compatibility → How it runs**. **Open app folder** is on the
   **App** tab.
 - **The arrow keys work everywhere in the desktop layout.** They reach every app, its **Open**, settings and last session buttons,
-  the search box and the buttons at the top, and an outline shows where you are. Enter presses the button you're on, and Esc leaves the
+  the search box and the buttons at the top, and one outline shows where you are. Enter presses the button you're on, and Esc leaves the
   search. In a settings window, Up and Down go to the next setting instead of changing the one you're on; Enter or Space opens a list.
 - An app's **Open** button keeps its size when you open the last session or resize the window.
 - The last session button closes the panel too when you press it again. With the arrow keys, Right goes into the panel and Left back.
