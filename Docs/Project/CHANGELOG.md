@@ -40,7 +40,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   a game could lose its connection over it.
 - **Newer Arm instructions work**, such as those for SHA-3, SHA-512 and half-precision math. Programs that use them without asking first
   used to crash.
-- The CPU core is now **FrostJIT 1.5.3**.
+- The CPU core is now **FrostJIT 1.5.4**.
 - **Setting up Android games downloads about 350 MB instead of 1.1 GB.** Setup now gets only the Android files that Asgard uses, from
   our GitHub. If that doesn't work, it takes the whole image from SourceForge, as before.
 - Two apps opened at the same moment both start. Right after an update, the second one could stop with "Media routing changed".
