@@ -83,7 +83,8 @@ graphics/audio adapters.
   that provisioning or an app install runs must be bundled there too, or the AppImage install breaks on a bare system.
 - What the AppImage carries brings its license along. In `build-in-container.sh`, copy a file of an Ubuntu package with `carry`, which
   collects the package's license and source link; for anything from elsewhere add the text and a line in `licenses/README.txt` in
-  `build-appimage.sh`. The installer copies `licenses/` to `<prefix>/share/bifrost/licenses`.
+  `build-appimage.sh`. The installer copies `licenses/` to `<prefix>/share/bifrost/licenses`. `make install` updates Bifrost's own
+  texts and README lines there (`install-licenses`): a license change, or new third-party code built into the emulator, goes there too.
 - Setup tells people only what it really does. A script names long work with `download_progress.announce` where that work
   starts, in a few plain words; the installer's window and the library's setup show it. An update that keeps its Android
   files lists no Android step, and one whose Asgard is the same (`asgard_stamp` in `BUILD.json` and the install record)

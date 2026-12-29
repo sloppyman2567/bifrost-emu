@@ -478,13 +478,34 @@ install-linux-app:
 		install -D -m 644 "$$f" "$(ROOTFS_SETUP_DIR)/$$f"; \
 	done
 
+# The installer AppImage leaves share/bifrost/licenses, which the library's About page opens. An install over it brings Bifrost's
+# own texts and the README's lines about them up to date; the others belong to the runtime that AppImage installed. No folder
+# is made without one: Asgard then shows its own LICENSES.
+LICENSE_DIR = $(DESTDIR)$(PREFIX)/share/bifrost/licenses
+.PHONY: install-licenses
+install-licenses:
+	@set -e; d="$(LICENSE_DIR)"; [ -d "$$d" ] || exit 0; \
+	rm -rf "$$d/bifrost-emu"; rm -f "$$d"/bifrost-emu-*.txt; \
+	install -D -m 644 -t "$$d/bifrost-emu" LICENSES/*; \
+	install -m 644 LICENSE "$$d/bifrost-emu-0BSD.txt"; \
+	install -m 644 ThirdParty/zlib/LICENSE "$$d/zlib-LICENSE.txt"; \
+	if [ -f "$$d/README.txt" ]; then \
+		version=$$(sed -n 's/.*VERSION *= *"\([^"]*\)".*/\1/p' Include/Bifrost/Version.hpp | head -n 1); \
+		sed -i -e "1s/^bifrost-emu .*/bifrost-emu $$version/" \
+			-e "s/own code is [^;]*;/own code is under the 0BSD license (bifrost-emu-0BSD.txt);/" "$$d/README.txt"; \
+		grep -q zlib-LICENSE.txt "$$d/README.txt" || printf '%s\n' \
+			"- the unpacking part of Android's zlib (zlib-LICENSE.txt), built into bifrost-emu with small changes:" \
+			"  https://android.googlesource.com/platform/external/zlib/" >> "$$d/README.txt"; \
+	fi; \
+	echo "Updated Bifrost's license texts in $$d."
+
 install: $(if $(filter 1,$(INSTALL_EXISTING)),install-check,$(if $(and $(filter 0,$(INSTALL_UID)),$(filter-out 0,$(CHECKOUT_UID)),$(if $(filter 1,$(ALLOW_ROOT_BUILD)),,yes)),install-check,$(TARGET)))
 	install -d "$(DESTDIR)$(PREFIX)/bin"
 	install -m 755 "$(TARGET)" "$(DESTDIR)$(PREFIX)/bin/"
 	@if [ -f "$(DESKTOP_LIB)" ]; then \
 		install -D -m 644 "$(DESKTOP_LIB)" "$(DESTDIR)$(PREFIX)/lib/bifrost/libbifrost-desktop.so"; \
 	else echo "The reused build has no shared desktop metadata library."; fi
-	$(MAKE) install-rootfs-setup install-linux-app
+	$(MAKE) install-rootfs-setup install-linux-app install-licenses
 	@set -e; if [ -e Tools/sdl3/lib/libSDL3.so.0 ]; then \
 		install -d "$(DESTDIR)$(PREFIX)/lib/bifrost"; \
 		for f in Tools/sdl3/lib/libSDL3.so*; do \

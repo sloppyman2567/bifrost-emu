@@ -37,7 +37,8 @@ SHA-256). The font file itself is not in the repository. The stats panel draws t
 The AppImage redistributes other projects' programs: Python and the libraries linked into it, PySide6 and Qt (used under the
 LGPL 3), a Java runtime, `debugfs`, `readelf`, SDL2, SDL3 and a few Ubuntu libraries. Its `licenses/README.txt`, written by
 `Tools/AppImage/build-appimage.sh`, lists them with their licenses and sources, beside the full license texts. The installer
-copies that folder to `<prefix>/share/bifrost/licenses`, and **Library menu → About Bifrost… → Open licenses** opens it. The
+copies that folder to `<prefix>/share/bifrost/licenses`, and **Library menu → About Bifrost… → Open licenses** opens it.
+Installing from source over it (`make install`, which `install.sh` runs) updates Bifrost's own texts there and leaves the others. The
 libraries inside Qt are covered by a link to [Qt's own list](https://doc.qt.io/qt-6/licenses-used-in-qt.html), not by copies of
 their texts: the PySide6 package doesn't include them.
 

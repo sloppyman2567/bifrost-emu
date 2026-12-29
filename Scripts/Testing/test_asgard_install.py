@@ -428,6 +428,28 @@ class AsgardInstallTests(unittest.TestCase):
     def make(self, *arguments):
         return subprocess.run(["make", "--no-print-directory", *arguments], cwd=REPOSITORY, capture_output=True, text=True)
 
+    def test_make_install_updates_bifrosts_licenses_beside_those_of_an_appimage(self):
+        prefix = self.work / "with spaces"
+        licenses = prefix / "share/bifrost/licenses"
+        self.assertIn("install-licenses", self.make("-n", "install", "INSTALL_EXISTING=1", f"PREFIX={prefix}").stdout)
+        self.assertEqual(self.make("install-licenses", f"PREFIX={prefix}").returncode, 0)
+        self.assertFalse(prefix.exists())  # nothing to update: Asgard shows its own LICENSES
+        (licenses / "bifrost-emu").mkdir(parents=True)
+        for old in ("bifrost-emu-Unlicense.txt", "bifrost-emu/Unlicense.txt", "python-LICENSE.txt"): (licenses / old).write_text("old")
+        (licenses / "README.txt").write_text("bifrost-emu 2.2.5\n\nbifrost-emu's own code is in the public domain "
+                                             "(bifrost-emu-Unlicense.txt); parts are Apache-2.0\n- Python\n")
+        for _ in range(2):
+            result = self.make("install-licenses", f"PREFIX={prefix}")
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((licenses / "bifrost-emu-0BSD.txt").read_bytes(), (REPOSITORY / "LICENSE").read_bytes())
+        self.assertEqual(sorted(p.name for p in (licenses / "bifrost-emu").iterdir()), sorted(p.name for p in (REPOSITORY / "LICENSES").iterdir()))
+        self.assertEqual(sorted(p.name for p in licenses.iterdir()),
+                         ["README.txt", "bifrost-emu", "bifrost-emu-0BSD.txt", "python-LICENSE.txt", "zlib-LICENSE.txt"])
+        self.assertEqual((licenses / "python-LICENSE.txt").read_text(), "old")  # of the runtime, which stays
+        readme = (licenses / "README.txt").read_text()
+        self.assertRegex(readme, r"\Abifrost-emu \d+\.\d+\.\d+\S*\n\n.*own code is under the 0BSD license \(bifrost-emu-0BSD\.txt\); parts are Apache-2\.0\n- Python\n")
+        self.assertEqual(readme.count("zlib-LICENSE.txt"), 1)
+
     def test_sudo_make_install_never_compiles_in_a_checkout_someone_else_owns(self):
         """Root compiling after an update would leave root-owned objects in build/ that the next plain make cannot replace."""
         root_of_user = ("INSTALL_UID=0", "CHECKOUT_UID=1000")
