@@ -29,9 +29,6 @@
       "status": "playable",
       "checked": "2026-11-01",
       "evidence": "Finished an online battle with good performance and sound. Google sign-in worked.",
-      "notes": [
-        "On LineageOS (2026-12-01), the game crashed on first launch as Unity set up the display. It opened normally the next three times."
-      ],
       "page": "Docs/Apps/azur-lane.md"
     },
     "com.mobge.Oddmar": {
@@ -48,9 +45,6 @@
       "status": "playable",
       "checked": "2026-11-25",
       "evidence": "Gameplay was stable but not always smooth: the frame rate goes up and down.",
-      "notes": [
-        "Window: Keep the app's shape. If you resize the window, the layout won’t update until the next scene."
-      ],
       "settings": {
         "window_mode": "keep"
       }
@@ -159,7 +153,7 @@
       "checked": "2026-12-14",
       "evidence": "Gameplay was stable, with good performance.",
       "notes": [
-        "In offline tests, the first frame took about 17 seconds with an empty JIT disk cache and 13 seconds with a populated one."
+        "Turn on the JIT disk cache for a faster start."
       ],
       "settings": {
         "bionic_time": "inverse-v1"
@@ -191,7 +185,7 @@
       "notes": [
         "Turn on the JIT disk cache. The game has few hitches once the cache has filled up.",
         "For a sharper picture, set Graphics card name to Adreno (TM) 750 in Compatibility. The game may have rules against this, so use it at your own risk.",
-        "Use Bifrost 2.4.0 or newer. The game needs Vulkan, so don't set Graphics to OpenGL only.",
+        "The game needs Vulkan, so don't set Graphics to OpenGL only.",
         "If the loading bar freezes when you maximize the window, restore its previous size."
       ]
     },
@@ -200,30 +194,21 @@
       "tested_version": "4.8.0",
       "status": "playable",
       "checked": "2026-12-23",
-      "evidence": "Battles work, with good performance. That depends on your PC.",
-      "notes": [
-        "Tested with Bifrost 2.3.0."
-      ]
+      "evidence": "Battles work, with good performance. That depends on your PC."
     },
     "com.ea.game.pvzfree_row": {
       "name": "Plants vs. Zombies FREE",
       "tested_version": "3.19.0",
       "status": "playable",
       "checked": "2026-12-25",
-      "evidence": "Playable, and works fine.",
-      "notes": [
-        "Use Bifrost 2.4.1 or newer. Older versions ignore clicks and touches in this game."
-      ]
+      "evidence": "Playable, and works fine."
     },
     "com.aniplex.fategrandorder.en": {
       "name": "Fate/Grand Order (English)",
       "tested_version": "2.96.1",
       "status": "playable",
       "checked": "2026-12-25",
-      "evidence": "The game data downloads, and a battle with a training golem works.",
-      "notes": [
-        "Tested with Bifrost 2.4.0."
-      ]
+      "evidence": "The game data downloads, and a battle with a training golem works."
     },
     "com.serenityforge.dokidokiliteratureclub": {
       "name": "Doki Doki Literature Club",
@@ -231,9 +216,6 @@
       "status": "playable",
       "checked": "2026-11-06",
       "evidence": "The story started with clear audio.",
-      "notes": [
-        "Window: Keep the app's shape. Resizing the window turns the game’s images black."
-      ],
       "settings": {
         "window_mode": "keep"
       }

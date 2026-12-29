@@ -149,11 +149,8 @@ def games(compat):
         version = f' · v{html.escape(app["tested_version"])}' if app.get("tested_version") else ""
         metadata = f'Android{version} · {readable(app["checked"])}'
         result = html.escape(app["evidence"])
-        notes = app.get("notes", [])
-        for note in notes:
+        for note in app.get("notes", []):
             result += f'<p class="small">{html.escape(note)}</p>'
-        if app.get("settings", {}).get("window_mode") == "keep" and not any("Window:" in n for n in notes):
-            result += '<p class="small">Window: Keep the app’s shape.</p>'
         state = app["status"] if app["status"] in LABELS else "starts"
         add_row(name, "Android", state, metadata, result)
     rows.extend(linux_rows)
