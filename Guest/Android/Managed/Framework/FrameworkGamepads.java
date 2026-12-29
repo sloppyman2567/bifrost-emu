@@ -63,6 +63,16 @@ final class FrameworkGamepads {
 
     // The device every touch names (InputEvent::device_id in Surface.hpp); pads come after it.
     static final int TOUCHSCREEN = 1;
+    // Raised with each new display size, which is the touchscreen's X and Y range (TouchInputMapper::configureInputDevice).
+    private int touchscreenGeneration = 1;
+
+    synchronized int touchscreenGeneration() { return touchscreenGeneration; }
+
+    // The display has another size: who has the touchscreen's InputDevice drops it, hears onInputDeviceChanged and asks again.
+    void touchscreenResized(int virtualKeyboard) throws Exception {
+        synchronized (this) { ++touchscreenGeneration; }
+        announceDevices(virtualKeyboard);
+    }
 
     synchronized int[] deviceIds(int virtualKeyboard) {
         int[] ids = new int[pads.size() + 2];
@@ -116,8 +126,6 @@ final class FrameworkGamepads {
     // 9 the controller number, 10 whether its triggers are keys too (bit 0) and whether it can vibrate (bit 1), 13 the name's
     // length and its bytes from word 14.
     void deviceEvent(long[] e, int virtualKeyboard) throws Exception {
-        int[] pairs;
-        Object[] targets;
         synchronized (this) {
             int id = (int) e[6];
             if (e[4] == 1) {
@@ -140,12 +148,21 @@ final class FrameworkGamepads {
             } else {
                 return;
             }
-            // (id, generation) of every device; a pad never changes, so its generation stays 1.
+        }
+        announceDevices(virtualKeyboard);
+    }
+
+    // Tells every process's InputManagerGlobal the (id, generation) of every device; a pad never changes, so its generation
+    // stays 1.
+    private void announceDevices(int virtualKeyboard) throws Exception {
+        int[] pairs;
+        Object[] targets;
+        synchronized (this) {
             int[] ids = deviceIds(virtualKeyboard);
             pairs = new int[ids.length * 2];
             for (int i = 0; i < ids.length; i++) {
                 pairs[2 * i] = ids[i];
-                pairs[2 * i + 1] = ids[i] == virtualKeyboard ? 0 : 1;
+                pairs[2 * i + 1] = ids[i] == virtualKeyboard ? 0 : ids[i] == TOUCHSCREEN ? touchscreenGeneration : 1;
             }
             targets = listeners.toArray();
         }

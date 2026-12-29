@@ -2354,6 +2354,25 @@ public final class ManagedServiceBatch {
                 && screen.getMotionRange(MotionEvent.AXIS_PRESSURE).getMax() == 1
                 && android.view.KeyCharacterMap.load(1).getKeyboardType() == android.view.KeyCharacterMap.FULL,
                 "no touchscreen among the input devices");
+        // Its ranges follow the display: an app that asked for it hears of the change and gets the new size.
+        FrameworkDisplay displays = (FrameworkDisplay) launcherField("displays");
+        int[] size = displays.metrics();
+        List<Integer> changed = java.util.Collections.synchronizedList(new ArrayList<>());
+        android.hardware.input.InputManager.InputDeviceListener resized = new android.hardware.input.InputManager.InputDeviceListener() {
+            @Override public void onInputDeviceAdded(int id) {}
+            @Override public void onInputDeviceRemoved(int id) {}
+            @Override public void onInputDeviceChanged(int id) { changed.add(id); }
+        };
+        input.registerInputDeviceListener(resized, new android.os.Handler(android.os.Looper.getMainLooper()));
+        displays.setSize(size[0] + 595, size[1] + 42);
+        pads.touchscreenResized(-1);
+        android.view.InputDevice larger = android.view.InputDevice.getDevice(1);
+        check(larger.getMotionRange(MotionEvent.AXIS_X).getMax() == size[0] + 594
+                && larger.getMotionRange(MotionEvent.AXIS_Y).getMax() == size[1] + 41, "the touchscreen kept its first size: " + larger);
+        until(() -> changed.equals(Arrays.asList(1)), "nobody heard of the touchscreen's new size");
+        input.unregisterInputDeviceListener(resized);
+        displays.setSize(size[0], size[1]);
+        pads.touchscreenResized(-1);
         until(() -> input.getInputDevice(40) != null, "the pad never reached InputManager");
         android.view.InputDevice pad = input.getInputDevice(40), still = input.getInputDevice(41);
         android.os.VibratorManager both = pad.getVibratorManager();

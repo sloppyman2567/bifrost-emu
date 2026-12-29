@@ -1886,10 +1886,11 @@ focused window through that window's input channel, like every other event (see
 [input channels](#input-reaches-windows-through-their-input-channels-2026-11-12)):
 
 - `IInputManager.getInputDeviceIds`/`getInputDevice` list each pad beside the virtual keyboard and the touchscreen (id 1, which
-  every touch names; its X and Y ranges are the display's size when it is asked for). EA's engine drops touches when no device
-  has `SOURCE_TOUCHSCREEN`.
+  every touch names; its X and Y ranges are the display's size). EA's engine drops touches when no device
+  has `SOURCE_TOUCHSCREEN`. A new display size raises its generation, as `TouchInputMapper::configureInputDevice` does, so
+  `InputManagerGlobal` drops the old one and tells the app's listeners (`touchscreenResized`).
   `registerInputDevicesChangedListener` keeps `InputManagerGlobal`'s listener, which hears the (id, generation)
-  pairs on every connection and removal, even while the task is hidden.
+  pairs on every connection, removal and new display size, even while the task is hidden.
 - Pads already connected when the app starts are taken before any app code runs (host op 33,
   `take_gamepad_connection`), so they are in the first device list, as `InputManagerService.getInputDeviceIds` has them,
   and `InputManagerGlobal` never reports them as added. Godot 4.4.1 lists controllers only once its engine is ready

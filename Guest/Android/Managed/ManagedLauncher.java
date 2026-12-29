@@ -312,7 +312,7 @@ public final class ManagedLauncher {
     private static InputDevice touchscreenDevice() throws Exception {
         Object builder = Class.forName("android.view.InputDevice$Builder").getConstructor().newInstance();
         call(builder, "setId", new Class<?>[] {int.class}, FrameworkGamepads.TOUCHSCREEN);
-        call(builder, "setGeneration", new Class<?>[] {int.class}, 1);
+        call(builder, "setGeneration", new Class<?>[] {int.class}, gamepads.touchscreenGeneration());
         call(builder, "setName", new Class<?>[] {String.class}, "Bifrost Touchscreen");
         call(builder, "setDescriptor", new Class<?>[] {String.class}, "bifrost-touchscreen");
         call(builder, "setSources", new Class<?>[] {int.class}, InputDevice.SOURCE_TOUCHSCREEN);
@@ -2174,6 +2174,7 @@ public final class ManagedLauncher {
                             rotation[0] = displays.rotation();
                             if (fixedWindowSize) displays.setMaxBounds(size[0], size[1]);
                             displays.setSize(size[0], size[1]);
+                            gamepads.touchscreenResized(KeyCharacterMap.VIRTUAL_KEYBOARD);
                             // ActivityThread applies a WMS bounds change this way.
                             Object resources = Class.forName("android.app.ResourcesManager")
                                     .getMethod("getInstance").invoke(null);
