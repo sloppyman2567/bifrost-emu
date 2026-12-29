@@ -220,6 +220,11 @@ def open_backend(bundled=None):
 PAD_PRESS = "padpress"      # the application's property with the time of the last pad press, for focus_ring
 
 
+def pad_pressing(application):
+    """Whether the key being handled comes from the pad (connect), not from a keyboard."""
+    return time.monotonic() - (application.property(PAD_PRESS) or -1) < 0.05
+
+
 def focus_step(widget, forward):
     """Give the focus to the next (or previous) widget in the focus chain that takes it, leaving `widget` and everything inside
     it. Public API only: focusNextChild is protected, and PyQt cannot call it on a window that Qt created, such as the file
@@ -344,12 +349,13 @@ def connect(window, application, backend):
     return reader
 
 
-def focus_ring(dialog):
+def focus_ring(dialog, only=None):
     """Draw a ring around the widget that has the focus inside `dialog`. Check boxes and combo boxes show no focus of their
     own under the library's stylesheet, and someone steering with a pad cannot tell where they are. The stylesheet turns off
     Qt's own mark on the buttons of a dialog with the `focusring` property: Fusion draws a second box inside the ring.
     Only for someone who steers: it appears with the first Tab, arrow or pad press, and a click hides it again.
-    Up and Down walk the dialog, as the pad's do. Qt would change a closed combo box with them, and do nothing on the tabs."""
+    Up and Down walk the dialog, as the pad's do. Qt would change a closed combo box with them, and do nothing on the tabs.
+    The library window has it too, for the widgets `only` says yes to: its cards show the focus themselves, and it moves it itself."""
     from qt_binding.QtCore import QEvent, QObject, QPoint, QRect, QTimer, Qt
     from qt_binding.QtGui import QKeyEvent, QRegion
     from qt_binding.QtWidgets import QAbstractItemView, QAbstractScrollArea, QApplication, QFrame, QScrollBar
@@ -386,7 +392,7 @@ def focus_ring(dialog):
             if widget is None or widget is ring or not dialog.isAncestorOf(widget) or not widget.isVisible():
                 ring.hide(); return
             follow.watch(widget)
-            if not steering[0]:
+            if not steering[0] or only is not None and not only(widget):
                 ring.hide(); return
             around = lambda inner: QRect(inner.mapTo(dialog, QPoint(0, 0)), inner.size()).adjusted(-4, -3, 4, 3)
             frame = seen = around(widget)
@@ -420,12 +426,13 @@ def focus_ring(dialog):
                 elif event.reason() == Qt.FocusReason.MouseFocusReason: steering[0] = False
             if steering[0] != was or kind in (QEvent.Type.Resize, QEvent.Type.Move, QEvent.Type.LayoutRequest, QEvent.Type.Show):
                 QTimer.singleShot(0, place)
-            return kind == QEvent.Type.KeyPress and watched is self.widget and walk(watched, event)
+            return kind == QEvent.Type.KeyPress and only is None and watched is self.widget and walk(watched, event)
 
     follow = Follow(dialog); dialog.installEventFilter(follow)
     application.focusChanged.connect(place)
     for bar in dialog.findChildren(QScrollBar): bar.valueChanged.connect(place)
-    dialog.finished.connect(release)
+    if only is None: dialog.finished.connect(release)
+    else: dialog.destroyed.connect(release)
     return ring
 
 

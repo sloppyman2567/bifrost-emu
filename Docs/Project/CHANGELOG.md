@@ -32,7 +32,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   Firefox's too.
 - With a gamepad you can now read how an app runs and its tips: **Settings → Compatibility → How it runs**. **Open app folder** is on the
   **App** tab.
-- **The arrow keys work everywhere in the desktop layout.** They reach the apps from anywhere in the library. In a settings window, Up and
+- **The arrow keys work everywhere in the desktop layout.** They reach every app, its **Open**, settings and last session buttons,
+  the search box and the buttons at the top, and an outline shows where you are. Esc leaves the search. In a settings window, Up and
   Down go to the next setting instead of changing the one you're on; Space opens a list.
 - The blue outline in settings windows only shows when you use the keyboard or a gamepad. It used to sit around the tabs as soon as a
   window opened.

@@ -535,7 +535,8 @@ entry). Hovering it shows the recorded notes. An app's **Settings → Compatibil
 the first sentence of its result in the desktop layout; hovering that says the rest too.
 
 Double-click, Enter or Space plays (or stops) the focused card, arrow keys move between
-cards and, with Up from the top row, to the search box (the first press selects a card), and the context menu or Menu key offers Open/Stop, app settings, last session,
+cards (the first press selects one). Down goes through a card's own buttons to the next row, Up from the top row to the search box, and Left
+and Right along the buttons beside it; Esc leaves the search, and the context menu or Menu key offers Open/Stop, app settings, last session,
 clear data and uninstall (the last two are disabled while the app runs). Search matches the
 label or package ID, and Sort offers Name or Recently opened. Dropping `.apk`, `.apkm`,
 `.apks` or `.xapk` files anywhere on the window installs them one at a time (the Install

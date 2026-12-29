@@ -1587,10 +1587,11 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             painter.drawRoundedRect(QRectF(6.1, 7.3, 8.8, 6.8), 1.8, 1.8)
             painter.setPen(pen)
 
-    def glyph(name, kind="text"):
-        """A monochrome vector icon; `kind` picks its colors, and its hover (Active) variant."""
+    def glyph(name, kind="text", hovered=None):
+        """A monochrome vector icon; `kind` picks its colors, and its hover (Active) variant. Qt draws that one on a button with
+        the focus too: where only the hover changes the button's background, `hovered` says which of the two to draw."""
         colors = theme()
-        key = (name, kind, colors["text"].rgb(), colors["accent"].rgb(), colors["dark"])
+        key = (name, kind, hovered, colors["text"].rgb(), colors["accent"].rgb(), colors["dark"])
         if key in glyph_cache: return glyph_cache[key]
         normal, active = {"text": (colors["text"], colors["text"]),
                           "muted": (colors["muted"], colors["text"]),
@@ -1600,6 +1601,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                           "warn": (colors["warn"], colors["warn"]),
                           "onaccent": (colors["on_accent"], colors["on_accent"]),
                           "ink": (QColor("#111418"), QColor("#111418"))}[kind]   # on the gamepad layout's white Open
+        if hovered is not None: normal = active = active if hovered else normal
         ratio = max(2.0, application.devicePixelRatio())
         icon = QIcon()
         for mode, color in ((QIcon.Mode.Normal, normal), (QIcon.Mode.Active, active),
@@ -1871,8 +1873,11 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             moves = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
             if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space): self.window.activate_card(self.app)
             elif key == Qt.Key.Key_Up and self.window.big: self.window.focus_hero()     # the app's own Open, just above
+            elif key == Qt.Key.Key_Down and not self.window.big and not android_gamepad.pad_pressing(application):
+                self.window.focus_card_button(self)                                     # a pad has Y for what these do
             elif key in moves: self.window.move_focus(package, *moves[key])
-            elif key == Qt.Key.Key_Menu: self.window.card_menu(self.app, self.mapToGlobal(self.rect().center()), keyboard=True)
+            elif key == Qt.Key.Key_Menu or key == Qt.Key.Key_F10 and event.modifiers() == Qt.KeyboardModifier.ShiftModifier:
+                self.window.card_menu(self.app, self.mapToGlobal(self.rect().center()), keyboard=True)
             else: super().keyPressEvent(event)
 
         def contextMenuEvent(self, event):
@@ -1954,6 +1959,15 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             layout.addLayout(actions)
             self.update_app(app)
 
+        def show_action_icon(self):
+            role = self.action.property("role")
+            self.action.setIcon(glyph("stop" if role == "stop" else "play", {"stop": "danger", "resume": "good"}.get(role, "accent"),
+                                      self.action.underMouse()))
+
+        def stops(self):
+            """The card's buttons that can take the focus, from left to right."""
+            return [button for button in (self.action, self.gear, self.history) if button.isVisible() and button.isEnabled()]
+
         def set_width(self, width):
             self.card_width = width; self.setFixedWidth(width); self.relabel()
 
@@ -1993,8 +2007,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.badge.setProperty("state", (rule["badge"] or "").lower()); restyle(self.badge)
             self.action.setText(rule["text"]); self.action.setEnabled(rule["enabled"])
             self.action.setProperty("role", rule["action"]); restyle(self.action)
-            self.action.setIcon(glyph("stop" if rule["action"] == "stop" else "play",
-                                      {"stop": "danger", "resume": "good"}.get(rule["action"], "accent")))
+            self.show_action_icon()
             self.action.setIconSize(QSize(ICON, ICON))
             self.gear.setIcon(glyph("tune", "muted")); self.history.setIcon(glyph("history", "muted"))
             self.action.setToolTip(rule.get("reason", ""))
@@ -2364,6 +2377,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.developer_box = self.build_developer(); outer.addWidget(self.developer_box)
             outer.addWidget(self.build_hints())
             self.setCentralWidget(body)
+            android_gamepad.focus_ring(self, lambda widget: not self.big and isinstance(widget, (QPushButton, QToolButton)))
             # Nothing is selected on launch, and clicking empty space leaves the search box.
             body.setFocusPolicy(Qt.FocusPolicy.ClickFocus); body.setFocus()
             self.drop_hint = QLabel("<div style='font-size: 22pt; font-weight: 600'>Drop to install</div>"
@@ -3146,6 +3160,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
 
         def eventFilter(self, watched, event):
             if event.type() == QEvent.Type.KeyPress and not self.big and self.arrow_from(watched, event.key()): return True
+            if event.type() in (QEvent.Type.Enter, QEvent.Type.Leave) and isinstance(watched.parent(), Card): watched.parent().show_action_icon()
             # The viewport gets its size after the window's own resize event, so only
             # its own Resize carries the width the grid must fill. Qt still delivers events while the window is torn
             # down (PySide6 at exit), when the scroll area may be gone: a filter that raised there would abort under PyQt6.
@@ -3203,12 +3218,31 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             else: super().keyPressEvent(event)
 
         def arrow_from(self, widget, key):
-            """Up and Down in the desktop layout, from the buttons on a card to the card above or below, and from the search box
-            and the buttons at the top to the cards. True once handled."""
-            if key not in (Qt.Key.Key_Up, Qt.Key.Key_Down): return False
+            """A key in the desktop layout on a card's button, or on the search box and the buttons at the top: Left and Right walk
+            them, Down goes to the next row of cards, and Up from a card's button to its card. Esc leaves the search box, and
+            its search. True once handled."""
             card = widget.parentWidget()
-            if isinstance(card, Card): self.move_focus(card.app["package"], 0, 1 if key == Qt.Key.Key_Down else -1); return True
-            return widget in self.header_stops and key == Qt.Key.Key_Down and self.focus_card()
+            if key == Qt.Key.Key_Escape and widget is self.search:
+                self.search.clear()
+                if not self.focus_card(): self.centralWidget().setFocus()
+                return True
+            if isinstance(card, Card): stops = card.stops()
+            elif widget in self.header_stops: stops = [stop for stop in self.header_stops if stop.isVisible() and stop.isEnabled()]
+            else: return False
+            if key == Qt.Key.Key_Down:
+                if not isinstance(card, Card): return self.focus_card()
+                self.move_focus(card.app["package"], 0, 1); return True
+            if key == Qt.Key.Key_Up and isinstance(card, Card): card.setFocus(); return True
+            step = {Qt.Key.Key_Left: -1, Qt.Key.Key_Right: 1}.get(key)
+            if step is None or widget not in stops: return False
+            if widget is self.search and (self.search.hasSelectedText()
+                    or self.search.cursorPosition() != (0 if step < 0 else len(self.search.text()))): return False      # within the text
+            stops[max(0, min(len(stops) - 1, stops.index(widget) + step))].setFocus()
+            return True
+
+        def focus_card_button(self, card):
+            stops = card.stops()
+            if stops: stops[0].setFocus(); self.reveal(card)
 
         def closeEvent(self, event):
             self.settings.setValue("geometry", self.saveGeometry())

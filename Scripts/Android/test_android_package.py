@@ -2501,20 +2501,37 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertEqual(second.grab().toImage(), resting)
 
     def test_the_arrow_keys_reach_everything_in_the_desktop_library(self):
+        import android_gamepad as pads
         from qt_binding.QtCore import Qt
         from qt_binding.QtTest import QTest
-        window = self.pad_window(layout="desktop"); self.fill(window.columns * 2 + 1, window); names, columns = window.order, window.columns
+        from qt_binding.QtWidgets import QFrame
+        window = self.pad_window(layout="desktop"); window.refresh = lambda *_: None      # it would find no installed apps
+        self.fill(window.columns * 2 + 1, window); names, columns = window.order, window.columns
         def press(*keys):
             for key in keys: QTest.keyClick(self.qt.focusWidget(), getattr(Qt.Key, "Key_" + key)); self.settle()
             return getattr(self.qt.focusWidget(), "app", {}).get("package")
         self.assertNotIn(self.qt.focusWidget(), window.cards.values())             # nothing is selected on launch
         self.assertEqual(press("Down"), names[0]); self.assertEqual(press("Right"), names[1])
-        self.assertEqual(press("Down"), names[1 + columns]); self.assertEqual(press("Down"), names[-1])        # a shorter last row
-        self.assertEqual(press("Down"), names[-1]); self.assertEqual(press(*["Up"] * 2), names[0])
+        # Down goes through the app's own buttons, so its settings are in reach, and on to the next row, also a shorter one.
+        card = window.cards[names[1]]; press("Down"); self.assertIs(self.qt.focusWidget(), card.action)
+        self.assertEqual(press("Up"), names[1]); press("Down", "Right"); self.assertIs(self.qt.focusWidget(), card.gear)
+        ring = window.findChild(QFrame, "focusring"); self.settle(); self.assertTrue(ring.isVisible())
+        self.assertTrue(ring.geometry().contains(card.gear.mapTo(window, card.gear.rect().center())))
+        with patch.object(window, "configure") as configure: press("Space"); configure.assert_called_once_with(card.app)
+        self.assertEqual(press("Down"), names[1 + columns]); self.assertFalse(ring.isVisible())                 # a card has its own mark
+        self.assertEqual(press("Down", "Down"), names[-1]); press("Down", "Down"); self.assertEqual(press("Up"), names[-1])
+        self.assertEqual(press(*["Up"] * 2), names[0])
         press("Up", "Up"); self.assertIs(self.qt.focusWidget(), window.search); self.assertEqual(press("Down"), names[0])
         for widget in window.header_stops: widget.setFocus(); self.assertEqual(press("Down"), names[0], widget)
-        card = window.cards[names[1]]
-        for button in (card.action, card.gear): button.setFocus(); self.assertEqual(press("Down"), names[1 + columns])
+        # Left and Right walk the top, past the search box from the end of its text, and Esc leaves it and its search.
+        window.search.setFocus(); window.search.setText("Game"); press("Left"); self.assertIs(self.qt.focusWidget(), window.search)
+        press("Right", "Right"); self.assertIs(self.qt.focusWidget(), window.sort_button); self.settle(); self.assertTrue(ring.isVisible())
+        press(*["Right"] * 9); self.assertIs(self.qt.focusWidget(), window.install_button)
+        press(*["Left"] * 4); self.assertIs(self.qt.focusWidget(), window.search)
+        self.assertEqual(press("Escape"), names[0]); self.assertEqual(window.search.text(), "")
+        window.search.setText("nothing has this name"); window.search.setFocus(); press("Escape"); self.assertEqual(len(window.order), len(names))
+        # The pad goes from row to row: it has a button for the app's menu.
+        window.cards[names[0]].setFocus(); self.press(window, pads.DPAD_DOWN); self.assertEqual(self.qt.focusWidget().app["package"], names[columns])
 
     def test_up_and_down_walk_a_settings_dialog_and_change_nothing(self):
         from qt_binding.QtCore import Qt
@@ -2949,7 +2966,8 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertEqual(played, [order[0], order[0], order[2]])
         QTest.keyClick(first, Qt.Key.Key_Right); self.settle()
         self.assertEqual(self.window.selected, order[1])
-        QTest.keyClick(self.window.cards[order[1]], Qt.Key.Key_Down); self.settle()
+        QTest.keyClick(self.window.cards[order[1]], Qt.Key.Key_Down); self.settle()             # to its Open button, then on
+        QTest.keyClick(self.qt.focusWidget(), Qt.Key.Key_Down); self.settle()
         self.assertEqual(self.window.selected, order[1 + self.window.columns])
         damaged = self.window.cards[order[3]]
         damaged.app = dict(damaged.app, error="damaged")
