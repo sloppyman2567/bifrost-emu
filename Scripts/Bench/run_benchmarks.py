@@ -26,6 +26,8 @@ BENCHES = {
     "sort": ("Tests/Apps/bench_sort.elf", r"(VALID: sorted output)", "Tests/Apps/bench_sort.c"),
     "matrix": ("Tests/Apps/bench_matrix.elf", r"(VALID: matrix result)", "Tests/Apps/bench_matrix.c"),
     "fib": ("Tests/Apps/bench_fib.elf", r"fib\(35\) = (9227465)\b", "Tests/Apps/bench_fib.c"),
+    # Frames of a made-up game, for `--bench game`: about three minutes in the interpreter, so not among the defaults.
+    "game": ("Tests/Apps/bench_game.elf", r"checksum after 1000 frames: (0x2be8135440b1be47)", "Tests/Apps/bench_game.c"),
     # CoreMark is an optional, ignored guest fixture because its source is
     # not vendored. Select it explicitly after provisioning Tests/Unit/coremark.elf.
     "coremark": ("Tests/Unit/coremark.elf", None, None),

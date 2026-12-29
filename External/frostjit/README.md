@@ -59,6 +59,15 @@ the day before:
 | 64×64 matrix products | 87.3 | 239.4 | **231.1** | 36% | 38% |
 | 128×128 matrix products | 95.3 | 219.8 | **160.5** | 43% | 59% |
 
+Frames of a tiny made-up game, with floating point, integers, NEON, a script, memory work and hot loops
+([source](https://github.com/sloppyman2567/bifrost-emu/blob/main/Tests/Apps/bench_game.c)), FrostJIT 1.5.4, December 29, 2026:
+
+| | Microseconds a frame | Share of native |
+|---|---:|---:|
+| Native x86-64 | 357.6 | 100% |
+| FrostJIT | 973.8 | 37% |
+| QEMU 11.2.0 | 8,314.1 | 4% |
+
 Bifrost's [performance page](https://github.com/sloppyman2567/bifrost-emu/blob/main/Docs/Development/PERFORMANCE.md) has more tests.
 
 ## Build and test

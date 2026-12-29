@@ -226,6 +226,28 @@ Software windows now draw into an Android Surface. In [two comparisons with a lo
 the app used less memory with the Surface path, but the size of the difference varied between runs.
 The graphics queue still needs buffers. Solar Smash also retained separate Chromium buffers as ads refreshed.
 
+## A made-up game
+
+[`bench_game.c`](../../Tests/Apps/bench_game.c) plays frames of a tiny made-up game and times each part. Microseconds a frame, lower is better:
+FrostJIT 1.5.4 on `frost-run`, one core of a Ryzen 7 5800X3D, December 29, 2026. Medians of five runs of 3,000 frames, taking turns. Clang 23.1.7 `-O2`
+built both sides, and all 20 runs gave the same checksum.
+
+| Part | Kind of work | Native x86-64 | FrostJIT | QEMU 11.2.0 | FrostJIT's share of native |
+|---|---|---:|---:|---:|---:|
+| Objects | floating point | 34.3 | 84.0 | 389.5 | 41% |
+| Collisions | integers, branches, lists | 150.4 | 363.0 | 2,197.3 | 41% |
+| Animation | NEON floating point | 32.8 | 98.5 | 3,680.4 | 33% |
+| Script | bytecode, calls through pointers | 59.0 | 144.9 | 1,137.0 | 41% |
+| Draw list | memory, text, sorting | 64.1 | 152.2 | 305.0 | 42% |
+| Sound and pixels | hot loops of NEON integers | 18.8 | 136.2 | 607.1 | 14% |
+| **Whole frame** | | **357.6** | **973.8** | **8,314.1** | **37%** |
+
+That's 8.5 times as fast as QEMU. Regions made no difference to the whole frame (974.6). The first frame, which includes translating the code, took 3.4 ms
+against 0.3 ms natively. The sound and pixel loops are the weak spot. It isn't a real game: it says nothing about FPS.
+
+To run it: `make cross SRC=Tests/Apps/bench_game.c OUT=Tests/Apps/bench_game.elf`, then `Scripts/Bench/run_benchmarks.py --bench game`. That builds
+it with GCC 11, which writes much slower pixel code than Clang, so don't compare it with this table.
+
 ## Game-style kernels
 
 Nine kernels rebuilt from engine shapes (hash, a VM loop, an audio mixer, collision, particles, culling, animation blending,
