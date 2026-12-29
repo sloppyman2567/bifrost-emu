@@ -225,7 +225,7 @@ Quick start is on by default, so the suite's other tests run with it. `Scripts/T
 code only, promoted after 32 entries and as usual, and every `jit_*` fixture that needs no arguments with `BIFROST_QUICK_START=0`: most blocks of a fixture
 run a few times, so the rest of the suite reaches little of Lean's code. `-v` must report quick blocks by default, and none with the switch at 0 or without
 Carry. `make verify` compares Lean and Carry with the interpreter; quick start is off in its replay. `sequence_fuzz.py` runs each case with quick start and
-without. To put more tests under Lean:
+without, and with `--programs` also with regions, stops, signals and the disk cache. To put more tests under Lean:
 
 ```sh
 BIFROST_QUICK_START=0 bash Scripts/Testing/run_tests.sh --unit --filter 'jit|thread|signal'
@@ -543,7 +543,7 @@ make test-android-window-size                  # the remembered window size file
 ./Scripts/Testing/test_exec_jit.sh          # programs started by execve run under the JIT (exit 77 without the busybox fixture)
 ./Scripts/Testing/test_apk_launch.sh        # bifrost-emu app.apk hands the package to Asgard (stub)
 ./Scripts/Testing/test_host_cpu_models.sh   # JIT fixtures on older x86-64 CPUs under qemu-x86_64; exit 77 if it cannot run
-python3 Scripts/Testing/sequence_fuzz.py --programs --seed 1 --batches 10  # the same as small random programs: nested loops, branches, early exits, calls, loads, stores and atomics, run 3,000 times by the JIT so hot blocks are recompiled, alone and beside a second thread; every second batch uses tagged addresses as Android apps do; needs what the next line needs
+python3 Scripts/Testing/sequence_fuzz.py --programs --seed 1 --batches 10  # the same as small random programs: nested loops, branches, early exits, calls, loads, stores and atomics, run 3,000 times by the JIT so hot blocks are recompiled, alone and beside a second thread, and again with stops at interpreter steps, with regions, with a signal every 100 microseconds and with code from the disk cache; every second batch uses tagged addresses as Android apps do; needs what the next line needs
 python3 Scripts/Testing/sequence_fuzz.py --programs --adb --seed 1 --batches 6  # the same with an Arm phone on adb as the reference instead of QEMU; it removes its files from the phone. Use it after a change to barriers, atomics or signals
 python3 Scripts/Testing/sequence_fuzz.py --programs --extras faults --seed 1  # one of the program features alone (indirect, faults, smc, threads, or faults,wild; all by default), to narrow a mismatch down
 python3 Scripts/Testing/sequence_fuzz.py --seed 1 --batches 5  # random A64 sequences (immediate, register, FP/SIMD groups) under qemu-aarch64, the JIT and the interpreter, every register compared; mismatches are classified (jit, shared, split, signal), shrunk and written to build/sequence-fuzz; needs qemu-aarch64 and the musl cross compiler; QEMU is a reference, not the Arm manual

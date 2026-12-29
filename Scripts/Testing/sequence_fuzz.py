@@ -17,12 +17,20 @@ calls, with loads, stores and atomics on a scratch buffer, and what --extras nam
 The JIT runs each program --repeat times, enough to promote its blocks (2,048 entries), once alone and once beside an idle thread
 (concurrent code is generated differently), and the first, the last and some runs between must all give the reference's result. Every
 second batch turns tagged addresses on, as Android apps have them, and puts tags in its pointers: the JIT then checks each access.
+Four more engines run each program less often, the first three with every run compared:
+  jit-stops    plain translations (no quick start, no Carry) where one interpreter step in four returns without running its
+               instruction, as when a stop request meets it (BIFROST_JIT_STOP_STEPS): the block must leave with the right state
+  jit-regions  low thresholds, regions, copied loop bodies and an idle thread, with one step in eight stopped
+  jit-signals  the same alone, with a signal every 100 microseconds whose handler changes the registers it may use
+  jit-cache    the second of two runs that share a translation cache, so that its code comes from the disk
 
 Instructions are random words from the three A64 encoding groups that neither access memory nor branch:
 data processing (immediate), data processing (register) and scalar FP / Advanced SIMD. Register fields are biased
 towards a few registers so instructions depend on each other; x28 is never named (it is the harness's base).
+Half of the vector words are made from the rows of the decoder's tables, since random bits rarely make a word with many fixed ones.
 Every word is first probed on its own, and only words that QEMU and Bifrost both execute enter the pool (words only
-QEMU executes are listed as missing, not as mismatches).
+QEMU executes are listed as missing, not as mismatches). Words that the JIT leaves to an interpreter step are a group of their own ("steps"),
+one word in seven with all three groups: a block can be left at such a step, and few words at random are one.
 With --adb an Arm phone or board is the reference instead of QEMU, for all of this. It also repeats each program, which shows that the
 programs of two threads are right on a CPU that reorders more than x86.
 
@@ -39,8 +47,9 @@ OUT/report.txt, grouped by the minimized sequence's shape. `--replay FILE` rerun
 differences. Exit status: 0 when nothing mismatched, 1 otherwise. QEMU is a reference, not the Arm specification:
 check a mismatch against the Arm pseudocode before calling it Bifrost's.
 Known: with --fpcr a result that rounds up to the smallest normal number stays under flush-to-zero, where Arm gives zero ("shared").
-Not covered: code that another thread changes, faults and signals from outside a program's own accesses, stores that cross into a page
-that faults, memory orders that Arm allows and a run may or may not show, and with QEMU faults in programs of two threads.
+Not covered: code that another thread changes, what a signal's handler sees of the program it interrupts (only that the program goes on
+unharmed), stores that cross into a page that faults, memory orders that Arm allows and a run may or may not show, and with QEMU faults in
+programs of two threads. A clean run is no proof: with the two fixes of FrostJIT 1.5.2 and 1.5.3 taken out, 3 of 480 programs failed.
 
 Usage:
     python3 Scripts/Testing/sequence_fuzz.py [--emu PATH] [--seed N] [--batches N] [--cases N] [--max-length N]
@@ -72,6 +81,7 @@ GROUPS = {
     "reg": (0x0E000000, 0x0A000000),   # x101: data processing, register
     "simd": (0x0E000000, 0x0E000000),  # x111: scalar FP and Advanced SIMD data processing
 }
+STEPS_GROUP = "steps"  # words of any of these that the JIT hands to the interpreter
 # Rd, Rn, Ra/Rt2 and Rm: the only register fields in these groups.
 REGISTER_SHIFTS = (0, 5, 10, 16)
 BASE = 28  # holds the case's state block while the sequence runs
@@ -88,6 +98,11 @@ IEEE_FLAGS = 0x9F  # IDC, IXC, UFC, OFC, DZC, IOC
 FPCR_CHOICES = (0, 1 << 22, 2 << 22, 3 << 22, 1 << 24, 1 << 25, (1 << 24) | (1 << 25), (3 << 22) | (1 << 24))
 
 PROGRAM_RUNS = 3000   # by the JIT: past the 2,048 entries after which it recompiles a block
+HOT_RUNS = 800        # with the thresholds lowered
+# For `sh -c CACHED sh EMULATOR PROGRAM ...`: runs a program twice with a translation cache of its own, beside the program, and shows the
+# second run, which takes its code from there.
+CACHED = ('d="$2.cache"; rm -rf "$d"; export BIFROST_JIT_DISK_CACHE=1 BIFROST_JIT_DISK_CACHE_DIR="$d" BIFROST_JIT_DISK_CACHE_DRAIN=1 '
+          'BIFROST_JIT_DISK_CACHE_COMPACT_DELAY=0; "$@" > /dev/null 2>&1; "$@"; rm -rf "$d"')
 MEMORY = 16384     # bytes of a program's scratch buffer; its two base registers start near the middle
 GUARD = 16384      # behind it: a read-only page, one without access, an unmapped one and a plain one
 # The cells two threads share, 8 bytes each, by what n runs make of them when one run adds d: "a" n * d, "w", "h" and "b" the same in
@@ -108,6 +123,7 @@ RUNNER = r"""
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <time.h>
 #include <ucontext.h>
 #include <unistd.h>
 enum { MEMORY = @MEMORY@, GUARD = @GUARD@, WORDS = (MEMORY + GUARD) / 8, PAGE = 4096, THREADS = 2, CELLS = sizeof("@CELLS@") - 1 };
@@ -135,7 +151,7 @@ struct worker {
 static struct worker workers[THREADS];
 static struct fz_case copies[THREADS];
 static __thread struct worker *self;
-static uint32_t runs, current, changed;
+static uint32_t runs, current, changed, every;
 static int dump = -1;
 static pthread_barrier_t barrier;
 static void *idle(void *unused) { for (;;) pause(); return unused; }
@@ -268,6 +284,12 @@ static void begin_look(uint32_t run, uint32_t since) {
     }
 }
 static struct result first;
+static volatile uint32_t ticks;
+static void on_tick(int sig) {   /* a signal from outside: leaves nothing as it was, and the program must not notice */
+    ++ticks;
+    __asm__ volatile("msr nzcv, %0; msr fpcr, %1" : : "r"(0xf0000000ull), "r"(3ull << 22) : "cc");
+    __asm__ volatile("@SCRAMBLE@" : : : @SCRAMBLED@);
+}
 static void end_look(uint32_t run) {
     struct result now = summarize();
     if (dump >= 0 && (!run || memcmp(&now, &first, sizeof(now)))) print_state(run);
@@ -278,7 +300,7 @@ static void meet(void) { if (fz_info[current].threads > 1) pthread_barrier_wait(
 static void run_case(struct worker *w) {
     uint32_t since = 0;
     for (uint32_t run = 0; run < runs; ++run) {
-        int look = run < 2 || run + 1 == runs || run % 512 == 0;
+        int look = every || run < 2 || run + 1 == runs || run % 512 == 0;
         w->c->in.look = w->look = look;
         if (look) {
             meet();
@@ -326,7 +348,7 @@ static void *second_thread(void *unused) {
     run_case(self);
     return unused;
 }
-int main(int argc, char **argv) {  /* [case to dump, or -1] [runs of each case] [idle thread] */
+int main(int argc, char **argv) {  /* [case to dump, or -1] [runs of each case] [idle thread] [compare every run] [microseconds between signals] */
     static uint8_t alt[65536];
     static const int signals[] = {SIGILL, SIGSEGV, SIGBUS, SIGALRM};
     own_stack(alt, sizeof(alt));
@@ -341,6 +363,16 @@ int main(int argc, char **argv) {  /* [case to dump, or -1] [runs of each case] 
     if (fz_tagged) prctl(55 /* PR_SET_TAGGED_ADDR_CTRL */, 1 /* PR_TAGGED_ADDR_ENABLE */, 0, 0, 0);
     pthread_t thread;
     if (argc > 3 && atoi(argv[3])) pthread_create(&thread, 0, idle, 0);
+    every = argc > 4 && atoi(argv[4]);
+    if (argc > 5 && atoi(argv[5])) {
+        timer_t timer;
+        struct sigevent event = {.sigev_notify = SIGEV_SIGNAL, .sigev_signo = SIGUSR1};
+        struct itimerspec period = {{0, atoi(argv[5]) * 1000l}, {0, atoi(argv[5]) * 1000l}};
+        sa.sa_handler = on_tick;
+        sa.sa_flags = SA_ONSTACK | SA_RESTART;
+        sigaction(SIGUSR1, &sa, 0);
+        if (timer_create(CLOCK_MONOTONIC, &event, &timer) || timer_settime(timer, 0, &period, 0)) return 2;
+    }
     pthread_barrier_init(&barrier, 0, THREADS);
     self = &workers[0];
     for (current = 0; current < fz_count; ++current) {
@@ -366,10 +398,14 @@ int main(int argc, char **argv) {  /* [case to dump, or -1] [runs of each case] 
         }
         if (info->sites) mprotect(fz_text, fz_text_end - fz_text, PROT_READ | PROT_EXEC);
     }
+    if (argc > 5) fprintf(stderr, "signals %u\n", ticks);
     return 0;
 }
 """
-for name, value in (("MEMORY", MEMORY), ("GUARD", GUARD), ("CELLS", CELLS), ("SAVE", SAVE_SIZE), ("MAILBOXES", MAILBOXES)):
+SCRAMBLED = ["x%d" % r for r in range(1, 18)] + ["v%d" % r for r in range(32)]
+for name, value in (("MEMORY", MEMORY), ("GUARD", GUARD), ("CELLS", CELLS), ("SAVE", SAVE_SIZE), ("MAILBOXES", MAILBOXES),
+                    ("SCRAMBLE", "; ".join("mov %s, #-%d" % (r, i + 2) if r[0] == "x" else "movi %s.16b, #0x5a" % r for i, r in enumerate(SCRAMBLED))),
+                    ("SCRAMBLED", ", ".join('"%s"' % r for r in SCRAMBLED))):
     RUNNER = RUNNER.replace("@%s@" % name, str(value))
 
 # FP values that sit on the edges of the conversions, comparisons and NaN rules.
@@ -440,8 +476,26 @@ def pick_register(rng):
     return 31
 
 
+def simd_rows():
+    """(mask, value) of the vector instructions the decoder's tables name, and of the SHA ones, which have no table."""
+    rows = [(0xFFE08C00, 0x5E000000), (0xFFFE0C00, 0x5E280800),                           # SHA-1 and SHA-256
+            (0xFFE0B000, 0xCE608000), (0xFFFFF000, 0xCEC08000),                           # SHA-512, RAX1
+            (0xFF808000, 0xCE000000), (0xFFE00000, 0xCE800000)]                           # EOR3, BCAX, XAR
+    for name, column in (("simd_dp.txt", 1), ("native_simd.txt", 2), ("fp_fixconv.txt", 1)):
+        for line in (ROOT / "External/frostjit/Tools/CodeGen" / name).read_text().splitlines():
+            fields = line.split("#")[0].split()
+            if fields:
+                rows.append((int(fields[column], 16), int(fields[column + 1], 16)))
+    return rows
+
+
+SIMD_ROWS = simd_rows()
+
+
 def random_word(rng, group):
     mask, value = GROUPS[group]
+    if group == "simd" and rng.random() < 0.5:    # bits at random hardly ever make an instruction with many fixed ones
+        mask, value = rng.choice(SIMD_ROWS)
     word = (rng.getrandbits(32) & ~mask) | value
     for shift in REGISTER_SHIFTS:
         field = (word >> shift) & 31
@@ -962,6 +1016,12 @@ def engines(emu, repeat):
              "jit-lean": (["env", "BIFROST_QUICK_START=0", str(emu)], [str(repeat), "0"])}
     if repeat > 1:
         found["jit-mt"] = ([str(emu)], [str(repeat), "1"])
+        # These run less often and compare every run. Stops: in plain translations, in regions beside another thread, and with signals.
+        hot = ["env", "BIFROST_CARRY_AFTER=32", "BIFROST_REGION_AFTER=128", "BIFROST_LOOP_COPY_AFTER=0"]
+        found["jit-stops"] = (["env", "BIFROST_QUICK_START=0", "BIFROST_CARRY=0", "BIFROST_JIT_STOP_STEPS=4", str(emu)], [str(HOT_RUNS), "0", "1"])
+        found["jit-regions"] = (hot + ["BIFROST_REGIONS=1", "BIFROST_JIT_STOP_STEPS=8", str(emu)], [str(HOT_RUNS), "1", "1"])
+        found["jit-signals"] = (hot + ["BIFROST_REGIONS=1", "BIFROST_JIT_STOP_STEPS=8", str(emu)], [str(HOT_RUNS), "0", "1", "100"])
+        found["jit-cache"] = (["sh", "-c", CACHED, "sh", str(emu)], ["64", "0"])
     return found
 
 
@@ -1042,8 +1102,18 @@ def probe(emu, directory, candidates, rng, timeout):
     return valid, missing
 
 
+def stepped(emu, exe, words, timeout):
+    """Those of `words` that the JIT leaves to an interpreter step, by its own profile of a run of them."""
+    profile = exe.parent / "steps.txt"
+    profile.unlink(missing_ok=True)
+    run((["env", "BIFROST_QUICK_START=0", "BIFROST_FALLBACK_PROFILE=%s" % profile, str(emu)], ["1", "0"]), exe, timeout)
+    rows = [line.split("\t") for line in profile.read_text().splitlines()[1:]] if profile.exists() else []
+    return sorted({int(row[3], 16) for row in rows} & set(words))
+
+
 def build_pool(emu, out, groups, size, rng, timeout):
-    pool, missing = {}, []
+    """Words by group, and those of all groups that step the interpreter as a group of their own: a block can be left at such a step."""
+    pool, missing, steps = {}, [], []
     for group in groups:
         found = []
         attempt = 0
@@ -1052,8 +1122,10 @@ def build_pool(emu, out, groups, size, rng, timeout):
             valid, lost = probe(emu, out / "probe" / group, candidates, rng, timeout)
             found += valid
             missing += lost
+            steps += stepped(emu, out / "probe" / group / "cases.elf", valid, timeout)
             attempt += 1
         pool[group] = found[:size]
+    pool[STEPS_GROUP] = steps
     return pool, missing
 
 
@@ -1175,7 +1247,8 @@ def main():
                     help="times the JIT runs each case (default: 1, with --programs %d)" % PROGRAM_RUNS)
     ap.add_argument("--max-reports", type=int, default=3, help="reported failures per minimized shape")
     ap.add_argument("--max-shrinks", type=int, default=40, help="mismatches to shrink and report; the rest are only counted")
-    ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 4))
+    ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 8),
+                    help="batches at once; each runs all its engines at once")
     ap.add_argument("--timeout", type=int, default=120)
     ap.add_argument("--adb", nargs="?", const="", metavar="SERIAL", help="compare with an Arm phone or board on adb instead of QEMU")
     ap.add_argument("--replay", type=Path)
@@ -1192,9 +1265,11 @@ def main():
     rng = random.Random(args.seed)
     args.out.mkdir(parents=True, exist_ok=True)
     pool, missing = build_pool(args.emu, args.out, groups, args.pool, rng, args.timeout)
-    print("pool: " + ", ".join("%s %d words" % (g, len(pool[g])) for g in groups) + "; %d probed words only QEMU runs"
-          % len(missing), flush=True)
+    print("pool: " + ", ".join("%s %d words" % (g, len(pool[g])) for g in groups) + "; %d of the probed words step, %d only QEMU runs"
+          % (len(pool[STEPS_GROUP]), len(missing)), flush=True)
     groups = [g for g in groups if pool[g]]
+    if pool[STEPS_GROUP]:
+        groups = 2 * groups + [STEPS_GROUP]
 
     def batch(number):
         local = random.Random("%d/%d" % (args.seed, number))
@@ -1237,9 +1312,9 @@ def main():
                 if len(shapes[key]) <= args.max_reports:
                     report += report_failure(args, sum(len(v) for v in shapes.values()), kind, items, state, origin)
     head = ["sequence fuzz: seed %d, %d cases, max length %d, groups %s%s" %
-            (args.seed, total, args.max_length, ",".join(groups), (", random FPCR" if args.fpcr else "") +
+            (args.seed, total, args.max_length, ",".join(dict.fromkeys(groups)), (", random FPCR" if args.fpcr else "") +
              (", programs run %d times by the JIT, with %s" % (args.repeat, ", ".join(extras) or "no extras") if args.programs else "")),
-            "pool: " + ", ".join("%s %d" % (g, len(pool[g])) for g in groups),
+            "pool: " + ", ".join("%s %d" % (g, len(pool[g])) for g in dict.fromkeys(groups)),
             "mismatches: " + (", ".join("%s %d" % kv for kv in sorted(counts.items())) or "none"), ""]
     head += ["%5d  %-6s %s" % (len(v), k[0], k[1]) for k, v in sorted(shapes.items(), key=lambda kv: -len(kv[1]))]
     if missing:
