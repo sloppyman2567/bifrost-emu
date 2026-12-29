@@ -100,9 +100,9 @@ public:
 
 // A map by guest pc whose values keep their address until they are erased, split as Sharded is, each shard behind a lock of its own:
 // a thread that translates looks a value up, or makes it, without the table lock. A shard is an open-addressing array of keys and
-// value pointers with the values in blocks behind it. Blocks look their neighbours up together and mostly find them out of the
-// CPU's caches, where a std::unordered_map waits for its bucket, its nodes and the next one in turn: the keys of one guest page
-// lie side by side here, in the order of their addresses. An erased value's memory is used again, and given back by clear().
+// value pointers with the values in blocks behind it: a lookup that misses the CPU's caches, as most here do, waits for one or two
+// lines, where a std::unordered_map waits for its bucket, its nodes and the next one in turn. An erased value's memory is used
+// again, and given back by clear().
 template <class Value> class LockedMap {
     static constexpr size_t kShards = 64, kFirstSlots = 64, kValuesPerBlock = 64;
     struct Slot { uint64_t key = 0; Value* value = nullptr; };  // null: free
@@ -114,7 +114,8 @@ template <class Value> class LockedMap {
         std::vector<Value*> free;
 
         size_t slots_count() const { return slots ? mask + 1 : 0; }
-        size_t home(uint64_t key) const { return ((((key >> 12) * 0xD6E8FEB86659FD93ull) >> 32) + (key >> 2)) & mask; }
+        // Mixes the whole key. Slots in address order look better for the caches, but the runs of busy pages then pile up on each other.
+        size_t home(uint64_t key) const { return ((key * 0xD6E8FEB86659FD93ull) >> 32) & mask; }
         Slot* find(uint64_t key) const {
             if (!slots) return nullptr;
             for (size_t i = home(key);; i = (i + 1) & mask) {

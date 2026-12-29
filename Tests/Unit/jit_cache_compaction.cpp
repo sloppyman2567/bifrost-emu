@@ -9,7 +9,22 @@
 using namespace arm64emu;
 using J = FrostJIT;
 
+// A large program with some pages full of block starts, as a JavaScript engine writes them, and many with a few: a lookup must
+// still find its slot within a few steps.
+static void check_target_slots() {
+    LockedMap<EdgeTarget> map;
+    for (uint64_t page = 0; page < 16384; ++page)
+        for (uint64_t pc = 0; pc < (page % 8 ? 128 : 1024); pc += 4) map.at(0x7200000000 + page * 4096 + pc);
+    size_t steps = 0;
+    for (const auto& shard : map.shards_)
+        for (size_t i = 0; i < shard.slots_count(); ++i)
+            if (shard.slots[i].value) steps += ((i - shard.home(shard.slots[i].key)) & shard.mask) + 1;
+    std::printf("jit_cache_compaction: %.1f slots a lookup\n", double(steps) / map.size());
+    assert(steps < 3 * map.size());
+}
+
 int main() {
+    check_target_slots();
     auto emu = std::make_unique<Emulator>();
     auto owner = std::make_unique<J>();
     J& j = *owner;

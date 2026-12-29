@@ -21,7 +21,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   as done could skip a write.
 - **Newer Arm instructions work**, such as those for SHA-3, SHA-512 and half-precision math. Programs that use them without asking first
   used to crash.
-- New code is connected to the code around it with less waiting. It saves about 0.5% of the processor time in Android's app compiler.
+- New code is connected to the code around it with less waiting, which saves a little processor time while something loads.
 - The CPU core is now **FrostJIT 1.5.3**.
 - An app that changes the kind of picture it draws while it runs gets a new surface for it, as on a phone.
 - After an update with `install.sh`, the **About** page shows the current license texts, also if you first installed Bifrost with the
