@@ -148,9 +148,6 @@
       "status": "playable",
       "checked": "2026-11-25",
       "evidence": "Stable, with very good performance.",
-      "notes": [
-        "Window: Keep the app's shape. If you resize the window, the layout won’t update until the next scene."
-      ],
       "settings": {
         "window_mode": "keep"
       }
