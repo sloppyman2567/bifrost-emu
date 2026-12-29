@@ -321,5 +321,23 @@ os.execv({str(EMU)!r}, [{str(EMU)!r}, *sys.argv[1:]])
             self.assertEqual(asgard.realm_idle_seconds(), asgard.REALM_IDLE_SECONDS)
 
 
+class MediaTogetherTests(unittest.TestCase):
+    def test_a_second_app_accepts_the_decoders_the_first_one_started_with(self):
+        """Two apps started together both ask for every host decoder before the services run. The first starts them with
+        what the framework can select, none without a host codec catalog, and the second refused to start over it."""
+        with tempfile.TemporaryDirectory() as directory:
+            framework, socket_path = Path(directory) / "rootfs", Path(directory) / "broker.sock"
+            catalog = framework / "vendor/etc/media_codecs.xml"
+            catalog.parent.mkdir(parents=True)
+            def second_app(running):
+                with mock.patch.object(asgard, "media_status", return_value={"state": "ready", "routing_mask": running}):
+                    return asgard.ensure_media(socket_path, EMU, framework, directory, directory, 15)
+            self.assertEqual(second_app(0)["state"], "ready")
+            catalog.write_text("<MediaCodecs/>")
+            self.assertEqual(second_app(15)["state"], "ready")
+            with self.assertRaisesRegex(ValueError, "Media routing changed"):     # a real difference still stops it
+                second_app(3)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -159,6 +159,8 @@ def sweep_media_roots(keep):
 def ensure_media(path, emu, framework, art, adapters, mask):
     """Attach one independent verified service root to a broker, never to an app."""
     path, framework, art, adapters = map(Path, (path, framework, art, adapters))
+    # The broker reports the mask in effect, also to an app that asked for more while another one started the services.
+    mask = media_mask_in_effect(framework, mask)
     with Path(str(path) + '.media.lock').open('a+b') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         status = media_status(path)

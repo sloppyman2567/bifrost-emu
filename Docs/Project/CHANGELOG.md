@@ -32,6 +32,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - **Setting up Android games downloads about 350 MB instead of 1.1 GB.** Setup now gets only the Android files that Asgard uses, from
   our GitHub. If that doesn't work, it takes the whole image from SourceForge, as before.
 - An app that changes the kind of picture it draws while it runs gets a new surface for it, as on a phone.
+- Two apps opened at the same moment both start. Right after an update, the second one could stop with "Media routing changed".
 - After an update with `install.sh`, the **About** page shows the current license texts, also if you first installed Bifrost with the
   AppImage.
 
