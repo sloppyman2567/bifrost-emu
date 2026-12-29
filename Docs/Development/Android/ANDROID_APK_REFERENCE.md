@@ -1111,7 +1111,7 @@ on a desktop PC added the file as "Asgard Library.sh" and deleted `/tmp/addnonst
 
 A managed app's MAIN/HOME Intent, or supported `am start` HOME command, opens
 Asgard for its state directory and backgrounds the Activity task. Select
-**Return to app** to resume that instance; the CLI equivalent is
+**Return** (**Return to app** in the gamepad layout) to resume that instance; the CLI equivalent is
 `asgard resume PACKAGE`. The pinned Android shell and native `am` client are
 provisioned with managed roots. This requires PySide6 or PyQt6 for Asgard and a window
 backend supporting task visibility; it does not keep alive an app that exits

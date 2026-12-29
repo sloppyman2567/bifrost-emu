@@ -669,7 +669,7 @@ Managed app sessions now route an implicit `ACTION_MAIN` + `CATEGORY_HOME`
 Intent to Asgard. The authenticated session supervisor activates the launcher
 for the same state directory (one launcher per state), then queues task
 backgrounding on the app's main thread. Activities pause and stop without
-being destroyed; the host window hides. Asgard's **Return to app** action, or
+being destroyed; the host window hides. Asgard's **Return** (**Return to app** in the gamepad layout) action, or
 `asgard resume PACKAGE`, restores the window and restarts/resumes the existing
 Activity stack. Services remain alive. This does not prevent an app from
 terminating itself after requesting HOME. Root Back handling remains separate.

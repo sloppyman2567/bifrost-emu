@@ -104,7 +104,7 @@ def card_state(app, pending=None):
         return {"action": "stop", "enabled": True, "badge": "Starting", "text": "Stop"}
     if state == "running":
         if app["session"].get("background"):
-            return {"action": "resume", "enabled": True, "badge": "Running", "text": "Return to app"}
+            return {"action": "resume", "enabled": True, "badge": "Running", "text": "Return to app", "short": "Return"}
         return {"action": "stop", "enabled": True, "badge": "Running", "text": "Stop"}
     if state == "stopping":
         return {"action": "stop", "enabled": False, "badge": "Running", "text": "Stopping…"}
@@ -1480,6 +1480,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
         QFrame#compat[tone="accent"] QLabel {{ color: {colors["accent_text"].name()}; }}
         QPushButton#play {{ background: {tint(accent, .18)}; color: {colors["accent_text"].name()};
             border: none; border-radius: 9px; min-height: 34px; padding: 0 14px; font-weight: 600; }}
+        QFrame#card QPushButton#play {{ padding: 0 4px; }}
         QPushButton#play:hover {{ background: palette(highlight); color: palette(highlighted-text); }}
         QPushButton#play[role="resume"] {{ background: {tint(good, .18)}; color: {good.name()}; }}
         QPushButton#play[role="resume"]:hover {{ background: {good.darker(125).name()}; color: white; }}
@@ -1959,11 +1960,20 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.history.setIcon(glyph("history", "muted")); self.history.setIconSize(QSize(ICON, ICON))
             self.history.setToolTip("Last session")
             self.history.clicked.connect(lambda: window.open_drawer(self.app["package"]))
-            actions.addWidget(self.action, 1); actions.addSpacing(4); actions.addWidget(self.gear); actions.addWidget(self.history)
+            actions.addStretch(); actions.addWidget(self.action); actions.addSpacing(4); actions.addWidget(self.gear); actions.addWidget(self.history)
+            actions.addStretch()
             for button in (self.action, self.gear, self.history):
                 button.setFocusPolicy(Qt.FocusPolicy.StrongFocus); button.installEventFilter(window)
             layout.addLayout(actions)
             self.update_app(app)
+
+        def size_action(self):
+            """The Open button is as wide on every card as on the narrowest, whatever it says: cards stretch with the window and the
+            drawer, it doesn't. Only larger type makes it wider, on every card alike."""
+            self.action.ensurePolished()
+            margins = self.layout().contentsMargins(); beside = self.gear.sizeHint().width() + self.history.sizeHint().width() + 12
+            words = max(self.action.fontMetrics().horizontalAdvance(text) for text in ("Open", "Stop", "Return", "Starting…", "Stopping…"))
+            self.action.setFixedWidth(max(MIN_CARD - margins.left() - margins.right() - beside, words + ICON + 12))
 
         def show_action_icon(self):
             role = self.action.property("role")
@@ -1975,7 +1985,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             return [button for button in (self.action, self.gear, self.history) if button.isVisible() and button.isEnabled()]
 
         def set_width(self, width):
-            self.card_width = width; self.setFixedWidth(width); self.relabel()
+            self.card_width = width; self.setFixedWidth(width); self.relabel(); self.size_action()
 
         def relabel(self):
             label = self.app["label"]
@@ -2011,12 +2021,12 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             show_compat(self.compat, self.compat_icon, self.compat_text, app["package"], 14)
             self.badge.setText(rule["badge"] or ""); self.badge.setVisible(bool(rule["badge"]))
             self.badge.setProperty("state", (rule["badge"] or "").lower()); restyle(self.badge)
-            self.action.setText(rule["text"]); self.action.setEnabled(rule["enabled"])
+            self.action.setText(rule.get("short", rule["text"])); self.action.setEnabled(rule["enabled"])
             self.action.setProperty("role", rule["action"]); restyle(self.action)
             self.show_action_icon()
             self.action.setIconSize(QSize(ICON, ICON))
             self.gear.setIcon(glyph("tune", "muted")); self.history.setIcon(glyph("history", "muted"))
-            self.action.setToolTip(rule.get("reason", ""))
+            self.action.setToolTip(rule.get("reason", rule["text"] if "short" in rule else ""))
             session = app["session"]
             self.history.setEnabled(bool(session.get("session_id") or app.get("error")))
             self.developer.setText(f"{app['package']}\nUID {session.get('uid', '—')} · PID {session.get('pid') or '—'}")

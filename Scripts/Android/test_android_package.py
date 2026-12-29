@@ -2484,6 +2484,25 @@ class LauncherLibraryTests(unittest.TestCase):
         self.press(window, pads.DPAD_UP)
         self.assertNotEqual(self.focused(), "Properties")                                # up from the first row leaves too
 
+    def test_the_open_button_keeps_its_size_when_the_cards_stretch(self):
+        window = self.pad_window(layout="desktop"); window.refresh = lambda *_: None
+        deadline = time.monotonic() + 20
+        while window.refreshing and time.monotonic() < deadline: self.settle(); time.sleep(0.01)
+        cards, buttons = set(), set()
+        states = [dict(state="stopped"), dict(state="starting"), dict(state="running"), dict(state="running", background=True), dict(state="stopping")]
+        window.apps = [self.app(index, **state) for index, state in enumerate(states)]; window.render(True); self.settle()
+        for width in (700, 1080, 1280):
+            window.resize(width, 800)
+            for show in (window.close_drawer, lambda: window.open_drawer(window.order[0])):
+                show(); self.settle(); self.settle()
+                for card in window.cards.values():
+                    cards.add(card.width()); buttons.add(card.action.width()); words = card.action.fontMetrics().horizontalAdvance(card.action.text())
+                    # The icon, Qt's 4 pixels beside it and the stylesheet's 4 at each end.
+                    self.assertLessEqual(words + card.action.iconSize().width() + 12, card.action.width(), card.action.text())
+                    self.assertTrue(card.contentsRect().contains(card.action.geometry())); self.assertLess(card.history.geometry().right(), card.width() - 10)
+        self.assertGreater(len(cards), 2); self.assertEqual(len(buttons), 1, buttons)
+        self.assertEqual({card.action.text() for card in window.cards.values()}, {"Open", "Stop", "Return", "Stopping…"})
+
     def test_save_stays_the_filled_button_of_the_settings(self):
         from qt_binding.QtCore import Qt
         from qt_binding.QtTest import QTest
