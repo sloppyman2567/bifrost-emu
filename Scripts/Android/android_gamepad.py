@@ -11,6 +11,7 @@ there must not also launch, stop or uninstall something here: while no launcher 
 held back, and a button still down when the window returns is ignored until it is released.
 """
 import ctypes
+import functools
 import os
 from pathlib import Path
 import sys
@@ -316,6 +317,16 @@ def connect(window, application, backend):
         return (application.activeWindow() is not None or application.activePopupWidget() is not None
                 or application.activeModalWidget() is not None)
 
+    def run(action):
+        """One press, in a timer of its own: what it opens (a dialog, a menu) can run an event loop until it is closed, and Qt
+        doesn't call a timer's slot again while it is still running. Run by tick, the pad would be dead in there."""
+        application.setProperty(PAD_PRESS, time.monotonic())
+        try: handle(action)
+        except Exception:
+            # Something this press did failed (a window Qt made, a widget that went away): say so, and keep the pad.
+            traceback.print_exc()
+            print("Asgard: gamepad action %r failed; the pad stays on." % action, file=sys.stderr)
+
     def tick():
         # PyQt aborts the whole process on an exception in a slot: a failing pad must not take the library with it.
         try:
@@ -325,13 +336,7 @@ def connect(window, application, backend):
                 reader.reset(); timer.setInterval(IDLE_INTERVAL); return
             if front[0] is not True: trace("a window is in front: reading the pad")
             front[0] = True
-            for action in reader.poll():
-                application.setProperty(PAD_PRESS, time.monotonic())
-                try: handle(action)
-                except Exception:
-                    # Something this press did failed (a window Qt made, a widget that went away): say so, and keep the pad.
-                    traceback.print_exc()
-                    print("Asgard: gamepad action %r failed; the pad stays on." % action, file=sys.stderr)
+            for action in reader.poll(): QTimer.singleShot(0, functools.partial(run, action))
             if reader.name != shown[0]:
                 trace("controller:", reader.name or "none")
                 shown[0] = reader.name

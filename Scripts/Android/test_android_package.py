@@ -1414,6 +1414,8 @@ class LauncherLibraryTests(unittest.TestCase):
         self.pad = FakePads()
         self.window.hide()                                   # setUp opened one; these tests use their own
         window = self.open_window(pads=self.pad)
+        deadline = time.monotonic() + 20                     # the first listing finds no installed apps: it would empty the window later
+        while window.refreshing and time.monotonic() < deadline: self.settle(); time.sleep(0.01)
         self.fill(count, window)
         window.activateWindow(); self.settle()
         self.assertIsNotNone(self.qt.activeWindow(), "the offscreen window is not the active window")
@@ -1422,7 +1424,7 @@ class LauncherLibraryTests(unittest.TestCase):
 
     def press(self, window, *buttons):
         """Press and release pad buttons, a poll apart each, and let Qt settle."""
-        self.pad.buttons = set(buttons); window.pad_tick()
+        self.pad.buttons = set(buttons); window.pad_tick(); self.qt.processEvents()      # the press runs in a timer of its own
         self.pad.buttons = set(); window.pad_tick()
         self.settle()
 
@@ -2030,7 +2032,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertTrue(window.columns > 1 and len(window.order) > window.columns + 1)
         self.press(window, pads.DPAD_RIGHT)
         self.assertIs(self.qt.focusWidget(), window.cards[window.order[1]])
-        self.press(window, pads.DPAD_DOWN)
+        self.press(window, pads.DPAD_DOWN); self.press(window, pads.DPAD_DOWN)          # through its own buttons
         below = window.order[1 + window.columns]
         self.assertIs(self.qt.focusWidget(), window.cards[below])
         with patch.object(window, "act") as act:
@@ -2488,8 +2490,6 @@ class LauncherLibraryTests(unittest.TestCase):
         from qt_binding.QtCore import Qt
         from qt_binding.QtTest import QTest
         window = self.pad_window(layout="desktop"); window.refresh = lambda *_: None
-        deadline = time.monotonic() + 20
-        while window.refreshing and time.monotonic() < deadline: self.settle(); time.sleep(0.01)
         log = self.root / "session.log"; log.write_text("a line\n")
         window.apps = [self.app(i, session_id=f"s{i}", log=str(log), started_at=1792000000, ended_at=1792000100) for i in range(8)]
         window.resize(1280, 800); window.render(True); self.settle(); first, second = (window.cards[name] for name in window.order[:2])
@@ -2510,18 +2510,18 @@ class LauncherLibraryTests(unittest.TestCase):
         press("Return"); last = window.cards[window.order[window.columns - 1]]; last.setFocus(); self.settle()
         self.assertIs(press("Right"), full); self.assertEqual(opened(), last.app["package"]); self.assertIs(press("Left"), last.history)
 
-    def test_the_arrow_keys_reach_a_notice_with_a_button(self):
+    def test_the_arrow_keys_reach_a_notice(self):
         from qt_binding.QtCore import Qt
         from qt_binding.QtTest import QTest
         window = self.pad_window(layout="desktop"); window.refresh = lambda *_: None
-        deadline = time.monotonic() + 20
-        while window.refreshing and time.monotonic() < deadline: self.settle(); time.sleep(0.01)
         self.fill(6, window); ran, first = [], window.cards[window.order[0]]; close = window.notice_stops[-1]
         def press(*keys):
             for key in keys: QTest.keyClick(self.qt.focusWidget(), getattr(Qt.Key, "Key_" + key)); self.settle()
             return self.qt.focusWidget()
-        window.show_notice("Only words"); first.setFocus()
-        self.assertIs(press("Up"), window.search); self.assertIs(press("Down"), first)                # nothing to press in this one
+        window.show_notice("Only words"); first.setFocus()                                             # it has its close button
+        self.assertIs(press("Up"), close); self.assertIs(press("Up"), window.search); self.assertIs(press("Down"), close)
+        self.assertIs(press("Return"), first); self.assertFalse(window.notice.isVisible()); self.assertIs(press("Up"), window.search)
+        first.setFocus()
         window.show_notice("An update", action=("Update…", lambda: ran.append("update")), package=window.order[0])
         self.assertIs(press("Up"), window.notice_details); self.assertIs(press("Right"), window.notice_action)
         press("Return"); self.assertEqual(ran, ["update"]); self.assertIs(press("Right", "Right"), close)
@@ -2530,15 +2530,13 @@ class LauncherLibraryTests(unittest.TestCase):
         press("Up", "Right", "Right"); self.assertIs(press("Return"), first); self.assertFalse(window.notice.isVisible())
         window.show_notice("Soon gone", action=("Undo", lambda: None), timeout=60000); self.assertIs(press("Up"), window.notice_action)
         window.notice_over(); self.assertTrue(window.notice.isVisible()); self.assertIs(self.qt.focusWidget(), window.notice_action)
-        window.show_notice("Only words"); self.assertIs(self.qt.focusWidget(), first)                # its button went with the old one
-        window.notice_over(); self.assertFalse(window.notice.isVisible())
+        window.show_notice("Only words"); self.assertIs(self.qt.focusWidget(), close)                # its button went with the old one
+        first.setFocus(); window.notice_over(); self.assertFalse(window.notice.isVisible())
         window.show_notice("Again", action=("Update…", lambda: None)); press("Up"); self.assertIs(press("Escape"), first)
         self.assertFalse(window.notice.isVisible())
 
     def test_the_open_button_keeps_its_size_when_the_cards_stretch(self):
         window = self.pad_window(layout="desktop"); window.refresh = lambda *_: None
-        deadline = time.monotonic() + 20
-        while window.refreshing and time.monotonic() < deadline: self.settle(); time.sleep(0.01)
         cards, buttons = set(), set()
         states = [dict(state="stopped"), dict(state="starting"), dict(state="running"), dict(state="running", background=True), dict(state="stopping")]
         window.apps = [self.app(index, **state) for index, state in enumerate(states)]; window.render(True); self.settle()
@@ -2587,15 +2585,67 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertIs(self.qt.focusWidget(), second)
         self.assertEqual(second.grab().toImage(), resting)
 
-    def test_the_arrow_keys_reach_everything_in_the_desktop_library(self):
+    def test_the_pad_reaches_everything_in_the_desktop_library(self):
         import android_gamepad as pads
+        from qt_binding.QtWidgets import QFrame
+        window = self.pad_window(layout="desktop"); window.refresh = lambda *_: None
+        log = self.root / "session.log"; log.write_text("a line\n"); columns = window.columns
+        window.apps = [self.app(i, session_id=f"s{i}", log=str(log), started_at=1792000000, ended_at=1792000100) for i in range(columns * 2)]
+        window.render(True); self.settle(); names, ring = window.order, window.findChild(QFrame, "focusring"); first = window.cards[names[0]]
+        up, down, left, right = pads.DPAD_UP, pads.DPAD_DOWN, pads.DPAD_LEFT, pads.DPAD_RIGHT
+        def press(*buttons):
+            for button in buttons: self.press(window, button)
+            return self.qt.focusWidget()
+        self.assertIs(press(down), first)                                             # the first press only selects
+        self.assertIs(press(down), first.action); self.assertTrue(ring.isVisible()); self.assertIs(press(right), first.gear)
+        with patch.object(window, "configure") as configure: press(pads.SOUTH); configure.assert_called_once_with(first.app)
+        with patch.object(window, "card_menu") as menu: press(pads.NORTH); self.assertEqual(menu.call_args.args[0], first.app)
+        self.assertIs(press(down), window.cards[names[columns]]); self.assertIs(press(down, down), window.developer_toggle)
+        self.assertIs(press(up), window.cards[names[columns]]); self.assertIs(press(up), first)
+        # The last session: A opens and closes it, Right goes in, B closes it.
+        self.assertIs(press(down, right, right), first.history); press(pads.SOUTH); self.assertTrue(window.drawer.isVisible())
+        self.assertIs(press(right), window.open_log); self.assertIs(press(pads.EAST), first.history); self.assertFalse(window.drawer.isVisible())
+        press(pads.BACK); self.assertTrue(window.drawer.isVisible()); press(pads.BACK); self.assertFalse(window.drawer.isVisible())
+        # The top row. A pad can't type, so Left and Right pass whatever the search box holds; B leaves it and the other buttons.
+        self.assertIs(press(up, up), window.search); window.search.setText("Game"); self.assertIs(press(right), window.sort_button)
+        self.assertIs(press(left), window.search); self.assertIs(press(pads.EAST), first); self.assertEqual(window.search.text(), "")
+        self.assertIs(press(up, right, pads.EAST), first)
+        checked = []; window.updates_button.clicked.disconnect(); window.updates_button.clicked.connect(lambda *_: checked.append(1))
+        press(up, right, right, pads.SOUTH); self.assertEqual(checked, [1]); self.assertIs(press(pads.EAST), first)
+        # A notice, also one with nothing but its close button.
+        window.show_notice("Disk cache limit set", timeout=60000); self.assertIs(press(up), window.notice_stops[-1])
+        self.assertIs(press(pads.SOUTH), first); self.assertFalse(window.notice.isVisible())
+
+    def test_the_pad_keeps_working_in_a_menu_and_a_dialog_it_opened(self):
+        """With the timer the program uses: a menu opened by a press runs an event loop inside the slot that read the pad."""
+        import android_gamepad as pads
+        from qt_binding.QtCore import QTimer
+        from qt_binding.QtTest import QTest
+        window = self.pad_window(layout="desktop"); window.refresh = lambda *_: None
+        self.fill(3, window); window.pad_timer.setInterval(5)
+        def tap(button): self.pad.buttons = {button}; QTest.qWait(60); self.pad.buttons = set(); QTest.qWait(60)
+        seen = []
+        def in_menu():
+            seen.append(type(self.qt.activePopupWidget()).__name__)
+            self.pad.buttons = set(); QTimer.singleShot(60, lambda: setattr(self.pad, "buttons", {pads.EAST}))
+            QTimer.singleShot(400, lambda: (seen.append(self.qt.activePopupWidget() is None), self.qt.activePopupWidget() and self.qt.activePopupWidget().close()))
+        window.sort_button.setFocus(); QTimer.singleShot(150, in_menu); tap(pads.SOUTH); QTest.qWait(700); self.pad.buttons = set()
+        self.assertEqual(seen, ["QMenu", True], "B did not close the menu that A opened")
+        # The settings, opened with A on a card's own button: Down moves, B cancels.
+        card, seen = window.cards[window.order[0]], []; card.gear.setFocus()
+        def in_dialog():
+            dialog = self.qt.activeModalWidget(); before = self.qt.focusWidget(); self.pad.buttons = set()
+            def later(): seen.extend((self.qt.focusWidget() is not before, dialog.isVisible())); self.pad.buttons = {pads.EAST}
+            QTimer.singleShot(60, lambda: setattr(self.pad, "buttons", {pads.DPAD_DOWN})); QTimer.singleShot(120, lambda: setattr(self.pad, "buttons", set()))
+            QTimer.singleShot(200, later); QTimer.singleShot(500, lambda: (seen.append(dialog.isVisible()), dialog.reject()))
+        QTimer.singleShot(200, in_dialog); tap(pads.SOUTH); QTest.qWait(700); self.pad.buttons = set()
+        self.assertEqual(seen, [True, True, False], "the pad did not move in the dialog that A opened, or B did not close it")
+
+    def test_the_arrow_keys_reach_everything_in_the_desktop_library(self):
         from qt_binding.QtCore import Qt
         from qt_binding.QtTest import QTest
         from qt_binding.QtWidgets import QFrame
         window = self.pad_window(layout="desktop"); window.refresh = lambda *_: None      # it would find no installed apps
-        deadline = time.monotonic() + 20                                          # and so would the listing under way
-        while window.refreshing and time.monotonic() < deadline: self.settle(); time.sleep(0.01)
-        self.assertFalse(window.refreshing)
         self.fill(window.columns * 2 + 1, window); names, columns = window.order, window.columns
         def press(*keys):
             for key in keys: QTest.keyClick(self.qt.focusWidget(), getattr(Qt.Key, "Key_" + key)); self.settle()
@@ -2609,7 +2659,10 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertTrue(ring.geometry().contains(card.gear.mapTo(window, card.gear.rect().center())))
         with patch.object(window, "configure") as configure: press("Space"); configure.assert_called_once_with(card.app)
         self.assertEqual(press("Down"), names[1 + columns]); self.assertFalse(ring.isVisible())                 # a card has its own mark
-        self.assertEqual(press("Down", "Down"), names[-1]); press("Down", "Down"); self.assertEqual(press("Up"), names[-1])
+        self.assertEqual(press("Down", "Down"), names[-1])
+        # Below the last row are the developer options.
+        press("Down", "Down"); self.assertIs(self.qt.focusWidget(), window.developer_toggle)
+        press("Down"); self.assertIs(self.qt.focusWidget(), window.developer_toggle); self.assertEqual(press("Up"), names[-1])
         self.assertEqual(press(*["Up"] * 2), names[0])
         press("Up", "Up"); self.assertIs(self.qt.focusWidget(), window.search); self.assertEqual(press("Down"), names[0])
         for widget in window.header_stops: widget.setFocus(); self.assertEqual(press("Down"), names[0], widget)
@@ -2620,8 +2673,6 @@ class LauncherLibraryTests(unittest.TestCase):
         press(*["Left"] * 4); self.assertIs(self.qt.focusWidget(), window.search)
         self.assertEqual(press("Escape"), names[0]); self.assertEqual(window.search.text(), "")
         window.search.setText("nothing has this name"); window.search.setFocus(); press("Escape"); self.assertEqual(len(window.order), len(names))
-        # The pad goes from row to row: it has a button for the app's menu.
-        window.cards[names[0]].setFocus(); self.press(window, pads.DPAD_DOWN); self.assertEqual(self.qt.focusWidget().app["package"], names[columns])
 
     def test_enter_presses_the_button_with_the_focus_and_nothing_else(self):
         from qt_binding.QtCore import QEvent, Qt

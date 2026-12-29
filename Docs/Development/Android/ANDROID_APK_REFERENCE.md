@@ -535,9 +535,9 @@ entry). Hovering it shows the recorded notes. An app's **Settings → Compatibil
 the first sentence of its result in the desktop layout; hovering that says the rest too.
 
 Double-click, Enter or Space plays (or stops) the focused card, arrow keys move between
-cards (the first press selects one). Down goes through a card's own buttons to the next row, Up from the top row to a notice's buttons, if it has any, and to the search box, and Left
+cards (the first press selects one). Down goes through a card's own buttons to the next row, Up from the top row to a notice's buttons and to the search box, and Left
 and Right along the buttons beside it. Right from a card's last button, or from the last card of a row, goes into an open last-session drawer
-and Left back; Enter or Space presses the button with the focus, Esc leaves the search, and the context menu or Menu key offers Open/Stop, app settings, last session,
+and Left back, and Down from the last row reaches the developer options; Enter or Space presses the button with the focus, Esc leaves the search, and the context menu or Menu key offers Open/Stop, app settings, last session,
 clear data and uninstall (the last two are disabled while the app runs). Search matches the
 label or package ID, and Sort offers Name or Recently opened. Dropping `.apk`, `.apkm`,
 `.apks` or `.xapk` files anywhere on the window installs them one at a time (the Install
@@ -556,7 +556,10 @@ system, else the copy `make bootstrap` builds into `Tools/sdl3` or `PREFIX/lib/b
 The pad becomes key presses on the focused widget, so cards, menus and dialogs all work: the d-pad or left stick moves, **A**
 plays, stops or presses (Space on buttons, check boxes and combo boxes), **B** closes the menu, dialog or details drawer (it never
 quits the library; with none of them open it leaves full screen), **Y** opens the card's menu, **Select/View** opens the focused app's last session (what a mouse opens with the card's history button or its red line; the hint bar shows it only when there is something to look at), **X** changes the sort order, **LB/RB** jump a page of cards or a row's width of tiles (or change tab in a
-dialog) and **Start** opens a library menu with Install APK, Google account, sort, the layout, full screen and Quit. In a dialog
+dialog) and **Start** opens a library menu with Install APK, Google account, sort, the layout, full screen and Quit. In the desktop
+layout the d-pad goes where the arrow keys do: a card's own buttons, the search box and the buttons at the top, notices, the last-session
+drawer and the developer options; **B** goes back to the cards. Each press runs in a timer of its own (`connect`): what it opens can run an
+event loop, and the timer that reads the pad would stop in there. In a dialog
 Up and Down walk the focus order. Face buttons are named as the pad names them (A or Cross), by position: the bottom one confirms.
 
 In the gamepad layout an app's settings are a large panel over the library (82% of its width, 90% of its height, the library in view

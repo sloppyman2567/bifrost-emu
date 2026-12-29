@@ -1392,7 +1392,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
         from qt_binding.QtCore import QEvent, QEventLoop, QPoint, QPointF, QProcess, QProcessEnvironment, QRectF, QSettings, QSize, QTimer, Qt, QUrl
         from qt_binding.QtGui import (QActionGroup, QColor, QDesktopServices, QFont, QFontInfo, QIcon, QImage, QKeySequence,
                                  QLinearGradient, QPainter, QPainterPath, QPalette, QPixmap, QShortcut)
-        from qt_binding.QtWidgets import (QCheckBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
+        from qt_binding.QtWidgets import (QAbstractButton, QCheckBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                      QLineEdit, QListWidget, QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton,
                                      QScrollArea, QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
     except ImportError as error:
@@ -1880,8 +1880,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
                 if application.focusWidget() in (self, None): self.window.activate_card(self.app)       # not for something in it
             elif key == Qt.Key.Key_Up and self.window.big: self.window.focus_hero()     # the app's own Open, just above
-            elif key == Qt.Key.Key_Down and not self.window.big and not android_gamepad.pad_pressing(application):
-                self.window.focus_card_button(self)                                     # a pad has Y for what these do
+            elif key == Qt.Key.Key_Down and not self.window.big: self.window.focus_card_button(self)
             elif key in moves: self.window.move_focus(package, *moves[key])
             elif key == Qt.Key.Key_Menu or key == Qt.Key.Key_F10 and event.modifiers() == Qt.KeyboardModifier.ShiftModifier:
                 self.window.card_menu(self.app, self.mapToGlobal(self.rect().center()), keyboard=True)
@@ -2399,7 +2398,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.developer_box = self.build_developer(); outer.addWidget(self.developer_box)
             outer.addWidget(self.build_hints())
             self.setCentralWidget(body)
-            android_gamepad.focus_ring(self, lambda widget: not self.big and isinstance(widget, (QPushButton, QToolButton)), self.mark_cards)
+            android_gamepad.focus_ring(self, lambda widget: not self.big and isinstance(widget, QAbstractButton), self.mark_cards)
             # Nothing is selected on launch, and clicking empty space leaves the search box.
             body.setFocusPolicy(Qt.FocusPolicy.ClickFocus); body.setFocus()
             self.drop_hint = QLabel("<div style='font-size: 22pt; font-weight: 600'>Drop to install</div>"
@@ -2683,7 +2682,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             """Focus the selected card, else the first one; the empty library's button when there are none."""
             card = self.cards.get(self.selected) or (self.cards.get(self.order[0]) if self.order else None)
             if card is not None and card.isVisible(): card.setFocus(); self.reveal(card)
-            elif self.pages.currentIndex() == 1 and self.empty_install.isVisible(): self.empty_install.setFocus()
+            elif self.pages.currentIndex() == 1 and self.empty_install.isVisible(): self.empty_install.setFocus(); return True
             return card is not None
 
         def focus_hero(self):
@@ -2707,10 +2706,12 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.update_hints()
 
         def pad_wake(self):
-            """A pad press while no card has the focus: put the focus on one. In the desktop layout that is all the press is
-            for (True), since no card showed it was selected; the gamepad layout always rings its selected tile, so the press
-            goes on to act on it. The hero's own buttons count as somewhere the pad already is."""
+            """A pad press while nothing it can use has the focus: put the focus on a card. In the desktop layout that is all the
+            press is for (True), since no card showed it was selected; there the pad also goes to every button and the search box,
+            as the arrow keys do. The gamepad layout always rings its selected tile, so the press goes on to act on it. The hero's
+            own buttons count as somewhere the pad already is."""
             focused = application.focusWidget()
+            if not self.big and focused is not None and isinstance(focused, (Card, QAbstractButton, QLineEdit)): return False
             if focused is not None and (focused.objectName() == "card" or focused in (self.hero_play, self.hero_settings)):
                 return False
             self.focus_card(); return not self.big
@@ -2726,7 +2727,11 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             if action == "sort": self.cycle_sort()
             elif action == "options": self.launcher_menu()
             elif action == "details": self.show_details()
+            elif action == "back" and self.search.hasFocus(): self.leave_search()
             elif action == "back": self.go_back()
+            elif action == "menu" and isinstance(application.focusWidget().parentWidget(), Card):       # Y on a card's button
+                card = application.focusWidget().parentWidget()
+                self.card_menu(card.app, card.mapToGlobal(card.rect().center()), keyboard=True)
             elif action in ("page_up", "page_down") and self.selected in self.order:
                 if self.big:     # a row's width of tiles
                     step = max(1, self.row_scroll.viewport().width() // (self.tile_side + TILE_GAP))
@@ -2745,15 +2750,17 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.show_notice("Sorted by " + dict(SORTS)[self.sort_mode].lower(), timeout=1500)
 
         def show_details(self):
-            """The pad's Select: what the card's red line or history button opens with a mouse."""
+            """The pad's Select: what the card's red line or history button opens with a mouse. Pressed again, it closes."""
             app = self.app(self.selected)
-            if app and (app["session"].get("session_id") or app.get("error")): self.open_drawer(app["package"])
+            if app and (app["session"].get("session_id") or app.get("error")): self.toggle_drawer(app["package"])
             else: self.show_notice("Nothing has been recorded for this app yet.", timeout=2500)
 
         def go_back(self):
-            """B or Esc: close the drawer or the notice; with neither open, leave full screen. It never quits the library."""
+            """B or Esc: close the drawer or the notice; with neither open, go back to the cards from a button of the desktop
+            layout, then leave full screen. It never quits the library."""
             if self.drawer.isVisible(): self.close_drawer()
             elif self.notice.isVisible(): self.dismiss_notice()
+            elif not self.big and isinstance(application.focusWidget(), QAbstractButton) and self.order: self.focus_card()
             elif self.isFullScreen(): self.set_fullscreen(False)
             self.update_hints()
 
@@ -2906,10 +2913,9 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             return not self.big and focused is not None and self.notice.isAncestorOf(focused)
 
         def enter_notice(self):
-            """Focus the first button of a notice that has one besides its close button. False without such a notice."""
-            buttons = [button for button in self.notice_stops if button.isVisible() and button.isEnabled()]
-            if len(buttons) < 2: return False
-            buttons[0].setFocus()
+            """Focus the first button of the notice, the one that closes it if it has no other. False without a notice."""
+            if not self.notice.isVisible(): return False
+            next(button for button in self.notice_stops if button.isVisible() and button.isEnabled()).setFocus()
             return True
 
         def hide_notice(self):
@@ -3034,6 +3040,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             row.addWidget(QLabel("Library folder:")); row.addWidget(self.path, 1); row.addWidget(choose)
             panel.addWidget(self.trace)
             panel.addLayout(row)
+            self.developer_stops = [self.developer_toggle, self.trace, choose]
+            for widget in self.developer_stops: widget.installEventFilter(self)          # the arrows walk them (arrow_from)
             self.path.setText(str(self.state)); self.developer.hide(); layout.addWidget(self.developer)
             return box
 
@@ -3265,16 +3273,21 @@ def build(state, application, settings=None, pads=None, *, emu=None):
         def arrow_from(self, widget, key):
             """A key in the desktop layout on a card's button, or on the search box and the buttons at the top: Left and Right walk
             them, Down goes to the next row of cards, and Up from a card's button to its card. Right goes on into an open drawer,
-            whose buttons Up and Down walk, and Left back to the card. A notice with a button is a row between the top and the cards. Esc leaves the search box, and its search. True once handled."""
+            whose buttons Up and Down walk, and Left back to the card. A notice is a row between the top and the cards, and the
+            developer options are one below them. Esc leaves the search box, and its search. True once handled."""
             card = widget.parentWidget()
             if widget in self.drawer_stops:
                 if key == Qt.Key.Key_Left: self.leave_drawer(); return True
                 if key not in (Qt.Key.Key_Up, Qt.Key.Key_Down): return False
                 stops = self.drawer_buttons(); place = stops.index(widget) + (1 if key == Qt.Key.Key_Down else -1)
                 stops[max(0, min(len(stops) - 1, place))].setFocus(); return True
-            if key == Qt.Key.Key_Escape and widget is self.search:
-                self.search.clear()
-                if not self.focus_card(): self.centralWidget().setFocus()
+            if key == Qt.Key.Key_Escape and widget is self.search: self.leave_search(); return True
+            if widget in self.developer_stops:
+                if key not in (Qt.Key.Key_Up, Qt.Key.Key_Down): return False
+                stops = [stop for stop in self.developer_stops if stop.isVisible() and stop.isEnabled()]
+                place = stops.index(widget) + (1 if key == Qt.Key.Key_Down else -1)
+                if place < 0: self.focus_card()
+                elif place < len(stops): stops[place].setFocus()
                 return True
             if isinstance(card, Card): stops = card.stops()
             elif widget in self.notice_stops:
@@ -3288,11 +3301,15 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             if key == Qt.Key.Key_Up and isinstance(card, Card): card.setFocus(); return True
             step = {Qt.Key.Key_Left: -1, Qt.Key.Key_Right: 1}.get(key)
             if step is None or widget not in stops: return False
-            if widget is self.search and (self.search.hasSelectedText()
+            if widget is self.search and not android_gamepad.pad_pressing(application) and (self.search.hasSelectedText()
                     or self.search.cursorPosition() != (0 if step < 0 else len(self.search.text()))): return False      # within the text
             if step > 0 and widget is stops[-1] and isinstance(card, Card) and self.enter_drawer(): return True
             stops[max(0, min(len(stops) - 1, stops.index(widget) + step))].setFocus()
             return True
+
+        def leave_search(self):
+            self.search.clear()
+            if not self.focus_card(): self.centralWidget().setFocus()
 
         def drawer_buttons(self):
             return [button for button in self.drawer_stops if button.isVisible() and button.isEnabled()]
@@ -3386,7 +3403,9 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 if dx > 0 and (index % self.columns == 0 or index == len(self.order)) and self.enter_drawer(): return
                 if index < 0 and dy: self.enter_notice() or self.search.setFocus(); return
                 # Down to a last row that is shorter than this one.
-                if index >= len(self.order) and dy and now // self.columns < (len(self.order) - 1) // self.columns: index = len(self.order) - 1
+                if index >= len(self.order) and dy:
+                    if now // self.columns < (len(self.order) - 1) // self.columns: index = len(self.order) - 1
+                    elif self.developer_toggle.isVisible(): self.developer_toggle.setFocus(); return
             if 0 <= index < len(self.order):
                 card = self.cards[self.order[index]]; card.setFocus(); self.reveal(card)
 
@@ -3639,7 +3658,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             if action: self.notice_action.setText(action[0])
             self.notice_details.setProperty("package", package); self.notice_details.setVisible(bool(package))
             self.notice.show()
-            if inside and not self.enter_notice() and not self.focus_card(): self.centralWidget().setFocus()      # its button may be gone
+            if inside: self.enter_notice()                        # the button that had the focus may be gone
             if timeout: self.notice_timer.start(timeout)
             else: self.notice_timer.stop()
 

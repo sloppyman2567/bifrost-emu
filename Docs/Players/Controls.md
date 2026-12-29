@@ -9,7 +9,9 @@ These names use the Xbox layout. On a PlayStation pad, the bottom button is **Cr
 
 - **Start** opens the library menu. Choose **Install APK…** to add a game or **Desktop layout** to search.
   For the full-screen view on a desktop, choose **Gamepad layout** there.
-- **Y** opens the selected game's menu. **Select/View** opens its last session when one is available.
+- **Y** opens the selected game's menu. **Select/View** opens and closes its last session when one is available.
+- In the desktop layout you can reach every button too: down from a game goes to its own buttons, and up from the top row goes to the
+  search box and the buttons beside it.
 - To change a setting in the gamepad layout, open **Settings**, pick a tab with **LB** and **RB**, and move up or down
   to the row. Use **Left/Right** to change a choice or **A** to flip a switch. **Start** saves. **B** cancels.
   In this screen **Y** restores defaults instead of opening the menu.

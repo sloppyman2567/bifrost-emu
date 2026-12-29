@@ -32,8 +32,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   Firefox's too.
 - With a gamepad you can now read how an app runs and its tips: **Settings → Compatibility → How it runs**. **Open app folder** is on the
   **App** tab.
-- **You can use the whole library with the keyboard.** The arrow keys reach every app and button, an outline shows where you are, and
-  Enter presses it. In a settings window, Up and Down go to the next setting instead of changing the one you're on.
+- **You can use the whole desktop layout with a keyboard or a gamepad.** The arrow keys and the D-pad reach every app and button, an
+  outline shows where you are, and Enter or **A** presses it. In a settings window, Up and Down go to the next setting instead of changing the one you're on.
 - The last session button closes its panel when you press it again, and an app's **Open** button keeps its size.
 - See-through pictures from apps like Firefox have the right colors now. They came out too dark.
 - **Encrypted data no longer comes out wrong once in a while.** In a program with several threads, a short piece could be scrambled, and
