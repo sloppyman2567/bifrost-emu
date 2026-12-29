@@ -360,10 +360,11 @@ def focus_ring(dialog, only=None, moved=None):
     `moved` is told the widget the ring is around, or None."""
     from qt_binding.QtCore import QEvent, QObject, QPoint, QRect, QTimer, Qt
     from qt_binding.QtGui import QKeyEvent, QRegion
-    from qt_binding.QtWidgets import QAbstractButton, QAbstractItemView, QAbstractScrollArea, QApplication, QComboBox, QFrame, QScrollBar
+    from qt_binding.QtWidgets import QAbstractButton, QAbstractItemView, QAbstractScrollArea, QApplication, QComboBox, QFrame, QPushButton, QScrollBar
 
     application = QApplication.instance()
     dialog.setProperty("focusring", True)
+    for button in dialog.findChildren(QPushButton): button.style().unpolish(button); button.style().polish(button)    # styled before it
     ring = QFrame(dialog); ring.setObjectName("focusring")
     ring.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     ring.setStyleSheet("QFrame#focusring { border: 3px solid palette(highlight); border-radius: 9px; background: transparent; }")
@@ -408,7 +409,7 @@ def focus_ring(dialog, only=None, moved=None):
             follow.watch(widget)
             if not steering[0] or only is not None and not only(widget):
                 around_now(None); return
-            around = lambda inner: QRect(inner.mapTo(dialog, QPoint(0, 0)), inner.size()).adjusted(-4, -3, 4, 3)
+            around = lambda inner: QRect(inner.mapTo(dialog, QPoint(0, 0)), inner.size()).adjusted(-5, -5, 5, 5)     # a gap, seen on a filled button
             frame = seen = around(widget)
             parent = widget.parentWidget()
             while parent is not dialog:     # what a scrolled page hides of the widget, it hides of the ring

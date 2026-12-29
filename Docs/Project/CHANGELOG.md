@@ -36,7 +36,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   the search box and the buttons at the top, and an outline shows where you are. Enter presses the button you're on, and Esc leaves the
   search. In a settings window, Up and Down go to the next setting instead of changing the one you're on; Enter or Space opens a list.
 - The blue outline in settings windows only shows when you use the keyboard or a gamepad. It used to sit around the tabs as soon as a
-  window opened.
+  window opened. It also shows on **Save** now, and the other buttons no longer turn blue when you reach them.
 - See-through pictures from apps like Firefox have the right colors now. They came out too dark.
 - **Encrypted data no longer comes out wrong once in a while.** In a program with several threads, a short piece could be scrambled, and
   a game could lose its connection over it.

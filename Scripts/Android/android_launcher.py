@@ -994,7 +994,11 @@ def settings_dialog(window, app, settings):
                             self.graphics_card.currentData(), self.graphics_api.currentData(), self.phone.currentData())
             # The gamepad page's rows draw their own focus; the desktop widgets get a ring.
             if getattr(window, "big", False): self.pad_page(intro, tabs, buttons, managed)
-            else: android_gamepad.focus_ring(self)
+            else:
+                android_gamepad.focus_ring(self)
+                # Save stays the filled button. Qt would fill the one with the focus instead, and Return presses that one anyway.
+                for button in self.findChildren(QPushButton): button.setAutoDefault(False)
+                buttons.button(QDialogButtonBox.StandardButton.Save).setDefault(True)
 
         def benchmark_page(self, dim):
             """The app's recordings (android_benchmark): one chosen from a list, with its figures and what can be done with it."""

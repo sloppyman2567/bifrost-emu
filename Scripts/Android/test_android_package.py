@@ -2484,6 +2484,23 @@ class LauncherLibraryTests(unittest.TestCase):
         self.press(window, pads.DPAD_UP)
         self.assertNotEqual(self.focused(), "Properties")                                # up from the first row leaves too
 
+    def test_save_stays_the_filled_button_of_the_settings(self):
+        from qt_binding.QtCore import Qt
+        from qt_binding.QtTest import QTest
+        from qt_binding.QtWidgets import QFrame, QPushButton
+        window = self.pad_window(layout="desktop")
+        style = self.qt.style().objectName(); self.qt.setStyle("Fusion"); self.addCleanup(self.qt.setStyle, style)
+        dialog = self.settings_dialog(window); ring = dialog.findChild(QFrame, "focusring")
+        buttons = {button.text().replace("&", ""): button for button in dialog.findChildren(QPushButton)}
+        self.settle(); resting = {name: button.grab().toImage() for name, button in buttons.items()}
+        for start, reached in (("Clear data…", "Uninstall…"), ("Restore defaults", "Save"), ("Save", "Cancel")):
+            buttons[start].setFocus(); QTest.keyClick(buttons[start], Qt.Key.Key_Down); self.settle(); button = buttons[reached]
+            self.assertTrue(button.hasFocus()); self.assertEqual([name for name, one in buttons.items() if one.isDefault()], ["Save"])
+            self.assertTrue(button.grab().toImage() == resting[reached], reached)        # only the ring says where the focus is
+            # The ring's 3 pixels lie outside the button with a gap, or it would not be seen on the filled one.
+            self.assertTrue(ring.isVisible())
+            self.assertTrue(ring.geometry().adjusted(4, 4, -4, -4).contains(button.rect().translated(button.mapTo(dialog, button.rect().topLeft()))))
+
     def test_a_dialogs_buttons_have_the_ring_and_not_qts_focus_box_too(self):
         import android_gamepad as pads
         from qt_binding.QtWidgets import QDialog, QHBoxLayout, QPushButton
@@ -3196,7 +3213,7 @@ echo "$2" | tr -d , > {limit}; echo "saved"; echo "Note: something overrides thi
         # The button is narrower now, and the ring around it has to be too.
         from qt_binding.QtWidgets import QFrame
         ring, button = dialog.findChild(QFrame, "focusring"), dialog.benchmark_copy
-        fits = lambda: ring.isVisible() and ring.width() == button.width() + 8
+        fits = lambda: ring.isVisible() and ring.width() == button.width() + 10
         dialog.benchmark.setCurrentIndex(1); button.setFocus(Qt.FocusReason.TabFocusReason); self.settle(); self.settle(fits); wide = button.width()
         dialog.benchmark.setCurrentIndex(0); self.settle(); self.settle(fits)
         button.click(); self.assertEqual(button.text(), "Copied"); self.settle(lambda: button.width() < wide); self.settle(fits)
