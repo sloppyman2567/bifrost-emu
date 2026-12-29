@@ -2484,6 +2484,32 @@ class LauncherLibraryTests(unittest.TestCase):
         self.press(window, pads.DPAD_UP)
         self.assertNotEqual(self.focused(), "Properties")                                # up from the first row leaves too
 
+    def test_the_last_session_button_closes_its_drawer_and_the_arrows_reach_into_it(self):
+        from qt_binding.QtCore import Qt
+        from qt_binding.QtTest import QTest
+        window = self.pad_window(layout="desktop"); window.refresh = lambda *_: None
+        deadline = time.monotonic() + 20
+        while window.refreshing and time.monotonic() < deadline: self.settle(); time.sleep(0.01)
+        log = self.root / "session.log"; log.write_text("a line\n")
+        window.apps = [self.app(i, session_id=f"s{i}", log=str(log), started_at=1792000000, ended_at=1792000100) for i in range(8)]
+        window.resize(1280, 800); window.render(True); self.settle(); first, second = (window.cards[name] for name in window.order[:2])
+        def press(*keys):
+            for key in keys: QTest.keyClick(self.qt.focusWidget(), getattr(Qt.Key, "Key_" + key)); self.settle()
+            return self.qt.focusWidget()
+        opened = lambda: window.drawer_package if window.drawer.isVisible() else None
+        first.history.click(); self.assertEqual(opened(), window.order[0]); second.history.click(); self.assertEqual(opened(), window.order[1])
+        second.history.click(); self.assertIsNone(opened())
+        first.history.setFocus(); self.assertIs(press("Return"), first.history); self.assertEqual(opened(), window.order[0])
+        close, full = window.drawer_stops[0], window.open_log
+        self.assertIs(press("Right"), full); self.assertIs(press("Down"), full); self.assertIs(press("Up", "Up"), close)
+        self.assertIs(press("Left"), first.history); self.assertIs(press("Right"), full)
+        self.assertIs(press("Escape"), first.history); self.assertIsNone(opened())                  # not on some other widget
+        self.assertIs(press("Right"), first.history)                                                 # nothing to go into
+        press("Return", "Right", "Up"); self.assertIs(press("Return"), first.history); self.assertIsNone(opened())
+        # From the last card of a row too, and from there it shows that card's session.
+        press("Return"); last = window.cards[window.order[window.columns - 1]]; last.setFocus(); self.settle()
+        self.assertIs(press("Right"), full); self.assertEqual(opened(), last.app["package"]); self.assertIs(press("Left"), last.history)
+
     def test_the_open_button_keeps_its_size_when_the_cards_stretch(self):
         window = self.pad_window(layout="desktop"); window.refresh = lambda *_: None
         deadline = time.monotonic() + 20

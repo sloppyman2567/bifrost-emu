@@ -1959,7 +1959,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.history = QToolButton(); self.history.setObjectName("tool")
             self.history.setIcon(glyph("history", "muted")); self.history.setIconSize(QSize(ICON, ICON))
             self.history.setToolTip("Last session")
-            self.history.clicked.connect(lambda: window.open_drawer(self.app["package"]))
+            self.history.clicked.connect(lambda: window.toggle_drawer(self.app["package"]))
             actions.addStretch(); actions.addWidget(self.action); actions.addSpacing(4); actions.addWidget(self.gear); actions.addWidget(self.history)
             actions.addStretch()
             for button in (self.action, self.gear, self.history):
@@ -2990,6 +2990,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                                         "mail address or web addresses")
             self.copy_report.clicked.connect(self.copy_crash_report)
             layout.addWidget(self.copy_report); layout.addWidget(self.open_log); layout.addWidget(self.open_folder)
+            self.drawer_stops = [close, self.copy_report, self.open_log, self.open_folder]
+            for button in self.drawer_stops: button.installEventFilter(self)          # the arrows walk them (arrow_from)
             self.drawer.hide()
             return self.drawer
 
@@ -3239,9 +3241,14 @@ def build(state, application, settings=None, pads=None, *, emu=None):
 
         def arrow_from(self, widget, key):
             """A key in the desktop layout on a card's button, or on the search box and the buttons at the top: Left and Right walk
-            them, Down goes to the next row of cards, and Up from a card's button to its card. Esc leaves the search box, and
-            its search. True once handled."""
+            them, Down goes to the next row of cards, and Up from a card's button to its card. Right goes on into an open drawer,
+            whose buttons Up and Down walk, and Left back to the card. Esc leaves the search box, and its search. True once handled."""
             card = widget.parentWidget()
+            if widget in self.drawer_stops:
+                if key == Qt.Key.Key_Left: self.leave_drawer(); return True
+                if key not in (Qt.Key.Key_Up, Qt.Key.Key_Down): return False
+                stops = self.drawer_buttons(); place = stops.index(widget) + (1 if key == Qt.Key.Key_Down else -1)
+                stops[max(0, min(len(stops) - 1, place))].setFocus(); return True
             if key == Qt.Key.Key_Escape and widget is self.search:
                 self.search.clear()
                 if not self.focus_card(): self.centralWidget().setFocus()
@@ -3257,8 +3264,24 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             if step is None or widget not in stops: return False
             if widget is self.search and (self.search.hasSelectedText()
                     or self.search.cursorPosition() != (0 if step < 0 else len(self.search.text()))): return False      # within the text
+            if step > 0 and widget is stops[-1] and isinstance(card, Card) and self.enter_drawer(): return True
             stops[max(0, min(len(stops) - 1, stops.index(widget) + step))].setFocus()
             return True
+
+        def drawer_buttons(self):
+            return [button for button in self.drawer_stops if button.isVisible() and button.isEnabled()]
+
+        def enter_drawer(self):
+            """Focus the open drawer: its first button below the text, else the one that closes it. False when it is closed."""
+            if not self.drawer.isVisible(): return False
+            buttons = self.drawer_buttons(); buttons[min(1, len(buttons) - 1)].setFocus()
+            return True
+
+        def leave_drawer(self):
+            """The focus back on the button that opens the drawer, or on the card where that button is off."""
+            card = self.cards.get(self.drawer_package)
+            if card is None or not card.isVisible(): self.focus_card(); return
+            (card.history if isinstance(card, Card) and card.history.isEnabled() else card).setFocus(); self.reveal(card)
 
         def ring_moved(self, widget):
             for card in self.cards.values():
@@ -3330,6 +3353,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             if package not in self.order: return
             now = self.order.index(package); index = now + dx + dy * self.columns
             if not self.big:
+                if dx > 0 and (index % self.columns == 0 or index == len(self.order)) and self.enter_drawer(): return
                 if index < 0 and dy: self.search.setFocus(); return
                 # Down to a last row that is shorter than this one.
                 if index >= len(self.order) and dy and now // self.columns < (len(self.order) - 1) // self.columns: index = len(self.order) - 1
@@ -3596,7 +3620,13 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             if self.selected != package: self.select(package)
             self.drawer.show(); self.update_drawer(force=True); self.update_hints()
 
+        def toggle_drawer(self, package):
+            if self.drawer.isVisible() and self.drawer_package == package: self.close_drawer()
+            else: self.open_drawer(package)
+
         def close_drawer(self):
+            focused = application.focusWidget()
+            if not self.big and focused is not None and self.drawer.isAncestorOf(focused): self.leave_drawer()
             self.drawer.hide(); self.drawer_package = None; self.update_hints()
 
         def update_drawer(self, force=False):
