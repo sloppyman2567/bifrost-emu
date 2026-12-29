@@ -334,7 +334,7 @@ int main() {
     }
   }
   manager.pump_host_events(nullptr);
-  CHECK(state->title.find("Android EGL") != std::string::npos);
+  CHECK(state->title.find("OpenGL ES") != std::string::npos);
   CHECK(state->title.find("frame 1") != std::string::npos);
   // The stats overlay is drawn into the window as a translucent popup near its top-left corner, once per
   // update (not on every pump), and never under a guest popup's id.
@@ -471,7 +471,7 @@ int main() {
     local.register_egl_surface(901, surface);
     CHECK(local.present_egl_surface(901));
     local.pump_host_events(nullptr);
-    CHECK(no_popups->title.find("Android EGL") != std::string::npos && no_popups->popup_ids.empty());
+    CHECK(no_popups->title.find("OpenGL ES") != std::string::npos && no_popups->popup_ids.empty());
     local.destroy_egl_surface(901);
   }
   // On a scaled host display the window opens at its desktop size and the

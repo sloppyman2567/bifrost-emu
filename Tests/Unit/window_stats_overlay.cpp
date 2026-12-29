@@ -284,7 +284,7 @@ int main() {
          "A - \"b\" \xC2\xB7 \xE2\x80\xA6 ?");
   assert(detail::glyph_columns('g')[0] & 0x100 && !(detail::glyph_columns('G')[0] & 0x180));  // the 5x7 font's descenders
   OverlayStats stats;
-  stats.version = "2.0.0-beta.1"; stats.app = "Subway Surfers"; stats.backend = "Android EGL";
+  stats.version = "2.0.0-beta.1"; stats.app = "Subway Surfers"; stats.backend = "OpenGL ES";
   stats.fps = 60; stats.active = true; stats.width = 1440; stats.height = 1384; stats.frames = 123456;
   stats.sensors.cpu_percent = 34.4; stats.sensors.process_percent = 12.6; stats.sensors.cpu_temp = 72;
   stats.sensors.gpu_percent = 58; stats.sensors.gpu_temp = 64;
@@ -297,7 +297,7 @@ int main() {
   const std::string deg = "\xC2\xB0" "C";
   const auto text = flat(overlay_rows(stats));
   assert(text ==
-         "Android EGL|60FPS|16.7ms\n"
+         "OpenGL ES|60FPS|16.7ms\n"
          "GPU|58%|64" + deg + "\n"
          "CPU|34%|72" + deg + "\n"
          "VRAM|1.2GB|/8.2GB\n"
@@ -330,8 +330,8 @@ int main() {
     assert(two_lines.w < one_line.w && two_lines.h == plain + line);
     gpu.emulator_swap = 2740000000ULL;
     assert(render_overlay(overlay_rows(gpu), 24).h == plain + 2 * line);
-    gpu.backend = "Android EGL (OpenGL ES)";
-    assert(render_overlay(overlay_rows(gpu), 24).h == plain);
+    gpu.backend = "Android Surface";  // the longest name makes room for one more part
+    assert(render_overlay(overlay_rows(gpu), 24).h == plain + line);
     gpu.emulator_swap = 0;
     gpu.backend = stats.backend;
     // What the kernel swapped out follows the RAM it left, from 50 MB on.
@@ -370,18 +370,16 @@ int main() {
     assert(overlay_rows(named).size() == overlay_rows(stats).size() - 1);
   }
   {
-    // A backend label long enough to carry the guest's API is drawn whole; the label column widens to fit it.
+    // The longest name is drawn whole; the label column widens to fit it.
     OverlayStats api = stats;
-    api.backend = "Android Surface (OpenGL ES)";
-    assert(flat(overlay_rows(api)).find("Android Surface (OpenGL ES)|") == 0);
-    api.backend = "Android EGL (Vulkan)";
-    assert(flat(overlay_rows(api)).find("Android EGL (Vulkan)|") == 0);
+    api.backend = "Android Surface";
+    assert(flat(overlay_rows(api)).find("Android Surface|") == 0);
   }
   OverlayStats idle = stats;
   idle.active = false; idle.sensors = SensorReading{}; idle.vram_known = false; idle.app.clear();
   idle.emulator_ram = 0; idle.gpu_name = "llvmpipe (LLVM 20.1.2, 256 bits)"; idle.frame_ms.clear();
   assert(flat(overlay_rows(idle)) ==
-         "Android EGL|idle|\n"
+         "OpenGL ES|idle|\n"
          "GPU|--|--\n"
          "CPU|--|--\n"
          "VRAM|--|\n"

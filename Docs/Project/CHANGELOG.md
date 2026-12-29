@@ -32,7 +32,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - With a gamepad you can now read how an app runs and its tips: **Settings → Compatibility → How it runs**. **Open app folder** is on the
   **App** tab.
 - **The statistics show each app on its own.** With Firefox open, a game's memory, GPU load and video memory used to include
-  Firefox's too.
+  Firefox's too. They also just say **OpenGL ES** or **Vulkan** now, where it used to be "Android EGL (OpenGL ES)".
 - **You can open the JIT disk cache from the library.** An app's **Settings → Performance** shows how much it stores and has a button for
   its folder. **Library menu → Disk cache limit** opens the folder of all apps. The cache starts empty after this
   update and fills again the first time you run each app.

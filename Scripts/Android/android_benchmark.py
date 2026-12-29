@@ -15,8 +15,15 @@ FIGURES = (("Average", lambda r: r["fps"], "FPS", 1, True),
            ("Frames over 50 ms, a minute", lambda r: a_minute(r, "over_50"), "", 1, False),
            ("CPU a frame, busiest thread", lambda r: r.get("busiest_ms"), "ms", 2, False),
            ("CPU a frame, all threads", lambda r: r.get("process_ms"), "ms", 2, False))
+def graphics(recording):
+    """The graphics API. Before 2.6.0 a recording of an Android app also named the way to the window: "Android EGL (OpenGL ES)"."""
+    backend = recording.get("backend") or ""
+    if not backend.startswith("Android "): return backend
+    return "Vulkan" if "Vulkan" in backend else "OpenGL ES" if "EGL" in backend or "OpenGL ES" in backend else backend
+
+
 # What must be alike for a comparison to be about Bifrost.
-CONDITIONS = (("window size", lambda r: "{} x {}".format(*r["window"])), ("graphics", lambda r: r.get("backend")),
+CONDITIONS = (("window size", lambda r: "{} x {}".format(*r["window"])), ("graphics", graphics),
               ("graphics card", lambda r: r.get("gpu")), ("processor", lambda r: r.get("cpu")),
               ("game version", lambda r: r["launch"].get("version")), ("spoofed as", lambda r: r["launch"].get("device", {}).get("Spoofed as")),
               ("device", lambda r: r["launch"].get("device", {}).get("Device the app saw")),

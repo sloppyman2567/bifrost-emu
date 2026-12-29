@@ -22,16 +22,14 @@ constexpr uint32_t kPanel = 0x80020202;
 constexpr uint32_t kText = 0xFFFFFFFF;
 constexpr uint32_t kDim = 0xFFB4B4B4;  // the footer's figures
 constexpr uint32_t kGpuLabel = 0xFF2E9762, kCpuLabel = 0xFF2E97CB, kVramLabel = 0xFFAD64C1, kRamLabel = 0xFFC26693;
-constexpr uint32_t kEngineLabel = 0xFFEB5B5B;  // MangoHud names the graphics API here; this is the presentation backend
+constexpr uint32_t kEngineLabel = 0xFFEB5B5B;  // the graphics API, as in MangoHud
 constexpr uint32_t kFrameLine = 0xFF00FF00;
 constexpr uint32_t kWarn = 0xFFFDFD09, kHot = 0xFFFF4D4D;
 constexpr double kUnitSize = 0.58;  // units, relative to the figures (MangoHud's small font is 0.55)
 constexpr double kNoteSize = 0.64;  // the footer
 constexpr double kGraphMaxMs = 50;  // the top of the frame-time graph, as in MangoHud
 constexpr double kOutlineAlpha = 0.9;
-// Room for the longest backend the panel can be given, `Android Surface (OpenGL ES)` (27 glyphs): an Android window's
-// label carries the guest's API after the name, and a shorter limit cut that off at "Android EGL".
-constexpr int kBackendChars = 27;
+constexpr int kBackendChars = 15;  // the longest name the panel can be given, `Android Surface`
 constexpr int kSubRows = 16;  // vertical samples per pixel when a glyph is rasterized
 
 // The separate stats window draws with this 5x7 font: one word per column with bit 0 at the top row; descenders

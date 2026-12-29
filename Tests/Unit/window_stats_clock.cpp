@@ -73,7 +73,7 @@ int main() {
   note_present(&key, "Android EGL");
   auto title = update_native(&key, info);
   assert(title.find("Android app | bifrost-emu") == 0);
-  assert(title.find("Android EGL 0.0 FPS | 1280x720 | frame 1") != std::string::npos);
+  assert(title.find("OpenGL ES 0.0 FPS | 1280x720 | frame 1") != std::string::npos);
   assert(title.find(" | RAM ") != std::string::npos);
   assert(title.find(" | CPU ") == std::string::npos);
   assert(title.find(" | GPU ") == std::string::npos);
@@ -115,23 +115,27 @@ int main() {
     api("eglMakeCurrent", none, 1);
     int gles;
     note_present(&gles, "Android EGL");
-    assert(update_native(&gles, android).find("Android EGL (OpenGL ES) 0.0 FPS") != std::string::npos);
+    assert(update_native(&gles, android).find("| OpenGL ES 0.0 FPS") != std::string::npos);
     forget(&gles);
+    int direct;
+    note_present(&direct, "Android Vulkan");
+    assert(update_native(&direct, android).find("| Vulkan 0.0 FPS") != std::string::npos);
+    forget(&direct);
     api("vkCreateDevice", none, 0);
     api("eglMakeCurrent", none, 1);
     int vulkan;
     note_present(&vulkan, "Android Surface");
-    assert(update_native(&vulkan, android).find("Android Surface (Vulkan) 0.0 FPS") != std::string::npos);
+    assert(update_native(&vulkan, android).find("| Vulkan 0.0 FPS") != std::string::npos);
     forget(&vulkan);
     int views;
     note_present(&views, "Android EGL");
-    assert(update_native(&views, android).find("Android EGL (OpenGL ES) 0.0 FPS") != std::string::npos);
+    assert(update_native(&views, android).find("| OpenGL ES 0.0 FPS") != std::string::npos);
     forget(&views);
     const uint64_t device[4] = {1, 0, 0, 0};
     api("vkDestroyDevice", device, 0);
     int fallback;
     note_present(&fallback, "Android Surface");
-    assert(update_native(&fallback, android).find("Android Surface (OpenGL ES) 0.0 FPS") != std::string::npos);
+    assert(update_native(&fallback, android).find("| OpenGL ES 0.0 FPS") != std::string::npos);
     forget(&fallback);
   }
 

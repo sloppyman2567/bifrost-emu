@@ -73,6 +73,12 @@ class BenchmarkTests(unittest.TestCase):
         self.assertIn("at their 60 FPS limit", benchmark.comparison(runs("2.3.0", 59.8, 60), runs("2.4.0", 59.9, 60)))
         self.assertIn("Average: 50.0 to 55.0 FPS (+10.0%, better)", benchmark.brief_comparison(old, new))
 
+    def test_an_older_recording_names_the_same_graphics(self):
+        for old, new in (("Android EGL (OpenGL ES)", "OpenGL ES"), ("Android Vulkan", "Vulkan"), ("Android Surface (Vulkan)", "Vulkan")):
+            before, after = self.recording("2.5.0", 50, backend=old), self.recording("2.6.0", 50, backend=new)
+            self.assertNotIn("raphics", "\n".join(benchmark.differences([before], [after])))
+        self.assertIn("raphics", "\n".join(benchmark.differences([before], [self.recording("2.6.0", 50, backend="OpenGL ES")])))
+
     def test_the_lows_of_older_recordings_are_worked_out_again(self):
         frames = [10.0] * 990 + [40.0] * 9 + [110.0]
         old = self.recording("2.4.0", 50, format=1, low_1=21.3, low_01=9.1, frame_ms=frames)
