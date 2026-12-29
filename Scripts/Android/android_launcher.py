@@ -439,7 +439,8 @@ CAUSES = (
     ("crash", "Crashed in native code", NATIVE_ADVICE),
     ("signal", "Crashed in native code", NATIVE_ADVICE),
     # Which one is in the report (android_crash.finding), not here: the person can't do anything with it.
-    ("missing", "Needs something Bifrost can't do yet", "The app closed because of it, and trying again won't help. Copy the report and send it in, so it can be added."),
+    ("missing", "Not supported yet", "The app needed something Bifrost can't do yet, so it closed. Trying again won't help. Copy the report and "
+     "send it in, so it can be added."),
     ("java", "Crashed in Java code", "The app hit an error it didn't handle. Try again; if it keeps happening, copy the report and send it in."),
     ("anr", "Stopped responding", "The app stopped responding and was ended. Try again; slow first launches can do this."),
     ("license", "Play licence check failed",

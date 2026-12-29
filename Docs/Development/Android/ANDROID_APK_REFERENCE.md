@@ -674,7 +674,7 @@ failed". Ad and Play services errors never count as the cause.
 
 `android_crash.py` reads an uncaught Java error from the log: the trace that `ManagedLauncher.main` printed directly before
 the exit, or Android's own `FATAL EXCEPTION` lines. A trace an app printed earlier and went on after doesn't count. The error at
-the bottom of the trace decides. "Needs something Bifrost can't do yet" is a service call Bifrost refuses (`UnsupportedOperationException:
+the bottom of the trace decides. "Not supported yet" is a service call Bifrost refuses (`UnsupportedOperationException:
 <service>.<method>` thrown by a `Framework*` class), an Intent no Activity answers, or a call on a system service that is null;
 `SERVICES` and `ACTIONS` hold the plain words for them. Anything else is "Crashed in Java code". The library says it in general words
 only (`CAUSES`): the exact feature or error is in the report and the terminal, and the drawer lists the log's lines with the developer
