@@ -429,6 +429,17 @@ int main() {
     CHECK(local.set_surface_opaque(layer, true) == 0);
     CHECK(local.present_rgba(layer, 0, 0, 2, 1, rows, 12) == 0);
     CHECK(presented == std::vector<uint32_t>({0xFF112233u, 0xFF445566u}));
+    CHECK(local.present_rgba(layer, 0, 0, 2, 1, rows, 10) == -EINVAL && local.present_rgba(layer, 0, 0, 2, 1, rows, 4) == -EINVAL);
+    // The wide loop and its tail give what the plain one does, and write nothing past the row.
+    uint32_t in[27], plain[27], wide[27];
+    for (uint32_t i = 0; i < 27; ++i) in[i] = i * 2654435761u;
+    for (size_t n : {0, 7, 8, 9, 26})
+      for (uint32_t alpha : {0u, 0xFF000000u}) {
+        std::fill_n(plain, 27, 1u); std::fill_n(wide, 27, 1u);
+        frost::rgba_row_scalar(plain, in, n, alpha);
+        frost::rgba_row(wide, in, n, alpha);
+        CHECK(std::equal(plain, plain + 27, wide));
+      }
   }
   CHECK(!independent->opened);
   // The overlay on a 1280x720 window: a translucent panel near the top-left corner, redrawn once per update.

@@ -1,6 +1,7 @@
 #pragma once
 #include "Bifrost/AndroidWindowPlugin.h"
 #include "System/Graphics/Display/WindowStats.hpp"
+#include "System/Android/Window/RgbaRow.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <memory>
@@ -55,6 +56,14 @@ public:
   virtual std::unique_ptr<AndroidWindowBackend> create_offscreen(int32_t, int32_t) { return {}; }
   // Pixels for this surface's own backing, below framework window layers.
   virtual int present_pixels(int32_t, int32_t, int32_t, int32_t, const uint32_t*) { return -ENOTSUP; }
+  // The same from an Android buffer: premultiplied RGBA, `stride` pixels from row to row, whose alpha an opaque layer ignores.
+  // Native backends convert it straight into what the desktop shows: every frame of a browser's GPU process comes this way.
+  virtual int present_rgba(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *rgba, int32_t stride, bool opaque) {
+    std::vector<uint32_t> argb(size_t(w) * size_t(h));
+    for (int32_t row = 0; row < h; ++row)
+      rgba_row(argb.data() + size_t(row) * w, rgba + size_t(row) * stride, size_t(w), opaque ? 0xFF000000u : 0u);
+    return present_pixels(x, y, w, h, argb.data());
+  }
   // This surface's frame and buffer: EGL renders buffer_w x buffer_h, turned by the transform and shown scaled to the
   // frame, as SurfaceFlinger shows a SurfaceView's buffer.
   virtual int surface_geometry(const AndroidLayerGeometry &) { return -ENOTSUP; }

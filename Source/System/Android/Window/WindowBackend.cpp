@@ -342,18 +342,15 @@ inline void premultiply_rows(uint32_t *out, const uint32_t *in, size_t n) {
 class PixelLayer {
 public:
   virtual ~PixelLayer() = default;
-  // Android RGBA is already premultiplied. Only exchange R and B for an ARGB destination.
-  static void copy_row(uint32_t *out, const uint32_t *in, size_t n, bool rgba) {
-    if (!rgba) return premultiply_rows(out, in, n);
-    for (size_t i = 0; i < n; ++i) {
-      const uint32_t p = in[i];
-      out[i] = (p & 0xff00ff00u) | ((p & 255) << 16) | ((p >> 16) & 255);
-    }
+  // Android RGBA is already premultiplied. An opaque layer's alpha is ignored (`opaque` is for RGBA only).
+  static void copy_row(uint32_t *out, const uint32_t *in, size_t n, bool rgba, bool opaque) {
+    if (rgba) rgba_row(out, in, n, opaque ? 0xFF000000u : 0u);
+    else premultiply_rows(out, in, n);
   }
 
   // `changed` is the part of argb that differs from the last show (null: all of it).
   virtual int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb, const PixelBox *changed,
-                   int32_t rgba_stride = 0) = 0;
+                   int32_t rgba_stride = 0, bool opaque = false) = 0;
   virtual uintptr_t native_layer() const = 0;
 };
 // A desynchronized subsurface with shared-memory buffers. Its empty input
@@ -461,7 +458,7 @@ public:
 
   // Only what the target buffer lacks is copied: the change, and what changed while the other buffer was shown.
   int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb, const PixelBox *changed,
-           int32_t rgba_stride = 0) override {
+           int32_t rgba_stride = 0, bool opaque = false) override {
     wl_display_dispatch_queue_pending(display_, queue_);  // buffer releases
     Buffer *target = nullptr;
     for (auto &buffer : buffers_)
@@ -476,7 +473,7 @@ public:
     auto *out = static_cast<uint32_t *>(target->data);
     for (int32_t row = copy.y0; row < copy.y1; ++row)
       copy_row(out + size_t(row) * w + copy.x0, argb + size_t(row) * (rgba_stride ? rgba_stride : w) + copy.x0,
-               size_t(copy.width()), rgba_stride != 0);
+               size_t(copy.width()), rgba_stride != 0, opaque);
     target->stale = {};
     for (auto &buffer : buffers_)
       if (&buffer != target) buffer.stale.unite(change);
@@ -645,21 +642,22 @@ public:
   bool ready() const { return layer_ != 0; }
   uintptr_t native_layer() const override { return layer_; }
   int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb, const PixelBox *changed,
-           int32_t rgba_stride = 0) override {
+           int32_t rgba_stride = 0, bool opaque = false) override {
     if (w <= 0 || h <= 0) return -EINVAL;
     const bool whole = !changed || w != w_ || h != h_;
     const PixelBox box = whole ? PixelBox::of(0, 0, w, h) : changed->clipped(w, h);
     layers_->place(layer_, x, y, w, h, w, h);
     w_ = w; h_ = h;
-    return put_rows(*layers_, layer_, box, w, argb, rgba_stride, pixels_);
+    return put_rows(*layers_, layer_, box, w, argb, rgba_stride, opaque, pixels_);
   }
   // The box of a frame `w` pixels wide, converted into `scratch` for the layer.
   static int put_rows(X11Layers &layers, X11Layers::Id layer, const PixelBox &box, int32_t w, const uint32_t *argb,
-                      int32_t rgba_stride, std::vector<uint32_t> &scratch) {
+                      int32_t rgba_stride, bool opaque, std::vector<uint32_t> &scratch) {
     const size_t width = size_t(box.width()), stride = size_t(rgba_stride ? rgba_stride : w);
     scratch.resize(width * size_t(box.height()));
     for (int32_t row = 0; row < box.height(); ++row)
-      copy_row(scratch.data() + size_t(row) * width, argb + size_t(box.y0 + row) * stride + box.x0, width, rgba_stride != 0);
+      copy_row(scratch.data() + size_t(row) * width, argb + size_t(box.y0 + row) * stride + box.x0, width,
+               rgba_stride != 0, opaque);
     return layers.put(layer, box, scratch.data());
   }
 private:
@@ -706,6 +704,9 @@ public:
   void set_visible(bool shown) override { if (pixels_ && !shown) pixels_->hide(); }
   int present_pixels(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t* pixels) override {
     return pixels_ ? pixels_->show(x, y, w, h, pixels, nullptr) : -ENODEV;
+  }
+  int present_rgba(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *rgba, int32_t stride, bool opaque) override {
+    return pixels_ ? pixels_->show(x, y, w, h, rgba, nullptr, stride, opaque) : -ENODEV;
   }
   int surface_geometry(const AndroidLayerGeometry &layer) override {
     if (!window_) return -ENODEV;
@@ -758,10 +759,10 @@ public:
   int poll(AndroidWindowEvent& event) override { event = {}; return 0; }
   void set_visible(bool shown) override { if (layer_) layers_->visible(layer_, shown); }
   int present_pixels(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t* pixels) override {
-    if (!layer_) return -ENODEV;
-    if (w <= 0 || h <= 0) return -EINVAL;
-    layers_->place(layer_, x, y, w, h, w, h);
-    return X11Pixels::put_rows(*layers_, layer_, PixelBox::of(0, 0, w, h), w, pixels, 0, pixels_);
+    return put(x, y, w, h, pixels, 0, false);
+  }
+  int present_rgba(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *rgba, int32_t stride, bool opaque) override {
+    return put(x, y, w, h, rgba, stride, opaque);
   }
   // A buffer's transform (layer.transform) is not applied here: such a buffer shows unturned.
   int surface_geometry(const AndroidLayerGeometry &layer) override {
@@ -770,6 +771,12 @@ public:
     return 0;
   }
 private:
+  int put(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *pixels, int32_t rgba_stride, bool opaque) {
+    if (!layer_) return -ENODEV;
+    if (w <= 0 || h <= 0) return -EINVAL;
+    layers_->place(layer_, x, y, w, h, w, h);
+    return X11Pixels::put_rows(*layers_, layer_, PixelBox::of(0, 0, w, h), w, pixels, rgba_stride, opaque, pixels_);
+  }
   std::shared_ptr<X11Layers> layers_;
   X11Layers::Id layer_;
   void *display_;

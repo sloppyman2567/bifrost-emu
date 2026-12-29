@@ -301,7 +301,8 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   replaced: it takes whatever connects (a codec's YUV, a GPU producer's RGBA, `lockCanvas`'s default), and replacing it
   abandons the queue a codec holds. Frames are read from the Image's `HardwareBuffer` (`lockBuffer` in `surface_buffers.c`,
   after the acquire fence and only when `Image.getFence()` is valid) and go to op 25 (YUV) or 26 (RGBA,
-  `AndroidSurfaceManager::present_rgba`, which ignores alpha on an opaque layer; `test-android-window-backend`); a new producer
+  `AndroidSurfaceManager::present_rgba`, which ignores alpha on an opaque layer; `test-android-window-backend`). RGBA is premultiplied
+  and goes into the desktop's buffer in one pass (`RgbaRow.hpp`): never through a second whole-frame copy. A new producer
   format is a case there, not a new reader. `FrameworkSurfaceBuffersProbe` and
   `test_managed_surface_view_takes_every_producer_format` cover it (the second fails on a reader that is rebuilt).
   The one exception to never replacing it: an RGBA frame at the size of a queue the view has outgrown (`queueSized`)

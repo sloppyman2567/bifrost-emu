@@ -254,17 +254,17 @@ int AndroidSurfaceManager::present_pixels(uint64_t handle, int32_t x, int32_t y,
 }
 int AndroidSurfaceManager::present_rgba(uint64_t handle, int32_t x, int32_t y, int32_t w, int32_t h,
         const uint8_t* rows, int64_t row_stride) {
-    const uint32_t opaque = surface_opaque(handle) ? 0xFF000000u : 0u;
-    static thread_local std::vector<uint32_t> argb;
-    argb.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
-    for (int64_t row = 0; row < h; ++row) {
-        const uint8_t* in = rows + row * row_stride;
-        uint32_t* out = argb.data() + row * w;
-        for (int64_t col = 0; col < w; ++col, in += 4)
-            out[col] = opaque | (static_cast<uint32_t>(in[3]) << 24) | (static_cast<uint32_t>(in[0]) << 16) |
-                       (static_cast<uint32_t>(in[1]) << 8) | static_cast<uint32_t>(in[2]);
-    }
-    return present_pixels(handle, x, y, w, h, argb.data());
+    // A gralloc buffer's rows are whole pixels apart (its stride is in pixels).
+    if (w <= 0 || h <= 0 || row_stride < int64_t(w) * 4 || row_stride % 4 || row_stride / 4 > INT32_MAX) return -EINVAL;
+    std::lock_guard<std::mutex> lock(surface_mu_);
+    auto found = surfaces_.find(handle);
+    if (!window_open_ || found == surfaces_.end()) return -ENODEV;
+    if (!found->second.backend) return -ENOTSUP;
+    close_vulkan_locked(found->second);  // as present_pixels
+    int result = found->second.backend->present_rgba(x, y, w, h, reinterpret_cast<const uint32_t*>(rows),
+                                                     static_cast<int32_t>(row_stride / 4), found->second.opaque);
+    if (!result) arm64emu::window_stats::note_present(window_backend_.get(), "Android Surface");
+    return result;
 }
 int AndroidSurfaceManager::surface_geometry(uint64_t handle, int32_t x, int32_t y, int32_t w, int32_t h,
                                             int32_t buffer_w, int32_t buffer_h) {
