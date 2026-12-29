@@ -32,25 +32,17 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   Firefox's too.
 - With a gamepad you can now read how an app runs and its tips: **Settings → Compatibility → How it runs**. **Open app folder** is on the
   **App** tab.
-- **The arrow keys work everywhere in the desktop layout.** They reach every app, its **Open**, settings and last session buttons,
-  the search box, the buttons at the top and those of a notice, and one outline shows where you are. Enter presses the button you're on,
-  and Esc leaves the search. In a settings window, Up and Down go to the next setting instead of changing the one you're on; Enter or
-  Space opens a list.
-- An app's **Open** button keeps its size when you open the last session or resize the window.
-- The last session button closes the panel too when you press it again. With the arrow keys, Right goes into the panel and Left back.
-- The blue outline in settings windows only shows when you use the keyboard or a gamepad. It used to sit around the tabs as soon as a
-  window opened. It also shows on **Save** now, and the other buttons no longer turn blue when you reach them.
+- **You can use the whole library with the keyboard.** The arrow keys reach every app and button, an outline shows where you are, and
+  Enter presses it. In a settings window, Up and Down go to the next setting instead of changing the one you're on.
+- The last session button closes its panel when you press it again, and an app's **Open** button keeps its size.
 - See-through pictures from apps like Firefox have the right colors now. They came out too dark.
 - **Encrypted data no longer comes out wrong once in a while.** In a program with several threads, a short piece could be scrambled, and
   a game could lose its connection over it.
-- Two more rare mistakes in programs with several threads are gone.
 - **Newer Arm instructions work**, such as those for SHA-3, SHA-512 and half-precision math. Programs that use them without asking first
   used to crash.
-- Loading takes a little less processor time.
 - The CPU core is now **FrostJIT 1.5.3**.
 - **Setting up Android games downloads about 350 MB instead of 1.1 GB.** Setup now gets only the Android files that Asgard uses, from
   our GitHub. If that doesn't work, it takes the whole image from SourceForge, as before.
-- An app can switch to another picture format while it runs, as on a phone.
 - Two apps opened at the same moment both start. Right after an update, the second one could stop with "Media routing changed".
 - After an update with `install.sh`, the **About** page shows the current license texts, also if you first installed Bifrost with the
   AppImage.
@@ -1209,7 +1201,7 @@ Other changes:
 
 ## [2.0.0-rc.1] — faster translation on several threads, faster code, and windows that keep their shape (2026-11-25)
 
-This is a release candidate. Most games tried so far play well, but it isn't production grade yet; see [what's missing](roadmap.md#whats-missing).
+This is a release candidate. Most games tried so far play well, but it isn't production grade yet; see [what's missing](../archive/roadmap-2026-12-29.md#whats-missing).
 CoreMark now runs at about half of native speed, 28% faster than beta.3 ([numbers](../Development/PERFORMANCE.md)). No game has been timed with these changes yet.
 
 Speed:

@@ -13,7 +13,7 @@ or the [developer reference](../Development/README.md).
 - [Solar Smash banner retention and the Surface comparison](ANDROID_RUNTIME-history.md#solar-smash-banner-memory-2026-12-15)
 - [FrostJIT history](../../External/frostjit/Docs/archive/JIT-history.md) and [the 2.0.0 beta 3 guide](../../External/frostjit/Docs/archive/JIT-guide-2.0.0-beta.3.md)
 - Game investigations: [Doom 3](apps/doom3-history.md), [Neverball](apps/neverball-history.md), [vkQuake](apps/vkquake-history.md)
-- Roadmap snapshots: [November 25, 2026](roadmap-2026-11-25.md) and [November 3, 2026](roadmap-2026-11-03.md)
+- Roadmap snapshots: [December 29, 2026](roadmap-2026-12-29.md), [November 25, 2026](roadmap-2026-11-25.md) and [November 3, 2026](roadmap-2026-11-03.md)
 
 ## Benchmark evidence
 

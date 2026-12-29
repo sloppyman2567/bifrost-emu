@@ -11,7 +11,7 @@ One place per kind of fact, so a later change has one place to correct:
 - Bifrost's `Docs/Development/PROFILING.md`: the profiler, the waiting and stall reports, Tracy and the trace switches.
 - The history: dated write-up, every number, rejected attempts, what was and was not tested.
 - This file: contracts, what must not break and which test covers it. A number only where it is the reason for the rule.
-- Bifrost's `Docs/Project/roadmap.md`: open work in a plain line each. Details, numbers and finished work go to the history or a dated roadmap snapshot in the archive.
+- Bifrost's `Docs/Project/roadmap.md`: only what we plan to build, a plain line each. Open checks, known bugs, numbers and finished work go to the history.
 - Bifrost's `Docs/Project/CHANGELOG.md`: 2 to 6 lines for people. The commit message carries the evidence.
 
 A new history section can make an older "not measured" or "next section" line wrong: recheck them.

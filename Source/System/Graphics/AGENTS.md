@@ -195,6 +195,11 @@
   `vulkan_etc2_shader` and `vulkan_etc2_cpu` cover it, against sums from RADV's decoder. RADV takes a signed EAC base of -128 as it is, where the
   specification says -127: ours follows the specification. Checked with the Khronos validation layer (synchronization included) on an RX 7600,
   not run on an NVIDIA card.
+- What was checked of the ASTC and ETC2 conversion: on an RX 7600 (RADV), all 14 2D ASTC footprints, UNORM and sRGB, by a host test and a
+  headless guest test, and the card's own BC7 decode of 2,232 encoded blocks against an independent decoder (2026-11-08); all ten ETC2 and EAC
+  formats against Mesa's decoder (2026-12-23). Not covered: ARM's reference ASTC decoder (multi-partition and dual-plane blocks are checked
+  only for self-consistency), a host with native ASTC, reading back an ASTC or ETC2 image, copying or blitting an ASTC image, 3D and HDR
+  ASTC, and the GL/GLES path.
 - `BIFROST_GPU_NAME` (`sys_dbg().gpu_name`, per-app `gpu_name`, else the picked `phone`'s) is the card name guests get: `deviceName` in
   `vkGetPhysicalDeviceProperties`(2) (`rename_device` in `DisplayThunk/VulkanCall.cpp`) and `GL_RENDERER`. Only the name changes; the
   vendor, limits, features and driver properties stay the driver's, so a game is never told of something the card lacks. Bifrost's own

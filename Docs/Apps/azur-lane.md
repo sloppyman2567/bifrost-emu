@@ -60,7 +60,7 @@ improvement.
   Google sign-in through microG works; the failure path that exited the app was
   not re-run.
 - Capture the fight itself and resize evidence; WebView pointer, focus and scroll
-  interaction are still partial (see the roadmap).
+  interaction are still partial.
 
 See the [runtime checkpoint](../archive/ANDROID_RUNTIME-history.md#azur-lane-interaction-checkpoint-2026-10-14),
 [generated-code audit](../../External/frostjit/Docs/archive/JIT-history.md#azur-lane-generated-code-audit-2026-10-14)
