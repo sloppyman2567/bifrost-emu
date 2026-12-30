@@ -1,6 +1,6 @@
 # What has been run
 
-**27 Android games recorded (2026-12-30): 24 playable** on bifrost-emu. Animal Revolt Battle Simulator **starts**, and
+**28 Android games recorded (2026-12-30): 24 playable** on bifrost-emu. Animal Revolt Battle Simulator and Coin Master **start**, and
 **2 are blocked** (Roblox, TrickCal).
 Of the Linux games, **4 of 5 are playable**; Teeworlds only reaches its menu. Umamusume counts twice, as its Global and
 JP versions. JP is playable for now: an update to the game could bring its device check back and block it again.
@@ -41,6 +41,7 @@ and a picture or a video if you can. Its version and your graphics card help too
 | Solar Smash 2.7.5 | Android | Playable with good performance, and it no longer crashes. Maximizing while pressing Play can still freeze the game, and memory use can grow as banner ads change. Both seem to come from the game's ads, not Bifrost. |
 | Goat Simulator Free 2.21.2 | Android, Unreal Engine 4, OpenGL ES | Playable: the picture fills the window and touch works. It can't be resized, so it plays in a 2.1:1 panel in a wide window. |
 | Animal Revolt Battle Simulator 4.1.9 | Android, Unity, Vulkan | Starts, but needs an APK from the official store. With any other copy, the publisher’s own check stops the game at a "not an official store package" message. |
+| Coin Master 3.5.2270 | Android, Unity/IL2CPP | Starts, then stops at 99% on the loading screen, where it keeps asking for a Play Integrity token. We tried it signed out, with attestation off in microG. Bifrost doesn't bypass or fake that check. |
 | Uptodown | Android | Shows its home list, then asks for all-files access, which Bifrost can't grant. |
 | Roblox, TrickCal | Android | Blocked: Roblox 2.750.2046 doesn't allow emulators. It joins a game, then the server disconnects it after about a minute: “Roblox cannot be used in an emulated environment.” TrickCal 1.7.0 checks for root. It logs in, then says the device is rooted or closes itself on purpose. Bifrost isn't rooted; the game probably reacts to the test keys LineageOS is signed with. On Waydroid it also crashes after login. |
 | [Neverball 1.6.0](../Apps/neverball.md) | Linux, SDL2/GL | Playable and stable, with replays, menus and fonts. |

@@ -280,6 +280,17 @@
         "The game uses a fixed 2.1:1 panel in a wide window. You can’t resize it."
       ]
     },
+    "com.moonactive.coinmaster": {
+      "name": "Coin Master",
+      "tested_version": "3.5.2270",
+      "status": "starts",
+      "checked": "2026-12-30",
+      "evidence": "Stops at 99% on the loading screen, where it keeps asking for a Play Integrity token.",
+      "notes": [
+        "Tried signed out, with attestation off in microG.",
+        "Bifrost doesn't bypass or fake integrity checks."
+      ]
+    },
     "com.vdimensionltd.animalrevoltbattlesimulator": {
       "name": "Animal Revolt Battle Simulator",
       "tested_version": "4.1.9",
