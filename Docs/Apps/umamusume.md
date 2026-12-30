@@ -26,7 +26,8 @@ Bifrost 2.6.0: it connects, downloads its data and plays with a new account.
 - **Google Play and account linking:** both questions at the start can be put off (キャンセル and 後でする).
 - **Frame rate:** on a 165 Hz monitor most screens ran at 27.5 FPS and some near 55. Those are the game's 30 and 60, which don't divide 165
   evenly; **Frame rate** set to **60 Hz** should give the full 30 and 60, which hasn't been tried with this game.
-- **Not tried yet:** a race against other players, linking an account and purchases.
+- **Not tried yet:** a race against other players and linking an account.
+- **Purchases:** Bifrost doesn't support in-app purchases, in this game or any other.
 
 ## Measurements (2026-11-01, 2.0.0-alpha.3)
 
