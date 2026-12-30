@@ -28,7 +28,7 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
 - Device identity: `load_android_properties` sets `ro.product.{brand,manufacturer,model,device,name}` and every
   partition's copy to Bifrost's own (Bifrost, Bifrost Emulator, bifrost), over the image, because nothing here runs
   init's derivation of the plain keys. Keep it the same as `Scripts/Setup/setup-rootfs.sh`. Never report a real
-  vendor's device; `ro.build.fingerprint` stays the image's. Only the user changes it: `debug_ramdisk/adb_debug.prop`
+  vendor's device; `ro.build.fingerprint` and the build's type and tags stay the image's, but `ro.debuggable` is 0. Only the user changes it: `debug_ramdisk/adb_debug.prop`
   (saved `property.*` settings, over those of a picked `phone`, `PHONE_DEVICES` in `android_settings.py`) is merged last,
   over the identity, the defaults and the host's time zone, and a plain `ro.product.<field>` there also sets each partition's
   copy the file does not name. `make test-android-properties` covers it. Google's ad SDK serves its test ads when

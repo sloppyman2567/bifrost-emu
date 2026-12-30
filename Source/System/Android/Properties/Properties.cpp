@@ -219,6 +219,8 @@ std::map<std::string, std::string> load_android_properties(const std::string& ro
         for (const char* source : kPartitions)
             props.insert_or_assign(std::string("ro.product.") + source + "." + field, value);
     }
+    // Over the image too: the LineageOS GSI is a userdebug build and says 1, but nothing here debugs the system.
+    props.insert_or_assign("ro.debuggable", "0");
     // Values device/vendor partitions normally supply; the image wins.
     static const std::pair<const char*, const char*> kDefaults[] = {
         {"ro.product.cpu.abi", "arm64-v8a"},
@@ -228,7 +230,6 @@ std::map<std::string, std::string> load_android_properties(const std::string& ro
         {"ro.dalvik.vm.native.bridge", "0"},
         {"ro.zygote", "zygote64"},
         {"ro.hardware", "bifrost"},
-        {"ro.debuggable", "0"},
         // libcutils probes memfd_create and F_SEAL_FUTURE_WRITE itself.
         // Enable that path instead of requiring the removed ashmem driver.
         {"sys.use_memfd", "true"},

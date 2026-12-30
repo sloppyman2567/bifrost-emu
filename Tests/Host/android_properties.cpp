@@ -39,7 +39,7 @@ int main() {
     setenv("TZ", "Asia/Tokyo", 1);
 
     // An image names its own device on the partition copies only, as the LineageOS GSI does.
-    write(root / "system/build.prop", "ro.product.system.model=mainline\nro.product.system.brand=Android\n"
+    write(root / "system/build.prop", "ro.product.system.model=mainline\nro.product.system.brand=Android\nro.debuggable=1\n"
                                       "ro.build.fingerprint=generic/image\nro.kernel.qemu=1\n");
     write(root / "product/etc/build.prop", "ro.product.product.model=LineageOS GSI on ARM64\n");
     const fs::path overrides = root / "debug_ramdisk/adb_debug.prop";
@@ -54,6 +54,7 @@ int main() {
         expect_field(props, "device", "bifrost", "default identity");
         expect_field(props, "name", "bifrost", "default identity");
         expect(props, "ro.build.fingerprint", "generic/image", "the image's fingerprint");
+        expect(props, "ro.debuggable", "0", "debug flag over the image's");
         expect(props, "dalvik.vm.heapsize", "512m", "built-in default");
         expect(props, "persist.sys.timezone", "Asia/Tokyo", "host time zone");
         if (*text) expect(props, "ro.soc.model", "Fixture SoC", "override outside the identity");
