@@ -806,7 +806,7 @@ def remove_runtime(root):
 # (BIFROST_ROOT_READONLY), as Android's read-only mounts do, so no guest can change a file other roots share.
 READONLY_PARTITIONS = ("system", "system_ext", "product", "vendor", "apex")
 READONLY_ENVIRONMENT = {"BIFROST_ROOT_READONLY": ":".join("/" + name for name in READONLY_PARTITIONS)}
-IMAGE_SCHEMA = 1
+IMAGE_SCHEMA = 2
 
 
 def make_writable_tree(path):
@@ -840,6 +840,7 @@ def runtime_image(state, framework, adapters, media_mask, inputs):
                 shutil.copy2(adapters / "managed" / command, root / "system/bin" / command)
             shutil.copy2(adapters / "managed/zygote", root / "system/bin/bifrost-zygote")
             install_managed_graphics(root, adapters / "managed")
+            install_etc(root)
             directories = {}
             for directory, _, files in os.walk(root, followlinks=False):
                 directory = Path(directory)
@@ -857,6 +858,16 @@ def runtime_image(state, framework, adapters, media_mask, inputs):
                 make_writable_tree(staging)
                 shutil.rmtree(staging, ignore_errors=True)
     return image / "rootfs", key
+
+
+def install_etc(root):
+    """Android's /etc, a link to /system/etc, and the hosts file in it. Programs that ask for /etc/hosts or
+    /etc/permissions by the Unix path find them there on every device."""
+    etc = root / "system/etc"
+    etc.mkdir(parents=True, exist_ok=True)
+    if not (root / "etc").is_symlink(): (root / "etc").symlink_to("system/etc")
+    if not (etc / "hosts").exists():  # system/core/rootdir/etc/hosts
+        (etc / "hosts").write_text("127.0.0.1       localhost\n::1             ip6-localhost\n")
 
 
 def link_runtime_image(image, fresh):

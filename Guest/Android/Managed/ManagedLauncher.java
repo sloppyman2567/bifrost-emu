@@ -1547,6 +1547,12 @@ public final class ManagedLauncher {
         Object binding = constructor.newInstance();
         String processName = app.processName != null ? app.processName : app.packageName;
         setField(binding, "processName", processName);
+        // handleBindApplication tells ART whose process this is before any app code runs. ART writes the start-up image
+        // (cache/oat_primary/<isa>/base.art) below this directory; unset, that path is relative and the file lands in
+        // /<isa> at the top of the guest's file system.
+        Class<?> vmRuntime = Class.forName("dalvik.system.VMRuntime");
+        vmRuntime.getMethod("setProcessPackageName", String.class).invoke(null, app.packageName);
+        vmRuntime.getMethod("setProcessDataDirectory", String.class).invoke(null, app.dataDir);
         setField(binding, "appInfo", app);
         setField(binding, "info", loaded);
         Configuration bindConfig = new Configuration(system.getResources().getConfiguration());

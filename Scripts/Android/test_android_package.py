@@ -5302,6 +5302,19 @@ def managed_runtime_patches(stack):
 
 
 class SettingsIdentityTests(unittest.TestCase):
+    def test_the_android_root_has_etc_and_a_hosts_file_like_a_phone(self):
+        import android_managed as managed
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as stack:
+            app, framework, adapters, dex, metadata, code = managed_runtime_fixture(Path(temporary))
+            managed_runtime_patches(stack)
+            stack.enter_context(patch.object(managed, "ROOT", Path(temporary)))
+            root = managed.prepare_root(app, metadata, code, None, framework, Path(temporary) / "art", adapters, dex)[0]
+            self.assertEqual(os.readlink(root / "etc"), "system/etc")
+            hosts = root / "etc/hosts"
+            self.assertEqual([line.split() for line in hosts.read_text().splitlines()],
+                             [["127.0.0.1", "localhost"], ["::1", "ip6-localhost"]])
+            self.assertEqual(hosts.stat().st_mode & 0o222, 0)
+
     def test_bionic_switch_fallback_and_rollback_leave_the_shared_libc_and_app_data_alone(self):
         import android_bionic_time as kit
         import android_managed as managed
@@ -7556,6 +7569,11 @@ class PackageTests(unittest.TestCase):
             self.assertIn("MANAGED_FIXTURE_TELEPHONY_REGISTRY_OK", text)
             self.assertIn("MANAGED_FIXTURE_NETWORK_INTERFACES_OK", text)
             self.assertIn("MANAGED_FIXTURE_PACKAGE_QUERIES_OK", text)
+            self.assertIn("MANAGED_FIXTURE_DEVICE_FEATURES OK", text)
+            self.assertIn("MANAGED_FIXTURE_STARTUP_IMAGE inside=true outside=false", text)
+            # ART writes its start-up image below the data directory the process registered. Without one the path is
+            # relative, and the file lands in /arm64 at the top of the guest's file system.
+            self.assertFalse((app / "managed/rootfs/arm64").exists(), "start-up image outside the app's data")
             self.assertIn("MANAGED_FIXTURE_APP_TASKS_OK", text)
             self.assertIn("MANAGED_FIXTURE_RUNNING_TASKS_OK", text)
             self.assertIn("MANAGED_FIXTURE_RENDERSCRIPT_OK", text)

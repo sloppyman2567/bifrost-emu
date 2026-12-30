@@ -159,6 +159,8 @@ public final class Managed extends Activity {
         checkTelephonyRegistry();
         checkNetworkInterfaces();
         checkPackageQueries();
+        checkDeviceFeatures();
+        checkStartupImage();
         checkAppTasks();
         checkRunningTasks();
         checkRenderScript();
@@ -295,6 +297,41 @@ public final class Managed extends Activity {
                 || !pm.queryIntentActivityOptions(getComponentName(), null, own, 0).isEmpty())
             throw new AssertionError("queryIntentActivityOptions incorrect: " + plain + " " + specific);
         System.out.println("MANAGED_FIXTURE_ACTIVITY_OPTIONS_OK");
+    }
+
+    // The package manager and the configuration must describe the same device: a finger touchscreen is both
+    // Configuration.touchscreen and the touchscreen feature.
+    private void checkDeviceFeatures() {
+        android.content.pm.PackageManager pm = getPackageManager();
+        java.util.Set<String> listed = new java.util.HashSet<>();
+        for (android.content.pm.FeatureInfo feature : pm.getSystemAvailableFeatures()) listed.add(feature.name);
+        java.util.List<String> missing = new java.util.ArrayList<>();
+        for (String name : new String[] {"android.hardware.touchscreen", "android.hardware.faketouch",
+                "android.hardware.screen.landscape", "android.hardware.screen.portrait",
+                "android.hardware.audio.output"})
+            if (!pm.hasSystemFeature(name) || !listed.contains(name)) missing.add(name);
+        if (getResources().getConfiguration().touchscreen != android.content.res.Configuration.TOUCHSCREEN_FINGER)
+            missing.add("Configuration.touchscreen");
+        // Hardware nobody emulates stays absent.
+        if (pm.hasSystemFeature("android.hardware.nfc")) missing.add("unexpected android.hardware.nfc");
+        System.out.println("MANAGED_FIXTURE_DEVICE_FEATURES " + (missing.isEmpty() ? "OK" : missing.toString()));
+    }
+
+    // ART writes the app's start-up image once it is told that starting is over, which a real app reaches a few
+    // seconds in. Ask for it now and wait for the file, wherever it lands.
+    private void checkStartupImage() {
+        java.io.File inside = new java.io.File(getDataDir(), "cache/oat_primary/arm64/base.art");
+        java.io.File outside = new java.io.File("/arm64/base.art");
+        try {
+            Class<?> type = Class.forName("dalvik.system.VMRuntime");
+            Object runtime = type.getMethod("getRuntime").invoke(null);
+            type.getMethod("notifyStartupCompleted").invoke(runtime);
+            for (int i = 0; i < 100 && !inside.exists() && !outside.exists(); i++) Thread.sleep(100);
+        } catch (Exception error) {
+            System.out.println("MANAGED_FIXTURE_STARTUP_IMAGE " + error);
+            return;
+        }
+        System.out.println("MANAGED_FIXTURE_STARTUP_IMAGE inside=" + inside.exists() + " outside=" + outside.exists());
     }
 
     // PackageManager queries ad SDKs make: queryIntentActivities,

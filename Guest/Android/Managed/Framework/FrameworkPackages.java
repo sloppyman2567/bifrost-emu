@@ -33,6 +33,17 @@ final class FrameworkPackages {
     private volatile Map<String, PermissionInfo> permissionDefinitions = java.util.Collections.emptyMap();
     private Map<String, PermissionInfo> platformPermissions;
     private final java.util.Set<String> serviceFeatures = ConcurrentHashMap.newKeySet();
+    // What the host window, input and sound give every app, as a phone's /system/etc/permissions declares its hardware:
+    // fingers on a touchscreen (FrameworkDisplay.globalConfiguration), each tracked on its own, a window of either
+    // shape, and sound output. Services add their own (provideFeature). Vulkan is left out: its feature carries a
+    // version, which depends on the host's driver.
+    private static final String[] DEVICE_FEATURES = {
+        PackageManager.FEATURE_TOUCHSCREEN, PackageManager.FEATURE_FAKETOUCH,
+        PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH, PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_DISTINCT,
+        PackageManager.FEATURE_SCREEN_LANDSCAPE, PackageManager.FEATURE_SCREEN_PORTRAIT,
+        PackageManager.FEATURE_AUDIO_OUTPUT,
+    };
+    { java.util.Collections.addAll(serviceFeatures, DEVICE_FEATURES); }
     private final Map<String, Map<ComponentName, List<IntentFilter>>> providerFilters = new ConcurrentHashMap<>();
     private final Map<String, Map<ComponentName, List<IntentFilter>>> receiverFilters = new ConcurrentHashMap<>();
     private final Map<String, Map<ComponentName, List<IntentFilter>>> serviceFilters = new ConcurrentHashMap<>();
