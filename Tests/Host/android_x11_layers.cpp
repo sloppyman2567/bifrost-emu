@@ -193,6 +193,13 @@ int main() {
   layers->place(dim, 0, 0, 72, 128, 72, 128);
   put(*layers, dim, 0x80000000, 0, 0, 72, 128);
   expect("dimmed game", 64, 5, 0x102030);
+  // A dialog's window has no frame yet: what is below it still shows.
+  const auto unused = layers->add();
+  layers->place(unused, 0, 0, 72, 128, 72, 128);
+  if (!layers->window(unused, false)) { std::puts("FAIL: no window for an empty layer"); return 1; }
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  expect("below an empty window", 64, 5, 0x102030);
+  layers->remove(unused);
   fill(window, 0x406080, 0, 0, 72, 64);
   expect("a new frame below the dim", 64, 5, 0x203040);
 

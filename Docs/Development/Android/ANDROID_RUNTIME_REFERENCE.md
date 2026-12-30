@@ -214,9 +214,10 @@ Windows without a ThreadedRenderer and windows owned by another thread use softw
 layers above all surfaces. Such a dialog can cover a later Activity. A toast can have its own renderer. Dialogs and popup menus whose
 ViewRootImpl has a renderer draw on the GPU like Activity windows (2026-10-28: a software canvas throws "Software
 rendering doesn't support hardware bitmaps" for the bitmaps an image loader hands out, which ended YouTube when it opened
-a popup menu). A GPU window with `FLAG_DIM_BEHIND` keeps its dim in a display-sized layer created just before its own
-layer, so the dim stacks directly below it (the software dim layer always stacks above every GPU layer and dimmed the
-dialog itself); `APP_WINDOW_GPU` carries `dim=alpha` for such a window. Whether WebView
+a popup menu). A GPU window with `FLAG_DIM_BEHIND` keeps its dim in a display-sized layer of its own, stacked
+directly below it (the software dim layer always stacks above every GPU layer and dimmed the
+dialog itself). As on Android, the dim appears once the dialog has its first frame and fades in and out (`FrameworkDim`); a
+dialog that changes size keeps its old layer until the new one has a frame. `APP_WINDOW_GPU` carries `dim=alpha` for such a window. Whether WebView
 takes its GPU (draw functor) path in the game is not yet observed.
 AHardwareBuffer import for TextureView/video is described under the EGL adapter.
 

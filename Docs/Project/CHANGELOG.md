@@ -23,6 +23,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - The CPU core is now **FrostJIT 1.5.5**, with these speedups.
 - **Umamusume gets its full 30 FPS on fast screens.** On a 165 Hz screen it only reached 27. Both versions of it, and The Battle Cats, now use the **60 Hz**
   frame rate setting by default. If you chose a frame rate yourself, it stays.
+- **Dialogs no longer flicker.** The dark shade behind a dialog could show for a moment and then vanish behind the game. It now stays, and
+  fades in and out as on a phone. On X11, the dialog itself no longer starts as a black box. Dialogs that some games make on a thread of
+  their own don't have the fade yet.
 - The library now says why **Roblox** and **TrickCal** don't work: Roblox doesn't allow emulators, and TrickCal checks for root.
 
 ## [2.6.1] — The Japanese Umamusume is playable (2026-12-29)

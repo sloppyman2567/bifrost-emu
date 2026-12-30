@@ -179,7 +179,9 @@ struct X11Layers::State {
     return PixelBox::of(std::lround(layer.x * scale + offset_x), std::lround(layer.y * scale + offset_y),
                         std::max(1L, std::lround(layer.w * scale)), std::max(1L, std::lround(layer.h * scale)));
   }
-  void touch(const Layer &layer) { if (layer.shown && layer.picture) dirty.unite(shown_box(layer)); }
+  // An empty layer is left out: a new window shows black until its first frame.
+  static bool showing(const Layer &layer) { return layer.shown && layer.picture && layer.used; }
+  void touch(const Layer &layer) { if (showing(layer)) dirty.unite(shown_box(layer)); }
   void touch_all() { dirty = PixelBox::of(0, 0, host_w, host_h); }
 
   // The picture's scaling: XRender maps a drawn pixel back to the buffer.
@@ -228,6 +230,8 @@ struct X11Layers::State {
     attach_picture(layer, layer.window, alpha ? argb_format : format);
     layer.damage = x.DamageCreate(display, layer.window, XDamageReportBoundingBox);
     XSync(display, False);  // the server has the window before EGL, on another connection, asks for it
+    read_events();  // a new Damage reports the whole window at once, which is no frame
+    layer.used = false; layer.drawn = {};
     return true;
   }
   bool make_pixmap(Layer &layer) {
@@ -261,7 +265,7 @@ struct X11Layers::State {
     bool covered = false;
     for (size_t i = layers.size(); i-- > 0 && !covered;) {
       const Layer &layer = layers[i];
-      if (!layer.shown || !layer.picture || !layer.opaque) continue;
+      if (!showing(layer) || !layer.opaque) continue;
       const PixelBox at = shown_box(layer);
       if (at.x0 <= box.x0 && at.y0 <= box.y0 && at.x1 >= box.x1 && at.y1 >= box.y1) { first = i; covered = true; }
     }
@@ -271,7 +275,7 @@ struct X11Layers::State {
     }
     for (size_t i = first; i < layers.size(); ++i) {
       const Layer &layer = layers[i];
-      if (!layer.shown || !layer.picture) continue;
+      if (!showing(layer)) continue;
       const PixelBox at = shown_box(layer);
       x.Composite(display, layer.opaque ? PictOpSrc : PictOpOver, layer.picture, 0, back_picture, 0, 0, 0, 0,
                   at.x0, at.y0, unsigned(at.width()), unsigned(at.height()));
@@ -313,7 +317,7 @@ struct X11Layers::State {
     auto same = [](int32_t a, int32_t b) { return std::abs(a - b) <= 1; };  // each side is rounded by itself
     bool filled = false;
     for (const Layer &layer : layers) {
-      if (!layer.shown || !layer.picture || !layer.used) continue;
+      if (!showing(layer)) continue;
       const PixelBox &drawn = layer.drawn;
       if (drawn.x0 > 0 || drawn.y0 > 0 || drawn.x1 < layer.buffer_w || drawn.y1 < layer.buffer_h) return false;
       const PixelBox at = shown_box(layer);

@@ -88,10 +88,9 @@ final class FrameworkWindows {
         // ThreadedRenderer draws into.
         FrameworkSurfaces.Layer layer;
         Object renderer;
-        // FLAG_DIM_BEHIND for such a window: a layer created just before `layer`, so it stacks directly below it (the
+        // FLAG_DIM_BEHIND for such a window: a layer of its own, stacked below `layer` and the window's SurfaceViews (the
         // software dim layer always stacks above every surface layer, dimming the window itself).
-        FrameworkSurfaces.Layer dimLayer;
-        int dimLayerAlpha;
+        FrameworkDim dim;
         // Windows created on another thread draw on its Looper (drawForeign):
         // `drawing` hands the posted image between the threads, and
         // `removed` (guarded by FrameworkWindows) stops host layers from
@@ -113,6 +112,7 @@ final class FrameworkWindows {
     private final Set<IBinder> stoppedApps = new HashSet<>();  // tokens of stopped Activities
     private boolean stopped;
     private List<Long> stacked = new ArrayList<>();  // host surface order last applied
+    private final List<FrameworkDim> leaving = new ArrayList<>();  // shades whose window is gone, fading out; guarded by this
 
     FrameworkWindows(FrameworkDisplay displays, FrameworkSurfaces surfaces) {
         this.displays = displays;
@@ -367,7 +367,10 @@ final class FrameworkWindows {
         // ViewRootImpl detaches the tree before removing its window, as
         // SurfaceView.onDetachedFromWindow ends its surface.
         surfaces.destroy(popup);
+        FrameworkDim dim = popup.dim;
+        popup.dim = null;
         releaseLayer(popup);
+        if (dim != null) leave(dim);  // the window goes first, then its shade fades out
         popup.observed = null;
         if (popup.onHost) removePopup(popup.id);
         hideDim(popup);
@@ -478,7 +481,11 @@ final class FrameworkWindows {
     // SurfaceView loses its surface, on its window's thread, and none is
     // created again.
     void stop() throws Exception {
-        synchronized (this) { stopped = true; }
+        synchronized (this) {
+            stopped = true;
+            for (FrameworkDim dim : leaving) dim.release();
+            leaving.clear();
+        }
         surfaces.stop();
     }
 
@@ -630,6 +637,7 @@ final class FrameworkWindows {
         for (Popup popup : stack) {
             // A window with a taken surface has no layer of its own: that surface is the window.
             if (popup.layer == null && !surfaces.hasTaken(popup)) continue;
+            if (popup.dim != null) order.add(popup.dim.window());
             order.addAll(surfaces.windows(popup));
             if (popup.layer != null) order.add(popup.layer.window);
         }
@@ -637,6 +645,19 @@ final class FrameworkWindows {
             surfaces.restack(order);
             stacked = order;
         }
+        // Once the windows have drawn and every layer is in its place: a shade shows only with its window, and never above it.
+        for (Popup popup : stack) if (popup.dim != null) popup.dim.show();
+    }
+
+    // Fades out the shade of a window that no longer has one.
+    private synchronized void leave(FrameworkDim dim) {
+        leaving.removeIf(FrameworkDim::released);
+        if (stopped) {
+            dim.release();
+            return;
+        }
+        leaving.add(dim);
+        dim.leave();
     }
 
     // ViewRootImpl.draw sets AttachInfo.mDrawingTime before every draw, and
@@ -829,10 +850,7 @@ final class FrameworkWindows {
             int w, int h, boolean dirty) throws Exception {
         if (popup.onHost) { removePopup(popup.id); popup.onHost = false; }
         boolean created = false;
-        boolean dimmed = (popup.attrs.flags & WindowManager.LayoutParams.FLAG_DIM_BEHIND) != 0;
-        int alpha = Math.round(Math.max(0f, Math.min(1f, popup.attrs.dimAmount)) * 255);
-        // The dim changed (or went away): rebuild, so the dim stays directly below the window.
-        if (popup.layer != null && (dimmed != (popup.dimLayer != null) || (dimmed && alpha != popup.dimLayerAlpha))) releaseLayer(popup);
+        FrameworkSurfaces.Layer replaced = null;  // stays on screen until the new layer has a frame
         WindowManager.LayoutParams attrs = popup.attrs;
         Rect insets = (Rect) hiddenField(attrs, "surfaceInsets");
         // As ViewRootImpl.updateOpacity. The first SurfaceView of a window turns its format from OPAQUE to TRANSLUCENT, and an
@@ -842,14 +860,7 @@ final class FrameworkWindows {
         if (popup.layer != null && popup.layer.opaque != opaque) popup.announced = false;  // logged again
         if (popup.layer == null || popup.layer.width != w || popup.layer.height != h || popup.layer.opaque != opaque
                 || popup.renderer != renderer) {
-            releaseLayer(popup);
-            if (dimmed) {
-                Rect display = displays.bounds();
-                popup.dimLayer = surfaces.createLayer(display.width(), display.height(), false);
-                surfaces.positionLayer(popup.dimLayer, 0, 0);
-                surfaces.fillLayer(popup.dimLayer, alpha << 24);
-                popup.dimLayerAlpha = alpha;
-            }
+            replaced = popup.layer;
             popup.layer = surfaces.createLayer(w, h, opaque);
             popup.renderer = renderer;
             RENDERER_INITIALIZE.invoke(renderer, popup.layer.surface);
@@ -857,27 +868,47 @@ final class FrameworkWindows {
             created = true;
         }
         surfaces.positionLayer(popup.layer, popup.frame.left, popup.frame.top);
-        if (!dirty && !created) return false;
+        if (!dirty && !created) {
+            shade(popup);
+            return false;
+        }
         advanceDrawingTime(attachInfo);
         RENDERER_DRAW.invoke(renderer, root, attachInfo, viewRoot);
+        if (created) RENDERER_FENCE.invoke(renderer);  // the frame is out
+        if (replaced != null) surfaces.releaseLayer(replaced);
+        if (popup.removed) return created;  // closed by its own drawing
+        shade(popup);
         popup.shown.set(popup.frame);
         if (!popup.announced) {
             StringBuilder text = new StringBuilder();
             collectText(root, text);
             System.out.println("APP_WINDOW_GPU " + popup.id + " " + popup.frame.toShortString()
-                    + " opaque=" + popup.layer.opaque + (popup.dimLayer != null ? " dim=" + popup.dimLayerAlpha : "")
+                    + " opaque=" + popup.layer.opaque + (popup.dim != null ? " dim=" + popup.dim.target() : "")
                     + (text.length() > 0 ? " text=" + text : ""));
             popup.announced = true;
         }
         return created;
     }
 
+    // FLAG_DIM_BEHIND of a window whose layer has a frame. render() paints the shade.
+    private void shade(Popup popup) throws Exception {
+        if ((popup.attrs.flags & WindowManager.LayoutParams.FLAG_DIM_BEHIND) == 0) {
+            if (popup.dim != null) leave(popup.dim);
+            popup.dim = null;
+            return;
+        }
+        Rect display = displays.bounds();
+        if (popup.dim == null || !popup.dim.covers(display)) popup.dim = new FrameworkDim(surfaces, display, popup.dim);
+        popup.dim.fadeTo(Math.round(Math.max(0f, Math.min(1f, popup.attrs.dimAmount)) * 255));
+    }
+
     private void releaseLayer(Popup popup) {
-        if (popup.dimLayer != null) { surfaces.releaseLayer(popup.dimLayer); popup.dimLayer = null; }
-        if (popup.layer == null) return;
-        surfaces.releaseLayer(popup.layer);
-        popup.layer = null;
-        popup.renderer = null;
+        if (popup.layer != null) {
+            surfaces.releaseLayer(popup.layer);
+            popup.layer = null;
+            popup.renderer = null;
+        }
+        if (popup.dim != null) { popup.dim.release(); popup.dim = null; }
     }
 
     private static Object hiddenField(Object target, String name) throws Exception {
@@ -893,7 +924,7 @@ final class FrameworkWindows {
         throw new NoSuchFieldException(name);
     }
 
-    private static final Method RENDERER_INITIALIZE, RENDERER_SETUP, RENDERER_DRAW;
+    private static final Method RENDERER_INITIALIZE, RENDERER_SETUP, RENDERER_DRAW, RENDERER_FENCE;
     static {
         try {
             Class<?> renderer = Class.forName("android.view.ThreadedRenderer");
@@ -902,7 +933,8 @@ final class FrameworkWindows {
             RENDERER_SETUP = renderer.getDeclaredMethod("setup", int.class, int.class, attachInfo, Rect.class);
             RENDERER_DRAW = renderer.getDeclaredMethod("draw", View.class, attachInfo,
                     Class.forName("android.view.ThreadedRenderer$DrawCallbacks"));
-            for (Method method : new Method[] {RENDERER_INITIALIZE, RENDERER_SETUP, RENDERER_DRAW})
+            RENDERER_FENCE = Class.forName("android.graphics.HardwareRenderer").getDeclaredMethod("fence");
+            for (Method method : new Method[] {RENDERER_FENCE, RENDERER_INITIALIZE, RENDERER_SETUP, RENDERER_DRAW})
                 method.setAccessible(true);
         } catch (ReflectiveOperationException error) {
             throw new ExceptionInInitializerError(error);

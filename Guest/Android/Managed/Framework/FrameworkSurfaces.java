@@ -118,7 +118,7 @@ final class FrameworkSurfaces {
     }
 
     private Handler frameHandler;
-    private synchronized Handler frames() {
+    synchronized Handler frames() {
         if (frameHandler == null) {
             android.os.HandlerThread thread = new android.os.HandlerThread("SurfaceFrames");
             thread.start();
@@ -153,12 +153,13 @@ final class FrameworkSurfaces {
         return new Layer(reader, window, width, height, opaque);
     }
 
-    // A layer of one translucent colour (a dim layer), presented as pixels.
-    void fillLayer(Layer layer, int argb) {
-        int[] pixels = new int[layer.width * layer.height];
+    // A layer of one translucent colour (a dim layer), presented as pixels, for which `pixels` has the room. False if the host
+    // still shows both buffers (EAGAIN).
+    boolean fillLayer(Layer layer, int[] pixels, int argb) {
         java.util.Arrays.fill(pixels, argb);
         int result = present(layer.window, 0, 0, layer.width, layer.height, pixels);
         if (result != 0 && result != -11) throw new IllegalStateException("window layer fill: " + result);
+        return result == 0;
     }
 
     void positionLayer(Layer layer, int x, int y) {

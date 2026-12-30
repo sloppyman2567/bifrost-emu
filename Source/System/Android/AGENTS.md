@@ -324,7 +324,8 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
 - On X11 every layer is drawn by `Window/X11Layers` (Composite, Damage and Render), never by mapping a child window over the game: X
   neither scales nor blends one. Give a new kind of layer an `X11Layers::add()` and `place()` in app pixels, so it follows the fit as
   input does. Its lock comes after `g_layer_geometry_mu`; close it before SDL destroys the window. An EGL attribute a display does
-  not advertise is left out, not passed on (`EGL_EXT_present_opaque` on X11 kept Unity games black). The window manager holds each
+  not advertise is left out, not passed on (`EGL_EXT_present_opaque` on X11 kept Unity games black). A layer nothing has drawn into
+  is left out (`Layer::used`), and a new window's first damage report is not a frame: it showed as a black box before a dialog. The window manager holds each
   new size back until `X11Layers::answer` sets the sync counter: every request must be answered, by the app's first whole picture at
   that size or by the deadline, or the window freezes for seconds. Pass `fit()` the window size it is for. `test-android-x11-layers`
   covers it; run an app with `SDL_VIDEO_DRIVER=x11` to use it on a Wayland desktop.
@@ -490,8 +491,10 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   preparation (released with `bifrost_surface_release`) and its host EGL
   surfaces. Never mirror app `ANativeWindow` references to it, because HWUI
   releases its windows through libnativewindow. A window that has a renderer (dialogs and popup menus
-  included) draws on the GPU, never in software: a software canvas refuses hardware bitmaps. A GPU window's dim is its own layer created just below it (`Popup.dimLayer`), never the software
-  dim layer, which stacks above every GPU layer. Unaccelerated windows stay software popup layers above every
+  included) draws on the GPU, never in software: a software canvas refuses hardware bitmaps. A GPU window's dim is a layer of its own (`FrameworkDim`), never the software
+  dim layer, which stacks above every GPU layer. It is in `render()`'s stacking order (left out, the next restack puts the game above it), shows
+  only once its window has a frame, and fades on the frame thread, since the main thread is often busy when a dialog closes. A window's
+  old layer stays until the new one has a frame (`drawHardware`). Unaccelerated windows stay software popup layers above every
   surface. A toast can have its own renderer. Software windows use Surface.lockCanvas on the owner and present
   the acquired premultiplied RGBA plane on main (op 34). Keep row padding, damage expansion, EAGAIN retries and
   the straight-ARGB plugin contract covered. Op 9 still handles software dim layers and older launchers.
