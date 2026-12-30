@@ -806,7 +806,7 @@ def remove_runtime(root):
 # (BIFROST_ROOT_READONLY), as Android's read-only mounts do, so no guest can change a file other roots share.
 READONLY_PARTITIONS = ("system", "system_ext", "product", "vendor", "apex")
 READONLY_ENVIRONMENT = {"BIFROST_ROOT_READONLY": ":".join("/" + name for name in READONLY_PARTITIONS)}
-IMAGE_SCHEMA = 2
+IMAGE_SCHEMA = 5
 
 
 def make_writable_tree(path):
@@ -833,6 +833,13 @@ def runtime_image(state, framework, adapters, media_mask, inputs):
             root = staging / "rootfs"
             shutil.copytree(framework, root, symlinks=True)
             android_microg.install(root)
+            # Android 14 moved the system CA store into the Conscrypt APEX, but native TLS
+            # stacks (libcurl in game SDKs) still open the legacy /system/etc/security/cacerts.
+            cacerts = root / "apex/com.android.conscrypt/cacerts"
+            legacy_cacerts = root / "system/etc/security/cacerts"
+            if cacerts.is_dir() and not legacy_cacerts.exists() and not legacy_cacerts.is_symlink():
+                legacy_cacerts.parent.mkdir(parents=True, exist_ok=True)
+                legacy_cacerts.symlink_to("../../../apex/com.android.conscrypt/cacerts")
             from asgard import configure_media
             configure_media(root, media_mask)
             for command in ("am", "pm"):
@@ -841,6 +848,9 @@ def runtime_image(state, framework, adapters, media_mask, inputs):
             shutil.copy2(adapters / "managed/zygote", root / "system/bin/bifrost-zygote")
             install_managed_graphics(root, adapters / "managed")
             install_etc(root)
+            lib64 = root / "system/lib64"
+            lib64.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(adapters / "libbifrost-activity.so", lib64 / "libbifrost-activity.so")
             directories = {}
             for directory, _, files in os.walk(root, followlinks=False):
                 directory = Path(directory)
@@ -1399,7 +1409,7 @@ def prepare_root(app, metadata, code, installed_root, framework, art, adapters, 
     # broker the host's probe, and a framework without host codecs builds the same runtime for both.
     from asgard import media_mask_in_effect
     media_mask = media_mask_in_effect(framework, media_mask)
-    identity = {"schema": 3, "code": code, "files": metadata["files"], "media_mask": media_mask,
+    identity = {"schema": 5, "code": code, "files": metadata["files"], "media_mask": media_mask,
                 "framework": file_hash(framework / "bifrost-framework.json"),
                 "microg": {package: value[3] for package, value in android_microg.PACKAGES.items()},
                 "adapters": {n: adapter_manifest["files"][n] for n in adapter_names},
@@ -1473,7 +1483,6 @@ def prepare_root(app, metadata, code, installed_root, framework, art, adapters, 
             shutil.copytree(old_cache, fresh / PARSE_CACHE, symlinks=True)
         shutil.copy2(dex, local / "launcher.dex")
         (local / "launcher.dex").chmod(0o444)  # ART rejects writable DEX for ordinary app UIDs.
-        shutil.copy2(adapters / "libbifrost-activity.so", local / "libbifrost-activity.so")
         install_settings_key(fresh, settings_key)
         # A system app's code is already in the provisioned image.
         if installed_root is not None:

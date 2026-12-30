@@ -157,9 +157,13 @@ ifeq ($(USE_SDL3),1)
 endif
 
 ifeq ($(USE_THUNK_GL),1)
-    ifneq ($(SDL2_CFLAGS),)
-        CXXFLAGS += -DBIFROST_THUNK_HAVE_GL -DBIFROST_THUNK_HAVE_EGL
-        LDFLAGS  += -lGL -lEGL
+    GL_CFLAGS := $(shell $(PKGCONFIG) --cflags egl gl 2>/dev/null)
+    GL_LIBS   := $(shell $(PKGCONFIG) --libs egl gl 2>/dev/null)
+    ifneq ($(GL_LIBS),)
+        CXXFLAGS += $(GL_CFLAGS) -DBIFROST_THUNK_HAVE_GL -DBIFROST_THUNK_HAVE_EGL
+        LDFLAGS  += $(GL_LIBS)
+    else
+        $(warning "EGL/GL development files not found — GL thunking disabled")
     endif
 endif
 

@@ -250,7 +250,7 @@ public final class ManagedLauncher {
 
     // The launcher's JNI bridge; loading the same path again is a no-op.
     private static void loadActivityLibrary() {
-        System.load("/data/local/tmp/libbifrost-activity.so");
+        System.load("/system/lib64/libbifrost-activity.so");
     }
     private static native long prepareSurface(android.view.Surface surface, boolean opaque);
     private static native void releaseSurface(long window);

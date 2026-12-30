@@ -5380,6 +5380,35 @@ class SettingsIdentityTests(unittest.TestCase):
             self.assertEqual(save.read_text(), "keep")
             self.assertEqual(stock.read_bytes(), b"base")
 
+    def test_activity_bridge_is_a_system_library_not_in_tmp(self):
+        import android_managed as managed
+        with tempfile.TemporaryDirectory(prefix="bifrost-activity-bridge-") as temporary, ExitStack() as patches:
+            work = Path(temporary)
+            app, framework, adapters, dex, metadata, code = managed_runtime_fixture(work)
+            managed_runtime_patches(patches)
+            root = managed.prepare_root(app, metadata, "/data/app/fixture", None,
+                                        framework, work / "art", adapters, dex)[0]
+            bridge = root / "system/lib64/libbifrost-activity.so"
+            self.assertTrue(bridge.is_file())
+            self.assertEqual(bridge.read_bytes(), (adapters / "libbifrost-activity.so").read_bytes())
+            self.assertFalse((root / "data/local/tmp/libbifrost-activity.so").exists())
+
+    def test_legacy_ca_store_path_reaches_the_conscrypt_apex(self):
+        import android_managed as managed
+        with tempfile.TemporaryDirectory(prefix="bifrost-legacy-cacerts-") as temporary, ExitStack() as patches:
+            work = Path(temporary)
+            app, framework, adapters, dex, metadata, code = managed_runtime_fixture(work)
+            cert = framework / "apex/com.android.conscrypt/cacerts/35105088.0"
+            cert.parent.mkdir(parents=True)
+            cert.write_text("certificate")
+            managed_runtime_patches(patches)
+            root = managed.prepare_root(app, metadata, "/data/app/fixture", None,
+                                        framework, work / "art", adapters, dex)[0]
+            legacy = root / "system/etc/security/cacerts"
+            self.assertTrue(legacy.is_symlink())
+            self.assertEqual(os.readlink(legacy), "../../../apex/com.android.conscrypt/cacerts")
+            self.assertEqual((legacy / cert.name).read_text(), "certificate")
+
     def test_saved_properties_survive_reprovisioning_and_reset_to_image_defaults(self):
         import json
         import android_managed as managed
