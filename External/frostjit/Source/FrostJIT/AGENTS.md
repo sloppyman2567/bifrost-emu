@@ -49,7 +49,8 @@ A new history section can make an older "not measured" or "next section" line wr
 - `make test-frost-run` (in `make check`, and Bifrost's `make verify`) runs every `Tests/Unit/jit_*.c` fixture on the core's own runner, so a new
   fixture runs there by default; its rules are in `Tests/FrostRun/AGENTS.md`.
 - `Carry/` holds the profiles that decide what a hot block becomes ([Carry](../../Docs/JIT.md#lean-first-carry-when-hot), [regions](../../Docs/JIT.md#regions-experimental-off-by-default)).
-  Today it holds `HotSide.cpp` (the exit profile and flip, and the Lean budget, below) and `LoopReport.cpp`. The loop report's `note_carry_block` and `dump_carry_candidates` read sampled hotness, each block's static
+  It holds `HotSide.cpp` (promotion, the exit profile and flip, quick start's counts, the choice of regions), `CarryProfile.hpp` (the profile and its
+  limits), `HotLoop.hpp` (repeat and short-loop rules) and `LoopReport.cpp`. The loop report's `note_carry_block` and `dump_carry_candidates` read sampled hotness, each block's static
   chain targets and `carry_info_`, print the `[carry]` lines of the `BIFROST_PROF`/`BIFROST_PC_HIST` report and emit no code (`HotSide.cpp` does emit: the budget check and the trip stub). `carry_info_` is
   written under the compile lock or the exclusive table lock, so the reader takes `compile_mutex_` (try-lock, as `dump_memory_stats` does) and then the table lock.
   `carry_report` covers it.

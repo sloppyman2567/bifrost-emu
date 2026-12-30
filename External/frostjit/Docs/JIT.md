@@ -20,7 +20,7 @@ The [older guide](archive/JIT-guide-2.0.0-beta.3.md) is a historical reference, 
 | Tier | Gets | Switch |
 |---|---|---|
 | [Quick start](#quick-start) | new blocks it covers | `BIFROST_QUICK_START`, on by default |
-| [Lean](#lean-first-carry-when-hot) | new blocks, and those quick start doesn't cover | always there |
+| [Lean](#lean-first-carry-when-hot) | new blocks quick start doesn't cover, or all of them while it's off | always there |
 | [Carry](#lean-first-carry-when-hot) | blocks that have run often | `BIFROST_CARRY`, on by default |
 | [Regions](#regions-experimental-off-by-default) | hot paths of Carry blocks | `BIFROST_REGIONS=1`, off by default |
 
@@ -31,7 +31,8 @@ A block starts in quick start or in Lean, so it passes through three tiers at mo
 The [block compiler](../Source/FrostJIT/Compiler/BlockCompiler.cpp) fetches guest instructions,
 uses the shared decoder to build typed IR, optimizes it, validates it when requested, and plans
 the stack frame and register caches before emitting x86-64. The runtime publishes the result and
-links eligible exits directly to already compiled blocks. In the table, each row names
+links eligible exits directly to already compiled blocks. Lean, Carry and regions all go this way; quick start
+writes x86 straight from the decoded instructions. In the table, each row names
 the source directory and the files to start with.
 
 | Step | Source, relative to `Source/` |
@@ -40,7 +41,7 @@ the source directory and the files to start with.
 | Build and optimize IR | `FrostJIT/IR/`: `Ops.def` (every op and what the passes may assume about it), `Translate/`, `IR.hpp`, `Factories.hpp`, `Passes/` |
 | Plan a block and its exits | `FrostJIT/Compiler/`: `BlockCompiler.cpp` (the order of the stages), `BlockFormation.cpp`, `BlockFrame.cpp`, `BlockPrologue.cpp`, `LeanPrescan.cpp`, `BlockEpilogue.cpp`, `SideExit.cpp`, `BlockAnalysis.cpp`; `QuickStart.cpp` does all of it for the new blocks quick start takes |
 | Allocate registers and emit x86-64 | `FrostJIT/RegisterAlloc/`, `FrostJIT/CodeGen/`, `FrostJIT/Backend/X86Emitter.cpp` |
-| Profile and promote hot blocks | `FrostJIT/Carry/`: `HotSide.cpp`; `LoopReport.cpp` only reports |
+| Profile and promote hot blocks | `FrostJIT/Carry/`: `HotSide.cpp` (promotion, exit counts, regions), `CarryProfile.hpp` (the counts and limits), `HotLoop.hpp` (short loops); `LoopReport.cpp` only reports |
 | Find and run the next block | `FrostJIT/Runtime/Dispatch/`: `Dispatch.cpp`, `DispatchCaches.hpp`, `Preemption.hpp`, `PollPage.hpp` |
 | Publish, link, recycle and retire code | `FrostJIT/Runtime/CodeCache/`: `CodeCache.cpp`, `BlockEntry.hpp`, `Compilers.cpp`, `CodeRecycling.cpp` |
 | Keep code between launches | `FrostJIT/Runtime/DiskCache/`: `CacheRecorder.cpp`, `CacheRecording.cpp`, `PersistentCache.cpp` |
@@ -55,20 +56,20 @@ must still raise an error, not silently succeed.
 
 ### Lean first, Carry when hot
 
-**Lean** is the baseline: a block normally holds up to 32 guest instructions. An eligible
+**Lean** takes the new blocks that [quick start](#quick-start) doesn't. A block normally holds up to 32 guest instructions. An eligible
 loop back to its own start can grow to twice that limit. Lean already optimizes inside a block.
 
 **Carry** uses the same compiler, with more freedom to follow hot control flow. With Carry
-on (the default), eligible Lean blocks are recompiled after 2,048 entries. A promoted path can
+on (the default), quick start blocks and eligible Lean blocks are recompiled after 2,048 entries. A promoted path can
 span up to 64 guest instructions and have up to six forward conditional exits; it can also
 follow a proven short jump or one direct call with a proven return. It follows the more
 common side of a branch if [quick start](#quick-start) counted it. Otherwise the block counts its exits for 1,024 passes and is then
 translated again. A branch that leaves early uses a side exit
 that restores the guest values as they stood at that branch, not at the end of the block.
 
-`BIFROST_CARRY=0` disables Carry. `BIFROST_CARRY_AFTER=0` asks for it at the first
-eligible fresh translation; it doesn't exercise the normal promotion path.
-`BIFROST_JIT_BLOCK_LIMIT` overrides the ordinary length limits. Blocks loaded
+`BIFROST_CARRY=0` disables Carry, and with it quick start and regions. `BIFROST_CARRY_AFTER=0` asks for Carry at the first
+eligible fresh translation; it doesn't exercise the normal promotion path, so there is no quick start and no region either.
+`BIFROST_JIT_BLOCK_LIMIT` overrides the length limits of every tier but quick start. Blocks loaded
 from the [disk cache](#persistent-translation-cache) are promoted the same way, after more entries.
 
 Every block ends at an `ISB`, because the program may expect code there that another thread has just written.
@@ -85,7 +86,7 @@ It covers the common integer instructions, loads and stores (also of vector regi
 pointer, barriers, scalar floating point and the simplest vector instructions. Another instruction ends the
 block, and a block that starts with one is a Lean block. Floating point leaves a NaN result, an unordered compare and a conversion out of
 range to the interpreter, through the same exit as a memory fault. Not covered: exclusives and other atomics, `STLR` and `STLUR` (all share the
-exclusive monitor), fused multiply-add and the rest of the vector instructions. A block that calls a native library routine, a recording for the disk
+exclusive monitor), fused multiply-add and the rest of the vector instructions. A block at the start of a native library routine, a recording for the disk
 cache and the tracing switches also stay with Lean.
 
 Exits that aren't chained, faults, system calls and the promotion share one tail at the end of the block. It calls a shared stub, with the block's pc
@@ -420,7 +421,7 @@ loads and stores keep their existing paths.
 The separate disk cache is off by default (`--jit-disk-cache` opts in).
 It saves file-backed **Lean** translations, not Carry code, and no block that loops to itself.
 
-A thread that finds no record compiles the block as if there were no cache and leaves its address for the recorder.
+A thread that finds no record compiles the block as if there were no cache, usually with quick start, and leaves its address for the recorder.
 The [recorder](../Source/FrostJIT/Runtime/DiskCache/CacheRecorder.cpp) is one thread at the lowest priority with a small FrostJIT of
 its own whose code never runs. It compiles the block again in a form that can move, proves that every address field can be
 relocated, and appends the record. What is still queued when the program exits is left for the next run.
