@@ -28,6 +28,7 @@ from android_settings import (BACK_KEYS, DEVICE_PROPERTIES, DISK_CACHE_LIMIT, DI
                               CONTROLLERS, NOTIFICATIONS,
                               device_facts, load as load_settings, save as save_settings)
 from android_processes import media_destinations, shared_folder
+import android_playtime
 from android_sessions import session_log
 
 ACTIVE = ("preparing", "starting", "running", "stopping")
@@ -89,6 +90,12 @@ SIGNATURES = (
         r"|Ads|AdMob\w*|Mintegral\w*|InMobi\w*|Pangle\w*|Fyber\w*|Liftoff\w*)\s*:")),
 )
 LOGCAT = re.compile(r"^\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+\d+\s+\d+\s+[VDIWEF]\s+")
+
+
+def time_played(app):
+    """How long an app was played, for its card; empty for one that never was (or was too short to say)."""
+    seconds = app.get("played_seconds") or 0
+    return android_playtime.span(seconds) + " played" if seconds >= 60 else ""
 
 
 def card_state(app, pending=None):
@@ -1950,12 +1957,13 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.meta = muted(QLabel()); self.meta.setAlignment(centered)
             self.window_of_card = window
             self.line = muted(ClickableLabel()); self.line.setObjectName("line"); self.line.setAlignment(centered)
+            self.played = muted(QLabel()); self.played.setAlignment(centered)
             self.developer = muted(QLabel()); self.developer.setWordWrap(True); self.developer.setAlignment(centered)
             self.developer.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             layout.addWidget(self.title)
             row = QHBoxLayout(); row.setContentsMargins(0, 3, 0, 3); row.addStretch(); row.addWidget(self.compat); row.addStretch()
             layout.addLayout(row)
-            for widget in (self.meta, self.line, self.developer): layout.addWidget(widget)
+            for widget in (self.meta, self.line, self.played, self.developer): layout.addWidget(widget)
             layout.addSpacing(10)
             actions = QHBoxLayout(); actions.setSpacing(2)
             self.action = QPushButton(); self.action.setObjectName("play")
@@ -2019,6 +2027,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             # Before relabel, which draws it: an update installed over a listed app showed the old version and date.
             self.meta_text = " · ".join(str(x) for x in (version, installed) if x) or " "
             self.relabel()
+            self.played.setText(time_played(app) or " ")       # a line on every card, so that they stay as tall as each other
             text, tone = activity_line(app)
             self.line.setText(text); self.line.setProperty("tone", tone)
             # The red line says what went wrong; a click opens the drawer with what to do about it.
@@ -2580,7 +2589,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             a line saying the same thing twice."""
             pending = self.pending.get(app["package"])
             if pending: return ("Starting…" if pending == "play" else "Stopping…"), ""
-            return activity_line(app)
+            text, tone = activity_line(app)
+            return " · ".join(filter(None, (text, time_played(app)))), tone
 
         def tick_playing(self):
             """Keep the running times counting between polls."""

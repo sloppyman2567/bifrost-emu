@@ -41,14 +41,14 @@ def played(record):
     return max(0, ended - started) if number(started) and number(ended) else 0
 
 
-def records(app):
-    """{session ID: record} of the sessions whose folders are still there."""
+def records(app, counted=()):
+    """{session ID: record} of the sessions whose folders are still there, without those already `counted`."""
     from android_sessions import DIR_NOFOLLOW, SESSION_ID, read_session_metadata
     found = {}
     try: names = sorted(os.listdir(app / "managed/sessions"))
     except OSError: return found
     for name in names:
-        if not SESSION_ID.fullmatch(name): continue
+        if name in counted or not SESSION_ID.fullmatch(name): continue
         try: folder = os.open(app / "managed/sessions" / name, DIR_NOFOLLOW)
         except OSError: continue
         try: record = read_session_metadata(folder)
@@ -70,8 +70,7 @@ def add(total, record):
 def summary(app):
     """An app's totals, with the sessions that are not in its file yet: one that runs now, or from an older version."""
     total = load(app)
-    for name, record in records(app).items():
-        if name not in total["counted"]: add(total, record)
+    for record in records(app, total["counted"]).values(): add(total, record)
     return total
 
 

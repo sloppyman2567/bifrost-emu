@@ -475,6 +475,8 @@ asgard stats --json                            # the numbers, in seconds, with t
   launch prunes them and before an uninstall. Clearing an app's data or removing it keeps its time.
 - Sessions from before 2.6.2 count from start to end, background included, and those whose record was already gone are not in the total.
 - A session counts for the day it began. System apps (microG) are left out.
+- The library shows an app's total on its card, and after the last session in the gamepad layout, from one minute on (`played_seconds` in
+  `asgard list --json`).
 
 ### Benchmarks (2026-12-24)
 
@@ -538,7 +540,7 @@ menu switches between the two and remembers the choice.
 
 In the desktop layout each card shows a rounded icon tile, the label, a compatibility pill, version and install date, and one line about
 the latest session ("Opened Today 1:08 PM", "Running for 25:07", which counts while the app runs, or in red what went wrong, such as "Crashed in native
-code"), with Open/Stop, per-app settings and last-session buttons. Colors come from the desktop
+code"), the time played, with Open/Stop, per-app settings and last-session buttons. Colors come from the desktop
 palette and the icons are drawn by the launcher, so the look does not depend on an icon
 theme. A padded launcher bitmap is cropped to its visible pixels so every tile fills; an app
 without an icon gets a tile in one of ten fixed colors with its initial. Cards stretch

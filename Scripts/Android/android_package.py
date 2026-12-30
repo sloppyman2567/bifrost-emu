@@ -853,6 +853,7 @@ def register_session(state, package, session_id):
 
 def installed_apps(state, *, only=None, sessions=True):
     from android_sessions import control
+    import android_playtime
     result = []
     if not state.is_dir() or (only is not None and not PACKAGE.fullmatch(only)): return result
     for app in ([state / only] if only else sorted(state.iterdir())):
@@ -880,7 +881,8 @@ def installed_apps(state, *, only=None, sessions=True):
                            "icon_unscanned": icon_unscanned(app, metadata),
                            "installed_at": metadata.get("installed_at"), "system": bool(metadata.get("system")),
                            "requester": metadata.get("requester"),
-                           "launcher": metadata["launcher"]["kind"], "session": session})
+                           "launcher": metadata["launcher"]["kind"], "session": session,
+                           "played_seconds": round(android_playtime.summary(app)["seconds"]) if sessions else None})
         except (OSError, ValueError, KeyError) as error:
             result.append({"package": app.name, "label": app.name, "error": str(error),
                            "session": {"state": "invalid"}})

@@ -2577,6 +2577,14 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertGreater(len(cards), 2); self.assertEqual(len(buttons), 1, buttons)
         self.assertEqual({card.action.text() for card in window.cards.values()}, {"Open", "Stop", "Return to app", "Stopping…"})
 
+    def test_the_time_played_shows_on_the_card_and_in_the_gamepad_layout(self):
+        played = dict(self.app(1), played_seconds=3 * 3600 + 38 * 60 + 5)
+        self.window.apps = [played, dict(self.app(2), played_seconds=20)]; self.window.render(True); self.settle()
+        first, second = (self.window.cards[f"org.fixture.g{index}"] for index in (1, 2))
+        self.assertEqual((first.played.text(), second.played.text()), ("3 h 38 min played", " "))
+        self.assertEqual(first.height(), second.height())
+        self.assertEqual(self.window.hero_status(played), ("Not opened yet · 3 h 38 min played", ""))
+
     def test_a_running_apps_new_state_shows_without_waiting_for_the_poll(self):
         from android_sessions import publish
         folder = self.root / "session"; folder.mkdir(); asked = []
