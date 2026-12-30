@@ -96,6 +96,8 @@ rm -rf "$stdlib/test" "$stdlib/idlelib" "$stdlib/tkinter" "$stdlib/turtledemo" "
        "$app/runtime/python/lib/"libtk* "$app/runtime/python/lib/"itcl* "$app/runtime/python/lib/"thread* \
        "$stdlib/lib-dynload/_tkinter"* "$stdlib/lib-dynload/_dbm"*
 find "$app/runtime/python" -name __pycache__ -type d -prune -exec rm -rf {} +
+# pip's command scripts name the build folder in their first line, so they work nowhere else.
+grep -lZ "^#!$app" "$app/runtime/python/bin/"* | xargs -0r rm -f
 
 echo "== The payload"
 mkdir -p "$app/payload/bin" "$app/payload/lib" "$app/payload/asgard/Scripts/Setup" "$app/payload/asgard/Tests/Unit" \
