@@ -8,6 +8,15 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
+## [2.6.2] — Faster sound, picture and encryption code (2026-12-30)
+
+- **Code for sound and pictures runs faster.** Many of the Arm instructions (NEON) that work on several numbers at once took a detour
+  through memory. In our made-up game test, the sound and pixel part now runs 2.5 times as fast, and a whole frame takes about 10% less
+  time.
+- **AES encryption is much faster**, about 80 times in a small test. Apps use it for secure connections and encrypted files. It now runs
+  on your processor's own AES instructions.
+- The library now says why **Roblox** and **TrickCal** don't work: Roblox doesn't allow emulators, and TrickCal checks for root.
+
 ## [2.6.1] — The Japanese Umamusume is playable (2026-12-29)
 
 - **The Japanese version of Umamusume is playable**, tried with version 2.34.0 and a new account. Older versions stopped at a device

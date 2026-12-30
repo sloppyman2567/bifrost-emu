@@ -13,8 +13,8 @@
 // GF(2^8) multiply is computed on the fly in aes_gmul() — no startup
 // table build.
 //
-// PMULL and SHA3 are native in the JIT, SHA512 calls exec_sha512 from it;
-// AES, SHA1 and SHA256 fall back to CALL_INTERP here.
+// PMULL and SHA3 are native in the JIT, and so is AES on a host with AES-NI. SHA512 calls exec_sha512 from it;
+// SHA1, SHA256 and AES on other hosts fall back to CALL_INTERP here.
 //
 // Encoding reference (verified against binutils `sha1c q0,s1,v2.4s` etc.):
 //   AESE    Vd.16B, Vn.16B        0x4E284800  mask 0xFFFFFC00

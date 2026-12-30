@@ -2,10 +2,22 @@
   <header class="page-head">
     <h1>Changelog</h1>
     <nav class="jump" aria-label="Versions">
-      <a href="#v2-6-1">2.6.1</a><a href="#v2-6-0">2.6.0</a><a href="#v2-5-0">2.5.0</a><a href="#v2-4-1">2.4.1</a><a href="#v2-4-0">2.4.0</a><a href="#v2-3-0">2.3.0</a><a href="#v2-2-5">2.2.5</a><a href="#v2-2-4">2.2.4</a><a href="#v2-2-3">2.2.3</a><a href="#v2-2-2">2.2.2</a><a href="#v2-2-1">2.2.1</a><a href="#v2-2-0">2.2.0</a><a href="#v2-1-0">2.1.0</a><a href="#v2-0-1">2.0.1</a><a href="#v2-0-0">2.0.0</a><a href="#release-candidates">Earlier</a>
+      <a href="#v2-6-2">2.6.2</a><a href="#v2-6-1">2.6.1</a><a href="#v2-6-0">2.6.0</a><a href="#v2-5-0">2.5.0</a><a href="#v2-4-1">2.4.1</a><a href="#v2-4-0">2.4.0</a><a href="#v2-3-0">2.3.0</a><a href="#v2-2-5">2.2.5</a><a href="#v2-2-4">2.2.4</a><a href="#v2-2-3">2.2.3</a><a href="#v2-2-2">2.2.2</a><a href="#v2-2-1">2.2.1</a><a href="#v2-2-0">2.2.0</a><a href="#v2-1-0">2.1.0</a><a href="#v2-0-1">2.0.1</a><a href="#v2-0-0">2.0.0</a><a href="#release-candidates">Earlier</a>
     </nav>
   </header>
-  <details class="release" id="v2-6-1" open>
+  <details class="release" id="v2-6-2" open>
+    <summary>
+      <h2 id="version-2-6-2-title">Bifrost 2.6.2</h2>
+      <time datetime="2026-12-30">Dec 30, 2026</time>
+    </summary>
+    <p>A speed update for the code behind sound, pictures and encryption.</p>
+    <ul>
+      <li><strong>Sound and picture code got a big push.</strong> Many of the Arm instructions that work on several numbers at once took a detour through memory. In our made-up game test, the sound and pixel part now runs 2.5 times as fast, and a whole frame takes about 10% less time.</li>
+      <li><strong>AES encryption is much faster</strong>, about 80 times in a small test. Apps use it for secure connections and encrypted files, and it now runs on the processor’s own AES instructions.</li>
+      <li>The library now says why Roblox and TrickCal don’t work: Roblox doesn’t allow emulators, and TrickCal checks for root.</li>
+    </ul>
+  </details>
+  <details class="release" id="v2-6-1">
     <summary>
       <h2 id="version-2-6-1-title">Bifrost 2.6.1</h2>
       <time datetime="2026-12-29">Dec 29, 2026</time>
