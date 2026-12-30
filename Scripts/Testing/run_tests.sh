@@ -532,6 +532,7 @@ UNIT_TESTS=(
     "test_proc_fd_reopen|Tests/Unit/test_proc_fd_reopen.elf||10|ALL PASS"
     # Rewind static and lazy synthetic files, including after EOF.
     "test_proc_rewind|Tests/Unit/test_proc_rewind.elf||10|ALL PASS"
+    "test_cpu_features|Tests/Unit/test_cpu_features.elf||10|ALL PASS"
     "test_proc_memory_usage|Tests/Unit/test_proc_memory_usage.elf||10|ALL PASS"
     # Calls games make every frame cost the same in a process of a game's size as in a small one.
     "test_call_cost|Tests/Unit/test_call_cost.elf||60|test_call_cost: ALL PASS"

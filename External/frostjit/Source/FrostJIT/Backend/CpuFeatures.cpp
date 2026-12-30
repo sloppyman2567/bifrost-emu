@@ -21,6 +21,7 @@
 // returns void (it does NOT indicate whether the leaf is supported).
 // We use __get_cpuid_max() to check leaf availability first.
 #include "FrostJIT/Backend/CpuFeatures.hpp"
+#include "FrostJIT/FrostCPU.hpp"
 #include <cpuid.h>
 #include <cstddef>  // for size_t
 namespace arm64emu {
@@ -203,3 +204,13 @@ const char* cpu_features_string(const CpuFeatures& f) {
     return buf;
 }
 } // namespace arm64emu
+uint64_t frost::linux_hwcap() {
+    static const uint64_t hwcap = [] {
+        const arm64emu::CpuFeatures host = arm64emu::detect_cpu_features();
+        uint64_t bits = HwcapFp | HwcapAsimd | HwcapCrc32 | HwcapAtomics;
+        if (host.has_aesni() && host.has_pclmulqdq()) bits |= HwcapAes | HwcapPmull;
+        if (host.has_sha()) bits |= HwcapSha1 | HwcapSha2;
+        return bits;
+    }();
+    return hwcap;
+}

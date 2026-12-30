@@ -153,49 +153,59 @@ static unsigned native_kind(uint32_t w) {
     if ((w & 0xFFE08000U) == 0xCE200000U) return 44;  /* BCAX */
     if ((w & 0xFFE0FC00U) == 0xCE608C00U) return 44;  /* RAX1 */
     if ((w & 0xFFE00000U) == 0xCE800000U) return 44;  /* XAR */
-    if ((w & 0xFFE0FC00U) == 0xCE608000U) return 45;  /* SHA512H */
-    if ((w & 0xFFE0FC00U) == 0xCE608400U) return 45;  /* SHA512H2 */
-    if ((w & 0xFFE0FC00U) == 0xCE608800U) return 45;  /* SHA512SU1 */
-    if ((w & 0xFFFFFC00U) == 0xCEC08000U) return 45;  /* SHA512SU0 */
-    if ((w & 0xBF20F400U) == 0x2E008400U && (sz == 1 || sz == 2)) return 46;  /* SQRDMLAH */
-    if ((w & 0xFF20F400U) == 0x7E008400U && (sz == 1 || sz == 2)) return 46;  /* SQRDMLAH_S */
-    if ((w & 0xBF00D400U) == 0x2F00D000U && (sz == 1 || sz == 2)) return 46;  /* SQRDMLAH_E */
-    if ((w & 0xFF00D400U) == 0x7F00D000U && (sz == 1 || sz == 2)) return 46;  /* SQRDMLH_ES */
-    if ((w & 0x9FE0FC00U) == 0x0E809400U) return 47;  /* DOT */
-    if ((w & 0x9FC0F400U) == 0x0F80E000U) return 47;  /* DOT_E */
-    if ((w & 0x9FBFEC00U) == 0x0E21E800U && (fp_lanes)) return 48;  /* FRINT32_V */
-    if ((w & 0xFFBE7C00U) == 0x1E284000U) return 48;  /* FRINT32_S */
-    if ((w & 0x9F60C400U) == 0x0E400400U && ((0x75FDC7DFu >> ((w >> 23 & 1) << 3 | (w >> 11 & 7) | u << 4)) & 1)) return 49;  /* H_THREE */
-    if ((w & 0xDF60C400U) == 0x5E400400U && ((0x34308098u >> ((w >> 23 & 1) << 3 | (w >> 11 & 7) | u << 4)) & 1)) return 49;  /* H_THREE_S */
-    if ((w & 0x9F7E0C00U) == 0x0E780800U && (((u ? (w >> 23 & 1 ? 0xAE00B000u : 0x3F000000u) : (w >> 23 & 1 ? 0x2F00F000u : 0x3F000000u)) >> (w >> 12 & 31)) & 1)) return 49;  /* H_MISC */
-    if ((w & 0xDF7E0C00U) == 0x5E780800U && (((u ? (w >> 23 & 1 ? 0x2C003000u : 0x3C000000u) : (w >> 23 & 1 ? 0xAC007000u : 0x3C000000u)) >> (w >> 12 & 31)) & 1)) return 49;  /* H_MISC_S */
-    if ((w & 0x9FC00400U) == 0x0F000000U && ((w >> 12 & 15) == 9 || (!u && ((w >> 12 & 11) == 1)))) return 49;  /* H_ELEM */
-    if ((w & 0xDFC00400U) == 0x5F000000U && ((w >> 12 & 15) == 9 || (!u && ((w >> 12 & 11) == 1)))) return 49;  /* H_ELEM_S */
-    if ((w & 0xBF7FFC00U) == 0x0E30C800U) return 49;  /* H_MAXNMV */
-    if ((w & 0xBF7FFC00U) == 0x0E30F800U) return 49;  /* H_MAXV */
-    if ((w & 0xFF7FFC00U) == 0x5E30C800U) return 49;  /* H_MAXNMP_S */
-    if ((w & 0xFFFFFC00U) == 0x5E30D800U) return 49;  /* H_ADDP_S */
-    if ((w & 0xFF7FFC00U) == 0x5E30F800U) return 49;  /* H_MAXP_S */
-    if ((w & 0x9FF0FC00U) == 0x0F10E400U) return 49;  /* H_CVTF_FIX */
-    if ((w & 0x9FF0FC00U) == 0x0F10FC00U) return 49;  /* H_CVTZ_FIX */
-    if ((w & 0xDFF0FC00U) == 0x5F10E400U) return 49;  /* H_CVTF_FXS */
-    if ((w & 0xDFF0FC00U) == 0x5F10FC00U) return 49;  /* H_CVTZ_FXS */
-    if ((w & 0xBFF8FC00U) == 0x0F00FC00U) return 49;  /* H_MOVI */
-    if ((w & 0xBF60FC00U) == 0x0E20EC00U) return 49;  /* FMLAL */
-    if ((w & 0xBF60FC00U) == 0x2E20CC00U) return 49;  /* FMLAL2 */
-    if ((w & 0xBFC0B400U) == 0x0F800000U) return 49;  /* FMLAL_E */
-    if ((w & 0xBFC0B400U) == 0x2F808000U) return 49;  /* FMLAL2_E */
-    if ((w & 0xFFE00C00U) == 0x1EE00800U && ((w >> 12 & 15) <= 8)) return 50;  /* H_TWO */
-    if ((w & 0xFFE07C00U) == 0x1EE04000U && ((w >> 15 & 63) <= 3 || ((w >> 15 & 63) >= 8 && (w >> 15 & 63) <= 15 && (w >> 15 & 63) != 13))) return 50;  /* H_ONE */
-    if ((w & 0xFFC00000U) == 0x1FC00000U) return 50;  /* H_MULADD */
-    if ((w & 0xFFE01FE0U) == 0x1EE01000U) return 50;  /* H_MOV_IMM */
-    if ((w & 0xBF20EC00U) == 0x2E00E400U && (sz && (sz < 3 || q))) return 51;  /* FCADD */
-    if ((w & 0xBF20E400U) == 0x2E00C400U && (sz && (sz < 3 || q))) return 51;  /* FCMLA */
-    if ((w & 0xBF009400U) == 0x2F001000U && ((sz == 1 && (q || !(w >> 11 & 1))) || (sz == 2 && q && !(w >> 21 & 1)))) return 51;  /* FCMLA_E */
+    if ((w & 0xFFE0FC00U) == 0x5E000000U) return 45;  /* SHA1C */
+    if ((w & 0xFFE0FC00U) == 0x5E001000U) return 45;  /* SHA1P */
+    if ((w & 0xFFE0FC00U) == 0x5E002000U) return 45;  /* SHA1M */
+    if ((w & 0xFFE0FC00U) == 0x5E003000U) return 45;  /* SHA1SU0 */
+    if ((w & 0xFFFFFC00U) == 0x5E280800U) return 45;  /* SHA1H */
+    if ((w & 0xFFFFFC00U) == 0x5E281800U) return 45;  /* SHA1SU1 */
+    if ((w & 0xFFE0FC00U) == 0x5E004000U) return 46;  /* SHA256H */
+    if ((w & 0xFFE0FC00U) == 0x5E005000U) return 46;  /* SHA256H2 */
+    if ((w & 0xFFE0FC00U) == 0x5E006000U) return 46;  /* SHA256SU1 */
+    if ((w & 0xFFFFFC00U) == 0x5E282800U) return 46;  /* SHA256SU0 */
+    if ((w & 0xFFE0FC00U) == 0xCE608000U) return 47;  /* SHA512H */
+    if ((w & 0xFFE0FC00U) == 0xCE608400U) return 47;  /* SHA512H2 */
+    if ((w & 0xFFE0FC00U) == 0xCE608800U) return 47;  /* SHA512SU1 */
+    if ((w & 0xFFFFFC00U) == 0xCEC08000U) return 47;  /* SHA512SU0 */
+    if ((w & 0xBF20F400U) == 0x2E008400U && (sz == 1 || sz == 2)) return 48;  /* SQRDMLAH */
+    if ((w & 0xFF20F400U) == 0x7E008400U && (sz == 1 || sz == 2)) return 48;  /* SQRDMLAH_S */
+    if ((w & 0xBF00D400U) == 0x2F00D000U && (sz == 1 || sz == 2)) return 48;  /* SQRDMLAH_E */
+    if ((w & 0xFF00D400U) == 0x7F00D000U && (sz == 1 || sz == 2)) return 48;  /* SQRDMLH_ES */
+    if ((w & 0x9FE0FC00U) == 0x0E809400U) return 49;  /* DOT */
+    if ((w & 0x9FC0F400U) == 0x0F80E000U) return 49;  /* DOT_E */
+    if ((w & 0x9FBFEC00U) == 0x0E21E800U && (fp_lanes)) return 50;  /* FRINT32_V */
+    if ((w & 0xFFBE7C00U) == 0x1E284000U) return 50;  /* FRINT32_S */
+    if ((w & 0x9F60C400U) == 0x0E400400U && ((0x75FDC7DFu >> ((w >> 23 & 1) << 3 | (w >> 11 & 7) | u << 4)) & 1)) return 51;  /* H_THREE */
+    if ((w & 0xDF60C400U) == 0x5E400400U && ((0x34308098u >> ((w >> 23 & 1) << 3 | (w >> 11 & 7) | u << 4)) & 1)) return 51;  /* H_THREE_S */
+    if ((w & 0x9F7E0C00U) == 0x0E780800U && (((u ? (w >> 23 & 1 ? 0xAE00B000u : 0x3F000000u) : (w >> 23 & 1 ? 0x2F00F000u : 0x3F000000u)) >> (w >> 12 & 31)) & 1)) return 51;  /* H_MISC */
+    if ((w & 0xDF7E0C00U) == 0x5E780800U && (((u ? (w >> 23 & 1 ? 0x2C003000u : 0x3C000000u) : (w >> 23 & 1 ? 0xAC007000u : 0x3C000000u)) >> (w >> 12 & 31)) & 1)) return 51;  /* H_MISC_S */
+    if ((w & 0x9FC00400U) == 0x0F000000U && ((w >> 12 & 15) == 9 || (!u && ((w >> 12 & 11) == 1)))) return 51;  /* H_ELEM */
+    if ((w & 0xDFC00400U) == 0x5F000000U && ((w >> 12 & 15) == 9 || (!u && ((w >> 12 & 11) == 1)))) return 51;  /* H_ELEM_S */
+    if ((w & 0xBF7FFC00U) == 0x0E30C800U) return 51;  /* H_MAXNMV */
+    if ((w & 0xBF7FFC00U) == 0x0E30F800U) return 51;  /* H_MAXV */
+    if ((w & 0xFF7FFC00U) == 0x5E30C800U) return 51;  /* H_MAXNMP_S */
+    if ((w & 0xFFFFFC00U) == 0x5E30D800U) return 51;  /* H_ADDP_S */
+    if ((w & 0xFF7FFC00U) == 0x5E30F800U) return 51;  /* H_MAXP_S */
+    if ((w & 0x9FF0FC00U) == 0x0F10E400U) return 51;  /* H_CVTF_FIX */
+    if ((w & 0x9FF0FC00U) == 0x0F10FC00U) return 51;  /* H_CVTZ_FIX */
+    if ((w & 0xDFF0FC00U) == 0x5F10E400U) return 51;  /* H_CVTF_FXS */
+    if ((w & 0xDFF0FC00U) == 0x5F10FC00U) return 51;  /* H_CVTZ_FXS */
+    if ((w & 0xBFF8FC00U) == 0x0F00FC00U) return 51;  /* H_MOVI */
+    if ((w & 0xBF60FC00U) == 0x0E20EC00U) return 51;  /* FMLAL */
+    if ((w & 0xBF60FC00U) == 0x2E20CC00U) return 51;  /* FMLAL2 */
+    if ((w & 0xBFC0B400U) == 0x0F800000U) return 51;  /* FMLAL_E */
+    if ((w & 0xBFC0B400U) == 0x2F808000U) return 51;  /* FMLAL2_E */
+    if ((w & 0xFFE00C00U) == 0x1EE00800U && ((w >> 12 & 15) <= 8)) return 52;  /* H_TWO */
+    if ((w & 0xFFE07C00U) == 0x1EE04000U && ((w >> 15 & 63) <= 3 || ((w >> 15 & 63) >= 8 && (w >> 15 & 63) <= 15 && (w >> 15 & 63) != 13))) return 52;  /* H_ONE */
+    if ((w & 0xFFC00000U) == 0x1FC00000U) return 52;  /* H_MULADD */
+    if ((w & 0xFFE01FE0U) == 0x1EE01000U) return 52;  /* H_MOV_IMM */
+    if ((w & 0xBF20EC00U) == 0x2E00E400U && (sz && (sz < 3 || q))) return 53;  /* FCADD */
+    if ((w & 0xBF20E400U) == 0x2E00C400U && (sz && (sz < 3 || q))) return 53;  /* FCMLA */
+    if ((w & 0xBF009400U) == 0x2F001000U && ((sz == 1 && (q || !(w >> 11 & 1))) || (sz == 2 && q && !(w >> 21 & 1)))) return 53;  /* FCMLA_E */
     return 0;
 }
 
-#define CANDIDATES 8266
+#define CANDIDATES 8276
 #define INPUTS 64   /* special bytes, halves, singles and doubles */
 #define CORNERS 64  /* integer corners */
 /* Candidate i is `.inst word; ret` at native_stubs + 8 * i. */
@@ -6422,6 +6432,16 @@ __asm__(".text\n.p2align 3\n.globl native_stubs\nnative_stubs:\n"
     ".inst 0xce81f402\nret\n"
     ".inst 0xce81f802\nret\n"
     ".inst 0xce81fc02\nret\n"
+    ".inst 0x5e010002\nret\n"
+    ".inst 0x5e011002\nret\n"
+    ".inst 0x5e012002\nret\n"
+    ".inst 0x5e013002\nret\n"
+    ".inst 0x5e280802\nret\n"
+    ".inst 0x5e281802\nret\n"
+    ".inst 0x5e014002\nret\n"
+    ".inst 0x5e015002\nret\n"
+    ".inst 0x5e016002\nret\n"
+    ".inst 0x5e282802\nret\n"
     ".inst 0xce618002\nret\n"
     ".inst 0xce618402\nret\n"
     ".inst 0xce618802\nret\n"
@@ -14690,6 +14710,16 @@ static const uint32_t expected[] = {
     0xce81f402, 0x091a5651,
     0xce81f802, 0x57cff685,
     0xce81fc02, 0x6d50bbcd,
+    0x5e010002, 0xf5decf35,
+    0x5e011002, 0x00210eed,
+    0x5e012002, 0xc674dae5,
+    0x5e013002, 0x1834e401,
+    0x5e280802, 0xe65d9da9,
+    0x5e281802, 0x10541555,
+    0x5e014002, 0x9d10d76d,
+    0x5e015002, 0x3c92dd61,
+    0x5e016002, 0xeb4cc1f1,
+    0x5e282802, 0x321957a9,
     0xce618002, 0x9a62bbd1,
     0xce618402, 0x72d10c39,
     0xce618802, 0xa0478745,

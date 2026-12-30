@@ -169,7 +169,7 @@ uint64_t build_stack(frost::CPU& cpu, AddressMap& map, const Image& image, const
     const uint64_t auxv[][2] = {
         {AT_PHDR, image.phdr}, {AT_PHENT, image.phent}, {AT_PHNUM, image.phnum}, {AT_PAGESZ, kPageSize},
         {AT_BASE, 0}, {AT_FLAGS, 0}, {AT_ENTRY, image.entry}, {AT_UID, getuid()}, {AT_EUID, geteuid()},
-        {AT_GID, getgid()}, {AT_EGID, getegid()}, {AT_HWCAP, frost::kLinuxHwcap}, {AT_HWCAP2, 0},
+        {AT_GID, getgid()}, {AT_EGID, getegid()}, {AT_HWCAP, frost::linux_hwcap()}, {AT_HWCAP2, 0},
         {AT_CLKTCK, 100}, {AT_SECURE, 0}, {AT_RANDOM, random}, {AT_EXECFN, execfn}, {AT_PLATFORM, platform},
         {AT_NULL, 0},
     };

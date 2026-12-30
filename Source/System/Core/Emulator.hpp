@@ -879,8 +879,6 @@ private:
     // e.g. read back from an open descriptor, so "/proc/self/exe" and symlinks name the real file).
     // `guest_hint` is the path the program was named by, used when a sandboxed file is outside the root.
     void record_executable_host_file(const std::string& host_file, const std::string& guest_hint);
-    // AT_HWCAP for every guest image (startup and execve): the CPU core's profile (frost::kLinuxHwcap).
-    static constexpr uint64_t kGuestHwcap = frost::kLinuxHwcap;
     uint64_t build_initial_stack(uint64_t stack_top,
                                  std::vector<std::string>& argv,
                                  ElfLoader::Loaded& info,

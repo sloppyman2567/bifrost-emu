@@ -1372,8 +1372,6 @@ bool translate_fp(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
                 break;
             }
             // Remaining SIMD_DP encodings fall back to the interpreter.
-            // This includes the SHA-1/SHA-256 family (software impl in
-            // Crypto.hpp; native SHA-NI codegen is future work).
             block.insts.push_back(IRInst::make(IROp::CALL_INTERP, 0, 0, 0, 0, cur_pc));
             return true;
         }

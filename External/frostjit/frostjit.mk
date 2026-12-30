@@ -122,7 +122,7 @@ test-native-simd-helpers:
 	@mkdir -p $(OBJDIR)
 	$(CXX) $(CXXFLAGS) $(FROST_PREFIX)Tests/Host/native_simd_helpers.cpp \
 	  $(FROST_PREFIX)Source/FrostJIT/CodeGen/Native/NativeSIMD.cpp $(FROST_PREFIX)Source/System/Core/DecodeCache.cpp \
-	  $(FROST_PREFIX)Source/Interpreter/Decoder/Decoder.cpp \
+	  $(FROST_PREFIX)Source/Interpreter/Decoder/Decoder.cpp $(FROST_PREFIX)Source/FrostJIT/Backend/CpuFeatures.cpp \
 	  -o $(OBJDIR)/native_simd_helpers $(LDFLAGS)
 	$(OBJDIR)/native_simd_helpers $(FROST_PREFIX)Tools/CodeGen/native_simd_expected.txt
 

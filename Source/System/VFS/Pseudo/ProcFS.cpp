@@ -10,6 +10,7 @@
 //   - /proc/self/maps and /proc/self/status use lazy regeneration, so
 //     they reflect live state on each open instead of being baked at
 //     emulator startup.
+#include "FrostJIT/FrostCPU.hpp"
 #include "System/VFS/VFS.hpp"
 #include "System/VFS/Nodes/MemfdNode.hpp"
 #include "System/VFS/Nodes/ProcMemoryNode.hpp"
@@ -613,11 +614,19 @@ std::unique_ptr<Node> Yggdrasil::resolve_procfs(const std::string& path,
         // One block per advertised CPU (kGuestCpuCount) so this
         // source agrees with /sys/devices/system/cpu/* and
         // sched_getaffinity.
+        std::string features;
+        // The features programs are told about in AT_HWCAP, in the kernel's order.
+        constexpr std::pair<uint64_t, const char*> names[] = {
+            {frost::HwcapFp, "fp"},      {frost::HwcapAsimd, "asimd"}, {frost::HwcapAes, "aes"},
+            {frost::HwcapPmull, "pmull"}, {frost::HwcapSha1, "sha1"},  {frost::HwcapSha2, "sha2"},
+            {frost::HwcapCrc32, "crc32"}, {frost::HwcapAtomics, "atomics"}};
+        for (const auto& [bit, name] : names)
+            if (frost::linux_hwcap() & bit) features += std::string(" ") + name;
         std::string s;
         for (int i = 0; i < kGuestCpuCount; ++i) {
             s += "processor\t: " + std::to_string(i) + "\n";
             s += "BogoMIPS\t: 100.00\n";
-            s += "Features\t: fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics\n";
+            s += "Features\t:" + features + "\n";
             s += "CPU implementer\t: 0x41\n";
             s += "CPU architecture: 8\n";
         }

@@ -54,6 +54,8 @@ namespace arm64emu {
     X(PairScalar) \
     X(AcrossFp) \
     X(Sha3) \
+    X(Sha1) \
+    X(Sha256) \
     X(Sha512) \
     X(SatMulAcc) \
     X(Dot) \
@@ -208,6 +210,16 @@ inline NativeSimdKind classify_native_simd(uint32_t w) {
     if ((w & 0xFFE08000U) == 0xCE200000U) return K::Sha3;  // BCAX
     if ((w & 0xFFE0FC00U) == 0xCE608C00U) return K::Sha3;  // RAX1
     if ((w & 0xFFE00000U) == 0xCE800000U) return K::Sha3;  // XAR
+    if ((w & 0xFFE0FC00U) == 0x5E000000U) return K::Sha1;  // SHA1C
+    if ((w & 0xFFE0FC00U) == 0x5E001000U) return K::Sha1;  // SHA1P
+    if ((w & 0xFFE0FC00U) == 0x5E002000U) return K::Sha1;  // SHA1M
+    if ((w & 0xFFE0FC00U) == 0x5E003000U) return K::Sha1;  // SHA1SU0
+    if ((w & 0xFFFFFC00U) == 0x5E280800U) return K::Sha1;  // SHA1H
+    if ((w & 0xFFFFFC00U) == 0x5E281800U) return K::Sha1;  // SHA1SU1
+    if ((w & 0xFFE0FC00U) == 0x5E004000U) return K::Sha256;  // SHA256H
+    if ((w & 0xFFE0FC00U) == 0x5E005000U) return K::Sha256;  // SHA256H2
+    if ((w & 0xFFE0FC00U) == 0x5E006000U) return K::Sha256;  // SHA256SU1
+    if ((w & 0xFFFFFC00U) == 0x5E282800U) return K::Sha256;  // SHA256SU0
     if ((w & 0xFFE0FC00U) == 0xCE608000U) return K::Sha512;  // SHA512H
     if ((w & 0xFFE0FC00U) == 0xCE608400U) return K::Sha512;  // SHA512H2
     if ((w & 0xFFE0FC00U) == 0xCE608800U) return K::Sha512;  // SHA512SU1

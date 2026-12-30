@@ -464,7 +464,8 @@ runs the JIT fixtures on it with the JIT and with `--no-jit`. Fixtures that need
 to their own handler, fork, timers or glibc are listed in `Scripts/Testing/test_frost_run.sh` and still run only under
 `bifrost-emu`. frost-run pauses every thread for `mmap`, `munmap`, `mprotect` and new threads, as the API requires, so the
 fixtures don't race code invalidation against running threads there. `bifrost-emu` covers that.
-`frost::kLinuxHwcap` in `FrostCPU.hpp` is the AT_HWCAP both runners report.
+`frost::linux_hwcap()` in `FrostCPU.hpp` is the AT_HWCAP both runners report. It names AES, PMULL, SHA1 and SHA2 only when the
+host has AES-NI with PCLMULQDQ, or SHA-NI: without those a program's own code is faster than the emulated instruction.
 
 The public C++ API is `Include/FrostJIT/FrostCPU.hpp` (`frost::CPU`), with a C API in
 `Include/FrostJIT/frost_cpu.h`. A `frost::CPU` owns one vCPU. Siblings share a reference-counted

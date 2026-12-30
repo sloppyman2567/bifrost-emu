@@ -207,8 +207,8 @@ Each benchmark with the interpreter and with the JIT in the 2.1.0 development bu
 | matrix 256×256 | 11.7 MFLOPS | ~1,227 MFLOPS | ~105x |
 | bench_mips (800M instructions) | ~45 MIPS | ~4,219 MIPS | ~93x |
 
-You can run them yourself with `Scripts/Bench/run_benchmarks.py`. The JIT needs SSE4.1 and FMA3, and uses AVX2, SSE4.2, F16C, LZCNT, BMI2, AES-NI and PCLMULQDQ when the CPU
-has them. It doesn't use AVX-512. Notes on single games are on their pages, for example [Doom 3](../Apps/doom3.md).
+You can run them yourself with `Scripts/Bench/run_benchmarks.py`. The JIT needs SSE4.1 and FMA3, and uses AVX2, SSE4.2, F16C, LZCNT, BMI2, AES-NI, PCLMULQDQ and
+SHA-NI when the CPU has them. It doesn't use AVX-512. Notes on single games are on their pages, for example [Doom 3](../Apps/doom3.md).
 
 ## Melon Sandbox startup
 

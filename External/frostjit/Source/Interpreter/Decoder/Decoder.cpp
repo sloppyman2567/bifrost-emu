@@ -39,6 +39,7 @@
 //   5. BRK/HLT bit[4:0] = 0 check enforced (matches ARM ARM).
 //   6. Add/sub extended register bits[23:22] = 00 check enforced.
 #include "Interpreter/Decoder/Decoder.hpp"
+#include "FrostJIT/FrostCPU.hpp"
 #include "Bifrost/Types.hpp"
 namespace arm64emu {
 // ── Condition codes ─────────────────────────────────────────────────────
@@ -137,11 +138,18 @@ static bool decode_system(DecodedInst& d, uint32_t inst) {
         // DCZID_EL0: log2 of the DC ZVA block in words; DZP clear, so it is allowed
         case sysreg(3, 3, 0, 0, 7): return constant(4);
         case sysreg(3, 3, 9, 14, 0): return constant(0);                 // PMUSERENR_EL0: no counters for EL0
-        // Linux traps these and returns the features programs may use. Keep them in step with frost::kLinuxHwcap.
+        // Linux traps these and returns the features programs may use. They say what frost::linux_hwcap() says.
         case sysreg(3, 0, 0, 0, 0): return constant(0x410FD080);         // MIDR_EL1 (Cortex-A72)
         case sysreg(3, 0, 0, 0, 5): return constant(0x80000000);         // MPIDR_EL1
         case sysreg(3, 0, 0, 4, 0): return constant(0x11);               // ID_AA64PFR0_EL1: AArch64, FP, AdvSIMD
-        case sysreg(3, 0, 0, 6, 0): return constant(0x210000);           // ID_AA64ISAR0_EL1: LSE, CRC32
+        case sysreg(3, 0, 0, 6, 0): {                                    // ID_AA64ISAR0_EL1
+            const uint64_t hwcap = frost::linux_hwcap();
+            uint64_t features = 0x210000;                                // LSE, CRC32
+            if (hwcap & frost::HwcapPmull) features |= 2 << 4;           // AES and PMULL
+            if (hwcap & frost::HwcapSha1) features |= 1 << 8;
+            if (hwcap & frost::HwcapSha2) features |= 1 << 12;           // SHA-256
+            return constant(features);
+        }
         case sysreg(1, 3, 7, 4, 1): return allow(!read, SystemOp::ZERO_BLOCK);   // DC ZVA
         case sysreg(1, 3, 7, 5, 1):                                      // IC IVAU
         case sysreg(1, 3, 7, 10, 1):                                     // DC CVAC

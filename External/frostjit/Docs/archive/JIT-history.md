@@ -2,6 +2,30 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## SHA-1 and SHA-256 through SHA-NI, and programs are told (2026-12-30)
+
+SHA-1 and SHA-256 instructions stepped the interpreter. They are rows of `native_simd.txt` now (`Sha1`, `Sha256`), inline with SHA-NI and XMM0-2 as scratch, so the
+vector cache takes them; without SHA-NI they call a helper. SHA256H and SHA256H2 each run both halves of the four rounds (two SHA256RNDS2) and keep one half of the
+state. SHA1RNDS4 adds the round constant that Arm's Vm already holds, so it is subtracted first.
+
+AT_HWCAP and the ID register named neither AES nor SHA, so BoringSSL and OpenSSL never ran those instructions, not even the native AES of the section below, while
+`/proc/cpuinfo` did name them. All three now follow `frost::linux_hwcap()`, which replaces the constant `kLinuxHwcap`. It asks the host: without SHA-NI the helpers
+hash 90 MB/s, less than half of BoringSSL's own code.
+
+MB/s for 16 KiB blocks on a 5800X3D with a game open, one core, before and now:
+
+| | SHA-256 | SHA-1 | AES-128-GCM | AES-256-GCM | AES-256-CBC |
+|---|---|---|---|---|---|
+| Android 15's libcrypto (conscrypt), two runs | 213, 152 / 1,177, 1,178 | 536, 386 / 1,192, 1,194 | 67, 65 / 1,375, 1,495 | 62, 61 / 1,127, 1,144 | |
+| Debian's OpenSSL 3, one run | 228 / 1,066 | 572 / 1,112 | 107 / 1,356 | | 145 / 380 |
+
+The bare instructions hash about 1,100 MB/s, 17 (SHA-256) and 10 (SHA-1) before, and 81 and 120 in QEMU 11.2.
+
+Checked: the digests of "abc" and of a 16 KiB block against published values and Python; both libraries give the same output before, now and in the interpreter;
+`boringssl_self_test64` passes in both engines and with SHA-NI and AES-NI hidden. `jit_native_simd_gen` has the ten instructions, and `sequence_fuzz.py` aimed at them
+found nothing in 1,200 sequences, 900 each without the vector cache and with SHA-NI and AES-NI hidden, and 60 programs with loops. `test_cpu_features` compares the
+three feature lists and fails on the build before. No Android app was run.
+
 ## The rest of the common vector instructions join the vector cache (2026-12-30)
 
 `bench_game`'s sound and pixel part ran at 14% of native speed. Nearly all of it was the pixel loop: MUL by element and ADDHN were not in the vector

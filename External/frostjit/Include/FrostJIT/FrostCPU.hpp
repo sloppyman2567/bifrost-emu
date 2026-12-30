@@ -24,10 +24,21 @@ enum class ExitReason : uint8_t {
     Halt,                // HLT executed; pc is after the HLT
 };
 
-// Linux AT_HWCAP for programs run on this CPU: FP, ASIMD, CRC32 and ATOMICS, the optional features the decoder
-// reports. More of them run: frost_cpu_features() in frost_cpu.h has the full list. AT_HWCAP2 is 0 (no BTI, no PAC). Change
-// it together with the ID registers in the decoder's decode_system.
-inline constexpr uint64_t kLinuxHwcap = (1ULL << 0) | (1ULL << 1) | (1ULL << 7) | (1ULL << 8);
+// Linux AT_HWCAP bits (the kernel's HWCAP_* names).
+enum LinuxHwcap : uint64_t {
+    HwcapFp = 1 << 0,
+    HwcapAsimd = 1 << 1,
+    HwcapAes = 1 << 3,
+    HwcapPmull = 1 << 4,
+    HwcapSha1 = 1 << 5,
+    HwcapSha2 = 1 << 6,
+    HwcapCrc32 = 1 << 7,
+    HwcapAtomics = 1 << 8,
+};
+// Linux AT_HWCAP for programs run on this CPU: FP, ASIMD, CRC32 and ATOMICS, and AES, PMULL, SHA1 and SHA2 when the host has
+// instructions for them, because a program's own code beats an emulated one. The ID registers say the same. More features run:
+// frost_cpu_features() in frost_cpu.h has the full list. AT_HWCAP2 is 0 (no BTI, no PAC).
+uint64_t linux_hwcap();
 
 // Guest page permissions; bit values match Memory's GUEST_PROT_*.
 enum Prot : uint8_t {

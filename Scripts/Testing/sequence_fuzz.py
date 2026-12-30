@@ -477,10 +477,8 @@ def pick_register(rng):
 
 
 def simd_rows():
-    """(mask, value) of the vector instructions the decoder's tables name, and of the SHA ones, which have no table."""
-    rows = [(0xFFE08C00, 0x5E000000), (0xFFFE0C00, 0x5E280800),                           # SHA-1 and SHA-256
-            (0xFFE0B000, 0xCE608000), (0xFFFFF000, 0xCEC08000),                           # SHA-512, RAX1
-            (0xFF808000, 0xCE000000), (0xFFE00000, 0xCE800000)]                           # EOR3, BCAX, XAR
+    """(mask, value) of the vector instructions the decoder's tables name."""
+    rows = []
     for name, column in (("simd_dp.txt", 1), ("native_simd.txt", 2), ("fp_fixconv.txt", 1)):
         for line in (ROOT / "External/frostjit/Tools/CodeGen" / name).read_text().splitlines():
             fields = line.split("#")[0].split()

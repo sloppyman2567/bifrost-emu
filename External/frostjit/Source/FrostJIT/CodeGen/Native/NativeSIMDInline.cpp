@@ -71,6 +71,11 @@ bool FrostJIT::native_simd_inlinable(uint32_t w) const {
             return !((w >> 22) & 1) && (w & 0x9FBFFC00u) != 0x0E21C800u;
         case NativeSimdKind::HalfFp:
             return cpu_features_.has_f16c();
+        case NativeSimdKind::Sha1:
+            // SHA1SU0 and SHA1H are plain SSE2; the rest need the SHA extensions.
+            return has_sha() || (w & 0xFFE0FC00u) == 0x5E003000u || (w & 0xFFFFFC00u) == 0x5E280800u;
+        case NativeSimdKind::Sha256:
+            return has_sha();
         case NativeSimdKind::HalfSimd:
         case NativeSimdKind::HalfScalar:
             return has_avx2() && has_fma3() && cpu_features_.has_f16c() && half_plan(w).op != HalfPlan::None;
@@ -137,6 +142,12 @@ bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
     auto vex_shift = [&](uint8_t op, int digit, int dest, int src, unsigned count) {
         emit_vex3(1, false, dest, 1, digit, src, true, op);
         emit_byte(static_cast<uint8_t>(count));
+    };
+    // A SHA extension instruction: 0F 38 op, without a prefix.
+    auto sha_op = [&](uint8_t op, int dst, int src) {
+        emit_xmm_rex(dst, src);
+        emit_byte(0x0F); emit_byte(0x38); emit_byte(op);
+        modrm3(dst, src);
     };
     auto held_result = [&](bool full) {
         if (!full) emit_vec_zero_upper(xd);
@@ -586,6 +597,86 @@ bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
                 }
             }
             store_vec(0, rd, true);
+            return true;
+        }
+        // x86 keeps the hash state in other lanes than Arm: SHA-1's {A,B,C,D} the other way round, and SHA-256's as {F,E,B,A} and
+        // {H,G,D,C}, lowest lane first.
+        case NativeSimdKind::Sha1: {
+            auto reversed = [&](int dst, int src) { vec_shuffle(dst, src, 0x1B); };
+            if (w & (1u << 21)) {
+                if ((w >> 12) & 1) {                                         // SHA1SU1
+                    reversed(0, vec_source(0, rd));
+                    reversed(1, vec_source(1, rn));
+                    sha_op(0xCA, 0, 1);                                      // sha1msg2
+                    reversed(0, 0);
+                } else {                                                     // SHA1H: rotate the low word right by 2
+                    sse2_op(0xEF, 0, 0);
+                    sse2_f3(0x10, 0, vec_source(1, rn));                     // movss: the other lanes stay zero
+                    movdqa(1, 0);
+                    sse2_imm(0x72, 0, 6, 30);                                // pslld
+                    sse2_imm(0x72, 1, 2, 2);                                 // psrld
+                    sse2_op(0xEB, 0, 1);                                     // por
+                }
+                store_vec(0, rd, true);
+                return true;
+            }
+            const unsigned op = (w >> 12) & 3;  // 0 SHA1C, 1 SHA1P, 2 SHA1M, 3 SHA1SU0
+            if (op == 3) {
+                load_vec(0, rd);
+                sse2_op(0xC6, 0, vec_source(1, rn));                         // shufpd: {Vd's high half, Vn's low half}
+                emit_byte(1);
+                sse2_op(0xEF, 0, vec_source(1, rd));
+                sse2_op(0xEF, 0, vec_source(1, rm));
+                store_vec(0, rd, true);
+                return true;
+            }
+            // SHA1RNDS4 adds the round constant, which Vm already holds, and takes E in the first word.
+            constexpr uint32_t round_constant[] = {0x5A827999, 0x6ED9EBA1, 0x8F1BBCDC};
+            load_vec(2, rm);
+            emit_mask(0, round_constant[op] * 0x100000001ull);
+            sse2_op(0xFA, 2, 0);                                             // psubd
+            sse2_op(0xEF, 0, 0);
+            sse2_f3(0x10, 0, vec_source(1, rn));                             // movss: only E
+            sse2_op(0xFE, 2, 0);                                             // paddd
+            reversed(2, 2);
+            reversed(1, vec_source(1, rd));
+            emit_byte(0x0F); emit_byte(0x3A); emit_byte(0xCC); modrm3(1, 2); emit_byte(static_cast<uint8_t>(op));  // sha1rnds4
+            reversed(1, 1);
+            store_vec(1, rd, true);
+            return true;
+        }
+        case NativeSimdKind::Sha256: {
+            if (w & (1u << 21)) {                                            // SHA256SU0
+                load_vec(0, rd);
+                sha_op(0xCC, 0, vec_source(1, rn));                          // sha256msg1
+                store_vec(0, rd, true);
+                return true;
+            }
+            const unsigned op = (w >> 12) & 3;  // 0 SHA256H, 1 SHA256H2, 2 SHA256SU1
+            if (op == 2) {
+                load_vec(0, rm);
+                const int low = vec_source(1, rn);
+                emit_byte(0x66); emit_xmm_rex(0, low); emit_byte(0x0F); emit_byte(0x3A); emit_byte(0x0F);  // palignr
+                modrm3(0, low); emit_byte(4);
+                sse2_op(0xFE, 0, vec_source(1, rd));                         // paddd
+                sha_op(0xCD, 0, vec_source(1, rm));                          // sha256msg2
+                store_vec(0, rd, true);
+                return true;
+            }
+            auto shuffle = [&](int dst, int src, uint8_t lanes) { sse_fp(0xC6, dst, src); emit_byte(lanes); };  // shufps
+            constexpr uint8_t low_pairs = 0x11, high_pairs = 0xBB;           // lanes 1, 0 or 3, 2 of both operands
+            const int abcd = op ? rn : rd, efgh = op ? rd : rn;
+            load_vec(1, efgh);
+            load_vec(2, efgh);
+            const int top = vec_source(0, abcd);
+            shuffle(1, top, high_pairs);                                     // {H,G,D,C}
+            shuffle(2, top, low_pairs);                                      // {F,E,B,A}
+            load_vec(0, rm);                                                 // SHA256RNDS2 reads two words of XMM0
+            sha_op(0xCB, 1, 2);                                              // two rounds: {F,E,B,A} moves to XMM1
+            vec_shuffle(0, 0, 0x0E);                                         // the other two words
+            sha_op(0xCB, 2, 1);                                              // and back to XMM2
+            shuffle(2, 1, op ? low_pairs : high_pairs);
+            store_vec(2, rd, true);
             return true;
         }
         case NativeSimdKind::Dup: {

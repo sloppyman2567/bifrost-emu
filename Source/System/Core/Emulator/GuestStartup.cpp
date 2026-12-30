@@ -362,7 +362,7 @@ uint64_t Emulator::build_initial_stack(uint64_t stack_top,
     }
     mem_.write(sp, rnd, 16);
     uint64_t random_addr = sp;
-    const uint64_t hwcap = kGuestHwcap;
+    const uint64_t hwcap = frost::linux_hwcap();
     // Linux AT_EXECFN names the executable path, independently of argv[0].
     const std::string execfn = elf_path_;
     sp -= execfn.size() + 1;

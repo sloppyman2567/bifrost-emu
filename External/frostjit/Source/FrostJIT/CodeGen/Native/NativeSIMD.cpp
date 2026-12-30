@@ -397,6 +397,8 @@ template<NativeSimdKind K> void run(CPU* cpu, uint32_t w) {
         }
     } else if constexpr(K==NativeSimdKind::Sha512) {
         exec_sha512(w,*cpu); return; // these write Vd themselves; one definition for both engines
+    } else if constexpr(K==NativeSimdKind::Sha1 || K==NativeSimdKind::Sha256) {
+        exec_crypto(w,*cpu); return;
     } else if constexpr(K==NativeSimdKind::SatMulAcc) {
         exec_sqrdmlah(w,*cpu); return;
     } else if constexpr(K==NativeSimdKind::Dot) {

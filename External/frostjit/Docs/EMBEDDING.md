@@ -54,8 +54,9 @@ linked.
 `frost_cpu_features()` in `frost_cpu.h` says which optional Arm features the linked library
 runs, such as AES, SHA3 or half precision, as `FROST_FEAT_*` bits. Tell your guest programs
 about as many as you like, in the way their system does it. For Linux programs,
-`frost::kLinuxHwcap` is a ready `AT_HWCAP` value with a smaller set, which matches the ID
-registers a program can read. `Tests/FrostRun/` is a small example: it runs static
+`frost::linux_hwcap()` is a ready `AT_HWCAP` value with a smaller set, which matches the ID
+registers a program can read. It has AES, PMULL, SHA1 and SHA2 only on a host with instructions
+for them. `Tests/FrostRun/` is a small example: it runs static
 Linux programs on this API alone, with threads, futexes and anonymous memory.
 
 The guest's counter, `cntvct_el0`, is the host's `CLOCK_MONOTONIC` in nanoseconds, and

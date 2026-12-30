@@ -97,6 +97,11 @@ bool FrostJIT::vec_inst_operands(const IRInst& inst, uint32_t& reads, uint32_t& 
             // EOR3 and BCAX name a third source; RAX1 and XAR (bits 23:22 not zero) don't.
             if (kind == NativeSimdKind::Sha3 && !((w >> 22) & 3))
                 read((w >> 10) & 31);
+            // The hashes update Vd, and their three-register forms have bit 21 clear. SHA1H (0x5E280800) only writes Vd.
+            if (kind == NativeSimdKind::Sha1 || kind == NativeSimdKind::Sha256) {
+                if (!(w & (1u << 21))) read((w >> 16) & 31);
+                if ((w & 0xFFFFFC00u) != 0x5E280800u) read(w & 31);
+            }
             // MLAL/MLSL and ADALP accumulate into Vd.
             if ((kind == NativeSimdKind::WidenThree && (((w >> 12) & 15) == 0x8 || ((w >> 12) & 15) == 0xA)) ||
                 (kind == NativeSimdKind::PairLong && ((w >> 14) & 1)))

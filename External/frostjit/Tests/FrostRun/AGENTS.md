@@ -7,7 +7,7 @@ and the [core README](../../README.md#build-and-test).
 ## Ownership
 
 - `FrostRun.cpp`: the command line (`frost-run [--no-jit] PROGRAM [ARGS...]`).
-- `GuestImage.cpp`: `AddressMap`, the static ELF loader and the Linux initial stack (auxv, `frost::kLinuxHwcap`).
+- `GuestImage.cpp`: `AddressMap`, the static ELF loader and the Linux initial stack (auxv, `frost::linux_hwcap()`).
 - `GuestProcess.cpp`: guest threads, the pause before memory changes and the syscalls.
 - `Scripts/Testing/test_frost_run.sh` (`make test-frost-run`, in `make verify`): runs the fixtures and owns the list of
   fixtures that need `bifrost-emu`.

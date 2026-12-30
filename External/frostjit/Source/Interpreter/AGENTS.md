@@ -16,7 +16,7 @@ before changing shared decode contracts or JIT-facing instruction behavior.
 - Unsupported encodings raise DecodeError/SIGILL. Never silence a missing
   instruction with a successful no-op. The decoder's `fp_decode` allocation
   predicates say which features run: a new one gets a `FROST_FEAT_*` bit in `frost_cpu_features()` and a word in
-  `test_features` (`Tests/Unit/frost_cpu_api.cpp`). `frost::kLinuxHwcap` (`Include/FrostJIT/FrostCPU.hpp`) is the smaller set
+  `test_features` (`Tests/Unit/frost_cpu_api.cpp`). `frost::linux_hwcap()` (`Include/FrostJIT/FrostCPU.hpp`) is the smaller set
   Linux programs are told about. Check them with the coverage sweep.
 - Register 31 as SP or XZR is decided once, in the decoder's `reads_sp`/`writes_sp`; both engines take it from there
   (add/subtract immediate and extended register read SP, flag-setting forms included; shifted register reads XZR).
@@ -31,7 +31,7 @@ before changing shared decode contracts or JIT-facing instruction behavior.
   undefined: never add a catch-all that reads zero or drops a write. The translator folds constants, runs
   what `is_native_mrs` and `is_native_msr` accept in place (registers, and CFINV/AXFLAG/XAFLAG as `is_flag_op`) and
   sends the rest to the interpreter. EL1 identification registers read as Linux shows them (macOS traps them);
-  keep their features in step with `kLinuxHwcap`.
+  ID_AA64ISAR0_EL1 takes its crypto fields from `linux_hwcap()`, and the others must stay in step with it.
 - `CNTVCT_EL0` is the host's `CLOCK_MONOTONIC` in nanoseconds and `CNTFRQ_EL0` is `kCounterHz`. Change them together.
 - `decode()` clears every field first, because interpreter cache slots are reused. When it returns false, the class is
   `UNKNOWN` for the interpreter, whatever the fields say.

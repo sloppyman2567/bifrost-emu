@@ -13,9 +13,10 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - **Code for sound and pictures runs faster.** Many of the Arm instructions (NEON) that work on several numbers at once took a detour
   through memory. In our made-up game test, the sound and pixel part now runs 2.5 times as fast, and a whole frame takes about 10% less
   time.
-- **AES encryption is much faster**, about 80 times in a small test. Apps use it for secure connections and encrypted files. It now runs
-  on your processor's own AES instructions.
-- The CPU core is now **FrostJIT 1.5.5**, with both of these speedups.
+- **Encryption and checksums are much faster.** In Android's own crypto library, AES-GCM, which most secure connections use, went from 65
+  to about 1,400 MB/s, SHA-256 from about 200 to 1,180 MB/s, and SHA-1 at least doubled. They now run on your processor's own AES and SHA
+  instructions. Some older Intel processors have no SHA ones; SHA stays as fast as it was there.
+- The CPU core is now **FrostJIT 1.5.5**, with these speedups.
 - **Umamusume gets its full 30 FPS on fast screens.** On a 165 Hz screen it only reached 27. Both versions of it, and The Battle Cats, now use the **60 Hz**
   frame rate setting by default. If you chose a frame rate yourself, it stays.
 - The library now says why **Roblox** and **TrickCal** don't work: Roblox doesn't allow emulators, and TrickCal checks for root.

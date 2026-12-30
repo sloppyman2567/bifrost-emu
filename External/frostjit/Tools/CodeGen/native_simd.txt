@@ -159,6 +159,18 @@ BCAX       Sha3           0xFFE08000 0xCE200000 d,n,m,a -
 RAX1       Sha3           0xFFE0FC00 0xCE608C00 d,n,m  -
 XAR        Sha3           0xFFE00000 0xCE800000 d,n,m  -
 
+# SHA1 and SHA256. The three-register forms have bit 21 clear.
+SHA1C      Sha1           0xFFE0FC00 0x5E000000 d,n,m  -
+SHA1P      Sha1           0xFFE0FC00 0x5E001000 d,n,m  -
+SHA1M      Sha1           0xFFE0FC00 0x5E002000 d,n,m  -
+SHA1SU0    Sha1           0xFFE0FC00 0x5E003000 d,n,m  -
+SHA1H      Sha1           0xFFFFFC00 0x5E280800 d,n    -
+SHA1SU1    Sha1           0xFFFFFC00 0x5E281800 d,n    -
+SHA256H    Sha256         0xFFE0FC00 0x5E004000 d,n,m  -
+SHA256H2   Sha256         0xFFE0FC00 0x5E005000 d,n,m  -
+SHA256SU1  Sha256         0xFFE0FC00 0x5E006000 d,n,m  -
+SHA256SU0  Sha256         0xFFFFFC00 0x5E282800 d,n    -
+
 # SHA512, SQRDMLAH/SQRDMLSH (FEAT_RDM), UDOT/SDOT and FRINT32/FRINT64 (Z and X, vector and scalar).
 SHA512H    Sha512         0xFFE0FC00 0xCE608000 d,n,m  -
 SHA512H2   Sha512         0xFFE0FC00 0xCE608400 d,n,m  -
