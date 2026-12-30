@@ -340,9 +340,15 @@ A new history section can make an older "not measured" or "next section" line wr
   `emit_memory_fault_exit`. `jit_nzcv_fault` covers every setter form; removing the recompute fails it.
 - `sink_flag_setters` (IR/Passes/Optimize.cpp, after `optimize_ir`, never with BRCOND_SKIP) moves a compare or test down to the access, branch or
   select that ends a run of plain integer ops, which would overwrite RFLAGS. It never crosses an access, so a fault still sees the setter's
-  NZCV (`jit_nzcv_fault`). Do not go further and leave NZCV only in RFLAGS across an unguarded access: see the JIT history, 2026-12-21.
+  NZCV (`jit_nzcv_fault`).
+- A loop that starts with an access keeps its flags out of memory too (`plan_loop_nzcv`, LeanPrescan.cpp): the fault exits in front of the first
+  setter recompute them, unless a pinned register that every pass moves by a constant still equals its copy in `cpu.regs[]` (the first pass:
+  memory holds the entry's flags). So nothing in such a loop may write that pin back or leave without the flags; `emit_selfloop_exit` stores
+  them. Loops without such a register, with FP or vector ops, or being recorded for the disk cache store them every pass. `jit_nzcv_fault` faults on
+  the first and later passes and stops a loop with a timer.
 - CSEL only needs RAX to reload NZCV. With direct carry, HI/LS must restore CF after SETcc or CMOVcc.
-  Only keep flags across a flag-neutral unguarded access after publishing them for the fault handler.
+  Only keep flags across a flag-neutral unguarded access after publishing them for the fault handler, or with a recipe
+  (`nzcv_recipe`) from which its fault exit recomputes them.
   Test both paths with `jit_csel` and `jit_nzcv_fault`.
 - `flags_match_pstate_` (host flags already published or loaded by a BRCOND, unchanged since) lets exits and
   `clobber_flags` skip the store; every flag setter must clear it, and only public

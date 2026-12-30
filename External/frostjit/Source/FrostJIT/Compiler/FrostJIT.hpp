@@ -1726,6 +1726,11 @@ private:
     // stale pstate is never consumed before the next flag-setter
     // re-establishes host flags. (Branch.cpp BRCOND case.)
     bool flags_loop_carried_ = false;
+    // The flags a pass leaves for faults in the next one, if they can stay out of memory (plan_loop_nzcv), and the loop's first setter.
+    NzcvRecompute loop_nzcv_;
+    size_t loop_nzcv_head_ = 0;
+    void plan_loop_nzcv(const BlockBuild& b);
+    int loop_moving_pin(const std::vector<IRInst>& insts, size_t last_head_access) const;
     int countdown_pin_ = -1;
     int32_t countdown_slot_ = 0;
     void schedule_countdown(std::vector<IRInst>& ops);

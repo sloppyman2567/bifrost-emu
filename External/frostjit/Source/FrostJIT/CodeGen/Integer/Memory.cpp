@@ -138,21 +138,30 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
     // An unguarded integer access emits a flag-neutral MOV. Publish
     // NZCV for the fault handler but keep RFLAGS for a nearby select or
     // branch. Each half of a pair must qualify independently.
-    bool keep_host_nzcv = false;
+    // If the setter's inputs are still there, the fault exit recomputes the flags instead, and nothing is published.
+    bool keep_host_nzcv = false, recompute = false;
+    NzcvRecompute fault_nzcv;
+    if (cur_op_index_ < loop_nzcv_head_ && loop_nzcv_.active) fault_nzcv = loop_nzcv_;
     if (unguarded && flags_in_host_ && !fp_raw_flags_live() && !nzcv_lazy_.active &&
         flag_scan_active_ && skip_fixups_.empty() && cur_insts_ && !decoded.is_vec &&
         !decoded.writeback && !decoded.pc_relative && !tagged &&
         (!load || !sext_load_requested(inst))) {
-        for (size_t i = cur_op_index_ + 1; i < cur_insts_->size() && i <= cur_op_index_ + 5; ++i) {
+        recompute = nzcv_scan_ok_ && !recording_ && !host_flags_match_pstate() &&
+            nzcv_recipe(*cur_insts_, cur_op_index_, fault_nzcv);
+        const size_t reach = cur_op_index_ + (recompute ? 12 : 5);
+        for (size_t i = cur_op_index_ + 1; i < cur_insts_->size() && i <= reach; ++i) {
             const auto& next = (*cur_insts_)[i];
-            if (next.op == IROp::NOP || next.op == IROp::LOAD_REG || next.op == IROp::STORE_REG ||
+            if ((recompute && nzcv_lazy_safe_op(next)) ||
+                next.op == IROp::NOP || next.op == IROp::LOAD_REG || next.op == IROp::STORE_REG ||
                 (next.op == inst.op && next.arm_pc == inst.arm_pc)) continue;
             keep_host_nzcv = next.op == IROp::CSEL || next.op == IROp::BRCOND;
             break;
         }
+        recompute = recompute && keep_host_nzcv;
+        fault_nzcv.active = recompute;
     }
     if (keep_host_nzcv) {
-        if (!host_flags_match_pstate()) {
+        if (!recompute && !host_flags_match_pstate()) {
             emit_materialize_flags(flags_from_sub_, rax_holds_next_pc_ || reg_vreg_[RAX] >= 0);
             // The pack leaves host CF in the saved (inverted ARM C) form.
             flags_from_sub_ = true;
@@ -311,6 +320,7 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
         DeferredGuard guard{inst, effective, temp, page, span, required, mask,
                             0, checked, 0, false, gated,
                             std::move(cold), capture_guard_state()};
+        if (fault_nzcv.active) guard.state.nzcv = fault_nzcv;
         guard.covered = covered;
         guard.lazy_tag = lazy_tag;
         guard.run = open_fp_run();

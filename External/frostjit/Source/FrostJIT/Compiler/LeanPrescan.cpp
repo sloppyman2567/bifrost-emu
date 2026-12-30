@@ -8,6 +8,7 @@
 #include "FrostJIT/IR/IR.hpp"
 #include <algorithm>
 #include <cstdint>
+#include <utility>
 #include <vector>
 namespace arm64emu {
 // SUBS Xn, Xn, #1; <independent integer calculations>; B.NE loop.
@@ -607,6 +608,104 @@ bool FrostJIT::scan_loop_carried_flags(const std::vector<IRInst>& insts) {
     }
     return false;
 }
+// ── A loop's flags for the next pass ────────────────────────────────────
+// A loop that starts with a load or store reads no flags there, but a fault does: from the second pass on it has to show the flags the
+// pass before left, so the back edge stored them every time. They stay out of memory when the loop's last setter can be recomputed at
+// those accesses. Their fault exits then have to know whether a pass came before, because on the first one memory holds the right flags:
+// a pinned register that every pass moves by a constant is written to cpu.regs[] only when the loop is left, so it still equals its copy
+// there on the first pass and never again. The exits that resume at the head store the flags too (emit_selfloop_exit).
+
+// A pin whose value at the end of a pass is its value at the start plus a constant, and which nothing writes before the head's last
+// access; -1 if there is none. Only the callee-saved hosts: inline code can flush the others.
+int FrostJIT::loop_moving_pin(const std::vector<IRInst>& insts, size_t last_head_access) const {
+    using Values = std::vector<std::pair<uint16_t, int64_t>>;
+    const auto find = [](const Values& values, uint16_t v) -> const int64_t* {
+        for (const auto& entry : values) if (entry.first == v) return &entry.second;
+        return nullptr;
+    };
+    for (int reg = 0; reg <= 30; ++reg) {
+        if (arch_pin_[reg] < R12) continue;
+        Values moved, constants;  // values that are the register's at the start plus a constant, and constants
+        int64_t distance = 0;
+        bool known = true;
+        for (size_t i = 0; known && i < insts.size(); ++i) {
+            const IRInst& op = insts[i];
+            if (op.op == IROp::STORE_REG) {
+                if (op.dest != reg) continue;
+                const int64_t* value = find(moved, op.src1);
+                known = value && i > last_head_access;
+                if (known) distance = *value;
+                continue;
+            }
+            if (!op.writes_value()) continue;
+            if (op.dest == reg) { known = false; break; }
+            const int64_t* from = nullptr;
+            int64_t add = 0;
+            if (op.op == IROp::LOAD_REG) {
+                if (op.src1 == reg) from = &distance;
+            } else if (op.op == IROp::ADD || op.op == IROp::SUB ||  // 64 bits: a Wn sum has a ZEXT after it
+                       ((op.op == IROp::ADDS || op.op == IROp::SUBS) && op.addsub_params().bits == 64)) {
+                const int64_t* constant = find(constants, op.src2);
+                if (constant && *constant >= 0 && *constant < 4096) {
+                    from = find(moved, op.src1);
+                    add = op.op == IROp::ADD || op.op == IROp::ADDS ? *constant : -*constant;
+                }
+            }
+            const int64_t result = from ? *from + add : 0;
+            const bool moves = from != nullptr;
+            const auto forget = [&](Values& values) {
+                std::erase_if(values, [&](const auto& entry) { return entry.first == op.dest; });
+            };
+            forget(moved);
+            forget(constants);
+            if (moves) moved.push_back({op.dest, result});
+            if (op.op == IROp::IMM) constants.push_back({op.dest, static_cast<int64_t>(op.imm_value())});
+        }
+        if (known && distance) return reg;
+    }
+    return -1;
+}
+
+void FrostJIT::plan_loop_nzcv(const BlockBuild& b) {
+    const std::vector<IRInst>& insts = b.ir_block.insts;
+    if (!flags_loop_carried_ || !b.loop_block || !keep_store_dest_ || b.has_brcond_skip || countdown_pin_ >= 0 || rp_entry_ ||
+        rp_mirrors_ || recording_ || !inlined_ranges_.empty() || dbg().no_selfloop || dbg().no_chain || dbg().jit_verify ||
+        dbg().jit_slow_stores || dbg().need_store_pc()) return;
+    const IRInst& last = insts.back();
+    if (last.op != IROp::BRCOND || last.aux || last.branch_target() != current_start_pc_) return;
+    size_t head = SIZE_MAX, access = SIZE_MAX;  // the first setter, and the last access before it
+    for (size_t i = 0; i + 1 < insts.size(); ++i) {
+        const IRInst& op = insts[i];
+        const bool set = head != SIZE_MAX;
+        if (op.op == IROp::ADDS || op.op == IROp::SUBS || op.op == IROp::TST) {
+            if (!set) head = i;
+        } else if (nzcv_lazy_safe_op(op)) {
+            if (set || !has_trait(op.op, kFaults)) continue;
+            if ((op.op != IROp::LOAD_MEM && op.op != IROp::STORE_MEM) || !guards_scalar_access(op)) return;
+            access = i;
+        } else if (op.op == IROp::CSEL) {
+            if (!set) return;
+        } else if (op.op == IROp::BRCOND || op.op == IROp::BRCOND_ZERO || op.op == IROp::BRCOND_BIT) {
+            // Exits that go on in the block. Before the first setter one may leave only where the flags are dead.
+            if (op.aux != 1 || op.branch_target() == current_start_pc_ ||
+                (!set && (op.op == IROp::BRCOND || !exit_flags_dead(op.branch_target())))) return;
+        } else {
+            return;  // it may leave, call out or write the pins back
+        }
+    }
+    if (head == SIZE_MAX || access == SIZE_MAX) return;
+    NzcvRecompute recipe;
+    if (!nzcv_recipe(insts, insts.size() - 1, recipe)) return;
+    for (size_t i = 0; i < access; ++i)
+        for (const int input : {int(recipe.a), int(recipe.b)})
+            if (input >= 0 && insts[i].dest == input && (insts[i].op == IROp::STORE_REG || insts[i].writes_gpr_directly())) return;
+    const int moving = loop_moving_pin(insts, access);
+    if (moving < 0) return;
+    recipe.active = true;
+    recipe.moving = static_cast<int8_t>(moving);
+    loop_nzcv_ = recipe;
+    loop_nzcv_head_ = head;
+}
 // The pre-scans of one block, in the order they depend on each other.
 void FrostJIT::plan_block_ops(BlockBuild& b) {
     auto& insts = b.ir_block.insts;
@@ -629,5 +728,6 @@ void FrostJIT::plan_block_ops(BlockBuild& b) {
     if (rp_mirrors_) note_mirror_uses(insts);
     scan_deferred_loads(insts);
     flags_loop_carried_ = scan_loop_carried_flags(insts);
+    plan_loop_nzcv(b);
 }
 } // namespace arm64emu

@@ -50,6 +50,7 @@ void FrostJIT::reset_block_state() {
     fp_select_end_ = 0;
     fp_run_last_ = SIZE_MAX;
     nzcv_lazy_ = NzcvRecompute{};
+    loop_nzcv_ = NzcvRecompute{};
     nzcv_scan_ok_ = false;
     chain_target_pc_ = 0;
     unchainable_end_ = false;

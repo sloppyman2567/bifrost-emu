@@ -248,10 +248,20 @@ void FrostJIT::emit_memory_fault_exit(const IRInst& inst, bool recoverable) {
     // later in the previous iteration, even when it is statically clean
     // at this guard. Commit all mapped architectural registers on this exit
     // (a superset of the dirty ones).
+    const int moving = nzcv_lazy_.active ? nzcv_lazy_.moving : -1;
+    if (moving >= 0) {  // cmp [cpu.regs + moving], its pin: equal on a loop's first pass. The stores keep RFLAGS
+        const int pin = arch_pin_[moving];
+        emit_byte(rex(true, pin >= 8, false, false));
+        emit_byte(0x39); emit_modrm_disp(pin & 7, CPU_REG, reg_off(moving));
+    }
     for (int v = 0; v < 32; ++v)
         if (vreg_home_[v] >= 0) emit_store_arm(v, vreg_home_[v]);
     // NZCV the hot path left out of memory (nzcv_lazy_): every guest register is in cpu.regs now, so recompute it from there.
-    if (nzcv_lazy_.active) emit_nzcv_recompute(true);
+    if (nzcv_lazy_.active) {
+        const size_t first_pass = moving >= 0 ? emit_jcc_rel32_placeholder(4) : 0;
+        emit_nzcv_recompute(true);
+        if (moving >= 0) patch_jcc_rel32(first_pass, static_cast<int32_t>(code_buf_used_ - (first_pass + 6)));
+    }
     if (countdown_pin_ >= 0) emit_countdown_flags(true);
     // Include loop-carried vector writes, preserving compile-time dirtiness
     // so the normal epilogue still emits its own writeback.

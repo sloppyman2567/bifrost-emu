@@ -132,6 +132,13 @@ void FrostJIT::emit_selfloop_exit(uint64_t target_pc) {
     flush_all_vregs_keep();
     vec_cache_writeback_all(false);
     emit_store(CPU_REG, PC_OFF, RAX);
+    if (loop_nzcv_.active) {
+        const NzcvRecompute saved = nzcv_lazy_;
+        nzcv_lazy_ = loop_nzcv_;
+        emit_nzcv_recompute(true);
+        nzcv_lazy_ = saved;
+        emit_mov_imm_to_rax(target_pc);
+    }
     if (loop_ticks_) {
         emit_mov_imm64(RAX, reinterpret_cast<uint64_t>(loop_ticks_));
         emit_byte(0x83); emit_byte(0x28); emit_byte(0x01);         // sub dword [rax],1
@@ -571,9 +578,10 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
                         break;
                     }
             }
-            const bool invert = !multi_latch && bp.target == current_start_pc_ && mt_active() && data_tbi() &&
+            const bool flags_carried = flags_loop_carried_ && !loop_nzcv_.active;
+            const bool invert = !multi_latch && bp.target == current_start_pc_ && mt_active() &&
                 selfloop_pins_in_place() &&
-                !dbg().no_chain && !dbg().no_selfloop && !flags_loop_carried_ && !fp_raw &&
+                !dbg().no_chain && !dbg().no_selfloop && !flags_carried && !fp_raw &&
                 !vec_allocator_active_ && selfloop_stop_hoisted_ &&
                 !recording_;
             size_t jcc_patch = emit_jcc_rel32_placeholder(invert ? (cc ^ 1) : cc);
@@ -615,14 +623,15 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
                 (!mt_active() || !dbg().no_chain) && selfloop_pins_in_place();
             // On a self-loop back-edge, skip the pstate materialization
             // entirely when the block never reads loop-carried flags
-            // (flags_loop_carried_, from scan_loop_carried_flags): the
+            // (flags_loop_carried_, from scan_loop_carried_flags) or its
+            // faults recompute them (plan_loop_nzcv): the
             // next iteration's first flag-setting op re-establishes host
             // flags before any consumer, so the pstate store is dead work
             // every iteration (~60 bytes of pushfq/bit-extract/store). MT
             // code shares this: its epoch/sentinel exits resume at the same
             // head, which rewrites the flags before reading them.
             bool skip_taken_materialize =
-                countdown_pin_ >= 0 || (is_selfloop && !no_selfloop_ && !flags_loop_carried_ && !multi_latch);
+                countdown_pin_ >= 0 || (is_selfloop && !no_selfloop_ && !flags_carried && !multi_latch);
             // Otherwise the taken target may itself overwrite the flags first.
             if (!skip_taken_materialize && (clean || (!multi_latch && exit_flags_dead(bp.target))))
                 skip_taken_materialize = true;
@@ -650,7 +659,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             // tight loops (e.g. bench_mips: 7.4s → 1.4s).
             //
             // Disable with BIFROST_NO_SELFLOOP=1 for debugging.
-            emit_selfloop_backedge(bp.target);
+            emit_selfloop_backedge(bp.target, invert);
             if (countdown_pin_ >= 0) emit_countdown_flags(false);
             if (has_selfloop_slot_) emit_mov_imm_to_rax(bp.target);  // else emit_taken_path_epilogue
             rax_holds_next_pc_ = true;

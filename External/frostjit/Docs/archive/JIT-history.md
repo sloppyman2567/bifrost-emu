@@ -2,6 +2,33 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Loops that start with a load stop saving their flags (2026-12-30)
+
+A list or table search loads, compares and goes round, and every pass stored NZCV, because a fault in the next pass's load has to show it. Two earlier tries were
+dropped ("NZCV in self-loops: tried and dropped", 2026-11-29, and the one of 2026-12-21). Now nothing is stored and the fault exit recomputes the flags from the
+compare's inputs. To tell the first pass, whose flags are the entry's, it compares a pinned register that every pass moves by a constant with its copy in
+`cpu.regs[]`, which is only written when the loop is left. The hot path pays nothing for that. A compare in front of an unguarded load and its branch is no longer
+stored either, and the back edge is one `je` without tagged addresses too.
+
+ns a pass on a 5800X3D, threaded, tagged addresses, `BIFROST_LAZY_TAG=1`, three runs each:
+
+| Loop | Before | Now |
+|---|---:|---:|
+| Count bytes until a zero, 500 passes | 1.11-1.14 | 0.70-0.71 |
+| Search a list, 400 passes | 0.60-0.81 | 0.47-0.48 |
+| Search a list, 6 passes | 1.08-1.13 | 0.89-0.92 |
+| Follow a chain | 1.26-1.36 | 1.18-1.20 |
+
+Unity's linear search in Zenless Zone Zero (`libunity.so+0x616850`, 44% of a render thread in December) has the shape of the second row; the game itself was not
+measured. A Google sparsehash lookup, as in il2cpp, takes 1-2% less (61.3 to 60.5 ns with 1,000 entries, 84.8 to 83.0 with 20,000, medians of six), and with regions
+the small table shows no gain. CoreMark and the whole frame of `bench_game` are unchanged within noise.
+
+The collision loop of `bench_game` gained 7-9% in a trial that left out the fault handling, but it follows a list without a counter, and its flags come from an FP
+compare whose inputs are gone. It keeps storing them.
+
+Checked: `jit_nzcv_fault` against QEMU, with faults on passes 0 to 5 of four loops and timer signals at a loop head. Taking out the first-pass test, the recompute or
+the store on the way out each fails it.
+
 ## SHA-1 and SHA-256 through SHA-NI, and programs are told (2026-12-30)
 
 SHA-1 and SHA-256 instructions stepped the interpreter. They are rows of `native_simd.txt` now (`Sha1`, `Sha256`), inline with SHA-NI and XMM0-2 as scratch, so the

@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/time.h>
 #include <ucontext.h>
 #include <unistd.h>
 
@@ -137,6 +138,72 @@ static void header_fault(uint64_t key) {
                  flags_of(SUB, 1, key, rhs));
 }
 
+// A loop that starts with an access and faults there on pass `at` (from 0), entered with NZCV = 0xb0000000. The first pass must show the
+// entry's flags and a later one those of the compare that ended the pass before, which the JIT leaves out of memory (plan_loop_nzcv).
+// The handler puts 1 in x12, which ends the loop at the b.eq. x19 is the index, x10 its limit.
+#define LOOP_FAULT(BODY, start, step, limit, at, base, flags) do { \
+    const int before = faults; \
+    expected_x19 = (uint64_t)(start) + (uint64_t)(at) * (uint64_t)(step); \
+    expected_nzcv = (at) ? (flags) : 0xb0000000u; \
+    __asm__ volatile( \
+        "adr x9, 1f\n\tstr x9, [%[epc]]\n\t" \
+        "mov x19, %[from]\n\tmov x10, %[to]\n\tmov x11, %[mem]\n\tmov x20, #1\n\tmov x12, #0\n\tmov x13, #0\n\t" \
+        "mov x9, #0xb0000000\n\tmsr nzcv, x9\n\tb 1f\n\t" BODY "\n\t3:" \
+        : : [epc] "r"(&expected_pc), [from] "r"((uint64_t)(start)), [to] "r"((uint64_t)(limit)), [mem] "r"(base) \
+        : "x9", "x10", "x11", "x12", "x13", "x19", "x20", "cc", "memory"); \
+    if (faults != before + 1) { if (bad < 8) printf("FAIL: loop, pass %d: %s\n", (int)(at), BODY); ++bad; } \
+} while (0)
+
+static void loop_fault(int at) {
+    const uint64_t up = (uint64_t)at;
+    // A search by index: the flags left are those of the index and its limit.
+    LOOP_FAULT("1: ldr w12, [x11, x19, lsl #2]\n\tcmp w12, w20\n\tb.eq 3f\n\tadd x19, x19, #1\n\tcmp x19, x10\n\tb.ne 1b",
+               0, 1, 9, at, page - 4 * at, flags_of(SUB, 1, up, 9));
+    // A search by pointer, as Unity has it, with a 32-bit compare at the end.
+    LOOP_FAULT("1: ldr w12, [x11]\n\tcmp w12, w20\n\tb.eq 3f\n\tadd x19, x19, #1\n\tadd x11, x11, #8\n\tcmp w19, w10\n\tb.ne 1b",
+               0, 1, 0x80000001u, at, page - 8 * at, flags_of(SUB, 0, up, 0x80000001u));
+    // Downwards, two registers, and an exit that reads no flags in front of the first compare.
+    LOOP_FAULT("1: ldp w12, w13, [x11]\n\ttbnz w12, #31, 3f\n\tcmp w12, w20\n\tb.eq 3f\n\tsub x19, x19, #8\n\tsub x11, x11, #8\n\tcmn x19, x10\n\tb.ne 1b",
+               64, -8, 1, at, page + 4096 - 8 + 8 * at, flags_of(ADD, 1, 64 - 8 * up, 1));
+    // The setter moves the index itself, and a store in front.
+    LOOP_FAULT("1: str w13, [x11, x19, lsl #2]\n\tcmp x12, x20\n\tb.eq 3f\n\tadds x19, x19, #1\n\tb.ne 1b",
+               -9, 1, 0, at, page + 36 - 4 * at, flags_of(ADD, 1, up - 10, 1));
+}
+
+// A timer signal that stops the loop at its head sees the flags of the compare that ended the pass before.
+static volatile uintptr_t tick_pc;
+static uint64_t tick_limit;
+static volatile sig_atomic_t head_ticks;
+static void tick(int signo, siginfo_t *info, void *context) {
+    const ucontext_t *uc = context;
+    (void)signo; (void)info;
+    if (!tick_pc || uc->uc_mcontext.pc != tick_pc) return;
+    const uint64_t index = uc->uc_mcontext.regs[19];
+    const uint32_t want = index ? flags_of(SUB, 1, index, tick_limit) : 0xb0000000u;
+    if ((uc->uc_mcontext.pstate & 0xf0000000u) != want) ++bad;
+    ++head_ticks;
+}
+
+static void tick_loop(uint64_t passes) {
+    struct itimerval timer = {{0, 300}, {0, 300}};
+    tick_limit = passes;
+    setitimer(ITIMER_REAL, &timer, NULL);
+    __asm__ volatile(
+        "adr x9, 1f\n\tstr x9, [%[epc]]\n\tmov x19, #0\n\tmov x10, %[to]\n\tmov x11, %[mem]\n\tmov x20, #1\n\t"
+        "mov x9, #0xb0000000\n\tmsr nzcv, x9\n\tb 1f\n\t"
+        "1: ldr w12, [x11]\n\tcmp w12, w20\n\tb.eq 3f\n\tadd x19, x19, #1\n\tcmp x19, x10\n\tb.ne 1b\n\t3:"
+        : : [epc] "r"(&tick_pc), [to] "r"(tick_limit), [mem] "r"(page - 8) : "x9", "x10", "x11", "x12", "x19", "x20", "cc", "memory");
+    memset(&timer, 0, sizeof timer);
+    setitimer(ITIMER_REAL, &timer, NULL);
+    tick_pc = 0;
+}
+
+// Short runs first, so that the long one starts in optimized code.
+static void tick_rounds(void) {
+    for (int i = 0; i < 3000; ++i) tick_loop(3);
+    tick_loop(20000000);
+}
+
 // The successor decodes as FP_SCALAR but faults before its CMP. The
 // handler must see N from the predecessor, not the earlier cleared NZCV.
 static void illegal_successor(void) {
@@ -261,7 +328,7 @@ static void round_of_probes(void) {
 }
 
 int main(void) {
-    page = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    page = mmap(NULL, 12288, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (page == MAP_FAILED) return 2;
     page += 4096;
     if (mprotect(page, 4096, PROT_NONE)) return 2;
@@ -271,18 +338,24 @@ int main(void) {
     sa.sa_flags = SA_SIGINFO;
     sigaction(SIGSEGV, &sa, NULL);
     sigaction(SIGILL, &sa, NULL);
+    sa.sa_sigaction = tick;
+    sigaction(SIGALRM, &sa, NULL);
     illegal_successor();
     // Enough rounds for the probes to be translated again once they are hot (Lean first, Carry when hot).
     for (int i = 0; i < 3000 && !bad; ++i) { round_of_probes(); scan_fault(); }
     for (int i = 0; i < 1600 && !bad; ++i) native_load_branch(i % 16);
     const uint64_t keys[] = {1, 7, 8, 4, 6};
     for (int i = 0; i < 1000 && !bad; ++i) header_fault(keys[i % 5]);
+    for (int i = 0; i < 3000 && !bad; ++i) loop_fault(i % 6);
+    if (!bad) tick_rounds();
     // Exercise the separate tagged-address guard layout as well as plain
     // loads. Enabling TBI retires prior translations of these four loops.
     if (prctl(PR_SET_TAGGED_ADDR_CTRL, PR_TAGGED_ADDR_ENABLE, 0L, 0L, 0L)) return 3;
     for (int i = 0; i < 100 && !bad; ++i) { scan_fault(); header_fault(keys[i % 5]); }
+    for (int i = 0; i < 3000 && !bad; ++i) loop_fault(i % 6);
     for (int i = 0; i < 32 && !bad; ++i) native_load_branch(i % 16);
-    printf("jit_nzcv_fault: %d faults\n", (int)faults);
+    if (!bad) tick_rounds();
+    printf("jit_nzcv_fault: %d faults, %d timer signals at a loop head\n", (int)faults, (int)head_ticks);
     if (bad) { printf("jit_nzcv_fault: %d FAIL\n", bad); return 1; }
     printf("jit_nzcv_fault: ALL PASS\n");
     return 0;

@@ -289,13 +289,15 @@ chaining off, in the ordinary frame layout, with IR validation and with mid-bloc
 A separate run without statistics exercises clean loop entry, since counting entries adds work before the pin loads.
 A last run keeps the default, Lean first: `-v` must report blocks given Carry and chain edges into a register entry. It does not cover the persistent cache (blocks with register entries are not recorded) or a game.
 
-### NZCV at a fault inside a block (2026-11-29)
+### NZCV at a fault inside a block (2026-11-29, 2026-12-30)
 
 `External/frostjit/Tests/Unit/jit_nzcv_fault.c` (`run_tests.sh` entry `jit_nzcv_fault`, also a threaded oracle in `make verify`) sets the flags with `cmp`, `cmn` or `tst`
 (64 and 32 bits, register and immediate operands, all four flags), faults on a load or store, and sets them again; the handler checks the NZCV, pc and
 x19 of the signal frame. It also covers a load that overwrites a compare input, a fault on the second access, and a control whose input is rewritten
 before the access. A separate SIGILL probe branches to a reserved word followed by a compare. Its signal frame must show the preceding
-block's flags, not the cleared flags from before that block. The memory probes run 3,000 rounds, so the probes are translated with Carry too. `-v` prints how many fault exits recompute the flags; QEMU passes it.
+block's flags, not the cleared flags from before that block. The memory probes run 3,000 rounds, so the probes are translated with Carry too. Four loops that start with a load or store fault on
+their first to sixth pass, and a timer stops another one at its head: the first pass must show the entry's flags, a later one those of the pass before.
+`-v` prints how many fault exits recompute the flags; QEMU passes it.
 
 ### Wild pointers without a bound check, and wild jumps (2026-11-29, 2026-12-27)
 

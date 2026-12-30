@@ -258,7 +258,9 @@ compares can test the stored bits directly. HI needs both the inverted
 carry bit and the zero bit clear. LS needs either bit set.
 Conditional selects can use live host flags directly, including unsigned HI and LS
 after an addition. A direct unguarded integer load or store can keep those flags
-for a nearby select or branch while saving a copy for fault recovery.
+for a nearby select or branch. Its fault exit recomputes them from the compare's inputs,
+or a copy is saved first when those are gone. A loop that starts with a load or store
+does the same for the flags of the pass before, if a counter tells it which pass it is in.
 See [the integer emitters](../Source/FrostJIT/CodeGen/Integer/) and the source contracts
 for the supported paths.
 

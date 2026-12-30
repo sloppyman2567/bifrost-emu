@@ -16,6 +16,7 @@ struct DeferredExits {
         bool w64 = false;
         int8_t a = -1, b = -1;  // guest registers (0-30), or -1 for the constant in a_imm / b_imm
         int64_t a_imm = 0, b_imm = 0;
+        int8_t moving = -1;  // before a loop's first setter (plan_loop_nzcv): recompute only if this pin moved since the loop was entered
     };
     NzcvRecompute nzcv_lazy_;
     size_t nzcv_lazy_until_ = 0;   // the last op whose fault exit needs the recompute
