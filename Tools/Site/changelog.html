@@ -18,7 +18,8 @@
       <li><strong>Umamusume gets its full 30 FPS on fast screens.</strong> On a 165 Hz screen it only reached 27. Both versions of it, and The Battle Cats, now use the <strong>60 Hz</strong> frame rate setting by default. A frame rate chosen by hand stays.</li>
       <li><strong>Dialogs no longer flicker.</strong> The dark shade behind a dialog could flash up and then vanish behind the game. Now it stays, and fades in and out as on a phone. On X11, the dialog itself no longer starts as a black box. Dialogs that some games make on a thread of their own don’t have the fade yet.</li>
       <li><strong>Hints and drop-downs behave as on a phone.</strong> A tap beside a small hint only closed the hint; now it reaches what you tapped. A drop-down inside a dialog could open in the wrong place. Videos and effects that an app puts on top of each other now stack in the right order.</li>
-      <li><strong>Your screen gets to sleep.</strong> A game in the background no longer keeps the screen from turning off and locking. The library and <code>asgard list</code> call such a game <strong>idle</strong>, no longer running.</li>
+      <li><strong>Your screen gets to sleep.</strong> A game in the background no longer keeps the screen from turning off and locking. <code>asgard list</code> calls such a game <strong>idle</strong>.</li>
+      <li><strong>Return to app brings the window back too.</strong> On Wayland, a minimised game stayed in the taskbar, and one that had hidden itself to show the library could stay away for good. The button also appears as soon as a game goes to the background, not seconds later.</li>
       <li>The library now says why Roblox and TrickCal don’t work: Roblox doesn’t allow emulators, and TrickCal checks for root.</li>
     </ul>
   </details>

@@ -670,7 +670,7 @@ Managed app sessions now route an implicit `ACTION_MAIN` + `CATEGORY_HOME`
 Intent to Asgard. The authenticated session supervisor activates the launcher
 for the same state directory (one launcher per state), then queues task
 backgrounding on the app's main thread. Activities pause and stop without
-being destroyed; the host window hides. Asgard's **Return** (**Return to app** in the gamepad layout) action, or
+being destroyed; the host window hides. Asgard's **Return to app** action, or
 `asgard resume PACKAGE`, restores the window and restarts/resumes the existing
 Activity stack. Services remain alive. This does not prevent an app from
 terminating itself after requesting HOME. Root Back handling remains separate.
@@ -3038,7 +3038,8 @@ closes an app's notifications when the connection that sent them ends, and GNOME
   notification still has that label in that place.
 - **Coming forward.** The desktop's `ActivationToken` goes with the click to `FrameworkActivities.comeForward` and down to
   `set_task_visible` (window op 22). On Wayland it is used with `xdg_activation_v1`; without it a compositor may only mark the
-  window. On X11 the window is raised without it.
+  window, so one that is out of sight is hidden and shown again: mapped anew it is not minimised. A toplevel maps only with a buffer, which
+  hiding takes away, so `set_task_visible` attaches the backdrop again. On X11 the window is raised without it.
 - **The host decides.** The app is untrusted. The supervisor validates every field, and `Notifier` removes control, format and
   surrogate characters (a right-to-left override can spoof), escapes `&`, `<` and `>` in the body (the specification's markup).
   It shows a notification only while the

@@ -253,7 +253,7 @@ class HomeCommandTests(unittest.TestCase):
     def test_running_background_app_returns_instead_of_relaunching(self):
         from android_launcher import card_state
         app = {'session': {'state': 'running', 'background': True}}
-        self.assertEqual((card_state(app)['action'], card_state(app)['badge']), ('resume', 'Idle'))
+        self.assertEqual((card_state(app)['action'], card_state(app)['text']), ('resume', 'Return to app'))
 
     def test_an_app_in_the_background_is_listed_as_idle(self):
         apps = [dict(package=f"org.example.{name}", version=1, session=dict(state=state, pid=7, background=background))
@@ -1622,7 +1622,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertEqual(activity_line(self.app(1), now), ("Not opened yet", ""))
         self.assertEqual(activity_line(self.app(1, state="failed", started_at=now - 60), now), ("Last run failed", "problem"))
         self.assertEqual(activity_line(self.app(1, state="running", started_at=now - 1500), now), ("Running for 25:00", ""))
-        self.assertEqual(activity_line(self.app(1, state="running", started_at=now - 1500, background=True), now), ("Idle", ""))
+        self.assertEqual(activity_line(self.app(1, state="running", started_at=now - 1500, background=True), now), ("In the background", ""))
         self.assertEqual(activity_line(self.app(1, state="preparing"), now), ("Starting", ""))
         self.assertTrue(activity_line(self.app(1, state="exited", started_at=now - 90000), now)[0].startswith("Opened "))
         self.fill(2)
@@ -2570,11 +2570,21 @@ class LauncherLibraryTests(unittest.TestCase):
                 show(); self.settle(); self.settle()
                 for card in window.cards.values():
                     cards.add(card.width()); buttons.add(card.action.width()); words = card.action.fontMetrics().horizontalAdvance(card.action.text())
-                    # The icon, Qt's 4 pixels beside it and the stylesheet's 4 at each end.
-                    self.assertLessEqual(words + card.action.iconSize().width() + 12, card.action.width(), card.action.text())
+                    # The icon, if it has one, Qt's 4 pixels beside it and the stylesheet's 4 at each end.
+                    icon = 0 if card.action.icon().isNull() else card.action.iconSize().width() + 4
+                    self.assertLessEqual(words + icon + 8, card.action.width(), card.action.text())
                     self.assertTrue(card.contentsRect().contains(card.action.geometry())); self.assertLess(card.history.geometry().right(), card.width() - 10)
         self.assertGreater(len(cards), 2); self.assertEqual(len(buttons), 1, buttons)
-        self.assertEqual({card.action.text() for card in window.cards.values()}, {"Open", "Stop", "Return", "Stopping…"})
+        self.assertEqual({card.action.text() for card in window.cards.values()}, {"Open", "Stop", "Return to app", "Stopping…"})
+
+    def test_a_running_apps_new_state_shows_without_waiting_for_the_poll(self):
+        from android_sessions import publish
+        folder = self.root / "session"; folder.mkdir(); asked = []
+        self.window.apps = [self.app(1, state="running", log=str(folder / "stdout.log"))]; self.window.watch_sessions()
+        with patch.object(self.window, "refresh", lambda: asked.append(1)):
+            publish(folder / "session.json", {"background": True}); self.settle(lambda: asked)
+        self.window.apps = [self.app(1, state="exited", log=str(folder / "stdout.log"))]; self.window.watch_sessions()
+        self.assertEqual(self.window.sessions.directories(), [])
 
     def test_save_stays_the_filled_button_of_the_settings(self):
         from qt_binding.QtCore import Qt

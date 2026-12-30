@@ -599,7 +599,7 @@ runs), and Open and Settings buttons, over its own icon blurred and darkened to 
 icon tiles along the bottom; Left and Right move along it, and the focused tile grows and gets a white ring with a dark edge,
 so it shows over a pale icon; the ring is faint while the pad is on Open or Settings. The row fades out at an end that has more
 tiles beyond it. A dot on a tile
-means the app is running (green), idle in the background (grey) or starting (amber). A small icon on a dark disc in the corner says what the compatibility list records
+means the app is running (green), in the background (grey) or starting (amber). A small icon on a dark disc in the corner says what the compatibility list records
 about the app: the same icon the compatibility pill shows (a check for playable, a warning triangle for flaky, a struck-through circle for
 blocked, and so on). An app with no recorded
 status has no badge. The layout has its own dark colors whatever the desktop theme, a clock
@@ -1116,7 +1116,7 @@ on a desktop PC added the file as "Asgard Library.sh" and deleted `/tmp/addnonst
 
 A managed app's MAIN/HOME Intent, or supported `am start` HOME command, opens
 Asgard for its state directory and backgrounds the Activity task. Select
-**Return** (**Return to app** in the gamepad layout) to resume that instance; the CLI equivalent is
+**Return to app** to resume that instance; the CLI equivalent is
 `asgard resume PACKAGE`. The pinned Android shell and native `am` client are
 provisioned with managed roots. This requires PySide6 or PyQt6 for Asgard and a window
 backend supporting task visibility; it does not keep alive an app that exits

@@ -603,6 +603,8 @@ public:
     return true;
   }
   bool active() const { return buffer_ != nullptr; }
+  // The surface was unmapped, which took its buffer away: the next show() attaches one whatever its size.
+  void unmapped() { w_ = h_ = 0; }
   // The same picture again: what the surface's acknowledged state waits for (commit_window_state).
   void commit() {
     if (!surface_) return;
@@ -851,11 +853,22 @@ public:
     const auto props = sdl_.GetWindowProperties(window_);
     auto display = static_cast<wl_display *>(sdl_.GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr));
     auto surface = static_cast<wl_surface *>(sdl_.GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr));
-    const bool wayland = display && surface, hidden = flags & SDL_WINDOW_HIDDEN;
+    const bool wayland = display && surface;
+    bool hidden = flags & SDL_WINDOW_HIDDEN;
+    // xdg-shell has no request that ends a minimise, and without a click's token the compositor refuses to activate the window. One
+    // that is mapped anew is not minimised. SDL reports a suspended window (minimised, or fully covered) as occluded.
+    if (wayland && !hidden && activation.empty() && (flags & SDL_WINDOW_OCCLUDED)) {
+      if (!sdl_.HideWindow(window_)) return -EIO;
+      hidden = true;
+    }
     // SDL takes the token from here when it shows the window, and removes it.
     if (wayland && hidden && !activation.empty())
       sdl_.SetEnvironmentVariable(sdl_.GetEnvironment(), "XDG_ACTIVATION_TOKEN", activation.c_str(), true);
     if (!sdl_.ShowWindow(window_)) return -EIO;
+    if (wayland && hidden && backdrop_.active()) {
+      backdrop_.unmapped();
+      refresh_backdrop();
+    }
     if (flags & SDL_WINDOW_MINIMIZED) sdl_.RestoreWindow(window_);  // it would make a maximized window smaller
     if (wayland && !activation.empty() && (hidden || activate_wayland(display, surface, activation))) return 0;
     sdl_.RaiseWindow(window_);

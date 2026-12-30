@@ -28,7 +28,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   their own don't have the fade yet.
 - **Hints and drop-downs behave as on a phone.** A tap beside a small hint only closed the hint; now it reaches what you tapped. A
   drop-down inside a dialog could open in the wrong place. Videos and effects that an app puts on top of each other now stack in the right order.
-- **A game in the background lets the screen turn off and lock.** The library and `asgard list` call such a game **idle**, no longer running.
+- **A game in the background lets the screen turn off and lock.** `asgard list` calls such a game **idle**.
+- **Return to app** brings the window back on Wayland. A minimised one stayed in the taskbar, and one that a game had hidden to show the
+  library could stay away for good. The button also appears as soon as a game goes to the background, not seconds later.
 - The library now says why **Roblox** and **TrickCal** don't work: Roblox doesn't allow emulators, and TrickCal checks for root.
 
 ## [2.6.1] — The Japanese Umamusume is playable (2026-12-29)

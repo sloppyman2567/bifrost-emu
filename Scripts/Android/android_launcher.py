@@ -104,7 +104,7 @@ def card_state(app, pending=None):
         return {"action": "stop", "enabled": True, "badge": "Starting", "text": "Stop"}
     if state == "running":
         if app["session"].get("background"):
-            return {"action": "resume", "enabled": True, "badge": "Idle", "text": "Return to app", "short": "Return"}
+            return {"action": "resume", "enabled": True, "badge": None, "text": "Return to app"}
         return {"action": "stop", "enabled": True, "badge": "Running", "text": "Stop"}
     if state == "stopping":
         return {"action": "stop", "enabled": False, "badge": "Running", "text": "Stopping…"}
@@ -174,7 +174,7 @@ def activity_line(app, now=None):
     A running session's time is in seconds, which the library counts (tick_playing)."""
     now = time.time() if now is None else now
     session = app["session"]; state = session.get("state", "stopped"); started = session.get("started_at")
-    if state == "running" and session.get("background") and not session.get("stop_requested"): return "Idle", ""
+    if state == "running" and session.get("background") and not session.get("stop_requested"): return "In the background", ""
     if state == "running" and started and not session.get("stop_requested"):
         return "Running for " + playing_span(now - started), ""
     if state in ACTIVE: return STATES["stopping" if session.get("stop_requested") else state], ""
@@ -1391,7 +1391,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
 
     `pads` is the gamepad backend (see android_gamepad): None opens SDL3's, False leaves gamepads out."""
     try:
-        from qt_binding.QtCore import QEvent, QEventLoop, QPoint, QPointF, QProcess, QProcessEnvironment, QRectF, QSettings, QSize, QTimer, Qt, QUrl
+        from qt_binding.QtCore import QEvent, QEventLoop, QFileSystemWatcher, QPoint, QPointF, QProcess, QProcessEnvironment, QRectF, QSettings, QSize, QTimer, Qt, QUrl
         from qt_binding.QtGui import (QActionGroup, QColor, QDesktopServices, QFont, QFontInfo, QIcon, QImage, QKeySequence,
                                  QLinearGradient, QPainter, QPainterPath, QPalette, QPixmap, QShortcut)
         from qt_binding.QtWidgets import (QAbstractButton, QCheckBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
@@ -1979,11 +1979,14 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             drawer, it doesn't. Only larger type makes it wider, on every card alike."""
             self.action.ensurePolished()
             margins = self.layout().contentsMargins(); beside = self.gear.sizeHint().width() + self.history.sizeHint().width() + 12
-            words = max(self.action.fontMetrics().horizontalAdvance(text) for text in ("Open", "Stop", "Return", "Starting…", "Stopping…"))
-            self.action.setFixedWidth(max(MIN_CARD - margins.left() - margins.right() - beside, words + ICON + 12))
+            width = self.action.fontMetrics().horizontalAdvance
+            words = max(width(text) for text in ("Open", "Stop", "Starting…", "Stopping…"))
+            self.action.setFixedWidth(max(MIN_CARD - margins.left() - margins.right() - beside, words + ICON + 12,
+                                          width("Return to app") + 12))      # which has no icon
 
         def show_action_icon(self):
             role = self.action.property("role")
+            if role == "resume": return self.action.setIcon(QIcon())     # its words take the whole button
             self.action.setIcon(glyph("stop" if role == "stop" else "play", {"stop": "danger", "resume": "good"}.get(role, "accent"),
                                       self.action.underMouse()))
 
@@ -2028,12 +2031,12 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             show_compat(self.compat, self.compat_icon, self.compat_text, app["package"], 14)
             self.badge.setText(rule["badge"] or ""); self.badge.setVisible(bool(rule["badge"]))
             self.badge.setProperty("state", (rule["badge"] or "").lower()); restyle(self.badge)
-            self.action.setText(rule.get("short", rule["text"])); enable(self.action, rule["enabled"], self)
+            self.action.setText(rule["text"]); enable(self.action, rule["enabled"], self)
             self.action.setProperty("role", rule["action"]); restyle(self.action)
             self.show_action_icon()
             self.action.setIconSize(QSize(ICON, ICON))
             self.gear.setIcon(glyph("tune", "muted")); self.history.setIcon(glyph("history", "muted"))
-            self.action.setToolTip(rule.get("reason", rule["text"] if "short" in rule else ""))
+            self.action.setToolTip(rule.get("reason", ""))
             session = app["session"]
             enable(self.history, bool(session.get("session_id") or app.get("error")), self)
             self.developer.setText(f"{app['package']}\nUID {session.get('uid', '—')} · PID {session.get('pid') or '—'}")
@@ -2065,7 +2068,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.app = app
             ratio, largest = self.devicePixelRatioF(), round(self.window.tile_side * TILE_FOCUS)
             art = (app.get("icon"), str(app.get("icon_layers")), app["label"], ratio, largest, self.palette().cacheKey())
-            badge = card_state(app, pending)["badge"]
+            rule = card_state(app, pending)
+            badge = "Background" if rule["action"] == "resume" else rule["badge"]
             mark = compat_mark(compat_entry(app["package"]))
             changed = art != self.art or badge != self.badge or mark != self.mark   # repaint a tile only when its look changed
             if art != self.art:
@@ -2107,10 +2111,10 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 # Faint while the pad is on the hero's buttons: one bright ring at a time says what A presses.
                 pen.setColor(QColor(255, 255, 255, 80 if self.window.hero_focused() else 255)); pen.setWidthF(4.5); painter.setPen(pen)
                 painter.drawRoundedRect(outline, radius, radius)
-            if self.badge:        # Running, Idle or Starting
+            if self.badge:        # Running, Background or Starting
                 radius = max(6.0, side * .07); centre = QPointF(box.right() - radius * 1.5, box.top() + radius * 1.5)
                 pen.setColor(QColor("#16191f")); pen.setWidthF(3); painter.setPen(pen)
-                painter.setBrush(QColor({"Running": "#3ddc84", "Idle": "#9aa4b2"}.get(self.badge, "#f2a73b")))
+                painter.setBrush(QColor({"Running": "#3ddc84", "Background": "#9aa4b2"}.get(self.badge, "#f2a73b")))
                 painter.drawEllipse(centre, radius, radius)
             if self.mark:         # what is recorded about this app: the pill's own icon, on a dark disc so any art leaves it readable
                 mark, tone, _ = self.mark
@@ -2418,6 +2422,11 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 size = QSize(1080, 720); self.resize(size.boundedTo(screen))
                 if size.boundedTo(screen) != size: self.setWindowState(Qt.WindowState.WindowMaximized)
             self.timer = QTimer(self); self.timer.timeout.connect(self.tick); self.timer.start(1500)
+            # A live session says so in its folder when its state changes: the cards need not wait for the next poll.
+            self.sessions = QFileSystemWatcher(self)
+            self.session_changed = QTimer(self); self.session_changed.setSingleShot(True); self.session_changed.setInterval(50)
+            self.sessions.directoryChanged.connect(lambda _: self.session_changed.start())
+            self.session_changed.timeout.connect(lambda: None if self.isMinimized() or not self.isVisible() else self.refresh())
             # Running times count in seconds, so they get a tick of their own while an app runs (render starts and stops it).
             # Four a second: at one, a tick that comes late skips a second.
             self.play_timer = QTimer(self); self.play_timer.setInterval(250); self.play_timer.timeout.connect(self.tick_playing)
@@ -3135,6 +3144,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 active = {a["package"] for a in self.apps if a["session"].get("state") in ACTIVE}
                 if self.big and self.was_active - active and not self.isActiveWindow(): self.present()
                 self.was_active = active
+                self.watch_sessions()
                 self.render(); self.update_drawer()
                 # Apps installed before adaptive icons were read get theirs once, without holding up the window.
                 if self.icons_scanned != self.state and any(a.get("icon_unscanned") for a in self.apps):
@@ -3368,6 +3378,14 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 if process.state() == QProcess.ProcessState.NotRunning: continue
                 if not process.waitForFinished(max(1, int((deadline - time.monotonic()) * 1000))):
                     process.kill(); process.waitForFinished(2000)
+
+        def watch_sessions(self):
+            """Watch the session folders of the apps that run, and no others."""
+            live = {str(Path(a["session"]["log"]).parent) for a in self.apps
+                    if a["session"].get("state") in ACTIVE and a["session"].get("log")}
+            watched = set(self.sessions.directories())
+            if watched - live: self.sessions.removePaths(sorted(watched - live))
+            if live - watched: self.sessions.addPaths(sorted(live - watched))
 
         def tick(self):
             """Poll the library, less often when nothing is happening and not at all when minimized."""
