@@ -20,7 +20,7 @@
 //
 // The dispatcher does NOT know which thunk class owns a given sym_id —
 // it tries GraphicThunk first, then AudioThunk, then DisplayThunk.
-// (Each thunk has its own symbol_id namespace, starting from 0.)
+// (Each thunk has its own range of symbol ids: ID_BASE_* in GraphicThunk.hpp.)
 #pragma once
 #include "SymbolIds.hpp"
 #include "System/Core/CPU.hpp"

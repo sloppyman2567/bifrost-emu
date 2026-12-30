@@ -29,14 +29,11 @@ int64_t syscall_host_thunks(Emulator& emu, CPU& cpu, uint64_t num) {
         // kernel 6.x). When thunking is disabled, this case is unreachable (no
         // trampolines are ever written to guest memory).
         case GraphicThunk::SYSCALL_NUMBER: {
-            // the thunk syscall is shared by GraphicThunk,
-            // AudioThunk, and DisplayThunk. Each has its own per-thunk
-            // symbol_id namespace starting from 0, so we try each in
-            // order until one accepts the symbol_id.
-            //
-            // We try GraphicThunk first because most guests use it; if
-            // it returns -ENOENT (symbol_id out of range), we fall
-            // through to AudioThunk, then DisplayThunk.
+            // GraphicThunk, AudioThunk and DisplayThunk share this syscall.
+            // Each has its own range of symbol ids (ID_BASE_* in
+            // GraphicThunk.hpp) and answers -ENOENT for any other id, so
+            // we ask them in turn, GraphicThunk first because most guests
+            // use it.
             uint32_t sym_id = static_cast<uint32_t>(cpu.regs[9]);
             auto* gthunk = emu.graphics().thunk();
             if (gthunk && gthunk->enabled()) {
