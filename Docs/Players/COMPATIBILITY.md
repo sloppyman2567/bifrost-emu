@@ -41,7 +41,7 @@ and a picture or a video if you can. Its version and your graphics card help too
 | Goat Simulator Free 2.21.2 | Android, Unreal Engine 4, OpenGL ES | Playable: the picture fills the window and touch works. It can't be resized, so it plays in a 2.1:1 panel in a wide window. |
 | Animal Revolt Battle Simulator 4.1.9 | Android, Unity, Vulkan | Starts, but needs an APK from the official store. With any other copy, the publisher’s own check stops the game at a "not an official store package" message. |
 | Uptodown | Android | Shows its home list, then asks for all-files access, which Bifrost can't grant. |
-| Roblox, TrickCal | Android | Blocked: Roblox joins a game, then the server disconnects it after about 3 minutes (error 304). TrickCal 1.7.0 logged in, then closed about 10 seconds later. Other starts crash within seconds, inside a library that is probably its anti-cheat; we don't know why. On Waydroid it also crashes after login. |
+| Roblox, TrickCal | Android | Blocked: Roblox 2.750.2046 doesn't allow emulators. It joins a game, then the server disconnects it after about a minute: “Roblox cannot be used in an emulated environment.” TrickCal 1.7.0 logged in, then closed about 10 seconds later. Other starts crash within seconds, inside a library that is probably its anti-cheat; we don't know why. On Waydroid it also crashes after login. |
 | [Neverball 1.6.0](../Apps/neverball.md) | Linux, SDL2/GL | Playable and stable, with replays, menus and fonts. |
 | [Minecraft Weekend](../Apps/minecraft-weekend.md) | Linux, SDL2/GL voxel game | Playable and stable; chunk rendering can lag. |
 | [vkQuake 1.33.1](../Apps/vkquake.md) | Linux, Vulkan | Playable, menus too. |

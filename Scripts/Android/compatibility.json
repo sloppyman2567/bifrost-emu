@@ -66,9 +66,10 @@
     },
     "com.roblox.client": {
       "name": "Roblox",
+      "tested_version": "2.750.2046",
       "status": "blocked",
-      "checked": "2026-10-19",
-      "evidence": "You can sign in and join a game, but the server disconnects you after about 3 minutes (error 304).",
+      "checked": "2026-12-30",
+      "evidence": "Roblox doesn't allow emulators. You can sign in and join a game, but the server disconnects you after about a minute: “Roblox cannot be used in an emulated environment.”",
       "notes": [
         "Bifrost doesn't bypass or fake integrity checks."
       ]
