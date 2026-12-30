@@ -10,7 +10,6 @@ What we plan to build. Nothing here is a promise or a release date. See the [cha
 - Match the monitor's speed to the game, so that 60 FPS looks even on a 144 or 165 Hz screen.
 - Shorter pauses while a game loads.
 - Turn JIT regions on by default, if they help big games.
-- Draw Zenless Zone Zero at full size.
 - A window to choose a folder, so that Firefox can change where downloads go.
 - Notifications with pictures, typed replies, and downloads that are still running.
 
