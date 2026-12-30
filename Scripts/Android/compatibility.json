@@ -76,9 +76,10 @@
     },
     "com.bilibili.trickcal": {
       "name": "TrickCal",
+      "tested_version": "1.7.0",
       "status": "blocked",
-      "checked": "2026-12-22",
-      "evidence": "Version 1.7.0 logged in, then closed about 10 seconds later. Other starts crash within seconds, inside a library that is probably its anti-cheat.",
+      "checked": "2026-12-30",
+      "evidence": "The game checks for root. It logs in, then says the device is rooted or closes itself on purpose. Bifrost isn’t rooted; the game probably reacts to the test keys LineageOS is signed with.",
       "notes": [
         "On Waydroid it also crashes after login."
       ]
