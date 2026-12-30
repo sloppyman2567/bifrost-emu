@@ -15,6 +15,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   time.
 - **AES encryption is much faster**, about 80 times in a small test. Apps use it for secure connections and encrypted files. It now runs
   on your processor's own AES instructions.
+- The CPU core is now **FrostJIT 1.5.5**, with both of these speedups.
 - The library now says why **Roblox** and **TrickCal** don't work: Roblox doesn't allow emulators, and TrickCal checks for root.
 
 ## [2.6.1] — The Japanese Umamusume is playable (2026-12-29)
