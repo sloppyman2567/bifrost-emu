@@ -25,6 +25,8 @@ struct BinderObject {
     bool async_active = false; // one-way execution is serialized per Binder object
     bool reachable() const { return alive && (host_service != HostService::None || !owner.expired()); }
     std::vector<std::weak_ptr<BinderDeath>> deaths;
+    // Told: the owner was asked to hold this reference and not yet to drop it. Pending: that request is unanswered.
+    bool told_strong = false, told_weak = false;
     uint32_t pending_strong = 0, pending_weak = 0;
 };
 struct BinderService {
@@ -181,6 +183,7 @@ private:
     void close_buffer_fds(uint64_t);
     int reference_command(uint32_t, const uint8_t*);
     void change_reference(const std::shared_ptr<Object>&, int strong, int weak, int owner_tid = 0);
+    void tell_owner(BinderNode& owner, const std::shared_ptr<Object>&, int owner_tid = 0);
     void drop_buffer_references(uint64_t);
     void release_all_references();
     int service_transaction(const bf_binder_transaction&, Memory&, int tid, FdTable&);

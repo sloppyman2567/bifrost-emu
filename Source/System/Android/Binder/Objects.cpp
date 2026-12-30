@@ -102,26 +102,32 @@ void BinderNode::close_buffer_fds(uint64_t address) {
 }
 void BinderNode::change_reference(const std::shared_ptr<Object>& object, int strong, int weak,
                                  int owner_tid) {
-    bool had_weak = object->strong || object->weak, had_strong = object->strong != 0;
     object->strong += strong; object->weak += weak;
     auto owner_node = domain_->promote(object->owner);
     if (!owner_node || !object->alive) return;
     auto owner = static_cast<BinderNode*>(owner_node.get());
+    tell_owner(*owner, object, owner_tid);
+    if (!object->strong && !object->weak) owner->forget_if_unused(object);
+    owner->ready_.notify_all();
+}
+// Asks the owner to take or drop its references so that they follow the object's counts. As in Linux, a drop waits for
+// the answer to the take before it: the take goes to the publishing thread, the drop to any thread of the pool, and a
+// drop handled first takes the owner's count below zero (Android's RefBase aborts the process).
+void BinderNode::tell_owner(BinderNode& owner, const std::shared_ptr<Object>& object, int owner_tid) {
     auto send = [&](uint32_t command) {
         Event event(command); event.object = {object->pointer, object->cookie};
         // Linux binder_translate_binder queues initial node work on the
         // publishing thread's todo list. A pool thread must not race Parcel
         // recycling after BR_REPLY/BR_TRANSACTION_COMPLETE on that thread.
-        auto& queue = owner_tid ? owner->replies_[owner_tid] : owner->incoming_;
+        auto& queue = owner_tid ? owner.replies_[owner_tid] : owner.incoming_;
         queue.push_back(std::move(event));
     };
-    bool has_weak = object->strong || object->weak, has_strong = object->strong != 0;
-    if (!had_weak && has_weak) { ++object->pending_weak; send(BF_BR_INCREFS); }
-    if (!had_strong && has_strong) { ++object->pending_strong; send(BF_BR_ACQUIRE); }
-    if (had_strong && !has_strong) send(BF_BR_RELEASE);
-    if (had_weak && !has_weak) send(BF_BR_DECREFS);
-    if (!has_weak) owner->forget_if_unused(object);
-    owner->ready_.notify_all();
+    const bool strong = object->strong != 0, weak = strong || object->weak;
+    if (weak && !object->told_weak) { object->told_weak = true; ++object->pending_weak; send(BF_BR_INCREFS); }
+    if (strong && !object->told_strong) { object->told_strong = true; ++object->pending_strong; send(BF_BR_ACQUIRE); }
+    if (object->pending_strong || object->pending_weak) return;
+    if (!strong && object->told_strong) { object->told_strong = false; send(BF_BR_RELEASE); }
+    if (!weak && object->told_weak) { object->told_weak = false; send(BF_BR_DECREFS); }
 }
 int BinderNode::reference_command(uint32_t command, const uint8_t* bytes) {
     if (command == BF_BC_INCREFS_DONE || command == BF_BC_ACQUIRE_DONE) {
@@ -130,7 +136,10 @@ int BinderNode::reference_command(uint32_t command, const uint8_t* bytes) {
         if (found == owned_objects_.end() || found->second->cookie != value.cookie) return -EINVAL;
         uint32_t& pending = command == BF_BC_INCREFS_DONE ? found->second->pending_weak : found->second->pending_strong;
         if (!pending) return -EINVAL;
-        --pending; forget_if_unused(found->second); return 0;
+        --pending;
+        auto object = found->second;
+        tell_owner(*this, object); forget_if_unused(object); ready_.notify_all();
+        return 0;
     }
     uint32_t id; memcpy(&id, bytes, 4);
     if (id == 0) return domain_->manager || domain_->service_manager ? 0 : -EINVAL;

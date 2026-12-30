@@ -151,6 +151,23 @@ int main(void) {
         CHECK(exchange(manager,0,0)==0 && contains(BF_BR_TRANSACTION,&tx) && free_buffer(manager,tx.buffer)==0);
         CHECK(exchange(service,0,0)==0 && contains(BF_BR_DECREFS,&lifecycle) && lifecycle.ptr==object.binder);
     }
+    // BR_INCREFS and BR_ACQUIRE go to the thread that published the object, later work to any thread of the pool. The
+    // owner must not be told to drop a reference before it answered that it took it: another thread would drop first.
+    object=(struct bf_flat_binder){BF_BINDER_TYPE_BINDER,0,0x300000,0x400000};offset=0;
+    CHECK(exchange(service,BF_BC_TRANSACTION,&publish)==0 && contains(BF_BR_INCREFS,&lifecycle) && contains(BF_BR_ACQUIRE,0));
+    CHECK(exchange(manager,0,0)==0 && contains(BF_BR_TRANSACTION,&tx) && free_buffer(manager,tx.buffer)==0);
+    wr.read_consumed=0;exchange(service,0,0);
+    CHECK(!contains(BF_BR_RELEASE,0) && !contains(BF_BR_DECREFS,0));
+    // A reference taken again meanwhile is one the owner already holds: nothing more to tell it.
+    CHECK(exchange(service,BF_BC_TRANSACTION,&publish)==0 && contains(BF_BR_TRANSACTION_COMPLETE,0));
+    CHECK(!contains(BF_BR_INCREFS,0) && !contains(BF_BR_ACQUIRE,0));
+    CHECK(exchange(manager,0,0)==0 && contains(BF_BR_TRANSACTION,&tx) && free_buffer(manager,tx.buffer)==0);
+    CHECK(write_command(service,BF_BC_INCREFS_DONE,&lifecycle)==0);
+    wr.read_consumed=0;exchange(service,0,0);
+    CHECK(!contains(BF_BR_RELEASE,0) && !contains(BF_BR_DECREFS,0));
+    CHECK(write_command(service,BF_BC_ACQUIRE_DONE,&lifecycle)==0);
+    CHECK(exchange(service,0,0)==0 && contains(BF_BR_RELEASE,&lifecycle) && lifecycle.ptr==object.binder && contains(BF_BR_DECREFS,0));
+    CHECK(write_command(service,BF_BC_ACQUIRE_DONE,&lifecycle)==-1 && errno==EINVAL);
     close(service);close(manager);close(client);munmap(mm,65536);munmap(sm,65536);munmap(cm,65536);
     printf("android_binder_objects: %d checks passed\n",checks);return 0;
 }
