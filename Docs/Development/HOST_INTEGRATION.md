@@ -9,7 +9,7 @@ from SDL and is exposed as Linux device nodes.
 bifrost-emu forwards guest GL/EGL/SDL2/Vulkan calls to the host's
 native libraries via a **thunk** layer. This is **enabled by default** —
 no env var needed. Build with `make USE_SDL2=1 USE_THUNK_GL=1` so host
-headers/libs are linked.
+headers/libs are linked. [How thunks work](ARCHITECTURE.md#how-thunks-work) follows a call from the guest to the driver.
 
 Marshalling supports AAPCS64 stack args (e.g. `glTexImage2D` data),
 FP args in `v0..` (`glClearColor`, `glVertex3f`), host→guest string

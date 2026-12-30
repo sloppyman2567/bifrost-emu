@@ -7,6 +7,7 @@ then lists where each part lives in the source. You don't need to read all of it
 - [How a program runs](#how-a-program-runs): start-up, system calls, signals, threads, graphics and sound
 - [Guest memory](#guest-memory)
 - [How FrostJIT works](#how-frostjit-works): tiers, blocks, registers, threads, code changes, a full cache, bad memory accesses
+- [How thunks work](#how-thunks-work): calls into the host's OpenGL, Vulkan and other libraries, and native versions of `memcpy`, zlib's `inflate` and a few more
 - [Source map](#source-map): which folder holds what
 
 The [JIT guide](../../External/frostjit/Docs/JIT.md) has the rules for changing the compiler. Read it before you do.
@@ -20,6 +21,7 @@ A few words come up all the time:
 | Tier | One of the four ways FrostJIT translates a block, from quick to thorough |
 | Dispatcher | The C++ code that finds the block for the current guest address and runs it (`FrostJIT::run_block`) |
 | Publish, retire | Put a finished block in the shared tables so threads can run it, and take it out again |
+| Thunk | A small guest function that stands for one in a host library, with the host code behind it |
 | Chain | Jump from one block straight to the next without going back to the dispatcher |
 
 ## The whole picture
@@ -114,12 +116,10 @@ stack and moves the guest to its handler. A thread that's waiting in the kernel 
 
 ### Graphics and sound
 
-OpenGL, Vulkan, SDL and window-system calls run in the host's own libraries. The guest links against small stub functions,
-called thunks. Each one makes call `0x1000` with the number of the function it stands for. The host side converts the
-arguments, calls the real library and copies results back into guest memory.
+OpenGL, Vulkan, SDL and window-system calls run in the host's own libraries, through [thunks](#how-thunks-work).
 
-Sound isn't passed on like that. Bifrost mixes all guest streams itself and plays one stereo stream.
-[Host integration](HOST_INTEGRATION.md) has the details of both.
+Sound uses thunks too, but they don't end in the host's sound library. Bifrost mixes all guest streams itself and plays one
+stereo stream. [Host integration](HOST_INTEGRATION.md) has the details and the switches of both.
 
 ## Guest memory
 
@@ -389,6 +389,119 @@ Bifrost's half of the boundary is `Source/System/Core/Emulator/JitBridge.cpp`. `
 adds the time threads spend waiting to the `BIFROST_PROF` report, and `TracyProfile.cpp` beside it is the optional Tracy
 timeline (`make USE_TRACY=1`). [Profiling](PROFILING.md) explains how to use them.
 
+## How thunks work
+
+Translating a graphics driver would be slow, and the guest has none for your card anyway. So the guest's OpenGL and Vulkan
+calls leave the emulator and run in the host's driver. A thunk is the bridge for one function.
+
+### From the guest to the host
+
+```mermaid
+flowchart LR
+    Guest["Guest code calls<br/>vkCmdDraw"] --> Stub["Trampoline<br/>x9 = function number<br/>x8 = 0x1000, SVC"]
+    Stub --> Dispatch["Host dispatcher<br/>finds the entry"]
+    Dispatch --> Args["Convert the arguments"]
+    Args --> Driver[("Host driver")]
+    Driver --> Back["Copy results back"]
+    Back --> Guest
+```
+
+1. **The guest finds a trampoline.** It's four instructions in guest memory: put the function's number in `x9` and `0x1000` in `x8`, `SVC`, return.
+   A Linux program gets them from a small library that Bifrost builds in place of `libGL`, `libSDL2` or `libvulkan`. On Android,
+   Bifrost's own versions of the system libraries (`Guest/Android/Adapters/`) ask for them by name with call `0x100D`.
+2. **Translated code calls the host directly.** A thunk call doesn't leave the block the way a system call does.
+3. **The number picks the owner.** The graphics, audio and display thunks each have their own range of numbers.
+4. **The owner converts the arguments, makes the call and puts the result in the guest's registers.** Most guest pointers only need the window's base
+   added, since guest memory is host memory at another address. Memory that isn't one accessible piece on the host is copied
+   to a buffer first, and back afterwards.
+
+If the driver doesn't have a function, looking it up gives the guest NULL, as on a real system. The exception is EGL in
+Android apps, where Android's own library always has the function.
+
+### Where the functions come from
+
+The functions are rows in a table, `Tools/CodeGen/thunk_dp.txt`. A row names the function, its libraries, the kind of each argument
+and, if it needs one, a policy: the special treatment it gets. `make opgen-thunk` turns the table into
+`Include/Generated/ThunkTable.hpp`. Khronos publishes its APIs as XML files, and the scripts use those copies in `ThirdParty/`:
+
+| API | What the scripts do |
+|---|---|
+| Vulkan | `vkmarshalgen.py` works out from `vk.xml` how each command's arguments and structures cross. `vkcoverage.py` writes the rows |
+| OpenGL, OpenGL ES | `glcoverage.py` writes rows from `gl.xml` for extension commands and for core ones that have none. `glxmlcheck.py` checks all rows, also those written by hand |
+| EGL, SDL | Written by hand. `eglcheck.py` checks the EGL rows against `egl.xml` |
+| Wayland | `wlgen.py` generates its tables from the protocol files |
+
+An extension with a command or structure that can't cross is left out of the list the guest sees, because a game calls what an
+extension promises without checking. `make generated-check` fails when a table and its source disagree.
+
+### OpenGL
+
+`GraphicThunk` remembers a little state for each OpenGL context, in `GLStateTracker`. It needs that to know what an argument means: the same
+parameter is a pointer or an offset, depending on whether a buffer is bound. It also lets it skip a bind that changes nothing.
+
+A mapped buffer is a copy in guest memory. Bifrost copies what the guest wrote to the driver when the buffer is flushed or unmapped. For a
+buffer that stays mapped, it does that before a draw.
+
+### Vulkan
+
+Nearly every Vulkan command takes the same path, `VulkanCall.cpp`, and follows the plan generated for it. A recording thread makes
+thousands of these calls per frame, so the path compares no names, normally takes no lock, and doesn't allocate for an ordinary call.
+
+- **Arguments:** the driver reads plain data right where it is in guest memory. Only a structure with a pointer in it is copied, with
+  the pointer changed (`VulkanStaging.cpp`). There's no limit on how long a list can be.
+- **Which driver function:** Vulkan 1.0 commands use the loader's. Newer ones and extensions are asked of the driver, once per device
+  (`VulkanHostFunctions.cpp`). A command the device doesn't have is refused instead of crashing the game.
+- **Handles:** Bifrost remembers the command buffers, render passes, framebuffers and descriptor sets the game made. A call with one the game never made or already
+  freed is refused, because some drivers crash on it.
+- **Mapped memory:** where the driver has `VK_EXT_map_memory_placed`, it maps the memory straight into the guest's window and nothing is
+  copied (`VulkanPlacedMemory.cpp`). Otherwise the guest gets a copy, which Bifrost brings up to date around each submit and wait.
+- **Textures:** phone games use ASTC and ETC2, which many PC cards can't read. Bifrost says they're supported and converts them with a
+  compute shader, or on the CPU if that isn't possible (`VulkanTextures.cpp`).
+
+A few commands can't follow a plan and have code of their own in `Vulkan.cpp`: function lookups, presents, and allocating and mapping memory. `HAND_ARMS` in
+`vkmarshalgen.py` lists them, each with the reason.
+
+### An Android game's frame
+
+- **Vulkan:** Android's own Vulkan loader stays in charge of the game's swapchain, with Bifrost's driver module (`vulkan_hal.c`) below it. When a
+  frame is done, the module hands its image to the host. The graphics card copies it to a second swapchain, on the real window
+  (`AndroidFrame.cpp`, `Android/Window/VulkanWindow.cpp`). The pixels never pass through the CPU.
+- **OpenGL ES:** the game normally draws straight into the host window's surface, so a swap shows the frame.
+
+Both wait for the game's next display tick before the frame goes out (`AndroidSurfaceManager::present_slot`). A frame that's late goes out at once.
+
+### memcpy, zlib and other native library functions
+
+A few functions that programs call all the time run natively too, but not through a trampoline. The guest's own library stays loaded
+and nothing in it is changed. Bifrost knows where such a function starts, and when FrostJIT translates that block, it puts a shortcut
+in front:
+
+| Function | What the shortcut does | When the guest's code runs instead |
+|---|---|---|
+| `memcpy`, `memmove`, `memset` | Calls the host's version | Under 1 KiB, where the call costs more than it saves. Also if part of the memory isn't accessible, or a `memcpy` overlaps itself |
+| zlib's `inflate`, in Android's `libz.so` | The host unpacks the data | If it's a stream or a build of zlib that Bifrost doesn't recognize |
+| `pthread_mutex_lock`, `pthread_mutex_unlock` in Android's libc | A few x86 instructions take or release a free mutex, without a call | If another thread holds the mutex or waits for it |
+| `sincosf` in Android's math library | The same calculation as x86 instructions, with the same bits as result | For very small or large angles and unusual rounding modes |
+
+**zlib** unpacks the compressed files inside an APK, so games use it a lot while they load. Only unpacking (`inflate`) is native. Packing and everything
+else in the library stays the guest's. The host runs Android's own zlib source (`ThirdParty/zlib/`) with a faster inner loop
+(`Source/System/Core/Inflate/`). It works on the guest's own stream, which is complete after every call, so the host and the guest's code can
+take turns on the same file. A Linux program's zlib isn't replaced.
+
+The guest's code is always there to fall back on, and it also raises the fault if a pointer is bad. For the mutexes, `sincosf` and `inflate`,
+Bifrost first checks that the library is a build it knows. `BIFROST_NO_NATIVE_LIBC=1` turns all of these off, to compare.
+The [JIT guide](../../External/frostjit/Docs/JIT.md#host-native-memcpy-memmove-memset-and-inflate) has the exact rules.
+
+### Adding a function to a table
+
+1. **Vulkan:** update `vk.xml`, then run `make vkmarshal`, `make vkcoverage` and `make opgen-thunk` in that order. If the command
+   can't follow a plan, add it to `HAND_ARMS`, give it a `VK_ARM` row and write its code in `Vulkan.cpp`.
+2. **Anything else:** add a row to `thunk_dp.txt` and run `make opgen-thunk`. Give it a policy if a pointer in it leads to more pointers,
+   or if it takes a callback: the host must never call guest code directly.
+3. Run `make generated-check`, and test with a guest program that calls the function.
+
+Read `Source/System/Graphics/AGENTS.md` first. It has the exact rules.
+
 ## Source map
 
 Paths are relative to the repository root.
@@ -441,7 +554,8 @@ Large host adapters are split by the APIs or protocols they implement. Paths her
   (`EtcTextures.cpp`).
 - `Graphics/Thunks/DisplayThunk/`: Vulkan and Wayland. `VulkanCall.cpp` runs a Vulkan command with the argument plan generated
   from `vk.xml`, `VulkanStaging.cpp` hands its structures to the driver, `VulkanHostFunctions.cpp` finds the driver's function
-  for each device, and `Vulkan.cpp` has the commands that need code of their own (memory maps, presents, lookups).
+  for each device, `VulkanHandleMap.hpp` looks up handles without a lock, and `Vulkan.cpp` has the commands that need code of their own
+  (memory maps, presents, lookups). `Wayland.cpp` and `Proxy.cpp` serve Wayland and X11.
   `AndroidFrame.cpp` takes an Android app's finished frame to the swapchain on its window (`Android/Window/VulkanWindow.cpp`).
   `VulkanPlacedMemory.cpp` maps Vulkan memory straight into the guest window and `VulkanTextures.cpp` keeps ASTC images as
   BC7 and ETC2 images uncompressed on hosts without those formats.
