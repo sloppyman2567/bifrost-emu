@@ -2,8 +2,8 @@
 
 Global package: `com.cygames.umamusume` (tested versions 1.35.2 and 1.35.5).
 Status: **playable**, from the user's reports on October 29 and November 1, 2026. The November 1 screenshots show the
-title screen, the home screen and a Career story scene on Bifrost 2.0.0-alpha.3. The JP client
-(`jp.co.cygames.umamusume`) is blocked by the game's device integrity check when it connects. On November 25, 2026 the maintainer reports that 1.35.5 works on
+title screen, the home screen and a Career story scene on Bifrost 2.0.0-alpha.3. The [JP client](#the-jp-client)
+is playable too. On November 25, 2026 the maintainer reports that 1.35.5 works on
 2.0.0-beta.3 with the setting below (a session of 3 min 43 s).
 
 The Global client needs `ro.kernel.qemu` set to 0, or it exits with status 127 before its first screen
@@ -12,6 +12,21 @@ The Global client needs `ro.kernel.qemu` set to 0, or it exits with status 127 b
 ```sh
 python3 Scripts/Android/asgard.py config com.cygames.umamusume property.ro.kernel.qemu 0
 ```
+
+## The JP client
+
+Package: `jp.co.cygames.umamusume` (tested version 2.34.0). Status: **playable**, from the user's report on December 29, 2026 on
+Bifrost 2.6.0: it connects, downloads its data and plays with a new account.
+
+- **The device check:** in October 2026, version 2.32.0 asked Google for a Play Integrity token when it connected and went no further.
+  Version 2.34.0 doesn't ask. That isn't something Bifrost changed: on 2.0.0-rc.2, with the Android image used in October, 2.34.0
+  got its data from the server without asking too. The game still contains the code for the check, so an update could bring it back.
+  Bifrost doesn't bypass or fake it.
+- **Settings:** it needs none. It has no trouble with the emulator flag, because the LineageOS image doesn't set it.
+- **Google Play and account linking:** both questions at the start can be put off (キャンセル and 後でする).
+- **Frame rate:** on a 165 Hz monitor most screens ran at 27.5 FPS and some near 55. Those are the game's 30 and 60, which don't divide 165
+  evenly; **Frame rate** set to **60 Hz** should give the full 30 and 60, which hasn't been tried with this game.
+- **Not tried yet:** a race against other players, linking an account and purchases.
 
 ## Measurements (2026-11-01, 2.0.0-alpha.3)
 
@@ -60,5 +75,5 @@ These still images do not measure frame pacing or long-session stability.
 
 ## Remaining work
 
-- Capture a race, training and audio evidence; none of the screenshots shows them.
+- Capture a race, training and audio evidence; none of the screenshots shows them. The JP client has no screenshots yet.
 - Measure memory over a long session.

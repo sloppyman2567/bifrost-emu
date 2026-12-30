@@ -97,12 +97,12 @@
     },
     "jp.co.cygames.umamusume": {
       "name": "Umamusume Pretty Derby (JP)",
-      "tested_version": "2.32.0",
-      "status": "blocked",
-      "checked": "2026-10-29",
-      "evidence": "The game stops at the device integrity check when it connects.",
+      "tested_version": "2.34.0",
+      "status": "playable",
+      "checked": "2026-12-29",
+      "evidence": "Connects, downloads its data and plays with a new account.",
       "notes": [
-        "Bifrost can’t skip this check. You need a device that passes it."
+        "Older versions stopped at a device integrity check. This one doesn’t ask for it, but an update could bring it back. Bifrost can’t skip that check."
       ]
     },
     "com.cygames.umamusume": {
