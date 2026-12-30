@@ -23,6 +23,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - The CPU core is now **FrostJIT 1.5.5**, with these speedups.
 - **Umamusume gets its full 30 FPS on fast screens.** On a 165 Hz screen it only reached 27. Both versions of it, and The Battle Cats, now use the **60 Hz**
   frame rate setting by default. If you chose a frame rate yourself, it stays.
+- **`asgard stats` shows how long you have played**, in total, today, this week and in each game. Only time with the game in front counts.
+  It starts with the sessions Asgard still has a record of, and keeps the totals from now on, even for a game you remove.
 - **Dialogs no longer flicker.** The dark shade behind a dialog could show for a moment and then vanish behind the game. It now stays, and
   fades in and out as on a phone. On X11, the dialog itself no longer starts as a black box. Dialogs that some games make on a thread of
   their own don't have the fade yet.

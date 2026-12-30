@@ -461,6 +461,21 @@ then the saved setting, then the emulator default. Unknown or malformed values i
 the file are ignored. Media decoding is not a per-app setting: its routing belongs
 to the shared realm broker.
 
+### Time played (2026-12-30)
+
+```bash
+asgard stats                                   # every app, the most played first, with today and the last 7 days
+asgard stats APP                               # one app: also its average and longest session, first and last played
+asgard stats --json                            # the numbers, in seconds, with the time of each day
+```
+
+- A session counts while its app runs in front, loading included. Time in the background (a minimised window, **Return to app**) does not.
+  `Session.update` keeps the seconds in `session.json` (`played_seconds`), at least once a minute, so a crash or a power cut loses a minute at most.
+- Session records go after a week, so `android_playtime.collect` adds them to `STATE/.playtime/PACKAGE.json` when a session ends, before the next
+  launch prunes them and before an uninstall. Clearing an app's data or removing it keeps its time.
+- Sessions from before 2.6.2 count from start to end, background included, and those whose record was already gone are not in the total.
+- A session counts for the day it began. System apps (microG) are left out.
+
 ### Benchmarks (2026-12-24)
 
 **F9** in an Android app's window starts a recording and ends it; the app never sees the key. On a controller, hold **Select** and click the

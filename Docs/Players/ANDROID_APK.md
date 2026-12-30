@@ -37,6 +37,7 @@ bifrost-emu "$HOME/Downloads/My Game.apk"
 
 This installs **and starts** the game. To install without starting it, use `asgard install "$HOME/Downloads/My Game.apk"`.
 Run `asgard list` to see installed games and what each is doing (`idle` is one that waits in the background), then `asgard run "My Game"` with the game's title or package name.
+`asgard stats` shows how long you have played, in total and in each game; `asgard stats "My Game"` shows more about one.
 
 ## Which file do I need?
 

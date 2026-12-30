@@ -604,6 +604,7 @@ class Session:
         self.closed = threading.Event()
         self.lock = threading.RLock()
         self.started = time.monotonic()
+        self.played, self.in_front_since = 0.0, None    # seconds the app was in front, and since when it is now
         self.data = {"session_id": self.id, "package": package, "uid": uid,
                      "state": "preparing", "phase": "Preparing app", "supervisor_pid": os.getpid(), "pid": None,
                      "started_at": time.time(), "exit_code": None,
@@ -636,11 +637,17 @@ class Session:
                 print(f"{self.data.get('phase')}: {now - mark:.2f} s", flush=True)
                 self.phase_started = now
             self.data.update(changes)
+            now = time.monotonic()
+            if self.in_front_since is not None: self.played += now - self.in_front_since
+            self.in_front_since = now if self.data["state"] == "running" and not self.data.get("background") else None
+            self.data["played_seconds"] = round(self.played, 1)
             publish(self.path, self.data)
             publish(self.directory / "session.json", self.data)
 
     def _serve(self):
         while not self.closed.is_set():
+            since = self.in_front_since
+            if since is not None and time.monotonic() - since >= 60: self.update()     # a power cut loses a minute at most
             try: client, _ = self.server.accept()
             except socket.timeout: continue
             except OSError: return
@@ -734,6 +741,8 @@ class Session:
         elif error is not None or self.data["state"] == "preparing":
             self.update(state="failed", exit_code=1, error=str(error) if error else "App did not start",
                         ended_at=time.time())
+        import android_playtime
+        android_playtime.collect(self.app)
         self.closed.set()
         self.server.close()
         self.thread.join(timeout=1.5)

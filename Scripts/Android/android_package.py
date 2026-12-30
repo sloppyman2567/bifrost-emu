@@ -683,6 +683,8 @@ def launch(package, state, emu, no_jit=False, window_plugin=None, frames=0,
         metadata = json.loads((app / "package.json").read_text())
         # Installed before installs were refused for this.
         preflight.require_arm64(abi for report in metadata.get("packages", []) for abi in report.get("abis", []))
+        import android_playtime
+        android_playtime.collect(app, installed_labels(state).get(package))     # before their records go
         prune_session_logs(app)
         uid = app_id(state, package)
         try:
@@ -969,6 +971,8 @@ def uninstall(state, package):
     from android_sessions import release_app_id
     with idle_app(state, package) as app:
         # One rename takes it out of the library atomically, whatever the deletion then meets.
+        import android_playtime
+        android_playtime.collect(app, installed_labels(state).get(package))
         trash = state / (".removing-" + uuid.uuid4().hex)
         app.rename(trash)
         try:
@@ -1054,6 +1058,20 @@ def benchmarks(args):
     if args.json: print(json.dumps(chosen or found))
     elif chosen: print("\n\n".join("\n".join(android_benchmark.details(r)) for r in chosen))
     else: print("\n".join(android_benchmark.listing(found)))
+    return 0
+
+
+def statistics(args):
+    """`asgard stats`: the time played, in every app or in one."""
+    import android_playtime
+    totals = android_playtime.everything(args.state_root, installed_apps(args.state_root, sessions=False))
+    if args.package:
+        # A removed app keeps its time, so its package name still works.
+        name = args.package if any(t["package"] == args.package for t in totals) else resolve_package(args.state_root, args.package)
+        totals = [t for t in totals if t["package"] == name]
+        if not totals: raise ValueError("Not played yet: " + name)
+    if args.json: print(json.dumps(totals))
+    else: print("\n".join(android_playtime.details(totals[0]) if args.package else android_playtime.table(totals)))
     return 0
 
 
@@ -1220,6 +1238,9 @@ def main():
     benchmark.add_argument("which", nargs="?", help="numbers from the list (3, 1-3 or 1,4) or a Bifrost version, for everything about them")
     benchmark.add_argument("--compare", nargs=2, metavar=("BEFORE", "AFTER"), help="two groups side by side, each named like WHICH")
     benchmark.add_argument("--json", action="store_true")
+    stats = commands.add_parser("stats", help="show the time played, in total and in each app")
+    stats.add_argument("package", nargs="?", help="omit for every app")
+    stats.add_argument("--json", action="store_true")
     configuration = commands.add_parser("config", help="show, set or reset an app's saved settings (applied at each start)")
     configuration.add_argument("package")
     configuration.add_argument("key", nargs="?", type=android_settings.setting_key,
@@ -1345,6 +1366,7 @@ def main():
         if args.command == "config":
             return configure(args)
         if args.command == "benchmark": return benchmarks(args)
+        if args.command == "stats": return statistics(args)
         if args.command == "compat":
             return compatibility_report(args)
         if args.command in ("uninstall", "clear-data"):

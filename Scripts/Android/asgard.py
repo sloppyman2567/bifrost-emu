@@ -519,6 +519,7 @@ COMMANDS = {
     "desktop": "put installed apps in the desktop's application menu, or take them out",
     "steam-target": "prepare a launch target to add manually as a non-Steam game",
     "refresh-icons": "read icons of apps installed by an older version",
+    "stats": "the time played, in total and in each app",
     "benchmark": "show and compare benchmarks; F9 in a game's window records one",
     "compat": "what is known to work, from the compatibility records",
     "google": "sign in to Google (microG) and manage accounts",
