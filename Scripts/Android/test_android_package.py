@@ -726,6 +726,18 @@ class LauncherArgumentTests(unittest.TestCase):
         backend = (ROOT / "Source/System/Android/Window/WindowBackend.cpp").read_text()
         self.assertIn('"BIFROST_ANDROID_RESOLUTION"', backend)                              # and so does the host window
 
+    def test_the_start_activity_is_loaded_after_the_application_ran(self):
+        # A packed app's Application unpacks its real classes, so its Activity cannot be loaded before
+        # that. ActivityThread's order: Application, providers, onCreate, then the Activity's class.
+        launcher = (ROOT / "Guest/Android/Managed/ManagedLauncher.java").read_text()
+        run = launcher[launcher.index("private static void runApp("):]
+        started = run.index("instrumentation.callApplicationOnCreate(application);")
+        load = run.index("launcherClass = ")
+        self.assertLess(started, load)
+        self.assertLess(load, run.index("instrumentation.newActivity(launcherClass"))
+        # The Application may have put its own class loader in the LoadedApk: ask again.
+        self.assertIn('call(loaded, "getClassLoader"', run[started:run.index("instrumentation.newActivity(")])
+
     def test_the_theme_switch_reaches_the_guest(self):
         import android_managed
         self.assertEqual(android_managed.theme_environment({}), {})

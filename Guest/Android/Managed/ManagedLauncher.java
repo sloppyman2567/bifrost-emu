@@ -1767,9 +1767,6 @@ public final class ManagedLauncher {
                 compatibility.getField("DEFAULT_COMPATIBILITY_INFO").get(null));
         ClassLoader loader = (ClassLoader) call(loaded, "getClassLoader", new Class<?>[0]);
         registerProfiles(loaded);
-        // An <activity-alias> (microG's SettingsActivity) is a name for another Activity's class.
-        Class<?> launcherClass = loader.loadClass(activity.targetActivity != null ? activity.targetActivity : launcher);
-        System.out.println("APP_CLASSLOADER_OK " + launcherClass.getName());
         // An Activity another app started (FrameworkRemoteActivities): the
         // system app opens it with that app's Intent and knows the caller.
         remoteRequest = play && provisioned != null ? FrameworkRemoteActivities.load(loader) : null;
@@ -1860,6 +1857,12 @@ public final class ManagedLauncher {
                 thread, loaded, activity, token, 0, displays.activityOverride());
         Intent intent = remoteRequest != null ? remoteRequest.intent
                 : new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(packageName, launcher);
+        // Loaded only now, as ActivityThread.performLaunchActivity does: a packed app's Application unpacks
+        // the app's own classes first, and may have put another class loader in the LoadedApk.
+        // An <activity-alias> (microG's SettingsActivity) is a name for another Activity's class.
+        Class<?> launcherClass = ((ClassLoader) call(loaded, "getClassLoader", new Class<?>[0]))
+                .loadClass(activity.targetActivity != null ? activity.targetActivity : launcher);
+        System.out.println("APP_CLASSLOADER_OK " + launcherClass.getName());
         Activity instance = instrumentation.newActivity(launcherClass, activityContext, token,
                 application, intent, activity, activity.loadLabel(system.getPackageManager()),
                 null, null, null);
