@@ -629,7 +629,7 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
     make_executable();
     return fn;
 }
-// Publishes a native Lean translation and links it with the table: back
+// Publishes a native translation of any tier and links it with the table: back
 // references, chaining in both directions and pending direct calls. The
 // caller holds blocks_mutex_ exclusively.
 void FrostJIT::publish_translation(uint64_t start_pc, const BlockEntry& entry) {

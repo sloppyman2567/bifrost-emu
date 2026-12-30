@@ -770,7 +770,7 @@ A new history section can make an older "not measured" or "next section" line wr
   than `jit_generations::passed_epoch()` (`sweep_edge_targets`, which takes only each record's own mutex): no compile spans a dispatch
   boundary, so none still holds it. Whatever
   removes an entry from `blocks_` must clear `EdgeTarget::block`. A shard lock is taken inside the table lock or alone, and nothing is locked inside it.
-- Cache maintenance and mprotect keep a Lean block whose recorded
+- Cache maintenance and mprotect keep a contiguous block whose recorded
   instruction words (`code_words_`) are unchanged. A translation must depend
   on no other guest bytes: a new compile-time guest read must be recorded or
   must leave `code_words_count` zero. Callers pass a `CodeInvalidation` reason.

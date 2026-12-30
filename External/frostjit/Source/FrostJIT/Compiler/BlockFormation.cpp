@@ -2,7 +2,9 @@
 //
 // The first stage of translate_block (BlockCompiler.cpp): decodes from start_pc, translates each instruction (IR/Translate/) and decides
 // where the block goes on or stops. A Lean block runs to a branch, a block that already exists or a limit. A Carry block also goes on past
-// forward conditional branches, which become mid-block exits, through short jumps and through one call with its return.
+// forward conditional branches, which become mid-block exits, through short jumps and through one call with its return. A region
+// (BIFROST_REGIONS) is a longer Carry block that also follows several calls and the usual target of an indirect branch. Quick start
+// decodes its blocks itself (QuickStart.cpp).
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Compiler/BlockAnalysis.hpp"
 #include "FrostJIT/Compiler/BlockBuild.hpp"

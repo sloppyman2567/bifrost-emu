@@ -168,8 +168,8 @@ struct BlockEntry {
     int     interp_only_count = 0; // number of ARM instructions to step for interp_only blocks
     int     call_interp_count = 0; // post-optimization IR CALL_INTERP count
     // The instruction words this translation fetched, as a span of
-    // code_words_. Recorded only for contiguous Lean blocks (no
-    // inlined leaf). Cache maintenance and mprotect keep a
+    // code_words_. Recorded only for contiguous blocks (no inlined
+    // leaf or followed branch). Cache maintenance and mprotect keep a
     // block whose words still match and remain executable; a zero
     // count always retires it.
     uint32_t code_words_off = 0;

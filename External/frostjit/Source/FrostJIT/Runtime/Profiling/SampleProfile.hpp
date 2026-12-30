@@ -16,7 +16,7 @@
 
 namespace arm64emu {
 
-// Absolute host addresses of one translated block (a Lean block).
+// Absolute host addresses of one translated block, of any tier.
 struct ProfBlock {
     uint64_t begin, body, exit, cold, end;
     uint64_t guest_pc;

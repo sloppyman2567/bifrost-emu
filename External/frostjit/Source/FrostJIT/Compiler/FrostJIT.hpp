@@ -14,7 +14,7 @@
 // Runtime/CodeCache/BlockEntry.hpp and Carry/CarryProfile.hpp are the records in its tables, Compiler/BlockBuild.hpp what the stages of one
 // compile share. This file keeps the tables, their locks and the declarations of the methods.
 //
-// ── Pipeline (Lean) ─────────────────────────────────────────────────────
+// ── Pipeline (Lean, Carry and regions) ──────────────────────────────────
 //
 //   ARM64 block → translate_to_ir() → IRBlock
 //                → optimize_ir()     → smaller IRBlock
@@ -22,7 +22,8 @@
 //                → compile_ir_inst() → native x86-64 code in code_buf_
 //                  (per op, driven by Compiler/BlockCompiler.cpp)
 //
-// A hot block that Carry would translate differently is translated again (Carry/HotSide.cpp).
+// New blocks that quick start covers skip this: it writes x86 straight from the decoded instructions (Compiler/QuickStart.cpp). A hot block
+// of quick start, or of Lean if Carry would translate it differently, is translated again with Carry (Carry/HotSide.cpp).
 // The compiled block is a function:
 //
 //     uint64_t block_fn(CPU* cpu /*RDI*/, ExecutionContext* emu /*RSI*/);
@@ -236,7 +237,7 @@ public:
     std::atomic<uint64_t> cache_misses{0};
     std::atomic<uint64_t> interpreter_fallbacks{0};
     std::atomic<uint64_t> block_chains_patched{0};
-    // Lean compile cost and churn (BIFROST_STATS_PERIOD). The max is an
+    // Compile cost and churn of all tiers (BIFROST_STATS_PERIOD). The max is an
     // interval value that the periodic reporter resets. Lock waits count
     // only contended table/compiler lock acquisitions on dispatch paths.
     std::atomic<uint64_t> lean_compile_ns{0}, lean_compile_max_ns{0}, lean_recompiles{0};
@@ -423,7 +424,7 @@ public:
     void dump_memory_stats();
     // BIFROST_PROF with BIFROST_PC_HIST: the cycles among the hottest blocks (Carry/LoopReport.cpp). Prints; changes no code.
     void dump_carry_candidates(const ProfReport& report);
-    // Interval Lean compile time/stalls and invalidations by reason.
+    // Interval compile time/stalls of all tiers and invalidations by reason.
     void dump_compile_stats();
     // ── SMC / mapping invalidation ──────────────────────────────────
     // Erase every cached block whose guest range [pc, pc+instr_count*4)
@@ -601,7 +602,7 @@ private:
     static bool nzcv_lazy_safe_op(const IRInst& inst);
     void emit_nzcv_recompute(bool from_memory);  // flags from the recipe into RFLAGS, then the pack; RAX, RCX, RDX clobbered
     void resolve_nzcv_lazy();                    // store NZCV now and forget the recipe
-    // One copy per JIT of what each Lean cold tail would otherwise repeat:
+    // One copy per JIT of what each block's cold tail would otherwise repeat:
     // the software page checks (per address register, width and direction),
     // the recoverable fault exit, the FP step and the packed NaN repair. A persistent-cache recording names the stub it
     // calls by number (stub_id), and install_cached points the call at this JIT's copy.
@@ -708,10 +709,10 @@ public:
     void count_loop(int32_t* ticks, uint64_t pc);
     std::atomic<uint64_t> carry_trips{0}, carry_flips{0};
     // ── Lean first, Carry when hot (BIFROST_CARRY_AFTER; Carry/HotSide.cpp) ──────────────────────────────────────
-    // With Carry on, a new block is translated the Lean way with an entry budget (one int32 in lean_budgets_) when Carry would translate it
-    // differently. When the budget runs out the block leaves for the dispatcher before running, carry_promote adds its pc to carry_hot_ and
-    // retires it, and the next translation is a Carry one (which may then profile its exits as above).
-    // Called from a Lean block's trip stub (jit_carry_promote).
+    // With Carry on, a new block gets an entry budget: a quick start block always (in quick_budgets_), a Lean block when Carry would
+    // translate it differently (one int32 in lean_budgets_). When the budget runs out the block leaves for the dispatcher before
+    // running, carry_promote adds its pc to carry_hot_ and retires it, and the next translation is a Carry one (which may then profile its exits as above).
+    // Called from a Lean block's trip stub or a quick start block's tail (jit_carry_promote).
     void carry_promote(int32_t* budget, uint64_t pc);
     // Called from a loop's stub when a float register it adds up in still holds a vector: retires the block, and the next
     // translation copies (VectorCache.cpp).
@@ -751,7 +752,7 @@ private:
     class QuickCompiler;
     static constexpr size_t kQuickGranule = 64;  // bytes of code to one entry of quick_budgets_; no such block is shorter
     int32_t* quick_budgets_ = nullptr;           // behind the code buffer and the poll page, in reach of RIP
-    int32_t* quick_taken_ = nullptr;             // behind quick_budgets_: how often the forward branch that ends the block was taken
+    int32_t* quick_taken_ = nullptr;             // behind quick_budgets_: how often the forward branch that ends the block was taken (with regions a backward one too)
     // With regions: behind quick_taken_, the usual target of the indirect branch that ends the block, by majority vote (quick_vote_).
     struct QuickVote { uint64_t target; int32_t lead; uint32_t unused; };
     QuickVote* quick_votes_ = nullptr;
@@ -934,7 +935,7 @@ private:
     // Dead-NZCV successor scans of the current compile (see exit_flags_dead).
     struct FlagDepScratch { uint64_t pc; std::vector<uint32_t> words; };
     std::vector<FlagDepScratch> flag_deps_scratch_;
-    bool flag_scan_active_ = false;   // public Lean compiles only
+    bool flag_scan_active_ = false;   // only while translate_block runs
     // Host flags and cpu.pstate agree. A branch can load these flags from
     // memory, or a flag-neutral native load can keep them after publishing.
     // Every flag setter clears this.
@@ -948,10 +949,10 @@ private:
     // One past the highest recorded call slot; rewind_codegen purges records
     // in a discarded tail only when this lies beyond the rewind point.
     size_t call_site_end_ = 0;
-    // Retired Lean PCs, so a later publication counts as a recompile. Recycling empties it at each compaction, so the count
+    // Retired PCs, so a later publication counts as a recompile. Recycling empties it at each compaction, so the count
     // misses a pc retired before the last one.
     Sharded<std::unordered_set<uint64_t>> retired_pcs_;
-    // MT Lean compiles publish under the exclusive lock. Where they are
+    // MT compiles publish under the exclusive lock. Where they are
     // serialized (compile_mutex_) they run under the shared one, otherwise
     // under none. Invalidations meanwhile are logged and checked before
     // publication.
@@ -1722,7 +1723,7 @@ private:
     // which permits skipping the flush→reload sandwich for scratch vregs
     // already cached in the target host reg.
     size_t cur_op_index_ = 0;
-    // The IR block being compiled by Lean (null elsewhere), for emitters that look at the next op.
+    // The IR block being compiled (null elsewhere, and in quick start), for emitters that look at the next op.
     const std::vector<IRInst>* cur_insts_ = nullptr;
     std::vector<IRInst> ir_insts_scratch_;
     void reset_vreg_uses();
@@ -1992,8 +1993,8 @@ private:
     // True when NZCV is dead on entry to guest `pc` (a statically known exit
     // target): the first instructions at `pc` overwrite all four flags before
     // anything that could read them, fault or branch. Records the words the
-    // verdict relies on as a dependency of the block being compiled. Public
-    // Lean compiles only; false otherwise.
+    // verdict relies on as a dependency of the block being compiled. Only
+    // while translate_block runs; false otherwise.
     bool exit_flags_dead(uint64_t pc);
     // A loop body just past the block cap would split every iteration in two,
     // reloading the vector cache at the seam. Returns the block length that

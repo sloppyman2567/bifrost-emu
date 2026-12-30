@@ -23,7 +23,7 @@ namespace bifrost {
 struct CoreDebugFlags {
     size_t jit_cache_initial_mb = 64; // BIFROST_JIT_CACHE_INITIAL_MB: growth-regression diagnostic
     size_t jit_cache_mb = 512; // BIFROST_JIT_CACHE_MB: code cache budget (1..1024 MiB); shared JITs can recycle chunks
-    int jit_block_limit = 0; // BIFROST_JIT_BLOCK_LIMIT: override both Lean and promoted limits (8..128)
+    int jit_block_limit = 0; // BIFROST_JIT_BLOCK_LIMIT: override the block length limits of every tier but quick start (8..128)
     // ── loader / interpreter traces ──────────────────────────────────
     bool ld2  = false;  // BIFROST_LD2_DBG  — second-run dynamic-linker
     // ── JIT codegen diagnostics ──────────────────────────────────────
@@ -40,7 +40,7 @@ struct CoreDebugFlags {
     bool verify_trace = false;  // BIFROST_VERIFY_TRACE: print each verified block's entry state
     uint32_t jit_stop_steps = 0;  // BIFROST_JIT_STOP_STEPS=N: about one interpreter step in N that a block makes returns without running its instruction, as a stop request does (0: off)
     // ── JIT toggles and diagnostics (presence of the variable turns each on) ──
-    bool carry = true;  // Carry, on unless BIFROST_CARRY=0: a block continues past a forward conditional branch along its fall-through (the taken side is a mid-block exit)
+    bool carry = true;  // Carry, on unless BIFROST_CARRY=0: a hot block is translated again and continues past forward conditional branches along the more common side (the other is a mid-block exit)
     bool no_reg_pass = false;  // BIFROST_NO_REG_PASS: with Carry, chain edges enter the successor through its normal entry (no guest registers passed in host registers)
     bool reg_pass_through = false;  // BIFROST_REG_PASS_THROUGH=1: with Carry, a block also loads registers it does not touch when every predecessor holds them, to hand them on (a loss on CoreMark and the small benchmarks)
     bool no_carry_follow = false;  // BIFROST_NO_CARRY_FOLLOW: with Carry, a block never profiles its exits or follows the taken side of one
@@ -48,7 +48,7 @@ struct CoreDebugFlags {
     bool regions = false;  // BIFROST_REGIONS=1 (experimental): with Carry, a promoted block that keeps running goes on through several calls and the usual target of an indirect branch
     int region_after = 1024;  // BIFROST_REGION_AFTER=N: entries of a promoted block before it becomes a region
     int region_insts = 128;  // BIFROST_REGION_INSTS=N: how many guest instructions a region gets (32..512)
-    uint32_t carry_after = 2048;  // BIFROST_CARRY_AFTER=N: with Carry, a new block is translated the Lean way and again with Carry after N entries (0: with Carry at once)
+    uint32_t carry_after = 2048;  // BIFROST_CARRY_AFTER=N: with Carry, a new block is translated by quick start or Lean, and again with Carry after N entries (0: with Carry at once, without quick start or regions)
     bool no_reg_pass_partial = false;  // BIFROST_NO_REG_PASS_PARTIAL: an edge that covers only some entry registers enters the plain entry
     bool no_loop_copy = false;  // BIFROST_NO_LOOP_COPY: a short loop's body is never translated twice in a row
     uint32_t loop_copy_after = 2;  // BIFROST_LOOP_COPY_AFTER=N: the preemption ticks that must find a short loop running before its passes are counted (0: twice at once)

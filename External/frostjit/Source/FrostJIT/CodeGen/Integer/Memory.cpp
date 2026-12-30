@@ -743,7 +743,7 @@ constexpr bool FrostJIT::cold_stub_register(int r) {
 // Called once before a JIT's first block. A page-check stub takes the address in
 // its register, preserves every register and returns ZF set when the access may
 // proceed. The fault exit takes the guest PC in RAX and ends the frame, whichever
-// Lean block jumps to it: both frame layouts return the same way.
+// block jumps to it: both frame layouts return the same way.
 void FrostJIT::emit_cold_stubs() {
     const size_t start = code_buf_used_;
     static constexpr int widths[] = {1, 2, 4, 8, 16};

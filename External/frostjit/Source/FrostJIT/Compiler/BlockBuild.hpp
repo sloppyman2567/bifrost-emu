@@ -16,15 +16,16 @@ struct BlockBuild {
 
     // Which translation this is (translate_block).
     // Lean first, Carry when hot (Carry/HotSide.cpp): with BIFROST_CARRY_AFTER above 0 a block gets Carry's translation only after it ran
-    // that many entries as a Lean block. Recording and verification compiles never use Carry, so they never count either.
+    // that many entries as a quick start or Lean block. Recording and verification compiles never use Carry, so they never count either.
     bool lean_first = false;
     bool carry_hot = false;  // it spent that budget: this is its Carry translation
     bool carry_now = false;
     // A loop whose only inner branches are CBZ/CBNZ exits stays one block: the exits become mid-block exits (SideExit.cpp).
     // Not in a recording compile: a block with a mid-block exit is not recordable.
     bool side_exits_allowed = false;
-    // Carry formation (on unless BIFROST_CARRY=0): past any forward conditional branch the block goes on along its fall-through, the taken side
-    // becomes a mid-block exit, and the guest registers stay in host registers across what used to be a block edge.
+    // Carry formation (on unless BIFROST_CARRY=0): past any forward conditional branch the block goes on along its fall-through, or along the taken
+    // side if that is known to be the common one; the other side becomes a mid-block exit, and the guest registers stay in
+    // host registers across what used to be a block edge.
     bool carry_formation = false;
 
     // What formation decided (BlockFormation.cpp).

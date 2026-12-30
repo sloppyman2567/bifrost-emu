@@ -9,8 +9,9 @@
 // time, and the block is retired. The next translation follows that branch's target instead (BlockFormation.cpp): the exit leaves on the fall-through
 // side, and the hot code is copied in even where a block already starts, so the register state stays in host registers across it.
 //
-// The same budget and trip serve Lean first, Carry when hot (BIFROST_CARRY_AFTER): a new block that Carry would translate differently is
-// first translated the Lean way with a budget of carry_after entries, and carry_promote then retires it so it is translated with Carry.
+// The same budget and trip serve Lean first, Carry when hot (BIFROST_CARRY_AFTER): a new Lean block that Carry would translate differently
+// has a budget of carry_after entries, and carry_promote then retires it so it is translated with Carry. A quick start block always has
+// such a budget, with a check of its own (QuickStart.cpp).
 // Code that runs a few times never pays for Carry's translation.
 //
 // Most blocks need no such profile: the quick start blocks on their path have counted the same branches already. carry_promote reads
