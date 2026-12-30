@@ -83,7 +83,9 @@ def run(emu, runtime, art_root, probe, mode, output, timeout, art_options=(), pr
         for library in libraries:
             if not library.name.endswith(".so") or not library.is_file():
                 raise ValueError("Probe libraries must be regular .so files")
-            shutil.copy2(library, root / "data/local/tmp" / library.name)
+            # The launcher loads its own library from the system image, where android_managed.py installs it.
+            folder = "system/lib64" if library.name == "libbifrost-activity.so" else "data/local/tmp"
+            shutil.copy2(library, root / folder / library.name)
         if app:
             # An installed code directory (Scripts/Android/android_package.py install):
             # /data/app/<package>-<id>, plus the per-user data directories

@@ -17,7 +17,7 @@ import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 
 public final class FrameworkSurfaceBuffersProbe {
-    static { System.load("/data/local/tmp/libbifrost-activity.so"); }
+    static { System.load("/system/lib64/libbifrost-activity.so"); }
 
     private static final int WIDTH = 64, HEIGHT = 32;
     private static int checks;

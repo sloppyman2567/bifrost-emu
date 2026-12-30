@@ -133,9 +133,12 @@ public final class ManagedServices extends Activity {
     // A manifest receiver in the ":remote" process: it records where it ran.
     public static final class RemoteReceiver extends android.content.BroadcastReceiver {
         @Override public void onReceive(android.content.Context context, Intent intent) {
-            try (java.io.FileWriter out = new java.io.FileWriter(new java.io.File(context.getFilesDir(), "remote-receiver.pid"))) {
+            // Renamed when complete: the main process reads it as soon as it exists.
+            java.io.File part = new java.io.File(context.getFilesDir(), "remote-receiver.tmp");
+            try (java.io.FileWriter out = new java.io.FileWriter(part)) {
                 out.write(android.os.Process.myPid() + " " + intent.getStringExtra("origin"));
             } catch (java.io.IOException error) { throw new IllegalStateException(error); }
+            if (!part.renameTo(new java.io.File(context.getFilesDir(), "remote-receiver.pid"))) throw new IllegalStateException("rename");
         }
     }
     /** startForeground/stopForeground, driven by the "op" extra; results go to a file a child process can share. */
