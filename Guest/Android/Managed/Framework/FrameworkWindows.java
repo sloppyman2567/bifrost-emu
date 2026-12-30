@@ -190,8 +190,10 @@ final class FrameworkWindows {
                 ((float[]) out)[0] = 1f;  // size compatibility scale
             } else if (out != null && out.getClass().getName().equals("android.view.InsetsState")) {
                 displays.windowInsets(0, out);
-            } else if (out instanceof Rect && isSubWindow(popup.attrs.type)) {
-                ((Rect) out).set(displays.bounds());  // parent: the full-screen activity
+            } else if (out instanceof Rect) {
+                Rect attached = attachedFrame(popup);
+                if (attached != null) ((Rect) out).set(attached);
+                else ((Rect) out).set(0, 0, -1, -1);  // not valid: none
             }
         }
         StringBuilder stack = new StringBuilder();
@@ -280,6 +282,7 @@ final class FrameworkWindows {
         if (popup == null) throw new IllegalArgumentException("relayout of unknown window");
         Rect display = displays.bounds();
         boolean focusChanged;
+        List<Popup> attached = new ArrayList<>();
         synchronized (this) {
             int before = popup.visibility;
             int flags = popup.attrs.flags;
@@ -287,7 +290,10 @@ final class FrameworkWindows {
             popup.requestedWidth = (Integer) a[2];
             popup.requestedHeight = (Integer) a[3];
             popup.visibility = (Integer) a[4];
+            Rect previous = new Rect(popup.frame);
             layout(popup, display);
+            if (!previous.equals(popup.frame))
+                for (Popup other : popups) if (other.parent == popup) attached.add(other);
             // WindowManagerService recomputes focus whenever a window's
             // visibility or focusability changes: a base window that
             // becomes visible after the window covering it was removed
@@ -297,41 +303,58 @@ final class FrameworkWindows {
         if (focusChanged) updateFocus();
         View root = root(popup);
         Configuration config = root != null ? root.getResources().getConfiguration() : null;
-        for (int i = 5; i < a.length; i++) fill(a[i], popup.frame, display, config);
+        for (int i = 5; i < a.length; i++) fill(a[i], popup, display, config);
+        for (Popup other : attached) relayout(other);  // they lie in its frame
         return 0;
+    }
+
+    // The frame a sub-window is attached to: its parent's (WindowState.mLayoutAttached). Null for any other window.
+    private static Rect attachedFrame(Popup popup) {
+        return popup.parent != null && popup.attrs.type != WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG
+                ? popup.parent.frame : null;
+    }
+
+    // What a window's size and position count from: the display, or for a sub-window its parent unless it asks for the screen.
+    private static Rect parentFrame(Popup popup, Rect display) {
+        Rect attached = attachedFrame(popup);
+        return attached != null && (popup.attrs.flags & WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN) == 0
+                ? attached : display;
     }
 
     // WindowLayout.computeFrames for a window without insets or cutouts.
     private static void layout(Popup popup, Rect display) {
         WindowManager.LayoutParams attrs = popup.attrs;
-        int dw = display.width(), dh = display.height();
+        Rect parent = parentFrame(popup, display);
+        int pw = parent.width(), ph = parent.height();
         int w = attrs.width >= 0 ? attrs.width
-                : attrs.width == WindowManager.LayoutParams.MATCH_PARENT ? dw : popup.requestedWidth;
+                : attrs.width == WindowManager.LayoutParams.MATCH_PARENT ? pw : popup.requestedWidth;
         int h = attrs.height >= 0 ? attrs.height
-                : attrs.height == WindowManager.LayoutParams.MATCH_PARENT ? dh : popup.requestedHeight;
-        w = Math.min(Math.max(w, 0), dw);
-        h = Math.min(Math.max(h, 0), dh);
-        Gravity.apply(attrs.gravity, w, h, display,
-                (int) (attrs.x + attrs.horizontalMargin * dw),
-                (int) (attrs.y + attrs.verticalMargin * dh), popup.frame);
+                : attrs.height == WindowManager.LayoutParams.MATCH_PARENT ? ph : popup.requestedHeight;
+        w = Math.min(Math.max(w, 0), display.width());
+        h = Math.min(Math.max(h, 0), display.height());
+        Gravity.apply(attrs.gravity, w, h, parent,
+                (int) (attrs.x + attrs.horizontalMargin * pw),
+                (int) (attrs.y + attrs.verticalMargin * ph), popup.frame);
         if ((attrs.flags & WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS) == 0)
             Gravity.applyDisplay(attrs.gravity, display, popup.frame);
     }
 
     // Fills relayout outputs: ClientWindowFrames, MergedConfiguration,
     // InsetsState, or a WindowRelayoutResult holding them.
-    private void fill(Object out, Rect frame, Rect display, Configuration config) throws Exception {
+    private void fill(Object out, Popup popup, Rect display, Configuration config) throws Exception {
         if (out == null) return;
         String type = out.getClass().getSimpleName();
         switch (type) {
             case "WindowRelayoutResult":
                 for (String name : new String[] {"frames", "mergedConfiguration", "insetsState"})
-                    fill(field(out, name), frame, display, config);
+                    fill(field(out, name), popup, display, config);
                 break;
             case "ClientWindowFrames":
-                ((Rect) field(out, "frame")).set(frame);
+                ((Rect) field(out, "frame")).set(popup.frame);
                 ((Rect) field(out, "displayFrame")).set(display);
-                ((Rect) field(out, "parentFrame")).set(display);
+                ((Rect) field(out, "parentFrame")).set(parentFrame(popup, display));
+                Rect attached = attachedFrame(popup);
+                out.getClass().getField("attachedFrame").set(out, attached != null ? new Rect(attached) : null);
                 out.getClass().getField("compatScale").setFloat(out, 1f);
                 break;
             case "MergedConfiguration":
@@ -494,16 +517,26 @@ final class FrameworkWindows {
     void displayChanged() throws Exception {
         List<Popup> all;
         synchronized (this) { all = new ArrayList<>(popups); }
-        for (Popup popup : all) {
-            Object viewRoot = viewRoot(popup);
-            if (viewRoot == null) continue;
-            Method relayout = viewRoot.getClass().getDeclaredMethod("forceWmRelayout");
-            relayout.setAccessible(true);
-            onOwner(viewRoot, () -> {
-                try { relayout.invoke(viewRoot); }
-                catch (ReflectiveOperationException error) { throw new IllegalStateException(error); }
-            });
-        }
+        for (Popup popup : all) relayout(popup);
+    }
+
+    // The window lays itself out first (ViewRootImpl.relayoutWindow), in the frame it was last told it is attached to:
+    // handleResized is what tells it on Android.
+    private void relayout(Popup popup) throws Exception {
+        Object viewRoot = viewRoot(popup);
+        if (viewRoot == null) return;
+        Method relayout = viewRoot.getClass().getDeclaredMethod("forceWmRelayout");
+        relayout.setAccessible(true);
+        onOwner(viewRoot, () -> {
+            try {
+                Rect known = (Rect) field(hiddenField(viewRoot, "mTmpFrames"), "attachedFrame");
+                synchronized (this) {
+                    Rect attached = attachedFrame(popup);
+                    if (known != null && attached != null) known.set(attached);
+                }
+                relayout.invoke(viewRoot);
+            } catch (Exception error) { throw new IllegalStateException(error); }
+        });
     }
 
     // ViewRootImpl.mThread created the window's views and only it may touch
@@ -630,20 +663,21 @@ final class FrameworkWindows {
                 drawSoftware(popup, root, dirty, w, h, fullRedraw || moved);
             if (popup.pending != null) show(popup, stack, index, w, h);
         }
-        // SurfaceFlinger's window order: each window's SurfaceViews directly
-        // below its own layer (SurfaceView's default Z), windows bottom to top.
-        // Host layers otherwise stack in creation order.
-        List<Long> order = new ArrayList<>();
-        for (Popup popup : stack) {
-            // A window with a taken surface has no layer of its own: that surface is the window.
-            if (popup.layer == null && !surfaces.hasTaken(popup)) continue;
-            if (popup.dim != null) order.add(popup.dim.window());
-            order.addAll(surfaces.windows(popup));
-            if (popup.layer != null) order.add(popup.layer.window);
-        }
-        if (!order.equals(stacked)) {
-            surfaces.restack(order);
-            stacked = order;
+        // SurfaceFlinger's window order, bottom to top: each window's SurfaceViews below its own layer, then those it asked
+        // to have on top. A window with a taken surface has no layer of its own: that surface is the window. A software
+        // window has none either: its picture is above every layer here. Host layers otherwise stack in creation order.
+        synchronized (surfaces) {  // a window of another thread may lose its surfaces meanwhile
+            List<Long> order = new ArrayList<>();
+            for (Popup popup : stack) {
+                if (popup.dim != null) order.add(popup.dim.window());
+                order.addAll(surfaces.windows(popup, false));
+                if (popup.layer != null) order.add(popup.layer.window);
+                order.addAll(surfaces.windows(popup, true));
+            }
+            if (!order.equals(stacked)) {
+                surfaces.restack(order);
+                stacked = order;
+            }
         }
         // Once the windows have drawn and every layer is in its place: a shade shows only with its window, and never above it.
         for (Popup popup : stack) if (popup.dim != null) popup.dim.show();
@@ -1049,7 +1083,9 @@ final class FrameworkWindows {
                 int flags = popup.attrs.flags;
                 if ((flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0) continue;
                 boolean inside = popup.frame.contains((int) event.getX(), (int) event.getY());
-                boolean modal = (flags & WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL) == 0;
+                // LayoutParams.isModal: a window that takes no focus, such as a hint, leaves the touches around it to others.
+                boolean modal = (flags & (WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)) == 0;
                 if (inside || modal) { touchTarget = popup; break; }
                 if ((flags & WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH) != 0) {
                     MotionEvent outside = MotionEvent.obtain(event);

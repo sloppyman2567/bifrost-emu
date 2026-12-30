@@ -74,19 +74,26 @@ final class FrameworkSurfaces {
         int showRetries;
         boolean outdated;  // its queue still has the size the view had before: update() makes the surface again
         Runnable showAgain;  // posted to the frame thread while a frame is held
+        int subLayer = MEDIA;  // SurfaceView.mSubLayer: below the window's own layer when negative
+        final long number;  // equal sub-layers stack in the order they were made
         boolean closed;
-        Entry(SurfaceView view, SurfaceHolder holder, Handler thread, Object owner, long window, ImageReader reader) {
+        Entry(SurfaceView view, SurfaceHolder holder, Handler thread, Object owner, long window, ImageReader reader,
+                long number) {
             this.view = view; this.holder = holder; this.thread = thread; this.owner = owner; this.window = window;
-            this.reader = reader;
+            this.reader = reader; this.number = number;
         }
         Object key() { return view != null ? view : holder; }
     }
 
+    // WindowManagerPolicyConstants.APPLICATION_MEDIA_SUBLAYER and APPLICATION_MEDIA_OVERLAY_SUBLAYER
+    private static final int MEDIA = -2, MEDIA_OVERLAY = -1;
     private static final int DRAWN = -1;  // no pixels: the frame was drawn on the layer
     private static final Field CALLBACKS = field("mCallbacks");
     private static final Field REQUESTED_FORMAT = field("mRequestedFormat");
     private static final Field REQUESTED_WIDTH = field("mRequestedWidth");  // SurfaceHolder.setFixedSize, -1 when unset
     private static final Field REQUESTED_HEIGHT = field("mRequestedHeight");
+    private static final Field SUB_LAYER = field("mSubLayer");
+    private static final Field REQUESTED_SUB_LAYER = field("mRequestedSubLayer");  // setZOrderOnTop, setZOrderMediaOverlay
     private static final Field SURFACE_FRAME = field("mSurfaceFrame");
     private static final Field DRAW_FINISHED = field("mDrawFinished");
     private static final Method DRAW_FINISHED_METHOD = method("performDrawFinished");
@@ -95,6 +102,7 @@ final class FrameworkSurfaces {
 
     private final Host host;
     private final Map<Object, Entry> entries = new IdentityHashMap<>();  // keyed by SurfaceView or taken holder
+    private long made;  // entries so far
     private boolean stopped;  // ViewRootImpl.setWindowStopped: no surface is created again
     private static native int present(long window, int x, int y, int width, int height, int[] argb);
     // Locks an acquired Image's HardwareBuffer for CPU reads and describes its planes in `planes` (surface_buffers.c):
@@ -171,10 +179,14 @@ final class FrameworkSurfaces {
 
     private static native int placeBelow(long window, long sibling);
 
-    // The host surfaces of one framework window's SurfaceViews.
-    synchronized List<Long> windows(Object owner) {
+    // The host surfaces of one framework window's SurfaceViews, bottom to top: those above its own layer, or those below.
+    synchronized List<Long> windows(Object owner, boolean above) {
+        List<Entry> found = new ArrayList<>();
+        for (Entry entry : entries.values())
+            if (entry.owner == owner && !entry.closed && entry.subLayer >= 0 == above) found.add(entry);
+        found.sort((a, b) -> a.subLayer != b.subLayer ? Integer.compare(a.subLayer, b.subLayer) : Long.compare(a.number, b.number));
         List<Long> result = new ArrayList<>();
-        for (Entry entry : entries.values()) if (entry.owner == owner && !entry.closed) result.add(entry.window);
+        for (Entry entry : found) result.add(entry.window);
         return result;
     }
 
@@ -252,6 +264,14 @@ final class FrameworkSurfaces {
             view.getViewTreeObserver().removeOnPreDrawListener(
                     (ViewTreeObserver.OnPreDrawListener) DRAW_LISTENER.get(view));
             HAVE_FRAME.setBoolean(view, false);
+            // SurfaceView.updateSurface takes the requested sub-layer over; draw() then punches no hole for a surface on top.
+            // A software window's picture is above every layer, so there the surface needs its hole.
+            int subLayer = REQUESTED_SUB_LAYER.getInt(view);
+            if (subLayer >= 0 && !view.isHardwareAccelerated()) subLayer = MEDIA_OVERLAY;
+            if (SUB_LAYER.getInt(view) != subLayer) {
+                SUB_LAYER.setInt(view, subLayer);
+                view.invalidate();
+            }
             int format = REQUESTED_FORMAT.getInt(view);
             int width = view.getWidth(), height = view.getHeight();
             int requestedWidth = REQUESTED_WIDTH.getInt(view), requestedHeight = REQUESTED_HEIGHT.getInt(view);
@@ -263,6 +283,7 @@ final class FrameworkSurfaces {
             boolean changed;
             synchronized (this) {
                 entry = entries.get(view);
+                if (entry != null) entry.subLayer = subLayer;
                 changed = entry == null || entry.bufferWidth != bufferWidth || entry.bufferHeight != bufferHeight
                         || entry.format != format;
                 boolean moved = entry == null || entry.width != width || entry.height != height;
@@ -289,7 +310,8 @@ final class FrameworkSurfaces {
                 } catch (Exception error) {
                     reader.close(); target.release(); throw error;
                 }
-                entry = new Entry(view, view.getHolder(), view.getHandler(), owner, window, reader);
+                entry = new Entry(view, view.getHolder(), view.getHandler(), owner, window, reader, ++made);
+                entry.subLayer = subLayer;
                 synchronized (this) {
                     if (stopped) {  // stopped while this one was prepared
                         reader.close(); host.release(window); target.release();
@@ -360,7 +382,7 @@ final class FrameworkSurfaces {
             } catch (Exception error) {
                 reader.close(); target.release(); throw error;
             }
-            entry = new Entry(null, holder, thread, owner, window, reader);
+            entry = new Entry(null, holder, thread, owner, window, reader, ++made);
             synchronized (this) {
                 if (stopped) {
                     reader.close(); host.release(window); target.release();
@@ -423,11 +445,6 @@ final class FrameworkSurfaces {
         java.util.concurrent.locks.Lock lock = (java.util.concurrent.locks.Lock) TAKEN_LOCK.get(holder);
         lock.lock();
         try { TAKEN_SURFACE.set(holder, surface); } finally { lock.unlock(); }
-    }
-
-    synchronized boolean hasTaken(Object owner) {
-        for (Entry entry : entries.values()) if (entry.owner == owner && entry.view == null && !entry.closed) return true;
-        return false;
     }
 
     // The visible part of a SurfaceView in its own pixels: all of it when nothing clips it, none when it is scrolled out

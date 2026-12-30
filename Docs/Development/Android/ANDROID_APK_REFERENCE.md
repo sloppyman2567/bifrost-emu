@@ -599,7 +599,7 @@ runs), and Open and Settings buttons, over its own icon blurred and darkened to 
 icon tiles along the bottom; Left and Right move along it, and the focused tile grows and gets a white ring with a dark edge,
 so it shows over a pale icon; the ring is faint while the pad is on Open or Settings. The row fades out at an end that has more
 tiles beyond it. A dot on a tile
-means the app is running (green) or starting (amber). A small icon on a dark disc in the corner says what the compatibility list records
+means the app is running (green), idle in the background (grey) or starting (amber). A small icon on a dark disc in the corner says what the compatibility list records
 about the app: the same icon the compatibility pill shows (a check for playable, a warning triangle for flaky, a struck-through circle for
 blocked, and so on). An app with no recorded
 status has no badge. The layout has its own dark colors whatever the desktop theme, a clock
@@ -708,7 +708,7 @@ or WebP icon to `desktop-icon.png` with Qt. If there’s no usable icon, the des
 An explicit `SDL_APP_ID` overrides the window ID.
 A game keeps the desktop's screen on while it runs. An app is a game when its manifest says so (`appCategory="game"` or
 `isGame`). Any other app keeps it on only while it asks Android to, with `FLAG_KEEP_SCREEN_ON` on a visible window or a screen wake
-lock, as for a video. The request carries the same ID, so KDE's power widget
+lock, as for a video. In the background (**Return to app**) no app does. The request carries the same ID, so KDE's power widget
 shows the record's name and icon. Set `SDL_APP_NAME` to use another name there.
 
 Install and icon refresh update the record. Uninstall removes it. Older installs get a missing record on their

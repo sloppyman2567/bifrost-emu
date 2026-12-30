@@ -2640,7 +2640,11 @@ in WindowManagerService (a dialog shown from `onResume` is added first).
 - `relayout`/`relayoutAsync` compute frames like
   `WindowLayout.computeFrames` without insets (explicit or MATCH_PARENT size,
   else the measured size, then `Gravity.apply`) and report the window's
-  current configuration, so no configuration change is invented.
+  current configuration, so no configuration change is invented. A sub-window
+  counts from its parent's frame unless it has `FLAG_LAYOUT_IN_SCREEN` (a
+  drop-down in a dialog), and is laid out again when the parent moves;
+  `ViewRootImpl` lays itself out from its own copy of that frame, so
+  `FrameworkWindows.relayout` updates the copy first, as `handleResized` does.
 - `remove` drops the host layer and returns focus.
 
 Android composes these windows in SurfaceFlinger. Here accelerated windows
@@ -2652,7 +2656,8 @@ dim layers use op 9. Op 10 removes either kind of popup. See
 layer appears below existing ones, the layers above it are recreated in
 window order. `FLAG_DIM_BEHIND` adds a translucent full-display layer below
 its window. Input follows InputDispatcher: touches go to the topmost window
-containing them or to a modal window (a multi-pointer gesture stays with the
+containing them or to a modal window (`LayoutParams.isModal`: neither
+`FLAG_NOT_TOUCH_MODAL` nor `FLAG_NOT_FOCUSABLE`; a multi-pointer gesture stays with the
 window its first pointer chose; touches are not split across windows), windows with `FLAG_WATCH_OUTSIDE_TOUCH`
 receive `ACTION_OUTSIDE`, and keys go to the topmost focusable window (the
 back key cancels dialogs). Exactly one window has focus, recomputed when a window is
@@ -2690,7 +2695,12 @@ the window's SurfaceViews are compared with the tracked ones: a new one gets
 `surfaceDestroyed` and its host reference released. A created surface marks
 the SurfaceView drawn (`performDrawFinished`), so the window punches its hole
 with `Canvas.punchHole` in drawing order and Views drawn after it stay
-visible above the surface. Host resizes relayout every window
+visible above the surface. `update` also takes over the requested sub-layer:
+surfaces stack below their window's layer, `setZOrderMediaOverlay` above the
+others, `setZOrderOnTop` above the window and without a hole, equal ones in the
+order they were made. A software window's picture is above every layer, so there
+a surface on top keeps its hole. The view's alpha is not applied to a surface on
+top. Host resizes relayout every window
 (`ViewRootImpl.forceWmRelayout`). Window close stops all windows, delivering
 `surfaceDestroyed` before `onStop`; a removed window delivers it when the
 window detaches, before SurfaceView releases its Surface. Both happen on the

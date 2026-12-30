@@ -26,6 +26,9 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - **Dialogs no longer flicker.** The dark shade behind a dialog could show for a moment and then vanish behind the game. It now stays, and
   fades in and out as on a phone. On X11, the dialog itself no longer starts as a black box. Dialogs that some games make on a thread of
   their own don't have the fade yet.
+- **Hints and drop-downs behave as on a phone.** A tap beside a small hint only closed the hint; now it reaches what you tapped. A
+  drop-down inside a dialog could open in the wrong place. Videos and effects that an app puts on top of each other now stack in the right order.
+- **A game in the background lets the screen turn off and lock.** The library and `asgard list` call such a game **idle**, no longer running.
 - The library now says why **Roblox** and **TrickCal** don't work: Roblox doesn't allow emulators, and TrickCal checks for root.
 
 ## [2.6.1] — The Japanese Umamusume is playable (2026-12-29)

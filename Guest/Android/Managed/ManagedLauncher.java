@@ -157,11 +157,12 @@ public final class ManagedLauncher {
     private static int awake = AWAKE_NO;  // what the desktop was last told
 
     // A phone turns its screen off when nobody touches it, unless an app keeps it on. The desktop does not see a gamepad as
-    // somebody there, so a game keeps it on by itself; any other app does so when it asks for it, as for a video.
+    // somebody there, so a game keeps it on by itself; any other app does so when it asks for it, as for a video. None does in
+    // the background, where Android too ignores a screen wake lock (PowerManagerService.setWakeLockDisabledStateLocked).
     private static void syncAwake() {
         ApplicationInfo app = installed.applicationInfo;
         boolean game = app.category == ApplicationInfo.CATEGORY_GAME || (app.flags & ApplicationInfo.FLAG_IS_GAME) != 0;
-        int now = game ? AWAKE_GAME : windows.keepScreenOn() || power.screenOn() ? AWAKE_SCREEN_ON : AWAKE_NO;
+        int now = activities.isBackground() ? AWAKE_NO : game ? AWAKE_GAME : windows.keepScreenOn() || power.screenOn() ? AWAKE_SCREEN_ON : AWAKE_NO;
         if (now == awake) return;
         awake = now;
         int error = setAwake(now);

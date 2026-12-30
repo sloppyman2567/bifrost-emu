@@ -104,7 +104,7 @@ def card_state(app, pending=None):
         return {"action": "stop", "enabled": True, "badge": "Starting", "text": "Stop"}
     if state == "running":
         if app["session"].get("background"):
-            return {"action": "resume", "enabled": True, "badge": "Running", "text": "Return to app", "short": "Return"}
+            return {"action": "resume", "enabled": True, "badge": "Idle", "text": "Return to app", "short": "Return"}
         return {"action": "stop", "enabled": True, "badge": "Running", "text": "Stop"}
     if state == "stopping":
         return {"action": "stop", "enabled": False, "badge": "Running", "text": "Stopping…"}
@@ -174,6 +174,7 @@ def activity_line(app, now=None):
     A running session's time is in seconds, which the library counts (tick_playing)."""
     now = time.time() if now is None else now
     session = app["session"]; state = session.get("state", "stopped"); started = session.get("started_at")
+    if state == "running" and session.get("background") and not session.get("stop_requested"): return "Idle", ""
     if state == "running" and started and not session.get("stop_requested"):
         return "Running for " + playing_span(now - started), ""
     if state in ACTIVE: return STATES["stopping" if session.get("stop_requested") else state], ""
@@ -2106,10 +2107,10 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 # Faint while the pad is on the hero's buttons: one bright ring at a time says what A presses.
                 pen.setColor(QColor(255, 255, 255, 80 if self.window.hero_focused() else 255)); pen.setWidthF(4.5); painter.setPen(pen)
                 painter.drawRoundedRect(outline, radius, radius)
-            if self.badge:        # Running or Starting
+            if self.badge:        # Running, Idle or Starting
                 radius = max(6.0, side * .07); centre = QPointF(box.right() - radius * 1.5, box.top() + radius * 1.5)
                 pen.setColor(QColor("#16191f")); pen.setWidthF(3); painter.setPen(pen)
-                painter.setBrush(QColor("#3ddc84" if self.badge == "Running" else "#f2a73b"))
+                painter.setBrush(QColor({"Running": "#3ddc84", "Idle": "#9aa4b2"}.get(self.badge, "#f2a73b")))
                 painter.drawEllipse(centre, radius, radius)
             if self.mark:         # what is recorded about this app: the pill's own icon, on a dark disc so any art leaves it readable
                 mark, tone, _ = self.mark

@@ -1117,6 +1117,11 @@ def confirm(question, assume_yes):
         raise ValueError("Cancelled")
 
 
+def shown_state(session):
+    """The state as people read it: an app that waits in the background is idle. Its session still runs."""
+    return "idle" if session["state"] == "running" and session.get("background") else session["state"]
+
+
 def start_background(package, state, options=(), environment=None):
     from android_sessions import control
     environment = os.environ if environment is None else environment
@@ -1310,7 +1315,7 @@ def main():
             else:
                 for app in apps:
                     session = app["session"]
-                    print(f"{app['package']}  {session['state']}  pid={session.get('pid') or '-'}"
+                    print(f"{app['package']}  {shown_state(session)}  pid={session.get('pid') or '-'}"
                           f"  version={app.get('version', '?')}")
                 if not apps: print("No apps installed. Use install <APK/APKM> or open launcher.")
             return 0
@@ -1331,7 +1336,7 @@ def main():
                     print("".join(deque(log, maxlen=args.lines)), end="")
             elif args.command in ("status", "stop") and args.json: print(json.dumps(value))
             else:
-                print(f"{args.package}: {'stop requested' if args.command == 'stop' and value['state'] in ('running', 'preparing', 'stopping') else value['state']}"
+                print(f"{args.package}: {'stop requested' if args.command == 'stop' and value['state'] in ('running', 'preparing', 'stopping') else shown_state(value)}"
                       f" (pid={value.get('pid') or '-'}, exit={value.get('exit_code')})")
                 if args.command == "status" and value.get("bionic_time"):
                     reason = value.get("bionic_time_fallback")

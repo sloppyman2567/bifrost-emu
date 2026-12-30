@@ -253,7 +253,15 @@ class HomeCommandTests(unittest.TestCase):
     def test_running_background_app_returns_instead_of_relaunching(self):
         from android_launcher import card_state
         app = {'session': {'state': 'running', 'background': True}}
-        self.assertEqual(card_state(app)['action'], 'resume')
+        self.assertEqual((card_state(app)['action'], card_state(app)['badge']), ('resume', 'Idle'))
+
+    def test_an_app_in_the_background_is_listed_as_idle(self):
+        apps = [dict(package=f"org.example.{name}", version=1, session=dict(state=state, pid=7, background=background))
+                for name, state, background in (("front", "running", False), ("back", "running", True), ("ended", "exited", True))]
+        with patch.object(package, "installed_apps", return_value=apps), patch.object(sys, "argv", ["asgard", "list"]), \
+                patch("sys.stdout", io.StringIO()) as shown:
+            package.main()
+        self.assertEqual([line.split()[1] for line in shown.getvalue().splitlines()], ["running", "idle", "exited"])
 
 
 class UnsupportedAbiTests(unittest.TestCase):
@@ -1614,6 +1622,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertEqual(activity_line(self.app(1), now), ("Not opened yet", ""))
         self.assertEqual(activity_line(self.app(1, state="failed", started_at=now - 60), now), ("Last run failed", "problem"))
         self.assertEqual(activity_line(self.app(1, state="running", started_at=now - 1500), now), ("Running for 25:00", ""))
+        self.assertEqual(activity_line(self.app(1, state="running", started_at=now - 1500, background=True), now), ("Idle", ""))
         self.assertEqual(activity_line(self.app(1, state="preparing"), now), ("Starting", ""))
         self.assertTrue(activity_line(self.app(1, state="exited", started_at=now - 90000), now)[0].startswith("Opened "))
         self.fill(2)
@@ -6721,7 +6730,7 @@ class PackageTests(unittest.TestCase):
                           '<action android:name="org.bifrost.fixture.FILES"/></intent-filter></provider>')
         required = ' android:isSplitRequired="true"' if not split else ""
         application_class = f' android:name="{activity}$App"' if managed is True and not split else ""
-        if managed == "ManagedSurfaceFormats" and not split: application_class = ' android:appCategory="game"'
+        if managed in ("ManagedSurfaceFormats", "Managed$Home") and not split: application_class = ' android:appCategory="game"'
         job_permission = ('<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>'
                           '<uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>'
                           '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>'
@@ -6768,9 +6777,11 @@ class PackageTests(unittest.TestCase):
             dex = cls.work / (name + "-dex")
             dex.mkdir()
             libraries = [play_services_basement(cls.work)] if managed == "ManagedPlayServices" else []
+            sources = [activity.rsplit(".", 1)[-1].split("$")[0]]
+            if managed == "ManagedPopups": sources.append("ManagedDialog")  # its tap()
             subprocess.run([android_paths.javac() or "javac", "--release", "8", "-cp",
                             os.pathsep.join(map(str, [cls.tools / "android.jar", *libraries])), "-d", str(classes),
-                            str(ROOT / "Tests/Host" / (activity.rsplit(".", 1)[-1].split("$")[0] + ".java"))],
+                            *(str(ROOT / "Tests/Host" / (source + ".java")) for source in sources)],
                            check=True, capture_output=True)
             subprocess.run(["java", "-cp", str(cls.tools / "d8.jar"),
                             "com.android.tools.r8.D8", "--min-api", "26", "--lib",
@@ -7408,6 +7419,8 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(text.count("HOME_RESTARTED"), 2, text[-12000:])
         self.assertEqual(text.count("APP_TASK_BACKGROUND"), 2, text[-12000:])
         self.assertEqual(text.count("APP_TASK_FOREGROUND"), 2, text[-12000:])
+        # A game keeps the desktop's screen on, but not while it waits in the background.
+        self.assertEqual(re.findall(r"APP_AWAKE (\w+)", text), ["game", "no", "game", "no", "game"])
 
     def test_managed_dialog_and_popup_windows(self):
         state = self.work / "dialog-state"
@@ -7627,6 +7640,26 @@ class PackageTests(unittest.TestCase):
                           # FrameworkActivities.reuse: the Activity that is there answers, and the one above it goes.
                           "NOTE_DETAIL_DESTROYED finishing=true", "NOTE_OPENED page=6 active=0"])
         self.assertEqual(desktop.closed, [desktop.shown[0][0], desktop.shown[1][0]])
+
+    def test_managed_popups_and_surface_order(self):
+        state = self.work / "popups-state"
+        bundle = self.work / "popups.apkm"
+        with zipfile.ZipFile(bundle, "w") as archive:
+            archive.write(self.apk("popups", managed="ManagedPopups"), "base.apk")
+            archive.write(self.split, "split.apk")
+        self.install(bundle, state)
+        status = package.launch("org.bifrost.fixture", state, ARGS.emu.resolve(), timeout=60)
+        text = (state / "org.bifrost.fixture/managed/last-run.log").read_text()
+        self.assertEqual(status, 0, text[-30000:])
+        self.assertNotRegex(text, r"FATAL EXCEPTION|AssertionError")
+        # setZOrderOnTop is above the window's own layer, setZOrderMediaOverlay above the other SurfaceViews, and equal ones
+        # stack in the order they were made.
+        self.assertIn("POPUPS_ORDER video,video2,overlay,window,top", text)
+        # A PopupWindow that takes no focus is not modal: a tap beside it reaches the Activity, one on it does not.
+        self.assertEqual(re.findall(r"POPUPS_TAP (\w+)", text[text.index("POPUPS_ORDER"):]), ["activity", "hint"])
+        # A drop-down is placed in its dialog's frame, not the display's: directly below its anchor, and there still when
+        # the dialog has moved.
+        self.assertEqual(re.findall(r"POPUPS_DROPDOWN (.*)", text), ["0,0", "0,0"], text[-30000:])
 
     def test_managed_surface_view_takes_every_producer_format(self):
         # A SurfaceView's queue is an opaque ImageReader read through the HardwareBuffer, so a producer that changes format
