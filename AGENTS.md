@@ -25,7 +25,7 @@ graphics/audio adapters.
   `Guest/` (guest-side code), `Scripts/` and `Tools/` (setup, launcher, site).
 - The version lives in `Include/Bifrost/Version.hpp`; keep README, Makefile, sample config, rootfs `os-release` and
   `Docs/Project/CHANGELOG.md` in step with it. The CPU core has its own version, `FROST_VERSION_*` in
-  `External/frostjit/Include/FrostJIT/frost_cpu.h` (see `External/frostjit/Source/FrostJIT/AGENTS.md`); a Bifrost version bump leaves it alone.
+  `External/frostjit/Include/FrostJIT/frost_cpu.h` (see `External/frostjit/AGENTS.md`): bump it too when the new Bifrost version changes the core's code, and name it in the changelog.
 
 ## Working rules
 
@@ -58,6 +58,8 @@ graphics/audio adapters.
   fine, no slogans, no padding, no stacked clauses. Evidence, dates of checks and test counts go to `Docs/archive/`, commit messages and AGENTS.md.
 - `Docs/Project/roadmap.md` is not a notebook: only things we plan to build, one short line each, and a line goes once it's done. Testing
   gaps ("try it on GNOME", "measure again"), measurements and known bugs go to the guide that owns them, the history or a GitHub issue.
+- A change about speed measures the tables again that it makes out of date (`Docs/Development/PERFORMANCE.md` and the FrostJIT README), in the same way as before, and
+  a table that was not measured again keeps its version and date.
 - A changelog entry says what someone will notice. Fold small fixes to one part of the library into one entry, and leave out what
   nobody could notice.
 - The README is a short page for people: what it is, quick start, a few screenshots and links. Long lists, tables and developer

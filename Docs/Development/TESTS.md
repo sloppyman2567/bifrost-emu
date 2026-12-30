@@ -66,12 +66,23 @@ Its host harness checks both engines, so the interpreter-only suite skips it.
 with FPCR.DN both clear and set. The runner allows 90 seconds for the full set so
 the interpreter can finish on slower hosts.
 
-A fully provisioned `run_tests.sh --strict` run on 2026-11-14 (an SDL/GL build, offscreen display, no window tests) ran 402 tests with the JIT, all
-passing, and 374 with `--no-jit`, all passing, with 30 skipped there (the JIT-only tests, and `android_surface` and `vulkan_texture`, which need a
-window). `make verify` and the host tests passed. In the first JIT run `jit_mt_publication` timed out at its 120 s limit, and
-it passed (2 s) on every rerun. The likely cause is that, started as `--emu ./bifrost-emu` after a version change, it first
-builds the headless library inside that limit (the library's timestamps fit; the log does not say). To avoid it, run with
-`--emu build/release-sdl1-gl1/bifrost-emu`, or build the headless library first (`make USE_SDL2=0 USE_THUNK_GL=0 lib`).
+The full `run_tests.sh --strict` run for 2.6.2 on 2026-12-30 (an SDL/GL build on a desktop) selected 498 tests with the JIT and 443 with `--no-jit`, which leaves
+out the JIT-only ones. All pass, except `rw_busybox_df` in both modes: `df` exits 1 when a mount denies access, as Docker's `/run/docker/netns` does. `make verify` passed.
+
+Two things about the setup make tests fail that are fine:
+
+- Started as `./bifrost-emu`, which is the default, the host tests that link `libbifrost.a` (`jit_mt_publication`, `jit_profiler`, `memory_high_gap`,
+  `memory_allocation_room` and others) first build the headless library inside their own time limit. After a version change that is the whole library. Run with
+  `--emu build/release-sdl1-gl1/bifrost-emu`, or build it first (`make USE_SDL2=0 USE_THUNK_GL=0 lib`).
+- `rw_busybox_mktemp` expects a file in `/tmp`, so it fails with `TMPDIR` set.
+
+The categories (`--unit`, `--integration`, ...) can run at the same time, but not one category in both modes: some tests build their fixture in the tree.
+
+### Base vector forms against QEMU
+
+`External/frostjit/Tests/Unit/jit_simd_base_forms.c` (`run_tests.sh` entry `simd_base_forms`) runs one instruction word per form over boundary inputs and compares
+the result and FPSR.QC with a table from QEMU: shifts, narrowing, conversions, saturating and by-element math, AES and table lookups. UMOV and SMOV are checked against C.
+A new vector instruction goes in its `FORMS` list; `jit_simd_base_forms gen` prints the table under QEMU.
 
 ### Saturating narrowing shifts (2026-11-23)
 

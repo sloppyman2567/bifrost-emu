@@ -207,7 +207,7 @@ Each benchmark with the interpreter and with the JIT in the 2.1.0 development bu
 | matrix 256×256 | 11.7 MFLOPS | ~1,227 MFLOPS | ~105x |
 | bench_mips (800M instructions) | ~45 MIPS | ~4,219 MIPS | ~93x |
 
-You can run them yourself with `Scripts/Bench/run_benchmarks.py`. The JIT needs SSE4.1 and FMA3, and uses AVX2, SSE4.2, F16C, LZCNT, BMI2 and PCLMULQDQ when the CPU
+You can run them yourself with `Scripts/Bench/run_benchmarks.py`. The JIT needs SSE4.1 and FMA3, and uses AVX2, SSE4.2, F16C, LZCNT, BMI2, AES-NI and PCLMULQDQ when the CPU
 has them. It doesn't use AVX-512. Notes on single games are on their pages, for example [Doom 3](../Apps/doom3.md).
 
 ## Melon Sandbox startup
@@ -229,25 +229,24 @@ The graphics queue still needs buffers. Solar Smash also retained separate Chrom
 ## A made-up game
 
 [`bench_game.c`](../../Tests/Apps/bench_game.c) plays frames of a tiny made-up game and times each part. Microseconds a frame, lower is better:
-FrostJIT 1.5.4 on `frost-run`, one core of a Ryzen 7 5800X3D, December 29, 2026. Medians of five runs of 3,000 frames, taking turns. Clang 23.1.7 `-O2`
-built both sides, and all 20 runs gave the same checksum.
+FrostJIT 1.5.5 on `frost-run`, one core of a Ryzen 7 5800X3D, December 30, 2026. Medians of four runs of 3,000 frames (1,000 in QEMU), taking turns. Clang 23.1.7
+`-O2` built both sides, and all of them compute the same checksum.
 
 | Part | Kind of work | Native x86-64 | FrostJIT | QEMU 11.2.0 | FrostJIT's share of native |
 |---|---|---:|---:|---:|---:|
-| Objects | floating point | 34.3 | 84.0 | 389.5 | 41% |
-| Collisions | integers, branches, lists | 150.4 | 363.0 | 2,197.3 | 41% |
-| Animation | NEON floating point | 32.8 | 98.5 | 3,680.4 | 33% |
-| Script | bytecode, calls through pointers | 59.0 | 144.9 | 1,137.0 | 41% |
-| Draw list | memory, text, sorting | 64.1 | 152.2 | 305.0 | 42% |
-| Sound and pixels | hot loops of NEON integers | 18.8 | 136.2 | 607.1 | 14% |
-| **Whole frame** | | **357.6** | **973.8** | **8,314.1** | **37%** |
+| Objects | floating point | 33.3 | 79.3 | 369.5 | 42% |
+| Collisions | integers, branches, lists | 141.8 | 342.7 | 1,926.0 | 41% |
+| Animation | NEON floating point | 31.3 | 93.0 | 3,508.3 | 34% |
+| Script | bytecode, calls through pointers | 59.6 | 145.4 | 1,084.0 | 41% |
+| Draw list | memory, text, sorting | 60.6 | 143.1 | 286.4 | 42% |
+| Sound and pixels | hot loops of NEON integers | 18.1 | 43.1 | 572.5 | 42% |
+| **Whole frame** | | **345.2** | **846.7** | **7,747.7** | **41%** |
 
-That's 8.5 times as fast as QEMU. Regions made no difference to the whole frame (974.6). The first frame, which includes translating the code, took 3.4 ms
-against 0.3 ms natively. The sound and pixel loops were the weak spot. Bifrost 2.6.2 made
-that part 2.5 times as fast (141 to 56 microseconds on a busier PC), which these tables don't have yet. It isn't a real game: it says nothing about FPS.
+That's 9.2 times as fast as QEMU. Regions made little difference to the whole frame (838.4). The first frame, which includes translating the code, took 3.1 ms
+against 0.3 ms natively. The sound and pixel loops used to be the weak spot, at 14% of native with FrostJIT 1.5.4. It isn't a real game: it says nothing about FPS.
 
-Built for Android, in Bifrost 2.6.0 and in Waydroid (Android 13, `libndk_translation`), the same day and in the same way. The native build ran inside
-Waydroid:
+Built for Android, in Bifrost 2.6.0 and in Waydroid (Android 13, `libndk_translation`), on December 29. This is from before the sound and pixel loops got
+faster. The native build ran inside Waydroid, and each time is the median of five runs:
 
 | Part | Native x86-64 | Bifrost | Waydroid | Bifrost's share of native | Waydroid's |
 |---|---:|---:|---:|---:|---:|

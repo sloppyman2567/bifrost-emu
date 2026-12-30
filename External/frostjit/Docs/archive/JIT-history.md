@@ -18,6 +18,10 @@ instructions didn't change beyond the spread. ns a pass of a small loop around o
 ADDHN 5.65 and 0.93, SQRSHRN and SQRSHRN2 6.34 and 1.84, UMINV 32.5 and 0.95, UMOV with SMOV 46.6 and 1.43, TBL with four registers 68.3 and 2.10, AESE with AESMC 78.0 and 0.98.
 No game was measured.
 
+The table in the performance guide, measured again the same day as FrostJIT 1.5.5 on an idle desktop, four runs in turn on one core: native, FrostJIT, regions and QEMU 11.2 take
+345.2, 846.7, 838.4 and 7,747.7 us a frame, and 18.1, 43.1, 46.8 and 572.5 us for sound and pixels: 42% of native, 14% before. A fifth round
+is left out, because a game started during it. The Android build and Waydroid were not measured again.
+
 Checked against QEMU 11.2 with `sequence_fuzz.py` aimed at these instructions: 6,600 straight sequences, 2,400 of them with random FPCR, and 390 programs with loops; 1,800 sequences each
 with BIFROST_NO_AVX2, BIFROST_NO_FMA3 and BIFROST_NO_VEC_CACHE. The first run found AESE and AESD with key and state swapped, nothing after that. `jit_simd_base_forms`
 has 49 more forms, and UMOV and SMOV of first, middle and last lanes of each size. The two tests of a stop at an interpreted step used AESE. They use SSHR .2d now, and each fails when its fix is taken out.
