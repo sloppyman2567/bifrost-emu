@@ -476,7 +476,7 @@ asgard stats --json                            # the numbers, in seconds, with t
 - Sessions from before 2.6.2 count from start to end, background included, and those whose record was already gone are not in the total.
 - A session counts for the day it began. System apps (microG) are left out.
 - The library shows an app's total on its card, and after the last session in the gamepad layout, from one minute on (`played_seconds` in
-  `asgard list --json`).
+  `asgard list --json`), and counts it live while the app is in front.
 
 ### Benchmarks (2026-12-24)
 
@@ -539,7 +539,7 @@ grid of cards described here; in Steam's Game Mode it opens full screen in the g
 menu switches between the two and remembers the choice.
 
 In the desktop layout each card shows a rounded icon tile, the label, a compatibility pill, version and install date, and one line about
-the latest session ("Opened Today 1:08 PM", "Running for 25:07", which counts while the app runs, or in red what went wrong, such as "Crashed in native
+the latest session ("Opened Today 1:08 PM", "Running for 25:07", which counts while the app is in front, or in red what went wrong, such as "Crashed in native
 code"), the time played, with Open/Stop, per-app settings and last-session buttons. Colors come from the desktop
 palette and the icons are drawn by the launcher, so the look does not depend on an icon
 theme. A padded launcher bitmap is cropped to its visible pixels so every tile fills; an app
@@ -560,8 +560,8 @@ label or package ID, and Sort offers Name or Recently opened. Dropping `.apk`, `
 `.apks` or `.xapk` files anywhere on the window installs them one at a time (the Install
 button accepts several files too), and a failure in one does not stop the rest. The window
 size and sort order are remembered (Qt settings, `Asgard/Library`). The library refreshes every 1.5 s
-while the window is focused or an app is running, every 10 s otherwise, and not at all while
-it is minimized; it refreshes at once when the window is activated. Package IDs, library
+while the window is focused or an app starts or stops, every 10 s otherwise, and not at all while
+it is minimized; it refreshes at once when the window is activated or a running app's session folder changes. Package IDs, library
 paths and Java call tracing are grouped under Developer. (There is no interpreter checkbox: `asgard run --no-jit`
 covers that debugging use.)
 

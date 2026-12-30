@@ -1622,6 +1622,8 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertEqual(activity_line(self.app(1), now), ("Not opened yet", ""))
         self.assertEqual(activity_line(self.app(1, state="failed", started_at=now - 60), now), ("Last run failed", "problem"))
         self.assertEqual(activity_line(self.app(1, state="running", started_at=now - 1500), now), ("Running for 25:00", ""))
+        self.assertEqual(activity_line(self.app(1, state="running", started_at=now - 1500, played_seconds=600, played_at=now - 2), now),
+                         ("Running for 10:02", ""))      # not the 15 minutes it was in the background
         self.assertEqual(activity_line(self.app(1, state="running", started_at=now - 1500, background=True), now), ("In the background", ""))
         self.assertEqual(activity_line(self.app(1, state="preparing"), now), ("Starting", ""))
         self.assertTrue(activity_line(self.app(1, state="exited", started_at=now - 90000), now)[0].startswith("Opened "))
@@ -2584,6 +2586,14 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertEqual((first.played.text(), second.played.text()), ("3 h 38 min played", " "))
         self.assertEqual(first.height(), second.height())
         self.assertEqual(self.window.hero_status(played), ("Not opened yet · 3 h 38 min played", ""))
+        # It counts while the app is in front, and stands still in the background.
+        now = time.time(); played["session"] = dict(state="running", started_at=now - 900, played_seconds=60, played_at=now)
+        self.assertEqual(self.launcher.time_played(played, now + 3), "3 h 38 min 8 s played")
+        first.update_app(played)
+        with patch.object(self.launcher.time, "time", lambda: now + 4): self.window.tick_playing()
+        self.assertEqual((first.line.text(), first.played.text()), ("Running for 1:04", "3 h 38 min 9 s played"))
+        played["session"]["background"] = True
+        self.assertEqual(self.launcher.time_played(played, now + 60), "3 h 38 min played")
 
     def test_a_running_apps_new_state_shows_without_waiting_for_the_poll(self):
         from android_sessions import publish
@@ -3491,16 +3501,18 @@ echo "$2" | tr -d , > {limit}; echo "saved"; echo "Note: something overrides thi
         self.settle(lambda: not self.window.refreshing)
         refreshed = []
         self.window.refresh = lambda: refreshed.append(1)
-        def tick(minimized, active, age, running=False):
+        def tick(minimized, active, age, state="stopped"):
             self.window.isMinimized, self.window.isActiveWindow = (lambda: minimized), (lambda: active)
-            self.window.apps = [self.app(1, state="running" if running else "stopped")]
+            self.window.apps = [self.app(1, state=state)]
             self.window.polled = time.monotonic() - age
             self.window.tick()
         tick(True, False, 99); self.assertEqual(refreshed, [])          # minimized: never
         tick(False, False, 5); self.assertEqual(refreshed, [])          # idle and background: wait 10 s
         tick(False, False, 11); self.assertEqual(len(refreshed), 1)
         tick(False, True, 2); self.assertEqual(len(refreshed), 2)       # focused: every 1.5 s
-        tick(False, False, 2, running=True); self.assertEqual(len(refreshed), 3)   # a running game is watched
+        tick(False, False, 2, "starting"); self.assertEqual(len(refreshed), 3)     # and while an app starts
+        tick(False, False, 2, "running"); self.assertEqual(len(refreshed), 3)      # a running game's folder is watched instead
+        tick(False, False, 11, "running"); self.assertEqual(len(refreshed), 4)
 
     def test_installs_queue_one_at_a_time_and_report_failures(self):
         files = []

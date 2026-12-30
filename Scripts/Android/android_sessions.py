@@ -615,7 +615,8 @@ class Session:
 
     def snapshot(self):
         with self.lock:
-            return dict(self.data, elapsed_seconds=round(time.monotonic() - self.started, 2),
+            now = 0 if self.in_front_since is None else time.monotonic() - self.in_front_since     # since the last update
+            return dict(self.data, played_seconds=round(self.played + now, 1), played_at=time.time(), elapsed_seconds=round(time.monotonic() - self.started, 2),
                         stop_requested=self.stop.is_set())
 
     def check(self):

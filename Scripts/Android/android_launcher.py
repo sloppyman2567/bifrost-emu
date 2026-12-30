@@ -92,9 +92,12 @@ SIGNATURES = (
 LOGCAT = re.compile(r"^\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+\d+\s+\d+\s+[VDIWEF]\s+")
 
 
-def time_played(app):
-    """How long an app was played, for its card; empty for one that never was (or was too short to say)."""
-    seconds = app.get("played_seconds") or 0
+def time_played(app, now=None):
+    """How long an app was played, for its card; empty for one that never was (or was too short to say). Counts while the app is in
+    front, as "Running for" does (tick_playing)."""
+    seconds, session = app.get("played_seconds") or 0, app["session"]
+    if seconds and session.get("state") == "running" and not session.get("background") and session.get("played_at"):
+        return android_playtime.exact(seconds + (time.time() if now is None else now) - session["played_at"]) + " played"
     return android_playtime.span(seconds) + " played" if seconds >= 60 else ""
 
 
@@ -178,12 +181,14 @@ def poll_wait(minimized, active, busy):
 
 def activity_line(app, now=None):
     """Second line of a card, and of the console's hero: the latest session in a few words, and whether it needs attention.
-    A running session's time is in seconds, which the library counts (tick_playing)."""
+    A running session's time is in seconds, which the library counts (tick_playing), and stands still in the background."""
     now = time.time() if now is None else now
     session = app["session"]; state = session.get("state", "stopped"); started = session.get("started_at")
     if state == "running" and session.get("background") and not session.get("stop_requested"): return "In the background", ""
     if state == "running" and started and not session.get("stop_requested"):
-        return "Running for " + playing_span(now - started), ""
+        played, asked = session.get("played_seconds"), session.get("played_at")
+        # A session started by an older version does not say how long it was in front.
+        return "Running for " + playing_span(now - started if played is None or asked is None else played + now - asked), ""
     if state in ACTIVE: return STATES["stopping" if session.get("stop_requested") else state], ""
     if state in FAILED + ("exited",) and (ending := session_ending(session)): return ending[0], "problem"
     if started: return "Opened " + clock(started, now), ""
@@ -2600,6 +2605,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 if card.app["session"].get("state") != "running": continue
                 text, _ = activity_line(card.app)
                 if text != card.line.text(): card.line.setText(text)
+                if card.played.text() != (played := time_played(card.app) or " "): card.played.setText(played)
 
         def tick_hero(self):
             """Keep the hero's running time counting between polls; nothing else about the app changes every second."""
@@ -3399,7 +3405,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
 
         def tick(self):
             """Poll the library, less often when nothing is happening and not at all when minimized."""
-            busy = bool(self.pending) or any(a["session"].get("state") in ACTIVE for a in self.apps)
+            # An app that runs is not a reason to ask often: its folder tells (watch_sessions), and a listing takes CPU time from it.
+            busy = bool(self.pending) or any(a["session"].get("state") in ACTIVE and a["session"]["state"] != "running" for a in self.apps)
             wait = poll_wait(self.isMinimized() or not self.isVisible(), self.isActiveWindow(), busy)
             if wait is not None and not self.refreshing and time.monotonic() - self.polled >= wait: self.refresh()
             if self.big: self.clock.setText(time_of_day(time.localtime()))

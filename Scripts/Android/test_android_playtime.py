@@ -52,6 +52,9 @@ class PlaytimeTests(unittest.TestCase):
             for seconds, change in ((5, dict(state="running")), (60, dict(background=True)), (500, dict(background=False)),
                                     (30, {}), (10, dict(state="stopping")), (3, dict(state="closed", ended_at=time.time()))):
                 clock[0] += seconds; session.update(**change)
+                if change.get("background") is False:
+                    clock[0] += 7; self.assertEqual(session.snapshot()["played_seconds"], 67); clock[0] -= 7
+        self.assertEqual(playtime.summary(self.app, dict(session.data, played_seconds=130, played_at=1))["seconds"], 130)
         self.assertEqual(json.loads((session.directory / "session.json").read_text())["played_seconds"], 100)
         self.assertEqual(playtime.summary(self.app)["seconds"], 100)
 

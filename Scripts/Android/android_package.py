@@ -882,7 +882,7 @@ def installed_apps(state, *, only=None, sessions=True):
                            "installed_at": metadata.get("installed_at"), "system": bool(metadata.get("system")),
                            "requester": metadata.get("requester"),
                            "launcher": metadata["launcher"]["kind"], "session": session,
-                           "played_seconds": round(android_playtime.summary(app)["seconds"]) if sessions else None})
+                           "played_seconds": round(android_playtime.summary(app, session)["seconds"], 1) if sessions else None})
         except (OSError, ValueError, KeyError) as error:
             result.append({"package": app.name, "label": app.name, "error": str(error),
                            "session": {"state": "invalid"}})

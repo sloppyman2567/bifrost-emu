@@ -67,10 +67,12 @@ def add(total, record):
     total["days"][day] = total["days"].get(day, 0) + seconds
 
 
-def summary(app):
-    """An app's totals, with the sessions that are not in its file yet: one that runs now, or from an older version."""
+def summary(app, live=None):
+    """An app's totals, with the sessions that are not in its file yet: one that runs now, or from an older version. `live`: what
+    the session that runs says now (Session.snapshot); its record is up to a minute old."""
     total = load(app)
-    for record in records(app, total["counted"]).values(): add(total, record)
+    for name, record in records(app, total["counted"]).items():
+        add(total, live if live and live.get("played_at") and live.get("session_id") == name else record)
     return total
 
 
@@ -110,6 +112,12 @@ def everything(state, apps):
         del total["counted"]
         result.append(dict(total, package=name, label=(app or {}).get("label") or total["label"] or name, installed=app is not None))
     return sorted(result, key=lambda total: (-total["seconds"], total["package"]))
+
+
+def exact(seconds):
+    """With the seconds, for a time that counts on the screen."""
+    hours, minutes, seconds = int(seconds) // 3600, int(seconds) // 60 % 60, int(seconds) % 60
+    return (f"{hours} h " if hours else "") + (f"{minutes} min " if hours or minutes else "") + f"{seconds} s"
 
 
 def span(seconds):
