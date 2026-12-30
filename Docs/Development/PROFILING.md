@@ -20,7 +20,7 @@ BIFROST_JIT_DISK_CACHE_DIR="$cache" ./bifrost-emu -v --jit-disk-cache ./program
 
 A background thread saves the code. `BIFROST_JIT_DISK_CACHE_DRAIN=1` makes the first run wait for it before
 exiting, so leave it out when you time that run. Let each run exit normally. Check `recorded` on the first run and `hits` on the second
-in `[JIT] disk cache:`. A hit skips Lean compilation, not validation or later
+in `[JIT] disk cache:`. A hit skips the block's first translation, not validation or later
 [Carry promotion](../../External/frostjit/Docs/JIT.md#persistent-translation-cache). The usual cache is under
 `$XDG_CACHE_HOME/bifrost/jit` or `~/.cache/bifrost/jit`.
 
@@ -86,7 +86,7 @@ count what generated code retires, not dispatches. When `-v` or `BIFROST_STATS_P
 two-instruction counter in every block entry (after the chain-skip entry, so chained edges count too) and in every
 self-loop back edge, and the dispatcher folds it into the JIT's totals; without either nothing is emitted and nothing is
 paid, so `BIFROST_PROF`'s sampler keeps its profile free of the counters. The counting code runs in the measured run: on
-CoreMark it costs about 15 %, so the rate it gives is a floor. The figure is exact for Lean code; blocks served from
+CoreMark it costs about 15 %, so the rate it gives is a floor. The figure is exact for quick start and Lean blocks that run to their end; blocks served from
 the persistent cache use the same counter setting as the current process. A Carry path that leaves through a
 side exit can charge the unexecuted tail because entry counts cover the whole block. A promotion trip itself runs
 before the counters: only the replacement counts that entry.

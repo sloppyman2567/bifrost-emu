@@ -6,7 +6,7 @@ then lists where each part lives in the source. You don't need to read all of it
 - [The whole picture](#the-whole-picture)
 - [How a program runs](#how-a-program-runs): start-up, system calls, signals, threads, graphics and sound
 - [Guest memory](#guest-memory)
-- [How FrostJIT works](#how-frostjit-works): blocks, registers, threads, code changes, a full cache, bad memory accesses
+- [How FrostJIT works](#how-frostjit-works): tiers, blocks, registers, threads, code changes, a full cache, bad memory accesses
 - [Source map](#source-map): which folder holds what
 
 The [JIT guide](../../External/frostjit/Docs/JIT.md) has the rules for changing the compiler. Read it before you do.
@@ -17,6 +17,7 @@ A few words come up all the time:
 |---|---|
 | Guest, host | The ARM64 program being run, and the x86_64 machine it runs on |
 | Block | A short run of guest instructions that FrostJIT translates and runs as one piece |
+| Tier | One of the four ways FrostJIT translates a block, from quick to thorough |
 | Dispatcher | The C++ code that finds the block for the current guest address and runs it (`FrostJIT::run_block`) |
 | Publish, retire | Put a finished block in the shared tables so threads can run it, and take it out again |
 | Chain | Jump from one block straight to the next without going back to the dispatcher |
@@ -142,25 +143,82 @@ use it, so change them together.
 
 ## How FrostJIT works
 
-FrostJIT translates a block the first time the guest reaches it, keeps the result and runs that from then on.
+FrostJIT translates a block the first time the guest reaches it, keeps the result and runs that from then on. Code that
+runs often is translated again, and better.
+
+### The tiers
+
+A lot of code runs only a few times, so the first translation is quick and later ones try harder. FrostJIT has four ways to
+translate a block, called tiers:
+
+```mermaid
+flowchart LR
+    New["New code"] --> Covered{"Quick start<br/>covers it?"}
+    Covered -->|yes| Quick["Quick start"]
+    Covered -->|no| Lean["Lean"]
+    Quick -->|"2,048 entries"| Carry["Carry"]
+    Lean -->|"2,048 entries"| Carry
+    Carry -->|"path goes on<br/>(only with regions on)"| Region["Region"]
+```
+
+| Tier | Gets | A block holds | On by default |
+|---|---|---|---|
+| Quick start | New code it covers | Up to 64 instructions, no further than the first branch | Yes |
+| Lean | New code quick start doesn't cover | Up to 32 instructions, or 64 for a loop | Always |
+| Carry | Blocks entered 2,048 times | Up to 64 instructions, past up to six forward conditional branches | Yes |
+| Regions | Hot paths that go on where a Carry block ends | Up to 128 instructions, through calls and returns | No |
+
+- **Quick start** turns each instruction into x86 on its own, without IR, optimizer or register allocator. A program that is
+  mostly new code runs about three times faster with it. The code itself is slower than Lean's. It covers the common integer, memory,
+  branch and scalar floating-point instructions and a few vector ones. Any other instruction ends the block.
+- **Lean** uses the full compiler, with IR and optimizer. A block ends at a branch or a system call, where another block already
+  starts, or when it gets too long (32 instructions, or two that need the interpreter). A short loop back to its own start may be twice
+  as long. It stays one block, so repeating it is one jump. In a program with several threads, a loop of up to 12 plain integer
+  instructions that runs for many passes gets its body twice, so it checks half as often whether it has to stop.
+- **Carry** is the same compiler with more freedom. A block goes on past forward conditional branches, whose other sides become exits
+  from the middle of the block. It can also follow a short jump, or one call and its return. Longer blocks help because guest
+  registers can stay in x86 registers across what used to be a block edge. A Lean block that Carry wouldn't change stays as it is.
+- **Regions** are longer Carry blocks (`BIFROST_REGIONS=1`). A region follows calls up to 8 deep, their returns, jumps and the usual
+  target of an indirect branch. It ends at a backward branch, or where fewer than half of its passes would still be on the path.
+
+### How a block moves up
+
+Every quick start block, and every Lean block that Carry would change, counts its entries. When the 2,048 are used up,
+`carry_promote()` in `HotSide.cpp` retires the block, and the next visit translates it with Carry.
+
+Carry has to know which side of a branch is the common one. Quick start blocks also count how often the branch at their end was
+taken. `carry_promote()` reads those counts along the path ahead, so Carry can follow the right side in its first translation.
+
+If a branch has no count, the Carry block counts its own exits for 1,024 passes. If one of them turns out to be the common path,
+the block is translated again to follow that side. This happens at most three times.
+
+With regions on, quick start blocks also note where the indirect branch at their end usually goes. If the counts cover the
+path, the first Carry translation is already the region. If not, a Carry block that looks worth it counts another 1,024 entries
+first.
+
+The [JIT guide](../../External/frostjit/Docs/JIT.md#tiers) has the details and the switches.
 
 ### From guest code to x86 code
 
 ```mermaid
 flowchart TB
-    Miss["No block for this address"] --> Form["1. Form the block<br/>decode, build IR"]
+    Miss["No block for this address"] --> New{"New code that<br/>quick start covers?"}
+    New -->|yes| Quick["Quick start<br/>decode, write x86"]
+    New -->|no| Form["1. Form the block<br/>decode, build IR"]
     Form --> Mostly{"Mostly instructions<br/>it can't translate?"}
     Mostly -->|yes| Interp["Mark it: always interpret"]
     Mostly -->|no| Opt["2. Optimize the IR"]
     Opt --> Plan["3. Plan frame, registers<br/>and each operation"]
     Plan --> Emit["4. Emit entry, body,<br/>exits and cold code"]
     Emit --> Pub["5. Publish and chain"]
+    Quick --> Pub
     Pub --> Run["Run"]
     Run -->|"entered 2,048 times"| Carry["Translate again with Carry"]
     Carry --> Form
 ```
 
-`translate_block()` in `BlockCompiler.cpp` runs these stages, and `BlockBuild` is the struct they share. The entry code is
+`translate_block()` in `BlockCompiler.cpp` runs these stages, and `BlockBuild` is the struct they share. Lean, Carry and regions
+take all five. Quick start (`QuickStart.cpp`) has one stage of its own in place of the first four. The entry code is
 written before the plan for each operation is made, since that plan depends on which registers a loop keeps.
 
 | Stage | What happens | Files |
@@ -174,26 +232,6 @@ written before the plan for each operation is made, since that plan depends on w
 The IR is a flat list of small operations such as "load guest register", "add" and "store to memory". `IR/Ops.def` has
 one row for each, saying what it reads, what it writes and what the optimizer may assume. The passes ask that table
 instead of keeping their own lists.
-
-### Lean and Carry
-
-A lot of code runs only a few times, so the first translation is quick and later ones try harder. Both use the same compiler.
-
-- **Lean** comes first. A block ends at a branch or a system call, where another block already starts, or when it gets too
-  long (32 instructions, or two that need the interpreter). A short loop back to its own start may be twice as long. It
-  stays one block, so repeating it is one jump. In a program with several threads, a loop of up to 12 plain integer
-  instructions that runs for many passes gets its body twice, so it checks half as often whether it has to stop.
-- **Carry** is for hot blocks. After 2,048 entries, a block that would come out differently is translated again, now with
-  up to 64 instructions. It goes on past up to six conditional branches, whose other sides become exits from the middle of
-  the block. It can also follow a short jump, or one call and its return.
-- A Carry block with such exits counts how often each one is taken during its first 1,024 passes. If an exit turns out to
-  be the common path, the block is translated again to follow that side. This happens at most three times.
-
-Most new code gets an even simpler translation in front of Lean, called quick start (`BIFROST_QUICK_START=0` turns it off).
-`QuickStart.cpp` turns each instruction into x86 on its own, without IR. A program that is mostly new code then
-runs about three times faster. The code itself is slower, and Carry replaces it after the same 2,048 entries.
-
-Longer blocks help because guest registers can stay in x86 registers across what used to be a block edge.
 
 ### Registers
 
@@ -217,6 +255,9 @@ that rule:
 A loop keeps its busiest guest registers in fixed x86 registers from one pass to the next. A block can also leave copies
 of guest registers in x86 registers for the block it chains to, which then skips loading them.
 
+Quick start keeps no registers for a loop and passes none to the next block. It holds them only to save loads, and stores its
+results in the `CPU` object before the block can be left.
+
 ### Getting to the next block
 
 From cheapest to most expensive:
@@ -225,7 +266,7 @@ From cheapest to most expensive:
 2. **A chained jump.** The next address is known, so the exit jumps straight there.
 3. **An indirect branch** (`RET`, `BR`, `BLR`). Translated code looks the target up in a small table that belongs to the
    thread. With many threads, a `RET` that goes back to the call it belongs to skips the table: the call was a host
-   `call`, and the `RET` is a host `ret`.
+   `call`, and the `RET` is a host `ret`. Inside a region, a branch to its usual target is one compare.
 4. **The dispatcher.** It tries the last block it ran, then a per-thread cache, then the shared table under a read lock.
 5. **A translation**, if there's no block yet.
 
@@ -306,8 +347,9 @@ the guest would have had.
 
 ### Between launches
 
-`--jit-disk-cache` saves Lean translations of code that came from files, so the next launch can load them. It's
-experimental and off by default. See the [JIT guide](../../External/frostjit/Docs/JIT.md#persistent-translation-cache).
+`--jit-disk-cache` saves Lean translations of code that came from files, so the next launch can load them instead of
+translating with quick start or Lean. A loaded block gets Carry after 5,120 entries. The cache is experimental and off by
+default. See the [JIT guide](../../External/frostjit/Docs/JIT.md#persistent-translation-cache).
 
 ### Adding an instruction
 
@@ -316,7 +358,10 @@ experimental and off by default. See the [JIT guide](../../External/frostjit/Doc
 2. If it's worth translating, build it from existing IR operations in `IR/Translate/`.
 3. If those can't express it, add a row to `Ops.def`, a factory in `Factories.hpp`, a check in `Validate.cpp` and the x86
    code in `CodeGen/`.
-4. Add a guest test and run `make verify`, which compares FrostJIT with the interpreter.
+4. If new code uses it a lot, teach quick start too (`covers()` and `emit()` in `QuickStart.cpp`). Without that, a block that starts
+   with it is a Lean block.
+5. Add a guest test and run `make verify`, which compares translated code with the interpreter. Quick start is off in that
+   comparison: `Scripts/Testing/test_jit_quick_start.sh` covers it.
 
 ### FrostJIT's folders
 
@@ -328,10 +373,10 @@ few tests include it, so changing it doesn't rebuild everything else. The core i
 | Folder | What it holds |
 |---|---|
 | `IR/` | `Ops.def` (every operation), `OpInfo.hpp` (the lookup table made from it), `IR.hpp`, the typed parameters (`Parameters.hpp`, `Factories.hpp`), `Translate/` and `Passes/` |
-| `Compiler/` | The stages of a translation, side exits, flags and calls to C++ helpers. `BlockAnalysis.cpp` predicts interpreter steps and finds flag writes nobody reads. `VerificationStores.cpp` serves only `BIFROST_JIT_VERIFY` |
+| `Compiler/` | The stages of a translation, quick start (`QuickStart.cpp`), side exits, flags and calls to C++ helpers. `BlockAnalysis.cpp` predicts interpreter steps and finds flag writes nobody reads. `VerificationStores.cpp` serves only `BIFROST_JIT_VERIFY` |
 | `CodeGen/` | x86 code for each operation: `Integer/` (arithmetic, memory, branches, atomics), `FloatSIMD/`, and `Native/` for vector instructions and structure loads that pass through the IR whole |
 | `RegisterAlloc/`, `Backend/` | The register allocator, the x86 encoder, CPU feature detection and the list of register roles |
-| `Carry/` | Hot-block profiles and the switch to Carry (`HotSide.cpp`), and a report of hot loops (`LoopReport.cpp`) |
+| `Carry/` | What decides when a block moves up a tier: entry and exit counts, the switch to Carry and to regions (`HotSide.cpp`, `CarryProfile.hpp`), the rules for short loops (`HotLoop.hpp`), and a report of hot loops (`LoopReport.cpp`) |
 | `Runtime/Dispatch/` | The dispatcher, per-thread caches, calls from translated code into the interpreter, and stopping loops |
 | `Runtime/CodeCache/` | The code buffer, the block tables and their containers (`GrowingTables.hpp`, `CodeIndex.hpp`, `PcFilter.hpp`), compiling on several threads, retiring, and reusing old code (`CodeRecycling.cpp`, `Generations.cpp`) |
 | `Runtime/DiskCache/` | The cache between launches: recording, relocation and the files |
