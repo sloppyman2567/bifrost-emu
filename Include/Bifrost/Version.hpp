@@ -279,6 +279,7 @@ namespace arm64emu {
 //   choose their code better and keep the host's return predictor in step; see CHANGELOG.md.
 // 2.6.0 (2026-12-29): Firefox's pages stay visible and reach the window in one copy, values survive a stop at an interpreted
 //   instruction such as AES, and the optional instructions of Apple's M1; see CHANGELOG.md.
-constexpr const char* VERSION  = "2.6.0";
+// 2.6.1 (2026-12-29): Umamusume JP is playable, and Open keeps the focus on its app in the library.
+constexpr const char* VERSION  = "2.6.1";
 constexpr const char* CODENAME = "bifrost-emu";
 } // namespace arm64emu

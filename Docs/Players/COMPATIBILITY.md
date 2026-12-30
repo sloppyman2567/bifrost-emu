@@ -1,9 +1,10 @@
 # What has been run
 
-**25 Android games recorded (2026-12-29): 22 playable** on bifrost-emu. Animal Revolt Battle Simulator **starts**, and
+**26 Android games recorded (2026-12-29): 23 playable** on bifrost-emu. Animal Revolt Battle Simulator **starts**, and
 **2 are blocked** (Roblox, TrickCal).
-Of the Linux games, **4 of 5 are playable**; Teeworlds only reaches its menu. Umamusume counts once, through its Global
-client; its JP client is playable too. Apps such as YouTube and Firefox are not counted.
+Of the Linux games, **4 of 5 are playable**; Teeworlds only reaches its menu. Umamusume counts twice, as its Global and
+JP versions. JP is playable for now: an update to the game could bring its device check back and block it again.
+Apps such as YouTube and Firefox are not counted.
 
 The app library and `asgard compat` read the Android statuses from
 [`Scripts/Android/compatibility.json`](../../Scripts/Android/compatibility.json), and [`Apps/`](../Apps/) has longer pages for some games.

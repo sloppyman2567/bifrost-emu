@@ -8,6 +8,13 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
+## [2.6.1] — The Japanese Umamusume is playable (2026-12-29)
+
+- **The Japanese version of Umamusume is playable**, tried with version 2.34.0 and a new account. Older versions stopped at a device
+  check when they connected, and this one doesn't ask for it. That's the game's doing, so an update to it could block it again.
+- **Open no longer jumps to Settings.** After you clicked **Open** in the desktop layout, the settings button beside it looked selected.
+  The app stays selected now.
+
 ## [2.6.0] — Firefox pages stay visible, and secure connections hold (2026-12-29)
 
 - **Firefox works.** Pages, videos, downloads, uploads and signing in to a Google account have all been tried. It has the new label
