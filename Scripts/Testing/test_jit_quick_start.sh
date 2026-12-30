@@ -39,7 +39,7 @@ for fixture in jit_return_ring jit_late_registers jit_nzcv_fault jit_carry_follo
 done
 for path in "$UNIT"/jit_*.elf; do
     fixture=$(basename "$path" .elf)
-    [[ $fixture != jit_disk_cache_relocated ]] || continue  # needs arguments (test_jit_disk_cache.sh)
+    [[ $fixture != jit_disk_cache_relocated && $fixture != jit_disk_cache_order ]] || continue  # need arguments (test_jit_disk_cache.sh)
     while (($(jobs -rp | wc -l) >= limit)); do wait -n || true; done
     start "$fixture-lean" "$fixture" none BIFROST_QUICK_START=0
 done

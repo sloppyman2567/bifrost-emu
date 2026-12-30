@@ -18,6 +18,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
   instructions. Some older Intel processors have no SHA ones; SHA stays as fast as it was there.
 - **Short search loops run faster.** Code that looks through a list one entry at a time takes 5 to 35% less time a step in our tests. Games do
   a lot of that, but we haven't measured one yet.
+- **The JIT disk cache loads code in groups** instead of one piece at a time. If you use that cache, an app starts a little faster from the
+  second time on: about 5% less processor time in our test with one of Android's own programs.
 - The CPU core is now **FrostJIT 1.5.5**, with these speedups.
 - **Umamusume gets its full 30 FPS on fast screens.** On a 165 Hz screen it only reached 27. Both versions of it, and The Battle Cats, now use the **60 Hz**
   frame rate setting by default. If you chose a frame rate yourself, it stays.

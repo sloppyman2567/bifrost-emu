@@ -122,7 +122,10 @@ bool FrostJIT::compile_entry(ExecutionContext& emu, uint64_t pc, BlockEntry& out
         // ST code patches published instructions and toggles W^X; keep the
         // whole compile under the exclusive lock.
         clock.wait([&] { lock_table(); });
-        if (!copy_locked()) translate_block(emu, pc);
+        if (!copy_locked()) {
+            translate_block(emu, pc);
+            load_ahead_locked();
+        }
         const bool found = copy_locked();
         blocks_mutex_.unlock();
         return found;

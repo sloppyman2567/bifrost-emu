@@ -309,6 +309,11 @@ A new history section can make an older "not measured" or "next section" line wr
   under a PC that didn't come through there. The interpreter drops the tag at the branch. `jit_wild_pointer` covers both.
 - The disk cache's per-block record is `NativeBody`, packed by `pack_body` and read by `unpack_body` (`CacheRecording.cpp`); bump the
   format version in `PersistentCache.cpp` (and `test_jit_disk_cache.sh`) when it or a recorded slot's encoding changes.
+- `load_ahead` (`CacheRecording.cpp`) installs records nobody has asked for yet, after the block that was asked for is in the table. Each goes through
+  the same checks and publication as any other (`load_ahead_shared`: raced or invalidated ones are dropped, and end the group). It must not make a
+  full code cache recycle, read guest code other than through `read_mapped_code` (the file may have shrunk), or load a pc the program has been at
+  (`block_starts_`, `carry_hot_starts_`). In `-v`, `ahead` counts them; they are part of `hits`. `jit_disk_cache` covers it
+  (`jit_disk_cache_order.c`).
 - A pair (`LDP`/`STP`/`LDPSW`) uses the native guarded path. Its translation must
   complete every load before writing any architectural register (and write the base
   last), and a store pair must write none: a fault on the second half restarts the

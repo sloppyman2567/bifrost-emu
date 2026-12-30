@@ -1,8 +1,8 @@
 // PersistentCache.cpp — storage of the experimental cross-launch JIT cache.
 //
 // <cache>/<app>/<fingerprint>/main.bin holds compacted records followed by a
-// key-sorted index that lookups binary-search in place; the record found is
-// read with pread, never mapped (fault-around would keep 64 KiB around every
+// key-sorted index that lookups binary-search in place; the record found, and
+// those after it that next() is asked for, are read with pread, never mapped (fault-around would keep 64 KiB around every
 // read resident in the process and its fork children). Each process appends
 // what it records (and batched touches of records it used) to its own
 // seg-<pid>-<n>.bin, holding a shared flock on it while it lives. A starting
@@ -551,11 +551,9 @@ bool PersistentCache::read_segment_index(int fd, uint64_t size, std::vector<Inde
     return true;
 }
 
-// Reads the record at `offset` of a cache file of `size` bytes into the calling thread's buffer, or nullptr when no
-// whole record is there.
-// The index length avoids a separate header read. Treat it only as a hint: bound
-// the allocation, then check the actual header before exposing any bytes.
-static const CacheRecordHeader* read_record(uint64_t input_id, int fd, uint64_t offset, uint64_t size, uint32_t bytes) {
+// `bytes` bytes at `offset` of a cache file of `size` bytes in the calling thread's buffer, or nullptr. A read takes `ahead` bytes
+// if the file has them, for what is asked for next.
+static const uint8_t* read_file(uint64_t input_id, int fd, uint64_t offset, uint64_t size, uint32_t bytes, uint32_t ahead) {
     thread_local std::vector<uint8_t> buffer;
     if (fd < 0 || offset < sizeof(CacheFileHeader) || offset % 8 || offset > size ||
         bytes < sizeof(CacheRecordHeader) || bytes % 8 || bytes > size - offset || bytes > (16u << 20))
@@ -573,8 +571,7 @@ static const CacheRecordHeader* read_record(uint64_t input_id, int fd, uint64_t 
     const bool same = window.input_id == input_id && window.fd == fd;
     const bool adjacent = same && window.next == offset;
     if (!same || offset < window.start || offset + bytes > window.start + window.length) {
-        constexpr size_t kReadAhead = 8192;
-        const size_t want = adjacent && bytes < kReadAhead ? std::min<uint64_t>(kReadAhead, size - offset) : bytes;
+        const size_t want = adjacent && bytes < ahead ? std::min<uint64_t>(ahead, size - offset) : bytes;
         window = {};
         if (buffer.size() < want) buffer.resize(want);
         size_t done = 0;
@@ -587,26 +584,54 @@ static const CacheRecordHeader* read_record(uint64_t input_id, int fd, uint64_t 
         window = {input_id, fd, offset, 0, done};
     }
     window.next = offset + bytes;
-    const auto* r = reinterpret_cast<const CacheRecordHeader*>(buffer.data() + (offset - window.start));
-    return r->magic == CacheRecordHeader::kMagic && r->size == bytes ? r : nullptr;
+    return buffer.data() + (offset - window.start);
+}
+constexpr uint32_t kReadAhead = 8192, kGroupReadAhead = 32768;
+// The record at `offset`, or nullptr when no whole record is there.
+// The index length avoids a separate header read. Treat it only as a hint: bound
+// the allocation, then check the actual header before exposing any bytes.
+static const CacheRecordHeader* read_record(uint64_t input_id, int fd, uint64_t offset, uint64_t size, uint32_t bytes,
+                                            uint32_t ahead = kReadAhead) {
+    const auto* r = reinterpret_cast<const CacheRecordHeader*>(read_file(input_id, fd, offset, size, bytes, ahead));
+    return r && r->magic == CacheRecordHeader::kMagic && r->size == bytes ? r : nullptr;
 }
 
-const CacheRecordHeader* PersistentCache::find(uint64_t file_key, uint64_t file_offset, bool mt) const {
+const CacheRecordHeader* PersistentCache::next(Place& place) const {
+    while (place.offset < place.end) {
+        const uint64_t at = place.offset;
+        const auto* h = reinterpret_cast<const CacheRecordHeader*>(
+            read_file(input_id_, place.fd, at, place.end, sizeof(CacheRecordHeader), kGroupReadAhead));
+        if (!h || h->magic != CacheRecordHeader::kMagic || h->size < sizeof(CacheRecordHeader)) break;
+        const uint32_t size = h->size;
+        const bool native = h->kind == kRecordNative;
+        place.offset = at + size;
+        if (!native) continue;
+        if (const CacheRecordHeader* r = read_record(input_id_, place.fd, at, place.end, size, kGroupReadAhead)) return r;
+        break;
+    }
+    place = {};
+    return nullptr;
+}
+
+const CacheRecordHeader* PersistentCache::find(uint64_t file_key, uint64_t file_offset, bool mt, Place* place) const {
     const uint64_t key = index_key(file_key, file_offset, mt);
     const CacheRecordHeader* r = nullptr;
+    Place at;
     auto seg = std::lower_bound(segment_index_.begin(), segment_index_.end(), key,
                                 [](const SegmentEntry& e, uint64_t k) { return e.key < k; });
     if (seg != segment_index_.end() && seg->key == key) {
-        r = read_record(input_id_, segment_fds_[seg->file].first, seg->offset,
-                        segment_fds_[seg->file].second, seg->size);
+        at = {segment_fds_[seg->file].first, seg->offset, segment_fds_[seg->file].second};
+        r = read_record(input_id_, at.fd, at.offset, at.end, seg->size);
     } else if (main_count_) {
         const IndexEntry* e = std::lower_bound(main_index_, main_index_ + main_count_, key,
                                                [](const IndexEntry& x, uint64_t k) { return x.key < k; });
-        if (e != main_index_ + main_count_ && e->key == key && e->offset >= sizeof(CacheFileHeader))
-            r = read_record(input_id_, main_fd_, e->offset,
-                            reinterpret_cast<const uint8_t*>(main_index_) - main_, e->size);
+        if (e != main_index_ + main_count_ && e->key == key && e->offset >= sizeof(CacheFileHeader)) {
+            at = {main_fd_, e->offset, static_cast<uint64_t>(reinterpret_cast<const uint8_t*>(main_index_) - main_)};
+            r = read_record(input_id_, at.fd, at.offset, at.end, e->size);
+        }
     }
     if (!r || r->file_key != file_key || r->file_offset != file_offset || (r->mt != 0) != mt) return nullptr;
+    if (place) *place = {at.fd, at.offset + r->size, at.end};
     return r;
 }
 
@@ -929,10 +954,10 @@ void PersistentCache::dump_stats() const {
     }
     fprintf(stderr, "[JIT] disk cache files: mapped=%.1f MiB resident=%.1f MiB\n",
             double(mapped) / (1024.0 * 1024.0), double(resident) / (1024.0 * 1024.0));
-    fprintf(stderr, "[JIT] disk cache: hits=%llu misses=%llu rejected=%llu recorded=%llu (%.1f MiB) "
+    fprintf(stderr, "[JIT] disk cache: hits=%llu ahead=%llu misses=%llu rejected=%llu recorded=%llu (%.1f MiB) "
                     "unrecordable=%llu verify_mismatches=%llu verify_other_shape=%llu over_budget=%llu "
                     "typed=%llu typed_mismatches=%llu indexed=%zu+%zu dir=%s\n",
-            (unsigned long long)hits.load(), (unsigned long long)misses.load(),
+            (unsigned long long)hits.load(), (unsigned long long)ahead.load(), (unsigned long long)misses.load(),
             (unsigned long long)rejected.load(), (unsigned long long)recorded.load(),
             double(recorded_bytes.load()) / (1024.0 * 1024.0), (unsigned long long)unrecordable.load(),
             (unsigned long long)verify_mismatches.load(), (unsigned long long)verify_other_shape.load(),

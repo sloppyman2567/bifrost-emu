@@ -36,6 +36,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <link.h>
 #include <string>
 #include <sys/mman.h>
@@ -775,16 +776,86 @@ uint64_t (*FrostJIT::install_cached(ExecutionContext& emu, uint64_t start_pc))(C
         return nullptr;
     };
     if (disk_cache_->mode() != PersistentCache::Mode::On) return miss(disk_cache_->misses);
-    const CacheRecordHeader* h = disk_cache_->find(origin.file_key, origin.file_offset, mt);
+    PersistentCache::Place place;  // past the record
+    const CacheRecordHeader* h = disk_cache_->find(origin.file_key, origin.file_offset, mt, &place);
     if (!h || h->kind != kRecordNative) return miss(disk_cache_->misses);
-    if (!PersistentCache::valid(h)) return miss(disk_cache_->rejected);  // damaged on disk
+    const uint64_t at = place.offset - h->size;
+    uint64_t (*fn)(CPU*, ExecutionContext*) = nullptr;
+    const CachedBlock result = install_record(h, start_pc, fn);
+    if (result == CachedBlock::Unusable) return miss(disk_cache_->rejected);
+    if (result != CachedBlock::Installed) return nullptr;
+    AheadState& a = ahead_;
+    const uint64_t bias = start_pc - origin.file_offset;
+    auto* known = std::find_if(a.origins, std::end(a.origins), [&](const auto& o) { return o.key == origin.file_key; });
+    if (known == std::end(a.origins)) known = &a.origins[a.next_origin++ % AheadState::kOrigins];
+    *known = {origin.file_key, bias};
+    // A block that the last group had to leave out says nothing about where the program goes.
+    if (a.last.fd == place.fd && a.first <= at && at < a.last.offset) return fn;
+    // The next group (load_ahead) is twice as long as the last if the program went on about where that one ended. After a jump in
+    // the file there is none, so a run in another order loads little in vain.
+    constexpr uint64_t kNear = 1024;  // bytes, about three records
+    const bool goes_on = a.last.fd == place.fd && a.last.offset <= at && at - a.last.offset <= kNear;
+    a.group = goes_on ? std::min(kMaxAhead, std::max(1, 2 * a.group)) : 0;
+    a.first = at;
+    a.last = place;
+    a.wanted = true;
+    return fn;
+}
+
+// The blocks that the file holds after the one install_cached has just installed: a program mostly runs its code in the order it
+// ran it in when the records were made, so each of them would come back here on its own a moment later. `publish` takes the block
+// that was installed for a pc and says whether to go on. The caller knows that the translation it asked for is in the table.
+template <class Publish> void FrostJIT::load_ahead(Publish&& publish) {
+    if (!ahead_.wanted) return;
+    ahead_.wanted = false;
+    const bool mt = mt_active();
+    for (int n = 0; n < ahead_.group; ++n) {
+        // Never what makes a full code cache recycle or renew itself.
+        if (core_->recycle_wanted() || core_->renewal_wanted() || code_lease_end_ - code_buf_used_ < kAheadRoom) return;
+        const CacheRecordHeader* h = disk_cache_->next(ahead_.last);
+        if (!h) return;
+        const auto* from = std::find_if(ahead_.origins, std::end(ahead_.origins), [&](const auto& o) { return o.key == h->file_key; });
+        if (from == std::end(ahead_.origins) || (h->mt != 0) != mt) continue;
+        const uint64_t pc = h->file_offset + from->bias;
+        Memory::CodeOrigin origin;
+        if (!guest_memory_->code_origin(pc, origin) || origin.file_key != h->file_key || origin.file_offset != h->file_offset) continue;
+        if (core_->block_starts_.may_contain(pc) || core_->carry_hot_starts_.may_contain(pc)) continue;  // it has been here
+        uint64_t (*fn)(CPU*, ExecutionContext*) = nullptr;
+        if (install_record(h, pc, fn) != CachedBlock::Installed) continue;
+        disk_cache_->ahead.fetch_add(1, std::memory_order_relaxed);
+        if (!publish(pc)) { ahead_.group = 0; return; }
+    }
+}
+
+void FrostJIT::load_ahead_locked() {
+    load_ahead([](uint64_t) { return true; });  // install_record has published it
+}
+void FrostJIT::load_ahead_shared(FrostJIT& compiler) {
+    compiler.discard_staged();
+    compiler.load_ahead([&](uint64_t pc) {
+        compiler.prepare_publication(pc);
+        BlockEntry entry = compiler.staged_entry_;
+        lock_table();
+        const bool raced = blocks_.count(pc) != 0;
+        const bool stale = compiler.staged_entry_invalidated(pc);
+        if (!raced && !stale) adopt_staged(compiler, pc, entry);
+        blocks_mutex_.unlock();
+        if (raced || stale) compiler.rewind_codegen(compiler.staged_start_);
+        compiler.discard_staged();
+        return !raced && !stale;  // raced: another thread is on the same way, and loads the rest
+    });
+}
+
+FrostJIT::CachedBlock FrostJIT::install_record(const CacheRecordHeader* h, uint64_t start_pc,
+                                               uint64_t (*&fn)(CPU*, ExecutionContext*)) {
+    if (!PersistentCache::valid(h)) return CachedBlock::Unusable;  // damaged on disk
     NativeBody& body = body_scratch();
     Unpacker in{reinterpret_cast<const uint8_t*>(h + 1), reinterpret_cast<const uint8_t*>(h) + h->size};
-    if (!unpack_body(body, in)) return miss(disk_cache_->rejected);
+    if (!unpack_body(body, in)) return CachedBlock::Unusable;
     const uint8_t* words = in.bytes(size_t(body.word_count) * 4);
     const uint8_t* dep_words = in.bytes(size_t(body.dep_words) * 4);
     const uint8_t* code = in.bytes(body.code_bytes);
-    if (!in.ok || !body.word_count || !body.code_bytes || body.deps.size() > UINT16_MAX) return miss(disk_cache_->rejected);
+    if (!in.ok || !body.word_count || !body.code_bytes || body.deps.size() > UINT16_MAX) return CachedBlock::Unusable;
     // The code at this address must be what was translated, and executable.
     auto words_match = [&](uint64_t pc, const uint8_t* expect, uint32_t count) {
         const uint64_t bytes = uint64_t(count) * 4, window = guest_memory_->window_size();
@@ -795,7 +866,13 @@ uint64_t (*FrostJIT::install_cached(ExecutionContext& emu, uint64_t start_pc))(C
             const uint8_t f = flags[pg].load(std::memory_order_acquire);
             if ((f & need) != need || (f & Memory::GUEST_PAGE_UFFD_MISSING)) return false;
         }
-        return memcmp(window_base_ + pc, expect, bytes) == 0;
+        // Through the reader that survives a file which another process has cut short: nobody may be about to run this code.
+        uint8_t now[256];
+        for (uint64_t at = 0; at < bytes; at += sizeof now) {
+            const size_t part = std::min<uint64_t>(sizeof now, bytes - at);
+            if (!guest_memory_->read_mapped_code(pc + at, now, part) || memcmp(now, expect + at, part) != 0) return false;
+        }
+        return true;
     };
     bool ok = words_match(start_pc, words, body.word_count);
     const uint8_t* dw = dep_words;
@@ -803,14 +880,14 @@ uint64_t (*FrostJIT::install_cached(ExecutionContext& emu, uint64_t start_pc))(C
         ok = words_match(start_pc + uint64_t(body.deps[i].pc_rel), dw, body.deps[i].count);
         dw += size_t(body.deps[i].count) * 4;
     }
-    if (!ok) return miss(disk_cache_->rejected);
+    if (!ok) return CachedBlock::Unusable;
     // Recorded without gates: only where a compile would leave them out too. Another process may have none of this one's
     // tagged addresses or uncovered missing pages, so the record stays as it is.
     if (body.flags & kUnguarded) {
         for (uint32_t i = 0; i < body.word_count; ++i)
             if (!access_unguarded(start_pc + uint64_t(i) * 4)) {
                 disk_cache_->misses.fetch_add(1, std::memory_order_relaxed);
-                return nullptr;
+                return CachedBlock::NotHere;
             }
         // As a compile does: a host that needs the gates back asks for this count first (unguarded_access_count).
         core_->unguarded_accesses.fetch_add(1, std::memory_order_relaxed);
@@ -827,7 +904,7 @@ uint64_t (*FrostJIT::install_cached(ExecutionContext& emu, uint64_t start_pc))(C
         setup && body.chain_entry_off < body.code_bytes && setup == body.chain_entry_off;
     // This JIT's blocks are entered through the shared setup (enter_), so the recorded one stays out.
     const bool bare = shared_entry();
-    if (bare && (!setup || setup >= body.code_bytes)) return miss(disk_cache_->rejected);
+    if (bare && (!setup || setup >= body.code_bytes)) return CachedBlock::Unusable;
     // Reserve the entry check and the out-of-line trip together. Still
     // check the actual writes below if either emitter grows.
     const size_t required = size_t(body.code_bytes) + (count ? 128 : 0);
@@ -835,7 +912,7 @@ uint64_t (*FrostJIT::install_cached(ExecutionContext& emu, uint64_t start_pc))(C
     if (!ensure_code_space(required) &&
         !((core_ != this || recycles_code_) && code_lease_end_ - code_buf_used_ < kCodeChunk && take_code_lease() &&
           ensure_code_space(required)))
-        return nullptr;
+        return CachedBlock::NotHere;
     make_writable();
     const size_t entry_start = code_buf_used_;
     lean_budget_ = nullptr;
@@ -860,7 +937,7 @@ uint64_t (*FrostJIT::install_cached(ExecutionContext& emu, uint64_t start_pc))(C
         if (code_buf_overflow_ || !ensure_code_space(body.code_bytes - prefix)) {
             rewind_codegen(entry_start);
             make_executable();
-            return nullptr;
+            return CachedBlock::NotHere;
         }
     }
     const size_t block_start = code_buf_used_ - prefix;
@@ -872,7 +949,7 @@ uint64_t (*FrostJIT::install_cached(ExecutionContext& emu, uint64_t start_pc))(C
         if (code_buf_overflow_) {
             rewind_codegen(entry_start);
             make_executable();
-            return nullptr;
+            return CachedBlock::NotHere;
         }
     }
     // Chain edges first: relocations name them.
@@ -932,7 +1009,7 @@ uint64_t (*FrostJIT::install_cached(ExecutionContext& emu, uint64_t start_pc))(C
         mt_edges_.truncate(edge_base);
         make_executable();
         if (!ok) disk_cache_->rejected.fetch_add(1, std::memory_order_relaxed);
-        return nullptr;
+        return CachedBlock::NotHere;
     }
     BlockEntry entry;
     entry.fn = reinterpret_cast<uint64_t (*)(CPU*, ExecutionContext*)>(code_buf_ + entry_start);
@@ -976,7 +1053,8 @@ uint64_t (*FrostJIT::install_cached(ExecutionContext& emu, uint64_t start_pc))(C
         publish_translation(start_pc, entry);
     }
     make_executable();
-    return entry.fn;
+    fn = entry.fn;
+    return CachedBlock::Installed;
 }
 
 void FrostJIT::append_fault_site(size_t site, size_t stub) {

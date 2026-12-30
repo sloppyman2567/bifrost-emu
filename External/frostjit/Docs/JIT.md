@@ -434,7 +434,9 @@ the calls at its own copy. A record whose memory accesses have no page checks is
 them out too.
 
 A later process checks the file identity, guest instructions and dependencies before it publishes a record, on whichever
-thread needs the block. A loaded block is slower than an ordinary one, so it counts its entries and is compiled again with
+thread needs the block. The file holds its records in about the order the program first ran them in, so that thread also loads
+the ones that follow (`load_ahead`): none at first, then twice as many each time the program goes on where the last group
+ended, up to 32. A loaded block is slower than an ordinary one, so it counts its entries and is compiled again with
 Carry after 5,120 of them. A positive `BIFROST_CARRY_AFTER` overrides that; `=0` leaves loaded blocks Lean.
 
 Each application has a budget (`BIFROST_JIT_DISK_CACHE_MB`, 1 GB by default), and all of them together stay within

@@ -2,6 +2,20 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Disk cache records are loaded in groups (2026-12-30)
+
+Each cached block took a trip to the dispatcher, a claim, a file lookup, a read and an install: about 1.4 us, a fifth of a warm start of `dex2oat64` (52,000 blocks). In
+such a run the next block asked for is the next record of the file 95% of the time. So a hit now loads what follows it too, up to 32 records, twice as many each
+time the program goes on within 1 KiB of where the last group ended, and none after a jump. A group takes blocks of the last eight files the thread's compiler met.
+A thread that finds another one loading the same blocks stops.
+
+Android 15's `dex2oat64` compiling okhttp.jar with a full cache, one core of a 5800X3D with a game open, 24 alternating pairs: 311.4 to 292.4 ms of CPU time, -5.8%
+(se 0.8). 85-88% of the blocks came in groups. With the records shuffled the difference was +1.4% (se 1.6, 16 pairs): no change that could be told from noise.
+
+Checked: 147 fixtures give the same exit codes with the cache off, filling and reused (75,095 blocks loaded, 67,970 of them ahead); `jit_disk_cache_order` runs in order,
+on four threads, with the code ahead rewritten and with its file cut short, 160 times. No game was measured. In Umamusume all cache work was about 0.3 s of the main
+thread's 9.9 s (FrostJIT 1.5.3), so little can be gained there.
+
 ## Loops that start with a load stop saving their flags (2026-12-30)
 
 A list or table search loads, compares and goes round, and every pass stored NZCV, because a fault in the next pass's load has to show it. Two earlier tries were

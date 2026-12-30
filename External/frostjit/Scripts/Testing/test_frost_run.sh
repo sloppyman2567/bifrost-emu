@@ -17,7 +17,7 @@ needs_bifrost=(
     # fork, interval timers or userfaultfd
     jit_cache_generations jit_interp_exit jit_unmap_reuse_race
     # a load address and a cache directory (test_jit_disk_cache.sh)
-    jit_disk_cache_relocated
+    jit_disk_cache_order jit_disk_cache_relocated
 )
 # Arguments that skip the part of a fixture that needs signal delivery.
 declare -A fixture_args=([jit_android_semantics]=no-trap [jit_neon_struct]=no-fault [jit_fp_accumulator]=no-fault [jit_fp_runs]=no-fault [jit_simd_fp_runs]=no-fault)

@@ -3,13 +3,13 @@
 // Only the recorder's instance records (CacheRecording.cpp); in every other one recording_ stays false.
 #pragma once
 #include "FrostJIT/Runtime/CodeCache/BlockEntry.hpp"
+#include "FrostJIT/Runtime/DiskCache/PersistentCache.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <utility>
 #include <vector>
 namespace arm64emu {
 class CodeSnapshot;
-class PersistentCache;
 struct CacheRecordingState {
     // Stub is the rel32 of a call or jump to one of the shared stubs (emit_stub), RecordPc the 48-bit PC in a StateRecord; the
     // others are 64-bit immediates.
@@ -42,6 +42,20 @@ struct CacheRecordingState {
         std::vector<std::pair<uint64_t, std::vector<uint32_t>>> deps;  // dead-NZCV successor streams
         BlockEntry entry;
     };
+    // How many records after a block's own are loaded with it, and the part of the file the last group took (install_cached,
+    // load_ahead).
+    struct AheadState {
+        PersistentCache::Place last;     // its end
+        uint64_t first = 0;
+        int group = 0;
+        bool wanted = false;             // install_cached has just installed a block that a group may follow
+        // The files the last blocks came from, and a block's guest address less its offset in there.
+        struct Origin { uint64_t key = 0, bias = 0; };
+        static constexpr unsigned kOrigins = 8;
+        Origin origins[kOrigins];
+        unsigned next_origin = 0;
+    };
+    AheadState ahead_;
     PersistentCache* disk_cache_ = nullptr;
     bool disk_cache_checked_ = false;
     bool disk_cache_tbi_ = false;  // data_tbi() in the opened cache's fingerprint

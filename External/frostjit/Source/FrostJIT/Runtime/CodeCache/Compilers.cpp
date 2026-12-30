@@ -21,6 +21,7 @@
 #include <shared_mutex>
 #include <sys/mman.h>
 #include <thread>
+#include <utility>
 
 namespace arm64emu {
 
@@ -287,7 +288,12 @@ bool FrostJIT::compile_entry_parallel(ExecutionContext& emu, uint64_t pc, BlockE
         out = compiler->staged_entry_;
     }
     clock.wait([&] { lock_table(); });
-    struct Unlock { std::shared_mutex& mutex; ~Unlock() { mutex.unlock(); } } unlock{blocks_mutex_};
+    struct Unlock {
+        std::shared_mutex& mutex;
+        bool held = true;
+        void now() { if (std::exchange(held, false)) mutex.unlock(); }
+        ~Unlock() { now(); }
+    } unlock{blocks_mutex_};
     const bool raced = block_starts_.may_contain(pc) && blocks_.count(pc) != 0;
     if (compiler->staged_ && !raced && compiler->staged_entry_invalidated(pc)) {
         // Guest code changed while compiling: translate the current bytes with the table held, which no invalidation can
@@ -304,6 +310,9 @@ bool FrostJIT::compile_entry_parallel(ExecutionContext& emu, uint64_t pc, BlockE
     }
     if (!compiler->staged_ || raced) return copy_locked();
     adopt_staged(*compiler, pc, out);
+    unlock.now();
+    compiler->table_held_ = false;
+    load_ahead_shared(*compiler);
     return true;
 }
 

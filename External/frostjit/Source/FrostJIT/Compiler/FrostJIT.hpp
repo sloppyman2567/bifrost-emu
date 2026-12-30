@@ -1039,6 +1039,13 @@ private:
     int record_compiles(ExecutionContext& emu, uint64_t start_pc, std::vector<uint8_t>& out, uint64_t& span);
     bool verify_against_store(uint64_t start_pc, const std::vector<uint8_t>& fresh);
     uint64_t (*install_cached(ExecutionContext& emu, uint64_t start_pc))(CPU*, ExecutionContext*);
+    enum class CachedBlock { Installed, Unusable, NotHere };  // Unusable: damaged, or made from other code
+    CachedBlock install_record(const CacheRecordHeader* h, uint64_t start_pc, uint64_t (*&fn)(CPU*, ExecutionContext*));
+    static constexpr int kMaxAhead = 32;
+    static constexpr size_t kAheadRoom = 8192;  // left in the code chunk, for any ordinary block
+    template <class Publish> void load_ahead(Publish&& publish);
+    void load_ahead_locked();                              // one thread: the caller holds the table
+    void load_ahead_shared(FrostJIT& compiler);            // the core, for a compiler that has published its block
     static bool make_direct_jump(MtEdge& edge, uint8_t* imm, size_t room);
     void append_fault_site(size_t site, size_t stub);
     // ── x86 emitters ────────────────────────────────────────────────

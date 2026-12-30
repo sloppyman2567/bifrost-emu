@@ -53,7 +53,12 @@ public:
     // The newest stored record for this code, or nullptr. Its checksum is
     // checked by valid(), only for records that are actually used. The record
     // is read into a buffer of the calling thread, valid until its next find.
-    const CacheRecordHeader* find(uint64_t file_key, uint64_t file_offset, bool mt) const;
+    // `place` receives what follows the record in its file, for next().
+    struct Place { int fd = -1; uint64_t offset = 0, end = 0; };
+    const CacheRecordHeader* find(uint64_t file_key, uint64_t file_offset, bool mt, Place* place = nullptr) const;
+    // The native record at `place` or the first one after it, and moves `place` past it; nullptr at the end of the file. A file
+    // holds its records in the order they were made, which is about the order the program first ran them in. Same buffer as find.
+    const CacheRecordHeader* next(Place& place) const;
     static bool valid(const CacheRecordHeader* record);
     static uint64_t index_key(uint64_t file_key, uint64_t file_offset, bool mt);
     // Appends a record (header completed here: magic, size, checksum).
@@ -62,7 +67,7 @@ public:
     void note_use(const CacheRecordHeader* used);
     void flush();
     static void flush_all();  // exit paths
-    std::atomic<uint64_t> hits{0}, misses{0}, rejected{0}, recorded{0}, unrecordable{0};
+    std::atomic<uint64_t> hits{0}, ahead{0}, misses{0}, rejected{0}, recorded{0}, unrecordable{0};  // ahead: of the hits, nobody had asked yet
     std::atomic<uint64_t> typed{0}, typed_mismatches{0};
     std::atomic<uint64_t> verify_mismatches{0}, verify_other_shape{0};
     std::atomic<uint64_t> recorded_bytes{0}, dropped_over_budget{0};

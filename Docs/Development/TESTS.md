@@ -426,7 +426,8 @@ these paths today, so no guest fixture covers them. It does not check the other 
 `External/frostjit/Tests/Unit/jit_dispatch_cache_growth.elf` with the cache in a temporary directory: a recording run, a reuse
 run (over 90 % hits, and hot ones compiled again with Carry), verify mode (no mismatch), a segment without its index, damaged `main.bin` and truncated segments (rejected, results
 correct), a 512 KiB budget (file bytes on disk stay within it), two concurrent writers and their merge, a codegen
-switch (separate fingerprint), `External/frostjit/Tests/Unit/jit_disk_cache_relocated.elf` mapping one code page from a file at
+switch (separate fingerprint), `External/frostjit/Tests/Unit/jit_disk_cache_order.elf` loading blocks in groups (in order, on four threads, with the code ahead
+rewritten or its file cut short), `External/frostjit/Tests/Unit/jit_disk_cache_relocated.elf` mapping one code page from a file at
 0x10000000 and then 0x7000000000 (verify finds the record equal to a fresh compile, the high mapping reuses it;
 the previous distance-based immediate rule failed this). It also runs that fixture with a parked thread:
 the code around its loop must pass verification and replay at the second address (loops themselves are not recorded). With

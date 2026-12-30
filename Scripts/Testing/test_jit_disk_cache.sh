@@ -17,8 +17,9 @@ fixture="$repo/External/frostjit/Tests/Unit/jit_dispatch_cache_growth.elf"
 if [[ "$emu" != /* ]]; then emu="$PWD/$emu"; fi
 relocated="$repo/External/frostjit/Tests/Unit/jit_disk_cache_relocated.elf"
 countdown="$repo/External/frostjit/Tests/Unit/jit_countdown.elf"
+order="$repo/External/frostjit/Tests/Unit/jit_disk_cache_order.elf"
 userfault="$repo/Tests/Unit/test_userfaultfd.elf"
-for f in "$fixture" "$relocated" "$countdown" "$userfault"; do
+for f in "$fixture" "$relocated" "$countdown" "$order" "$userfault"; do
     if [[ ! -f "$f" ]]; then echo "Missing $(basename "$f"); build with make setup-tests" >&2; exit 1; fi
     if [[ "${f%.elf}.c" -nt "$f" ]]; then echo "Stale $(basename "$f"); rebuild with make setup-tests" >&2; exit 1; fi
 done
@@ -244,6 +245,13 @@ for phase in record replay verify; do
         BIFROST_JIT_DISK_CACHE="$mode" timeout -s KILL 15 "$emu" --verbose "$countdown" fault \
         > "$work/countdown-$phase.log" 2>&1
 done
+# Blocks loaded in groups, in the order they were recorded in: with one thread and with four, with code that changes and a file
+# that shrinks under what is loaded early.
+for how in record order skip rewrite cut threads-record threads; do
+    env -u BIFROST_ROOT -u BIFROST_JIT_CACHE_APP BIFROST_JIT_DISK_CACHE_DIR="$work/order-cache" BIFROST_JIT_DISK_CACHE=1 \
+        timeout -s KILL 30 "$emu" --verbose "$order" "$work/order.bin" "$(sed 's/^record$/order/; s/-record$//' <<< "$how")" \
+        > "$work/order-$how.log" 2>&1
+done
 mkdir -m 0775 "$work/shared"
 env -u BIFROST_ROOT BIFROST_JIT_DISK_CACHE=1 BIFROST_JIT_DISK_CACHE_DIR="$work/shared" \
     timeout -s KILL 60 "$emu" --verbose "$fixture" > "$work/shared.log" 2>&1
@@ -327,6 +335,13 @@ first,second,proof=(stats('countdown-'+phase,'jit_countdown: fault frames PASS')
 assert first['recorded']>0 and second['hits']>0 and proof['hits']>0,(first,second,proof)
 assert proof['typed_mismatches']==proof['verify_mismatches']==0,proof
 print('pinned countdown: both load sites, first and later signal frames correct')
+ahead={how:stats('order-'+how,'jit_disk_cache_order: ALL PASS') for how in ('record','order','skip','rewrite','cut','threads')}
+assert ahead['record']['recorded']>400 and not ahead['record']['ahead'],ahead['record']
+for how in ('order','threads'):
+    assert ahead[how]['ahead']>300 and ahead[how]['hits']>0.9*(ahead[how]['hits']+ahead[how]['misses']),(how,ahead[how])
+assert ahead['rewrite']['ahead']>100 and ahead['cut']['ahead']>50,(ahead['rewrite'],ahead['cut'])
+print(f"groups: {ahead['order']['ahead']} of {ahead['order']['hits']} blocks loaded before they were asked for, "
+      f"{ahead['threads']['ahead']} of {ahead['threads']['hits']} with four threads; changed code and a shortened file are safe")
 compiled,reused=(float(re.search(r'bytes_per_instr=([0-9.]+)',(work/f'size_{n}.log').read_text())[1]) for n in ('compiled','reused'))
 assert stats('size_reused')['hits']>2000 and reused<compiled*1.2,(compiled,reused)
 print(f'code size: {compiled} bytes per instruction compiled, {reused} reused')
