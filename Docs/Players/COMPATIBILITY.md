@@ -1,7 +1,7 @@
 # What has been run
 
-**28 Android games recorded (2026-12-30): 24 playable** on bifrost-emu. Animal Revolt Battle Simulator and Coin Master **start**, and
-**2 are blocked** (Roblox, TrickCal).
+**31 Android games recorded (2026-12-30): 26 playable** on bifrost-emu. Animal Revolt Battle Simulator,
+Coin Master and Earn to Die Lite **start**, and **2 are blocked** (Roblox, TrickCal).
 Of the Linux games, **4 of 5 are playable**; Teeworlds only reaches its menu. Umamusume counts twice, as its Global and
 JP versions. JP is playable for now: an update to the game could bring its device check back and block it again.
 Apps such as YouTube and Firefox are not counted.
@@ -25,6 +25,8 @@ and a picture or a video if you can. Its version and your graphics card help too
 | World of Tanks Blitz 11.22.0.925 | Android, OpenGL ES | Playable and stable: connected to a server and won a battle, with no graphical errors. It needs 2.2.2 or newer; older versions close at the opening screen. |
 | Geometry Dash Lite 2.2.148 | Android, Cocos2d-x | Playable and stable, with very good performance. It keeps the shape it opened at, because a later resize keeps the old layout until the next scene. |
 | Hill Climb Racing 1.66.2 | Android, Cocos2d-x, OpenGL ES | Playable, tried for a run on the first stage, with sound and very good performance; ads work. A very wide window has black bars at the sides. |
+| Bloons Monkey City 1.13 | Android, OpenGL ES | Playable, tried for a few minutes, with sound and very good performance. |
+| Chess (AI Factory) 4.24 | Android | Playable against the computer, with sound and very good performance. |
 | Smash Hit 1.5.15 | Android, OpenGL ES | Playable up to a checkpoint so far, with very good performance. It keeps the shape it opened at, because the game closes itself when its window changes size. |
 | Melon Sandbox 38.666.2 | Android, Unity/IL2CPP | Playable and stable, with good performance. Startup can be slow. In offline tests, the first frame took about 17 seconds with an empty JIT disk cache and 13 seconds with a populated one. |
 | Zenless Zone Zero 3.4.0 | Android, Unity/IL2CPP, Vulkan | Playable and stable: the city, puzzles and battles work. Performance can be good, but it depends on your PC, and we've only run it on an AMD card. Use 2.4.0 or newer and turn on the JIT disk cache for fewer hitches. Don't set **Graphics** to OpenGL only. If the picture is blurry, it's sharper with [**Graphics card name**](ANDROID_APK.md#per-app-settings) set to `Adreno (TM) 750`. |
@@ -41,6 +43,7 @@ and a picture or a video if you can. Its version and your graphics card help too
 | Solar Smash 2.7.5 | Android | Playable with good performance, and it no longer crashes. Maximizing while pressing Play can still freeze the game, and memory use can grow as banner ads change. Both seem to come from the game's ads, not Bifrost. |
 | Goat Simulator Free 2.21.2 | Android, Unreal Engine 4, OpenGL ES | Playable: the picture fills the window and touch works. It can't be resized, so it plays in a 2.1:1 panel in a wide window. |
 | Animal Revolt Battle Simulator 4.1.9 | Android, Unity, Vulkan | Starts, but needs an APK from the official store. With any other copy, the publisher’s own check stops the game at a "not an official store package" message. |
+| Earn to Die Lite 1.0.40 | Android, Cocos2d-x, OpenGL ES | Starts, says “Not installed from Google Play”, then stays on a white screen. Our copy wasn't from the Play Store, and Bifrost doesn't bypass store checks. It also crashed once, right after its window was resized. |
 | Coin Master 3.5.2270 | Android, Unity/IL2CPP | Starts, then stops at 99% on the loading screen, where it keeps asking for a Play Integrity token. We tried it signed out, with attestation off in microG. Bifrost doesn't bypass or fake that check. |
 | Uptodown | Android | Shows its home list, then asks for all-files access, which Bifrost can't grant. |
 | Roblox, TrickCal | Android | Blocked: Roblox 2.750.2046 doesn't allow emulators. It joins a game, then the server disconnects it after about a minute: “Roblox cannot be used in an emulated environment.” TrickCal 1.7.0 checks for root. It logs in, then says the device is rooted or closes itself on purpose. Bifrost isn't rooted; the game probably reacts to the test keys LineageOS is signed with. On Waydroid it also crashes after login. |

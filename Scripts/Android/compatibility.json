@@ -165,6 +165,20 @@
       "checked": "2026-12-30",
       "evidence": "Played a run on the first stage, with sound and very good performance; ads work."
     },
+    "com.ninjakiwi.monkeycity": {
+      "name": "Bloons Monkey City",
+      "tested_version": "1.13",
+      "status": "playable",
+      "checked": "2026-12-30",
+      "evidence": "Played for a few minutes, with sound and very good performance."
+    },
+    "uk.co.aifactory.chessfree": {
+      "name": "Chess (AI Factory)",
+      "tested_version": "4.24",
+      "status": "playable",
+      "checked": "2026-12-30",
+      "evidence": "Played against the computer, with sound and very good performance."
+    },
     "com.mediocre.smashhit": {
       "name": "Smash Hit",
       "tested_version": "1.5.15",
@@ -278,6 +292,17 @@
       "evidence": "Touch controls worked and the picture filled the game window.",
       "notes": [
         "The game uses a fixed 2.1:1 panel in a wide window. You can’t resize it."
+      ]
+    },
+    "com.notdoppler.earntodielite": {
+      "name": "Earn to Die Lite",
+      "tested_version": "1.0.40",
+      "status": "starts",
+      "checked": "2026-12-30",
+      "evidence": "Says “Not installed from Google Play”, then stays on a white screen.",
+      "notes": [
+        "Closed once with a crash right after its window was resized.",
+        "Bifrost doesn't bypass store checks."
       ]
     },
     "com.moonactive.coinmaster": {
