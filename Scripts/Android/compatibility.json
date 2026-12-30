@@ -158,6 +158,13 @@
         "window_mode": "keep"
       }
     },
+    "com.fingersoft.hillclimb": {
+      "name": "Hill Climb Racing",
+      "tested_version": "1.66.2",
+      "status": "playable",
+      "checked": "2026-12-30",
+      "evidence": "Played a run on the first stage, with very good performance."
+    },
     "com.mediocre.smashhit": {
       "name": "Smash Hit",
       "tested_version": "1.5.15",
