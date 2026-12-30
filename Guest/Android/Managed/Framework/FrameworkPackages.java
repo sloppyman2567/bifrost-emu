@@ -227,9 +227,12 @@ final class FrameworkPackages {
     private final Map<String, java.util.concurrent.Callable<PackageInfo>> pendingSystem = new ConcurrentHashMap<>();
     private final Map<Integer, String> pendingUids = new ConcurrentHashMap<>();
 
-    void installSystemLazily(String name, int uid, java.util.concurrent.Callable<PackageInfo> loader) {
+    private final Map<String, String> pendingPaths = new ConcurrentHashMap<>();
+
+    void installSystemLazily(String name, int uid, String apk, java.util.concurrent.Callable<PackageInfo> loader) {
         if (systemPackages.containsKey(name)) return;
         pendingSystem.put(name, loader);
+        pendingPaths.put(name, apk);
         pendingUids.put(uid, name);
     }
 
@@ -241,6 +244,25 @@ final class FrameworkPackages {
     private java.util.Collection<PackageInfo> allSystem() {
         for (String name : new ArrayList<>(pendingSystem.keySet())) materialize(name);
         return systemPackages.values();
+    }
+
+    // Every package of this session for the pm command. A package still pending keeps its archive unparsed.
+    org.json.JSONArray commandList() throws org.json.JSONException {
+        org.json.JSONArray list = new org.json.JSONArray();
+        for (PackageInfo pkg : systemPackages.values()) list.put(commandEntry(pkg));
+        for (Map.Entry<Integer, String> entry : pendingUids.entrySet())
+            list.put(new org.json.JSONObject().put("name", entry.getValue()).put("uid", (int) entry.getKey())
+                    .put("system", true).put("paths", new org.json.JSONArray().put(pendingPaths.get(entry.getValue()))));
+        if (installed != null) list.put(commandEntry(installed));
+        return list;
+    }
+
+    private static org.json.JSONObject commandEntry(PackageInfo pkg) throws org.json.JSONException {
+        ApplicationInfo app = pkg.applicationInfo;
+        org.json.JSONArray paths = new org.json.JSONArray().put(app.sourceDir);
+        if (app.splitSourceDirs != null) for (String split : app.splitSourceDirs) paths.put(split);
+        return new org.json.JSONObject().put("name", pkg.packageName).put("uid", app.uid)
+                .put("system", (app.flags & ApplicationInfo.FLAG_SYSTEM) != 0).put("paths", paths);
     }
 
     private synchronized void materialize(String name) {

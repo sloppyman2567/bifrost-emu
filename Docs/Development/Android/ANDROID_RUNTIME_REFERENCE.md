@@ -680,6 +680,10 @@ Managed roots contain the verified image's `/system/bin/sh` and a native
 supervisor channel as managed services. It supports `start`/`start-activity`
 with MAIN/HOME (optional DEFAULT), `--user 0`/`current`, and numeric `-f` flags;
 unresolved intents, other users and unsupported options fail explicitly.
+`/system/bin/pm` is the same client under another name. It answers `pm list
+packages` (`-f`, `-s`, `-3`, `-U` and a name filter) and `pm path PACKAGE` from
+the packages the app process registered, the same ones `PackageManager` returns.
+Other `pm` commands fail with an error.
 Cached framework inventories acquire the pinned shell after verification;
 changing its bytes or mode fails verification. No host shell executes guest
 commands. The desktop launcher requires PySide6 or PyQt6 (`qt_binding.py` uses PySide6 when both are installed).
@@ -697,9 +701,10 @@ An empty or null `envp` gives it an empty environment. The launcher supplies
 defaults only for the initial process. AT_EXECFN names the
 executable path independently of argv[0], following
 [Linux's ELF loader](https://github.com/torvalds/linux/blob/v6.12/fs/binfmt_elf.c).
-This does not implement the still-unsupported shared-VM/vfork process contract:
-Java `Runtime.exec` currently encounters ENOSYS on that path. Native fork/exec
-and direct HOME Intents are the validated paths.
+A vfork, which Java's `Runtime.exec` uses, runs as a fork; other shared-VM
+processes stay unsupported (`Source/System/Syscalls/Process/Threads.cpp`).
+`Runtime.exec` finds a program by the guest's `PATH`, so the guest must get only
+one: a `BIFROST_GUEST_ENV` value replaces the default of the same name.
 
 The real Global client was rerun with default JIT settings, a windowless plugin
 and an offscreen Asgard launcher. The supervisor acknowledged HOME with status

@@ -356,6 +356,38 @@ std::unique_ptr<Node> Yggdrasil::resolve_procfs(const std::string& path,
                 return serve_static(proc_status_text(text), flags);
         }
     }
+    // ── /proc/<pid>/task of another process in the fork family ──────
+    // From the family's shared table, never the host's: a host listing names the emulator's own threads. A process that
+    // supervises its child reads these. This process's own pid is already /proc/self here.
+    if (int pid = 0, used = 0; family_tasks_provider_ && sscanf(path.c_str(), "/proc/%9d/task%n", &pid, &used) == 1 && used > 0 &&
+            path[6] >= '0' && path[6] <= '9' && (path.size() == static_cast<size_t>(used) || path[used] == '/')) {
+        std::string rest = path.substr(used);
+        while (!rest.empty() && rest.back() == '/') rest.pop_back();
+        const auto tids = family_tasks_provider_(pid);
+        if (!tids.empty()) {
+            const std::string task_dir = path.substr(0, used);
+            if (rest.empty()) {
+                std::vector<DirNode::Entry> entries;
+                for (int tid : tids) entries.push_back({std::to_string(tid), 0x4 /*DT_DIR*/});
+                return serve_dir(task_dir, std::move(entries), flags);
+            }
+            for (int tid : tids) {
+                const std::string own = "/" + std::to_string(tid);
+                if (rest == own) return serve_dir(task_dir + own, {{"comm", 0x1 /*DT_REG*/}, {"status", 0x1 /*DT_REG*/}}, flags);
+                std::string fields;
+                if (rest != own + "/status" && rest != own + "/comm") continue;
+                if ((flags & O_ACCMODE) != O_RDONLY) { *err_out = -EACCES; return nullptr; }
+                if (!family_status_provider_(pid, tid, fields)) break;
+                if (rest == own + "/comm") {
+                    const size_t start = strlen("Name:\t");
+                    return serve_static(fields.substr(start, fields.find('\n') - start) + '\n', flags);
+                }
+                return serve_static(proc_status_text(fields), flags);
+            }
+            *err_out = -ENOENT;
+            return nullptr;
+        }
+    }
     // Guest memory and its page flags, over the guest's own address space (not the host's).
     if (path == "/proc/self/mem" || path == "/proc/self/pagemap") {
         const bool mem = path == "/proc/self/mem";

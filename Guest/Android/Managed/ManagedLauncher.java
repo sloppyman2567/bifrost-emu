@@ -1658,6 +1658,10 @@ public final class ManagedLauncher {
         }
         packages.install(system, packageInfo);
         installed = packageInfo;
+        // What the pm command reports (Launchers/am.c). A run without a supervisor has no such command.
+        if (System.getenv("ASGARD_PROCESS_TOKEN") != null)
+            FrameworkProcessRuntime.host(new org.json.JSONObject().put("operation", "packages")
+                    .put("packages", packages.commandList()));
         androidId = scopedAndroidId(settingsKey(app.uid / 100000), packageInfo.signatures);
         settings.identityChanged();
         if (diagnostic) {
@@ -2621,7 +2625,7 @@ public final class ManagedLauncher {
             String apk = directory + "/" + new File(directory).getName() + ".apk";
             if (!new File(apk).isFile()) continue;
             provisioned = true;
-            packages.installSystemLazily(entry[0], Integer.parseInt(entry[2]),
+            packages.installSystemLazily(entry[0], Integer.parseInt(entry[2]), apk,
                     () -> parseMicroG(system, entry[0], directory, apk, Integer.parseInt(entry[2])));
         }
         if (diagnostic && provisioned) packages.checkMicroG(system);

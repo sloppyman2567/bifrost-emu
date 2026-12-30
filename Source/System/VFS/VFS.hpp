@@ -246,6 +246,12 @@ public:
     }
     // The guest's soft and hard limit for RLIMIT_* `resource`.
     void set_limits_provider(std::function<void(int, uint64_t&, uint64_t&)> cb) { limits_provider_ = std::move(cb); }
+    // The other processes of the guest's fork family: their live threads by pid, and one thread's status fields.
+    void set_family_task_providers(std::function<std::vector<int>(int)> tasks,
+                                   std::function<bool(int, int, std::string&)> status) {
+        family_tasks_provider_ = std::move(tasks);
+        family_status_provider_ = std::move(status);
+    }
     void set_debug_status_provider(std::function<bool(int, std::string&)> cb) {
         debug_status_provider_ = std::move(cb);
     }
@@ -385,6 +391,8 @@ private:
     std::function<std::string()> cmdline_provider_;
     std::function<std::string()> environ_provider_;
     std::function<bool(int, std::string&)> debug_status_provider_;
+    std::function<std::vector<int>(int)> family_tasks_provider_;
+    std::function<bool(int, int, std::string&)> family_status_provider_;
     int self_pid_ = 1;
     ::arm64emu::FrostGraphics* gfx_ = nullptr;
     ::arm64emu::Audio* audio_ = nullptr;

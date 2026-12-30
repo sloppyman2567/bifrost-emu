@@ -477,11 +477,12 @@ def build(runtime, output):
                                  str(bionic / "libc.so"), str(bionic / "libdl.so"),
                                  "-o", str(managed / "libbifrost-binder-attach.so")], check=True)
         names.append("managed/libbifrost-binder-attach.so")
-        subprocess.run(common + ["-fPIE", "-pie", "-Wl,--dynamic-linker=/system/bin/linker64",
-                                 str(ROOT / "Tests/Unit/android_bionic_start.S"),
-                                 str(ROOT / "Guest/Android/Launchers/am.c"), str(bionic / "libc.so"),
-                                 "-Wl,--allow-shlib-undefined", "-o", str(staging / "managed/am")], check=True)
-        names.append("managed/am")
+        for command in ("am", "pm"):
+            subprocess.run(common + ["-fPIE", "-pie", "-Wl,--dynamic-linker=/system/bin/linker64",
+                                     f'-DCOMMAND="{command}"', str(ROOT / "Tests/Unit/android_bionic_start.S"),
+                                     str(ROOT / "Guest/Android/Launchers/am.c"), str(bionic / "libc.so"),
+                                     "-Wl,--allow-shlib-undefined", "-o", str(staging / "managed" / command)], check=True)
+            names.append("managed/" + command)
         # The Zygote launcher links the image's runtime libraries as app_process does, libsigchain first so ART's
         # signal chaining wraps libc's. These link-time stand-ins carry only the sonames and the functions it calls
         # (its __asm__ labels); the guest loads the image's real libraries.

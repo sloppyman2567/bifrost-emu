@@ -94,6 +94,48 @@ def home_command(arguments):
     return True
 
 
+def registered_packages(values):
+    """The packages the app process knows, as it registers them for `pm`: a list of name, uid, system and paths."""
+    if not isinstance(values, list) or len(values) > 64: raise ValueError('Invalid package list')
+    for value in values:
+        if not isinstance(value, dict) or not re.fullmatch(r'[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*', str(value.get('name', ''))) \
+                or type(value.get('uid')) is not int or type(value.get('system')) is not bool \
+                or not isinstance(value.get('paths'), list) or not value['paths'] \
+                or any(not isinstance(path, str) or not path.startswith('/') or '\n' in path for path in value['paths']):
+            raise ValueError('Invalid package entry')
+    return sorted(values, key=lambda value: value['name'])
+
+
+def package_command(arguments, packages):
+    """`pm list packages` and `pm path`, answered from the packages the app process registered; the rest are errors."""
+    if not isinstance(arguments, list) or not arguments or len(arguments) > 64 \
+            or any(not isinstance(a, str) or len(a) > 2048 for a in arguments):
+        raise ValueError('Invalid package command')
+    if packages is None: raise ValueError('The app has not registered its packages')
+    listing = arguments[0] == 'list' and arguments[1:2] in (['packages'], ['package'])
+    if not listing and arguments[0] != 'path':
+        raise ValueError('Supported package commands: pm list packages, pm path')
+    names, flags, rest = [], set(), iter(arguments[2 if listing else 1:])
+    for option in rest:
+        if option == '--user':
+            if next(rest, None) not in ('0', 'current', 'all'): raise ValueError('Only Android user 0 is available')
+        elif listing and option in ('-f', '-s', '-3', '-U'): flags.add(option)
+        elif option.startswith('-'): raise ValueError('Unsupported package option: ' + option)
+        else: names.append(option)
+    if len(names) > 1 or not listing and not names: raise ValueError('Expected one package name')
+    if not listing:
+        paths = [path for value in packages if value['name'] == names[0] for path in value['paths']]
+        return dict(exit_code=0 if paths else 1, output=''.join(f'package:{path}\n' for path in paths))
+    lines = []
+    for value in packages:
+        if names and names[0] not in value['name'] or '-s' in flags and not value['system'] \
+                or '-3' in flags and value['system']:
+            continue
+        lines.append('package:' + (value['paths'][0] + '=' if '-f' in flags else '') + value['name']
+                     + (f" uid:{value['uid']}" if '-U' in flags else '') + '\n')
+    return dict(exit_code=0, output=''.join(lines))
+
+
 def drop_foreign_preloads(environment):
     """Take libraries of another word size out of LD_PRELOAD. Steam names its overlay twice, for 32-bit and for 64-bit programs,
     and every program Asgard starts would say on stderr that it can't load the 32-bit one. Anything else stays."""
@@ -368,6 +410,7 @@ class ProcessHost:
         self.task_session, self.state = task_session, state
         self.task_visible = None
         self.home_active = False
+        self.packages = None  # what `pm` reports; the app process registers it before its own code runs
         self.last_url = [-SAME_LINK_WINDOW, None]
         self.environment = dict(environment)  # returned to the main app
         if document_export is not None:
@@ -796,6 +839,11 @@ class ProcessHost:
             elif request['operation'] == 'am':
                 home_command(request.get('argv'))
                 response = self.home()
+            elif request['operation'] == 'packages':
+                self.packages = registered_packages(request.get('packages'))
+                response = {}
+            elif request['operation'] == 'pm':
+                response = package_command(request.get('argv'), self.packages)
             elif request['operation'] == 'poll_task':
                 with self.lock:
                     response = {} if self.task_visible is None else dict(visible=self.task_visible)

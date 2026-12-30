@@ -835,7 +835,9 @@ def runtime_image(state, framework, adapters, media_mask, inputs):
             android_microg.install(root)
             from asgard import configure_media
             configure_media(root, media_mask)
-            shutil.copy2(adapters / "managed/am", root / "system/bin/am")
+            for command in ("am", "pm"):
+                (root / "system/bin" / command).unlink(missing_ok=True)
+                shutil.copy2(adapters / "managed" / command, root / "system/bin" / command)
             shutil.copy2(adapters / "managed/zygote", root / "system/bin/bifrost-zygote")
             install_managed_graphics(root, adapters / "managed")
             directories = {}
@@ -1368,7 +1370,7 @@ def prepare_root(app, metadata, code, installed_root, framework, art, adapters, 
     """
     environment = android_framework.install(framework, art)["environment"]
     adapter_manifest = json.loads((adapters / "adapters.json").read_text())
-    adapter_names = ["libbifrost-activity.so", "managed/am", "managed/zygote"] + [
+    adapter_names = ["libbifrost-activity.so", "managed/am", "managed/pm", "managed/zygote"] + [
         "managed/" + name for name in ("libandroid.so", "libEGL.so", "libGLESv1_CM.so", "libGLESv2.so",
                                       "libGLESv3.so", "libaaudio.so", "libOpenSLES.so",
                                       "mapper.bifrost.so", "vulkan.bifrost.so", BINDER_ATTACH)]

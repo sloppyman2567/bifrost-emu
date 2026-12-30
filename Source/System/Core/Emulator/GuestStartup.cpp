@@ -178,7 +178,8 @@ std::vector<std::string> Emulator::build_default_guest_env() {
 }
 // BIFROST_GUEST_ENV="KEY=VAL;KEY2=VAL2": debug passthrough so host env
 // vars the curated list doesn't cover (e.g. MIMALLOC_*) can reach the
-// guest. Split on ';'.
+// guest, and how Asgard sets Android's own. Split on ';'; a value replaces an
+// earlier one of the same name.
 static void append_guest_env_extras(std::vector<std::string>& envs) {
     if (const char* extra = getenv("BIFROST_GUEST_ENV")) {
         std::string s(extra);
@@ -188,7 +189,12 @@ static void append_guest_env_extras(std::vector<std::string>& envs) {
             std::string kv = s.substr(pos, semi == std::string::npos
                                                 ? std::string::npos
                                                 : semi - pos);
-            if (!kv.empty()) envs.push_back(kv);
+            if (!kv.empty()) {
+                // One entry per name: getenv() returns the first of two and a shell keeps the last.
+                const std::string name = kv.substr(0, kv.find('=')) + "=";
+                std::erase_if(envs, [&](const std::string& entry) { return entry.compare(0, name.size(), name) == 0; });
+                envs.push_back(kv);
+            }
             if (semi == std::string::npos) break;
             pos = semi + 1;
         }

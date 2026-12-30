@@ -49,7 +49,10 @@ public:
     void reaped(int tid);
     // Until something changed, a signal came (BlockingSyscall.hpp) or 10 ms are over.
     void wait_change();
-    bool status(int tid, std::string& text) const;
+    // The status fields of a guest thread; `pid` names its process, because worker thread ids can repeat between processes.
+    bool status(int tid, std::string& text, int pid = 0) const;
+    // The live guest threads of process `pid` of this fork family, its leader first; empty if it isn't one.
+    std::vector<int> process_tasks(int pid) const;
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

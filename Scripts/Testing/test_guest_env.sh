@@ -38,6 +38,10 @@ check "a logical PWD through a symlink to the cwd is kept" \
 MISSING=$(guest_env env -i FOO=1)
 check "PATH and HOME get defaults only when missing" "yes" \
     "$([[ "$MISSING" == *"FOO=1 "* && "$MISSING" == *"HOME="* && "$MISSING" == *"PATH=/usr/local/bin:/usr/bin:/bin "* ]] && echo yes || echo "no: $MISSING")"
+# getenv() returns the first of two entries with one name and a shell keeps the last, so a second one splits the guest.
+check "a BIFROST_GUEST_ENV value replaces the variable of that name" \
+    "FOO=new HOME=/home/someone LANG=en_US.UTF-8 PATH=/system/bin PWD=$HERE SHLVL=3 TERM=xterm-256color " \
+    "$(guest_env "${CALLER[@]}" "BIFROST_GUEST_ENV=PATH=/system/bin;FOO=old;FOO=new")"
 
 if [[ -x "$REPO_ROOT/rootfs/bin/sh" ]]; then
     SANDBOXED=$(cd "$WORK" && env -i PATH=/usr/bin HOME=/home/someone TERM=xterm FOO=bar LANG=C "$EMU" --rootfs "$REPO_ROOT/rootfs" /bin/sh -c 'echo "HOME=$HOME TERM=$TERM FOO=${FOO-unset} LANG=$LANG"' 2>/dev/null)

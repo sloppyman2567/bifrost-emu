@@ -779,13 +779,41 @@ void GuestDebugger::wait_change() {
     Shared* shared = impl_->shared;
     blocking_syscall(SYS_futex, &shared->epoch, 0 /* FUTEX_WAIT */, shared->epoch.load(std::memory_order_acquire), &kPause, nullptr, 0);
 }
-bool GuestDebugger::status(int tid, std::string& text) const {
+std::vector<int> GuestDebugger::process_tasks(int pid) const {
+    // A killed process leaves its entries, and the host may have given its pid to another program.
+    if (pid <= 0 || dead_process(pid) || !is_guest_process(pid)) return {};
+    std::vector<int> tids;
     auto& d = *impl_; Lock lock(d.shared);
-    auto* t = d.find(tid);
+    for (unsigned i = 0; i < d.shared->count; ++i) {
+        const auto& t = d.shared->tasks[i];
+        if (t.pid == pid && t.host_pid == pid && t.state && t.state != kExited) tids.push_back(t.tid);
+    }
+    std::sort(tids.begin(), tids.end(), [pid](int a, int b) { return (a == pid) != (b == pid) ? a == pid : a < b; });
+    return tids;
+}
+bool GuestDebugger::status(int tid, std::string& text, int pid) const {
+    auto& d = *impl_; Lock lock(d.shared);
+    const Task* t = nullptr;
+    if (pid) {
+        for (unsigned i = 0; i < d.shared->count && !t; ++i) {
+            const auto& candidate = d.shared->tasks[i];
+            if (candidate.pid == pid && candidate.tid == tid && candidate.state && candidate.state != kExited) t = &candidate;
+        }
+    } else {
+        t = d.find(tid);
+    }
     if (!t || t->state == kExited) return false;
     text = "Name:\t" + std::string(t->name) + "\nState:\t" + (t->state == kStopped ? "t (tracing stop)" : "R (running)") +
         "\nTgid:\t" + std::to_string(t->pid) + "\nPid:\t" + std::to_string(t->tid) +
         "\nPPid:\t" + std::to_string(t->parent) + "\nTracerPid:\t" + std::to_string(t->tracer_pid) + "\n";
+    if (t->host_pid != ::getpid()) {  // the caller fills in its own count
+        unsigned threads = 0;
+        for (unsigned i = 0; i < d.shared->count; ++i) {
+            const auto& other = d.shared->tasks[i];
+            threads += other.host_pid == t->host_pid && other.state && other.state != kExited;
+        }
+        text += "Threads:\t" + std::to_string(threads) + "\n";
+    }
     text += "Uid:\t" + std::to_string(t->uid) + "\t" + std::to_string(t->uid) + "\t" + std::to_string(t->uid) + "\t" + std::to_string(t->uid) + "\n";
     text += "Gid:\t" + std::to_string(t->gid) + "\t" + std::to_string(t->gid) + "\t" + std::to_string(t->gid) + "\t" + std::to_string(t->gid) + "\n";
     return true;

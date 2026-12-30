@@ -239,6 +239,35 @@ class HomeCommandTests(unittest.TestCase):
             with self.subTest(suffix=suffix), self.assertRaises(ValueError): home_command(base + suffix)
         with self.assertRaises(ValueError): home_command(['start', '-a', 'android.intent.action.VIEW'])
 
+    def test_pm_reports_the_packages_the_app_registered(self):
+        from android_processes import ProcessHost, package_command, registered_packages
+        app = {'name': 'org.bifrost.app', 'uid': 10123, 'system': False,
+               'paths': ['/data/app/app-1/base.apk', '/data/app/app-1/split-1.apk']}
+        web = {'name': 'com.android.webview', 'uid': 10001, 'system': True, 'paths': ['/product/app/webview/webview.apk']}
+        packages = registered_packages([app, web])
+        run = lambda *arguments: package_command(list(arguments), packages)
+        both = 'package:com.android.webview\npackage:org.bifrost.app\n'
+        self.assertEqual(run('list', 'packages'), {'exit_code': 0, 'output': both})
+        self.assertEqual(run('list', 'package', '--user', '0'), {'exit_code': 0, 'output': both})
+        self.assertEqual(run('list', 'packages', '-3')['output'], 'package:org.bifrost.app\n')
+        self.assertEqual(run('list', 'packages', '-s')['output'], 'package:com.android.webview\n')
+        self.assertEqual(run('list', 'packages', '-f', '-U', 'bifrost')['output'],
+                         'package:/data/app/app-1/base.apk=org.bifrost.app uid:10123\n')
+        self.assertEqual(run('path', 'org.bifrost.app')['output'],
+                         'package:/data/app/app-1/base.apk\npackage:/data/app/app-1/split-1.apk\n')
+        self.assertEqual(run('path', 'not.installed'), {'exit_code': 1, 'output': ''})
+        for arguments in (['install', 'x.apk'], ['list', 'packages', '-q'], ['list', 'packages', '--user', '10'],
+                          ['list', 'packages', '--user'], ['list', 'packages', 'a', 'b'], ['path'], ['list'], [], None):
+            with self.subTest(arguments=arguments), self.assertRaises(ValueError): package_command(arguments, packages)
+        with self.assertRaises(ValueError): package_command(['list', 'packages'], None)
+        for bad in (None, [{**app, 'name': 'a\nb'}], [{**app, 'paths': 'x'}], [{**app, 'uid': '1'}], [{'name': 'a.b'}]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError): registered_packages(bad)
+
+    def test_the_app_registers_its_packages_before_its_own_code_runs(self):
+        source = (ROOT / 'Guest/Android/Managed/ManagedLauncher.java').read_text()
+        body = source[source.index('packages.install(system, packageInfo);'):]
+        self.assertLess(body.index('"operation", "packages"'), body.index('"makeApplicationInner"'))
+
     def test_home_activation_is_idempotent_and_resume_queues_foreground(self):
         from android_processes import ProcessHost
         import threading
@@ -5246,7 +5275,7 @@ def managed_runtime_fixture(work):
     (framework / "bifrost-framework.json").write_text("{}")
     (framework / "system/build.prop").write_text("ro.kernel.qemu=1\n")
     (framework / "vendor/etc/media_codecs.xml").write_text('<MediaCodecs/>')
-    names = ("libbifrost-activity.so", "managed/am", "managed/zygote", "managed/libandroid.so", "managed/libEGL.so",
+    names = ("libbifrost-activity.so", "managed/am", "managed/pm", "managed/zygote", "managed/libandroid.so", "managed/libEGL.so",
              "managed/libGLESv1_CM.so", "managed/libGLESv2.so", "managed/libGLESv3.so",
              "managed/libaaudio.so", "managed/libOpenSLES.so", "managed/mapper.bifrost.so",
              "managed/vulkan.bifrost.so", "managed/libbifrost-binder-attach.so")
@@ -5507,7 +5536,7 @@ class SettingsIdentityTests(unittest.TestCase):
                                                                    work / "art", adapters, dex, mask)[0]
             save(app, {"property.ro.kernel.qemu": "0"})
             first, second = prepare(app), prepare(other)
-            for shared in ("system/build.prop", "system/bin/am"):
+            for shared in ("system/build.prop", "system/bin/am", "system/bin/pm"):
                 a, b = (first / shared).stat(), (second / shared).stat()
                 self.assertEqual((a.st_dev, a.st_ino), (b.st_dev, b.st_ino), shared + " is not shared")
                 self.assertGreaterEqual(a.st_nlink, 3)  # the image and both roots

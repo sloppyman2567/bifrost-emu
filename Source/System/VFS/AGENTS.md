@@ -78,6 +78,9 @@
   in; `/proc/self/stat` takes state, times, nice and start time from the host process, `vsize` from the
   guest mappings and `rss` from `resident_pages`. An orphan (its starting parent died) sees parent 1. `Groups:` follows `Gid:` and keeps the kernel's trailing
   space: Crashpad, the crash reporter in Android's WebView, refuses the file otherwise. `test_proc_pid_status` covers it.
+- `/proc/<pid>/task` of another process in the fork family comes from the debugger's shared table (`GuestDebugger::process_tasks`):
+  its guest threads, each with `status` and `comm`. Look threads up by process and tid, because worker tids can repeat between
+  processes. Any other pid stays denied in a sandbox. `test_proc_child_task` covers it.
 - The maps provider returns a shared immutable list (`Yggdrasil::MapList`) that stays the same object until the guest's
   mappings, `brk` or the stack/vdso ranges change, and `/proc/self/maps` keeps the text built from the last list. Both
   caches are guarded by locks that `Emulator::fork_guest` does not hold, so they are only try-locked: a failed try means
