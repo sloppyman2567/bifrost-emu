@@ -93,12 +93,12 @@ LOGCAT = re.compile(r"^\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+\d+\s+\d+\s+[VDIWEF]\s+")
 
 
 def time_played(app, now=None):
-    """How long an app was played, for its card; empty for one that never was (or was too short to say). Counts while the app is in
+    """How long an app ran in all, for its card; empty for one that never did (or too short to say). Counts while the app is in
     front, as "Running for" does (tick_playing)."""
     seconds, session = app.get("played_seconds") or 0, app["session"]
     if seconds and session.get("state") == "running" and not session.get("background") and session.get("played_at"):
         seconds += (time.time() if now is None else now) - session["played_at"]
-    return android_playtime.span(seconds) + " played" if seconds >= 60 else ""
+    return f"Ran for {android_playtime.span(seconds)} in total" if seconds >= 60 else ""
 
 
 def card_state(app, pending=None):

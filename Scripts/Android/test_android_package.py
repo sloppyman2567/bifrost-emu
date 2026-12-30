@@ -2583,17 +2583,17 @@ class LauncherLibraryTests(unittest.TestCase):
         played = dict(self.app(1), played_seconds=3 * 3600 + 38 * 60 + 5)
         self.window.apps = [played, dict(self.app(2), played_seconds=20)]; self.window.render(True); self.settle()
         first, second = (self.window.cards[f"org.fixture.g{index}"] for index in (1, 2))
-        self.assertEqual((first.played.text(), second.played.text()), ("3 h 38 min played", " "))
+        self.assertEqual((first.played.text(), second.played.text()), ("Ran for 3 h 38 min in total", " "))
         self.assertEqual(first.height(), second.height())
-        self.assertEqual(self.window.hero_status(played), ("Not opened yet · 3 h 38 min played", ""))
+        self.assertEqual(self.window.hero_status(played), ("Not opened yet · Ran for 3 h 38 min in total", ""))
         # It counts while the app is in front, and stands still in the background.
         now = time.time(); played["session"] = dict(state="running", started_at=now - 900, played_seconds=60, played_at=now)
-        self.assertEqual(self.launcher.time_played(played, now + 56), "3 h 39 min played")
+        self.assertEqual(self.launcher.time_played(played, now + 56), "Ran for 3 h 39 min in total")
         first.update_app(played)
         with patch.object(self.launcher.time, "time", lambda: now + 56): self.window.tick_playing()
-        self.assertEqual((first.line.text(), first.played.text()), ("Running for 1:56", "3 h 39 min played"))
+        self.assertEqual((first.line.text(), first.played.text()), ("Running for 1:56", "Ran for 3 h 39 min in total"))
         played["session"]["background"] = True
-        self.assertEqual(self.launcher.time_played(played, now + 60), "3 h 38 min played")
+        self.assertEqual(self.launcher.time_played(played, now + 60), "Ran for 3 h 38 min in total")
 
     def test_a_running_apps_new_state_shows_without_waiting_for_the_poll(self):
         from android_sessions import publish
