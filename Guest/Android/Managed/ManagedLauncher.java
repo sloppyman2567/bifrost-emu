@@ -1553,6 +1553,10 @@ public final class ManagedLauncher {
         Class<?> vmRuntime = Class.forName("dalvik.system.VMRuntime");
         vmRuntime.getMethod("setProcessPackageName", String.class).invoke(null, app.packageName);
         vmRuntime.getMethod("setProcessDataDirectory", String.class).invoke(null, app.dataDir);
+        // The process starts with dalvik.vm.heapgrowthlimit as its Java memory limit. android:largeHeap raises it to
+        // dalvik.vm.heapsize; any other app gives the unused address range back.
+        vmRuntime.getMethod((app.flags & ApplicationInfo.FLAG_LARGE_HEAP) != 0 ? "clearGrowthLimit" : "clampGrowthLimit")
+                .invoke(vmRuntime.getMethod("getRuntime").invoke(null));
         setField(binding, "appInfo", app);
         setField(binding, "info", loaded);
         Configuration bindConfig = new Configuration(system.getResources().getConfiguration());

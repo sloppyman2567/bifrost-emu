@@ -161,6 +161,7 @@ public final class Managed extends Activity {
         checkPackageQueries();
         checkDeviceFeatures();
         checkStartupImage();
+        System.out.println("MANAGED_FIXTURE_MAX_HEAP " + Runtime.getRuntime().maxMemory() / 1048576);
         checkAppTasks();
         checkRunningTasks();
         checkRenderScript();

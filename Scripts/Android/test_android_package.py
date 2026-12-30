@@ -6955,6 +6955,7 @@ class PackageTests(unittest.TestCase):
         required = ' android:isSplitRequired="true"' if not split else ""
         application_class = f' android:name="{activity}$App"' if managed is True and not split else ""
         if managed in ("ManagedSurfaceFormats", "Managed$Home") and not split: application_class = ' android:appCategory="game"'
+        if managed is True and not split: application_class += ' android:largeHeap="true"'
         job_permission = ('<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>'
                           '<uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>'
                           '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>'
@@ -7570,6 +7571,8 @@ class PackageTests(unittest.TestCase):
             self.assertIn("MANAGED_FIXTURE_NETWORK_INTERFACES_OK", text)
             self.assertIn("MANAGED_FIXTURE_PACKAGE_QUERIES_OK", text)
             self.assertIn("MANAGED_FIXTURE_DEVICE_FEATURES OK", text)
+            # android:largeHeap raises the limit from dalvik.vm.heapgrowthlimit to dalvik.vm.heapsize.
+            self.assertIn("MANAGED_FIXTURE_MAX_HEAP 512", text)
             self.assertIn("MANAGED_FIXTURE_STARTUP_IMAGE inside=true outside=false", text)
             # ART writes its start-up image below the data directory the process registered. Without one the path is
             # relative, and the file lands in /arm64 at the top of the guest's file system.
@@ -7906,6 +7909,8 @@ class PackageTests(unittest.TestCase):
         text = (state / "org.bifrost.fixture/managed/last-run.log").read_text()
         self.assertEqual(status, 0, text[-30000:])
         self.assertNotRegex(text, r"FATAL EXCEPTION|AssertionError")
+        # Without android:largeHeap the app keeps the usual limit, dalvik.vm.heapgrowthlimit.
+        self.assertIn("SURFACE_FORMATS_MAX_HEAP 192", text)
         self.assertIn("SURFACE_FORMATS_DONE", text, text[-30000:])
         self.assertNotIn("SURFACE_FORMATS_FAILED", text)
         # Its manifest says it is a game: the desktop's screen stays on from its first frame.

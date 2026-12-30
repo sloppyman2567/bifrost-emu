@@ -26,6 +26,7 @@ public final class ManagedSurfaceFormats extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        System.out.println("SURFACE_FORMATS_MAX_HEAP " + Runtime.getRuntime().maxMemory() / 1048576);
         SurfaceView view = new SurfaceView(this);
         view.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override public void surfaceCreated(SurfaceHolder holder) {
