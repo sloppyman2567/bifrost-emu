@@ -429,7 +429,7 @@ divides into; Bifrost doesn't yet ([roadmap](../../Project/roadmap.md#whats-next
 An app can carry built-in defaults: the `settings` object of its entry in `Scripts/Android/compatibility.json` (any setting above
 except `property.*`; `test_android_package.py` validates them). They apply under what the user saved: `asgard config APP` shows an
 unset one as `keep (default for this app)`, a saved value (including `resizable`) overrides it, `--reset KEY` returns to it, and
-the library's settings page shows it and writes only a change. Doki Doki Literature Club, Geometry Dash Lite and Family Island ship `window_mode=keep`.
+the library's settings page shows it and writes only a change. Doki Doki Literature Club, Geometry Dash Lite and Family Island ship `window_mode=keep`; The Battle Cats and both versions of Umamusume ship `frame_rate=60`.
 
 Managed apps also accept `property.NAME` settings. These override Android
 properties in this app's generated runtime, without changing the shared image:

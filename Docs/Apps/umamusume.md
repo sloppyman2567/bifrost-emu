@@ -22,10 +22,10 @@ Bifrost 2.6.0: it connects, downloads its data and plays with a new account.
   Version 2.34.0 doesn't ask. That isn't something Bifrost changed: on 2.0.0-rc.2, with the Android image used in October, 2.34.0
   got its data from the server without asking too. The game still contains the code for the check, so an update could bring it back.
   Bifrost doesn't bypass or fake it.
-- **Settings:** it needs none. It has no trouble with the emulator flag, because the LineageOS image doesn't set it.
+- **Settings:** you don't have to change any. It has no trouble with the emulator flag, because the LineageOS image doesn't set it.
 - **Google Play and account linking:** both questions at the start can be put off (キャンセル and 後でする).
-- **Frame rate:** on a 165 Hz monitor most screens ran at 27.5 FPS and some near 55. Those are the game's 30 and 60, which don't divide 165
-  evenly; **Frame rate** set to **60 Hz** should give the full 30 and 60, which hasn't been tried with this game.
+- **Frame rate:** both versions of the game start with **Frame rate** at **60 Hz** (since 2.6.2). Matching a 165 Hz monitor, most screens ran at 27.5 FPS
+  and some near 55: those are the game's 30 and 60, which don't divide 165 evenly. With 60 Hz the home screen showed 31 FPS on December 30, 2026.
 - **Not tried yet:** a race against other players and linking an account.
 
 ## Measurements (2026-11-01, 2.0.0-alpha.3)

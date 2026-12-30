@@ -89,7 +89,10 @@
       "tested_version": "15.7.0",
       "status": "playable",
       "checked": "2026-11-25",
-      "evidence": "Stable, with good performance. The game limits itself to 30 FPS."
+      "evidence": "Stable, with good performance. The game limits itself to 30 FPS.",
+      "settings": {
+        "frame_rate": "60"
+      }
     },
     "com.uptodown": {
       "name": "Uptodown",
@@ -105,7 +108,10 @@
       "evidence": "Connects, downloads its data and plays with a new account.",
       "notes": [
         "Older versions stopped at a device integrity check. This one doesn’t ask for it, but an update could bring it back. Bifrost can’t skip that check."
-      ]
+      ],
+      "settings": {
+        "frame_rate": "60"
+      }
     },
     "com.cygames.umamusume": {
       "name": "Umamusume: Pretty Derby (Global)",
@@ -116,6 +122,9 @@
       "notes": [
         "In Compatibility, set Android emulator flag to Off. Otherwise the game closes at startup."
       ],
+      "settings": {
+        "frame_rate": "60"
+      },
       "page": "Docs/Apps/umamusume.md"
     },
     "com.kiloo.subwaysurf": {
