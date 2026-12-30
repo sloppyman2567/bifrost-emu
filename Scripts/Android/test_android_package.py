@@ -2588,10 +2588,10 @@ class LauncherLibraryTests(unittest.TestCase):
         self.assertEqual(self.window.hero_status(played), ("Not opened yet · 3 h 38 min played", ""))
         # It counts while the app is in front, and stands still in the background.
         now = time.time(); played["session"] = dict(state="running", started_at=now - 900, played_seconds=60, played_at=now)
-        self.assertEqual(self.launcher.time_played(played, now + 3), "3 h 38 min 8 s played")
+        self.assertEqual(self.launcher.time_played(played, now + 56), "3 h 39 min played")
         first.update_app(played)
-        with patch.object(self.launcher.time, "time", lambda: now + 4): self.window.tick_playing()
-        self.assertEqual((first.line.text(), first.played.text()), ("Running for 1:04", "3 h 38 min 9 s played"))
+        with patch.object(self.launcher.time, "time", lambda: now + 56): self.window.tick_playing()
+        self.assertEqual((first.line.text(), first.played.text()), ("Running for 1:56", "3 h 39 min played"))
         played["session"]["background"] = True
         self.assertEqual(self.launcher.time_played(played, now + 60), "3 h 38 min played")
 

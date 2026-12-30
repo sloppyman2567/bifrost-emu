@@ -97,7 +97,7 @@ def time_played(app, now=None):
     front, as "Running for" does (tick_playing)."""
     seconds, session = app.get("played_seconds") or 0, app["session"]
     if seconds and session.get("state") == "running" and not session.get("background") and session.get("played_at"):
-        return android_playtime.exact(seconds + (time.time() if now is None else now) - session["played_at"]) + " played"
+        seconds += (time.time() if now is None else now) - session["played_at"]
     return android_playtime.span(seconds) + " played" if seconds >= 60 else ""
 
 

@@ -114,12 +114,6 @@ def everything(state, apps):
     return sorted(result, key=lambda total: (-total["seconds"], total["package"]))
 
 
-def exact(seconds):
-    """With the seconds, for a time that counts on the screen."""
-    hours, minutes, seconds = int(seconds) // 3600, int(seconds) // 60 % 60, int(seconds) % 60
-    return (f"{hours} h " if hours else "") + (f"{minutes} min " if hours or minutes else "") + f"{seconds} s"
-
-
 def span(seconds):
     minutes = int(seconds) // 60
     if not minutes: return "under 1 min" if seconds else "0 min"
