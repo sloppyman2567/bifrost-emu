@@ -1651,6 +1651,12 @@ def build(state, application, settings=None, pads=None, *, emu=None):
     def restyle(widget):
         widget.style().unpolish(widget); widget.style().polish(widget)
 
+    def enable(button, on, card):
+        """Turn an app's button on or off. Qt passes the focus of a button that goes off to the next one, which looked chosen and was
+        a press away from running (Settings, beside an Open that says it is starting): the app's card takes it instead."""
+        if not on and card is not None and button.window().focusWidget() is button: card.setFocus()
+        button.setEnabled(on)
+
     def keycap(label, name, side=16):
         """What a hint's key cap shows: the symbol the pad prints on Start (three lines) and Select (two screens), the button's
         own name on any other. The name stays as the accessible name, which is also what tells the two apart."""
@@ -2021,14 +2027,14 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             show_compat(self.compat, self.compat_icon, self.compat_text, app["package"], 14)
             self.badge.setText(rule["badge"] or ""); self.badge.setVisible(bool(rule["badge"]))
             self.badge.setProperty("state", (rule["badge"] or "").lower()); restyle(self.badge)
-            self.action.setText(rule.get("short", rule["text"])); self.action.setEnabled(rule["enabled"])
+            self.action.setText(rule.get("short", rule["text"])); enable(self.action, rule["enabled"], self)
             self.action.setProperty("role", rule["action"]); restyle(self.action)
             self.show_action_icon()
             self.action.setIconSize(QSize(ICON, ICON))
             self.gear.setIcon(glyph("tune", "muted")); self.history.setIcon(glyph("history", "muted"))
             self.action.setToolTip(rule.get("reason", rule["text"] if "short" in rule else ""))
             session = app["session"]
-            self.history.setEnabled(bool(session.get("session_id") or app.get("error")))
+            enable(self.history, bool(session.get("session_id") or app.get("error")), self)
             self.developer.setText(f"{app['package']}\nUID {session.get('uid', '—')} · PID {session.get('pid') or '—'}")
             self.developer.setVisible(self.window.developer_mode())
 
@@ -2524,7 +2530,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             self.hero_line.on_click = (lambda: self.open_drawer(app["package"])) if tone else None
             self.hero_line.setForegroundRole(QPalette.ColorRole.WindowText if tone else QPalette.ColorRole.PlaceholderText)
             restyle(self.hero_line)
-            self.hero_play.setText(rule["text"]); self.hero_play.setEnabled(rule["enabled"])
+            self.hero_play.setText(rule["text"]); enable(self.hero_play, rule["enabled"], self.cards.get(app["package"]))
             self.hero_play.setToolTip(rule.get("reason", ""))
             self.hero_play.setIcon(glyph("stop" if rule["action"] == "stop" else "play", "ink"))
 

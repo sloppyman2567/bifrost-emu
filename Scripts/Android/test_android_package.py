@@ -1981,6 +1981,21 @@ class LauncherLibraryTests(unittest.TestCase):
         window.focus_card(); self.settle()
         self.assertEqual(tile.grab().toImage(), tile_focused)
 
+    def test_open_leaves_the_focus_on_its_app_and_not_on_settings(self):
+        """Open goes gray while the app starts. Qt then passes the focus to the next button, Settings, which looked chosen."""
+        from qt_binding.QtCore import Qt
+        from qt_binding.QtTest import QTest
+        for layout in ("desktop", "big"):
+            for by_mouse in (True, False):
+                window = self.pad_window(layout=layout); card = window.cards[window.order[0]]; card.setFocus(); self.settle()
+                button = window.hero_play if window.big else card.action
+                with patch.object(window, "command") as command:
+                    if by_mouse: QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+                    else: button.setFocus(); QTest.keyClick(button, Qt.Key.Key_Return)
+                    self.settle()
+                command.assert_called_once(); self.assertFalse(button.isEnabled())
+                self.assertIs(self.qt.focusWidget(), card, (layout, by_mouse)); self.assertEqual(window.selected, card.app["package"])
+
     def test_up_from_the_row_reaches_the_hero_buttons_and_chooses_them(self):
         """The large Open and Settings are buttons a pad can reach: Up from the row, A to press, Down back."""
         import android_gamepad as pads
@@ -2623,7 +2638,11 @@ class LauncherLibraryTests(unittest.TestCase):
         from qt_binding.QtTest import QTest
         window = self.pad_window(layout="desktop"); window.refresh = lambda *_: None
         self.fill(3, window); window.pad_timer.setInterval(5)
-        def tap(button): self.pad.buttons = {button}; QTest.qWait(60); self.pad.buttons = set(); QTest.qWait(60)
+        def tap(button):
+            """Held until the library has read it: the window's first drawing can take longer than any fixed time."""
+            self.pad.buttons = {button}; deadline = time.monotonic() + 5
+            while window.pad_reader.seen != {pads.BUTTON_ACTIONS[button]} and time.monotonic() < deadline: QTest.qWait(5)
+            self.pad.buttons = set(); QTest.qWait(60)
         seen = []
         def in_menu():
             seen.append(type(self.qt.activePopupWidget()).__name__)
