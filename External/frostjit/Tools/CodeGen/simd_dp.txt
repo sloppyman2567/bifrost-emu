@@ -151,16 +151,12 @@ SQXTUN  0xBF3FFC00   0x2E212800   XTN        1   size < 3
 SQXTN   0xBF3FFC00   0x0E214800   XTN        2   size < 3
 UQXTN   0xBF3FFC00   0x2E214800   XTN        3   size < 3
 
-# ── TBL/TBX (vector table lookup, 1-2 source regs) ───────────────────────
-# Encoding: 0 Q 0 0 1110 size 0 0 Rm op2 L Rn Rd. op2 = bit12 (TBX), L =
-# bit13 (2nd source). bits[15:10] carry both, so each 1/2-reg form is a
-# distinct row. TBL3/TBL4/TBX3/TBX4 (bits[15:10]=0x10/0x18/0x14/0x1C) have
-# NO row -> classify UNKNOWN -> interpreter (kept there deliberately).
+# ── TBL/TBX (vector table lookup, 1-4 source regs) ───────────────────────
+# Encoding: 0 Q 0 0 1110 0 0 0 Rm 0 len op 00 Rn Rd. len = bits[14:13] (table
+# registers - 1), op = bit12 (TBX); the translator reads both from the word.
 # Vd[i] = table[index[i]]; out-of-range -> 0 (TBL) / keep (TBX).
-TBL1    0xBFE0FC00   0x0E000000   TBL        0   -
-TBL2    0xBFE0FC00   0x0E002000   TBL        1   -
-TBX1    0xBFE0FC00   0x0E001000   TBL        2   -
-TBX2    0xBFE0FC00   0x0E003000   TBL        3   -
+TBL     0xBFE09C00   0x0E000000   TBL        0   -
+TBX     0xBFE09C00   0x0E001000   TBL        1   -
 
 # ── INS (element, vector) ────────────────────────────────────────────────
 # Same 0x2E000000 prefix as EXT but bit10 (0x400) is 1 (EXT keeps bit10=0,
@@ -255,9 +251,10 @@ SQDMULL_ELEM 0xBF00F400 0x0F00B000 MUL_ELEM 11 size == 1 || size == 2
 # AND index exactly like UMOV (esize = 1 << ctz(imm5), index = imm5 >>
 # (ctz+1)); Q=0 -> Wd sign-extended to 32 bits, Q=1 -> Xd extended to 64.
 # CRITICAL: only B/H/S elements are allocated — the .D form does NOT exist
-# (GNU as rejects it), so the guard admits imm5 ∈ {1,2,4} only and esize==8
-# stays UNKNOWN -> interpreter -> DecodeError.
-SMOV    0xBFE0FC00   0x0E002C00   SMOV       0   ((op >> 16) & 0x1F) == 1 || ((op >> 16) & 0x1F) == 2 || ((op >> 16) & 0x1F) == 4
+# (GNU as rejects it), so the lowest set bit of imm5 must be bit 0 or 1, or
+# bit 2 with Q=1 (an S element sign-extends only to Xd). The rest stays
+# UNKNOWN -> interpreter -> DecodeError.
+SMOV    0xBFE0FC00   0x0E002C00   SMOV       0   ((op >> 16) & 3) != 0 || (Q && ((op >> 18) & 1))
 
 # ── Saturating add/sub, B/H lanes (SSE2 padds*/psubs* family) ────────────
 # Three-same encodings: SQADD/UQADD 0x{0E,2E}200C00, SQSUB/UQSUB

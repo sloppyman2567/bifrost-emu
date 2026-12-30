@@ -1,8 +1,9 @@
-// SIMD element ops: two-register misc, conversions, ADDP, narrowing, TBL/TBX, INS, ZIP/UZP/TRN.
+// SIMD element ops: two-register misc, conversions, pairwise add/min/max, narrowing, TBL/TBX, INS, ZIP/UZP/TRN.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include "FrostJIT/CodeGen/Native/NativeSIMD.hpp"
+#include "FrostJIT/CodeGen/FloatSIMD/SIMD/LaneOps.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -116,22 +117,50 @@ void FrostJIT::emit_permute_cached(uint8_t opc6, int esize, bool q, int xd, int 
         return;
     }
     // Remaining byte or halfword permutations. Bytes past a 64-bit result are 0x80 in both masks, so they come out zero.
-    flush_invalidate_host_regs(1u << RAX);
-    auto mask_into = [&](int xmm, const uint8_t m[16]) {
-        uint64_t lo, hi;
-        std::memcpy(&lo, m, 8);
-        std::memcpy(&hi, m + 8, 8);
-        emit_mov_imm64(RAX, lo);
-        emit_vex3(1, true, 0, 1, xmm, RAX, true, 0x6E);    // vmovq xmm, rax
-        emit_mov_imm64(RAX, hi);
-        emit_vex3(3, true, xmm, 1, xmm, RAX, true, 0x22);  // vpinsrq xmm, xmm, rax, 1
-        emit_byte(1);
-    };
-    mask_into(1, maskA);
-    mask_into(2, maskB);
+    emit_mask16(1, maskA);
+    emit_mask16(2, maskB);
     emit_vex3(2, false, xa, 1, 1, 1, true, 0x00);  // vpshufb xmm1, xa, xmm1
     emit_vex3(2, false, xb, 1, 2, 2, true, 0x00);  // vpshufb xmm2, xb, xmm2
     emit_vex3(1, false, 1, 1, xd, 2, true, 0xEB);  // vpor xd, xmm1, xmm2
+}
+// ADDP and SMAXP/SMINP/UMAXP/UMINP: `op` of the pairs of Vn, then those of Vm. Q=0 pairs only the low halves.
+void FrostJIT::emit_simd_pairs(const IRInst& inst, LaneOp op, int esize, bool q) {
+    const int n = vec_source(0, inst.src1), m = vec_source(1, inst.src2), d = vec_target(0, inst.dest);
+    if (esize >= 4) {
+        if (!q) {
+            vec_op({1, 0x62}, 2, n, m);                 // punpckldq: n0 m0 n1 m1
+            vec_shuffle(0, 2, 0xEE);                    // n1 m1
+        } else if (esize == 4) {
+            movdqa(2, n);
+            sse_fp(0xC6, 2, m); emit_byte(0x88);        // shufps: n0 n2 m0 m2
+            if (n != 0) movdqa(0, n);
+            sse_fp(0xC6, 0, m); emit_byte(0xDD);        // n1 n3 m1 m3
+        } else {
+            vec_op({1, 0x6C}, 2, n, m);                 // punpcklqdq: n0 m0
+            vec_op({1, 0x6D}, 0, n, m);                 // punpckhqdq: n1 m1
+        }
+        vec_op(op, d, 0, 2);
+    } else {
+        // In a lane as wide as the pair, the upper element meets the lower one. Sign-extending the low half of that
+        // lets the signed pack put the results together without saturating.
+        const uint8_t shift = lane_shift(2 * esize);
+        const int bits = 8 * esize;
+        auto reduce = [&](int dst, int src) {
+            vec_shift(shift, kShiftRight, 2, src, bits);
+            vec_op(op, dst, src, 2);
+            vec_shift(shift, kShiftLeft, dst, dst, bits);
+            vec_shift(shift, kShiftRightSigned, dst, dst, bits);
+        };
+        if (q) {
+            reduce(0, n);
+            reduce(1, m);
+        } else {
+            vec_op({1, 0x6C}, 0, n, m);                 // both low halves in one register
+            reduce(0, 0);
+        }
+        vec_op({1, static_cast<uint8_t>(esize == 1 ? 0x63 : 0x6B)}, d, 0, q ? 1 : 0);  // packsswb / packssdw
+    }
+    vec_commit(d, inst.dest, q);
 }
 bool FrostJIT::simd_xtn_inline(unsigned subop, unsigned esize) const {
     if (subop == 0) return true;  // XTN: every source size
@@ -142,104 +171,47 @@ bool FrostJIT::simd_xtn_inline(unsigned subop, unsigned esize) const {
 
 bool FrostJIT::compile_simd_elements_(const IRInst& inst) {
     switch (inst.op) {
+        // ── SIMD 2-REG MISC (CNT/NOT/RBIT/ABS/NEG) ───────────────────
+        // imm = subop (0=CNT, 1=NOT, 2=RBIT, 3=ABS, 4=NEG); width = esize (CNT/NOT/RBIT are per byte).
         case IROp::SIMD_2REG: {
-            if (vec_cache_active_) { emit_call_interp(inst.arm_pc, false); return true; }
             const SimdSubopParams sp = inst.p2reg_params();
             const int esize = static_cast<int>(sp.esize);
             const int subop = static_cast<int>(sp.subop);
-            if ((subop == 3 || subop == 4) &&
-                esize != 1 && esize != 2 && esize != 4 && esize != 8) {
+            const bool lookup = subop == 0 || subop == 2;
+            if ((lookup || (subop == 3 && esize != 8)) && !has_ssse3()) {
                 emit_call_interp(inst.arm_pc, false);
                 return true;
             }
-            clobber_flags();
-            load_vec(0, static_cast<int>(inst.src1));
-            switch (subop) {
-                case 0: {  // CNT — per-byte popcount (Muła SWAR, 16-bit lanes)
-                    emit_mask(2, 0x5555555555555555ULL);
-                    emit_mask(3, 0x3333333333333333ULL);
-                    emit_mask(4, 0x0F0F0F0F0F0F0F0FULL);
-                    movdqa(1, 0);
-                    sse2_imm(0x71, 0, 2, 1);   // psrlw xmm0, 1
-                    sse2_op(0xDB, 0, 2);       // pand xmm0, 0x5555
-                    sse2_op(0xF8, 1, 0);       // psubb xmm1, xmm0 (2-bit popcounts)
-                    movdqa(0, 1);
-                    sse2_op(0xDB, 1, 3);       // pand xmm1, 0x3333
-                    sse2_imm(0x71, 0, 2, 2);   // psrlw xmm0, 2
-                    sse2_op(0xDB, 0, 3);       // pand xmm0, 0x3333
-                    sse2_op(0xFC, 1, 0);       // paddb xmm1, xmm0 (4-bit popcounts)
-                    movdqa(0, 1);
-                    sse2_imm(0x71, 0, 2, 4);   // psrlw xmm0, 4
-                    sse2_op(0xFC, 1, 0);       // paddb xmm1, xmm0
-                    sse2_op(0xDB, 1, 4);       // pand xmm1, 0x0F0F
-                    movdqa(0, 1);
-                    break;
-                }
-                case 1: {  // NOT — byte-wise invert
-                    sse2_op(0x74, 1, 1);       // pcmpeqb xmm1, xmm1 (all ones)
-                    sse2_op(0xEF, 0, 1);       // pxor xmm0, xmm1
-                    break;
-                }
-                case 2: {  // RBIT — reverse bits within each byte (3 stages)
-                    emit_mask(2, 0xAAAAAAAAAAAAAAAAULL);
-                    emit_mask(3, 0x5555555555555555ULL);
-                    emit_mask(4, 0xCCCCCCCCCCCCCCCCULL);
-                    emit_mask(5, 0x3333333333333333ULL);
-                    emit_mask(6, 0xF0F0F0F0F0F0F0F0ULL);
-                    emit_mask(7, 0x0F0F0F0F0F0F0F0FULL);
-                    // stage 1: (x<<1)&0xAAAA | (x>>1)&0x5555
-                    movdqa(1, 0);
-                    sse2_imm(0x71, 1, 6, 1);   // psllw xmm1, 1
-                    sse2_op(0xDB, 1, 2);       // pand 0xAAAA
-                    sse2_imm(0x71, 0, 2, 1);   // psrlw xmm0, 1
-                    sse2_op(0xDB, 0, 3);       // pand 0x5555
-                    sse2_op(0xEB, 0, 1);       // por
-                    // stage 2: (x<<2)&0xCCCC | (x>>2)&0x3333
-                    movdqa(1, 0);
-                    sse2_imm(0x71, 1, 6, 2);   // psllw xmm1, 2
-                    sse2_op(0xDB, 1, 4);       // pand 0xCCCC
-                    sse2_imm(0x71, 0, 2, 2);   // psrlw xmm0, 2
-                    sse2_op(0xDB, 0, 5);       // pand 0x3333
-                    sse2_op(0xEB, 0, 1);       // por
-                    // stage 3: (x<<4)&0xF0F0 | (x>>4)&0x0F0F
-                    movdqa(1, 0);
-                    sse2_imm(0x71, 1, 6, 4);   // psllw xmm1, 4
-                    sse2_op(0xDB, 1, 6);       // pand 0xF0F0
-                    sse2_imm(0x71, 0, 2, 4);   // psrlw xmm0, 4
-                    sse2_op(0xDB, 0, 7);       // pand 0x0F0F
-                    sse2_op(0xEB, 0, 1);       // por
-                    break;
-                }
-                case 3: {  // ABS — lane-wise absolute value
-                    if (esize == 8) {
-                        movdqa(1, 0);
-                        sse2_imm(0x72, 1, 4, 31);  // psrad xmm1, 31
-                        sse2_op(0x70, 1, 1);       // pshufd xmm1, xmm1, 0xF5
-                        emit_byte(0xF5);           // broadcast dword1/3 → 64-bit signs
-                        sse2_op(0xEF, 0, 1);       // pxor xmm0, xmm1
-                        sse2_op(0xFB, 0, 1);       // psubq xmm0, xmm1  ((x^s)-s)
-                    } else {
-                        int cmp = (esize == 1) ? 0x64 : (esize == 2) ? 0x65 : 0x66;
-                        int sub = (esize == 1) ? 0xF8 : (esize == 2) ? 0xF9 : 0xFA;
-                        sse2_op(0xEF, 1, 1);       // pxor xmm1, xmm1 (zero)
-                        sse2_op(cmp, 1, 0);        // xmm1 = (xmm1 > xmm0) = sign mask
-                        movdqa(2, 0);
-                        sse2_op(0xEF, 2, 1);       // xmm2 = x ^ sign
-                        sse2_op(sub, 2, 1);        // xmm2 = (x ^ sign) - sign
-                        movdqa(0, 2);
-                    }
-                    break;
-                }
-                default: {  // NEG — lane-wise negate (0 - x)
-                    int sub = (esize == 1) ? 0xF8 : (esize == 2) ? 0xF9
-                           : (esize == 4) ? 0xFA : 0xFB;
-                    sse2_op(0xEF, 1, 1);           // pxor xmm1, xmm1
-                    sse2_op(sub, 1, 0);            // xmm1 = 0 - x
-                    movdqa(0, 1);
-                    break;
-                }
+            const int n = vec_source(3, inst.src1);  // XMM3 is free when nothing is cached
+            const int d = vec_target(0, inst.dest);
+            if (lookup) {
+                // Each half of a byte picks from sixteen bytes: how many bits it has, or its bits in reverse.
+                static constexpr uint8_t counts[16] = {0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4};
+                static constexpr uint8_t reversed[16] = {0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15};
+                emit_mask(2, 0x0F0F0F0F0F0F0F0FULL);
+                vec_op({1, 0xDB}, 0, n, 2);                         // pand: the low halves
+                vec_shift(lane_shift(2), kShiftRight, 1, n, 4);
+                vec_op({1, 0xDB}, 1, 1, 2);                         // the high halves
+                emit_mask16(2, subop == 0 ? counts : reversed);
+                vec_op({2, 0x00}, 0, 2, 0);                         // pshufb
+                vec_op({2, 0x00}, 1, 2, 1);
+                if (subop == 2) vec_shift(lane_shift(2), kShiftLeft, 0, 0, 4);  // the low half becomes the high one
+                vec_op(subop == 0 ? lane_add(1) : LaneOp{1, 0xEB}, d, 0, 1);    // paddb / por
+            } else if (subop == 1) {
+                vec_op({1, 0x76}, 0, 0, 0);                         // pcmpeqd: all ones
+                vec_op({1, 0xEF}, d, 0, n);
+            } else if (subop == 3 && esize != 8) {
+                sse2_38(0x1C + lane_index(esize), d, n);            // pabsb/w/d
+            } else if (subop == 3) {
+                vec_shift(lane_shift(4), kShiftRightSigned, 1, n, 31);
+                vec_shuffle(1, 1, 0xF5);                            // the sign of each 64-bit lane
+                vec_op({1, 0xEF}, 0, n, 1);
+                vec_op(lane_sub(8), d, 0, 1);                       // (x ^ sign) - sign
+            } else {
+                vec_op({1, 0xEF}, 0, 0, 0);
+                vec_op(lane_sub(esize), d, 0, n);                   // 0 - x
             }
-            store_vec(0, static_cast<int>(inst.dest), sp.q);
+            vec_commit(d, inst.dest, sp.q);
             return true;
         }
         // ── SIMD CVTF (SCVTF/UCVTF/FCVTZS/FCVTZU, 32-bit lanes) ──────
@@ -248,21 +220,17 @@ bool FrostJIT::compile_simd_elements_(const IRInst& inst) {
         case IROp::SIMD_CVTF: {
             const SimdSubopParams sp = inst.cvtf_params();
             const int subop = static_cast<int>(sp.subop);
-            // Int-to-FP uses only XMM0-2 and cache-aware load/store_vec.
-            // Saturating FP-to-int still borrows pinned XMM registers.
-            if (vec_cache_active_ && subop > 1) { emit_call_interp(inst.arm_pc, false); return true; }
-            clobber_flags();
-            load_vec(0, static_cast<int>(inst.src1));
+            const int n = vec_source(2, static_cast<int>(inst.src1)), d = vec_target(0, static_cast<int>(inst.dest));
             switch (subop) {
                 case 0:  // SCVTF
-                    sse_fp(0x5B, 0, 0);           // cvtdq2ps xmm0, xmm0
+                    sse_fp(0x5B, d, n);           // cvtdq2ps
                     break;
                 case 1: {  // UCVTF — (float)(x>>16)*65536 + (float)(x&0xFFFF)
                     // Both halves and the power-of-two scale are exact, so the
                     // add is the only rounding. (x>>1)*2+(x&1) rounded twice:
                     // 843382945 gave 0x4e491402 instead of 0x4e491403.
-                    movdqa(2, 0);
-                    sse2_imm(0x72, 2, 2, 16);     // psrld xmm2, 16
+                    movdqa(0, n);
+                    vec_shift(0x72, kShiftRight, 2, n, 16);
                     sse_fp(0x5B, 2, 2);           // cvtdq2ps xmm2, xmm2 (exact)
                     emit_mask(1, 0x4780000047800000ULL);  // 65536.0f
                     sse_fp(0x59, 2, 1);           // mulps xmm2, xmm1 (exact)
@@ -270,140 +238,55 @@ bool FrostJIT::compile_simd_elements_(const IRInst& inst) {
                     sse2_op(0xDB, 0, 1);          // pand xmm0, 0xFFFF
                     sse_fp(0x5B, 0, 0);           // cvtdq2ps xmm0, xmm0 (exact)
                     sse_fp(0x58, 0, 2);           // addps xmm0, xmm2 (one rounding)
+                    if (d != 0) movdqa(d, 0);
                     break;
                 }
-                case 2: {  // FCVTZS — truncate; NaN → 0; ±inf and range saturate
-                    // FPToFixed (fp_to_signed_sat in the interpreter): x >= 2^31
-                    // and +inf → INT32_MAX, x < -2^31 and -inf → INT32_MIN.
-                    // cvttps2dq alone returns the 0x80000000 indefinite value
-                    // for ANY out-of-range input, so pre-clamp first. The
-                    // not-NaN mask comes from the ORIGINAL x, hence the save
-                    // in xmm12.
-                    emit_mask(5, 0x7FFFFFFF7FFFFFFFULL);
-                    movdqa(3, 0);
-                    sse_fp(0xC2, 3, 0); emit_byte(0);  // cmpps xmm3, xmm0, 0 (x==x: not NaN)
-                    movdqa(12, 0);                   // save original x (saturation test)
-                    emit_mask(1, 0xCF000000CF000000ULL);  // -2147483648.0f (exact)
-                    sse_fp(0x5F, 0, 1);              // maxps xmm0, lo
-                    emit_mask(1, 0x4EFFFFFF4EFFFFFFULL);  // 2147483520.0f (top float < 2^31)
-                    sse_fp(0x5D, 0, 1);              // minps xmm0, hi
-                    sse2_f3(0x5B, 0, 0);             // cvttps2dq xmm0
-                    // Exact top edge: x == 2^31 clamps to 2147483520 above,
-                    // but interp saturates it to INT32_MAX — OR the mask in.
-                    emit_mask(2, 0x4F0000004F000000ULL);  // 2147483648.0f
-                    sse_fp(0xC2, 12, 2); emit_byte(5); // cmpps xmm12, 2^31, 5 (>=)
-                    sse2_op(0xDB, 12, 5);            // xmm12 &= 0x7FFFFFFF → INT32_MAX/0
-                    sse2_op(0xEB, 0, 12);            // xmm0 |= saturate
-                    sse2_op(0xDB, 0, 3);             // xmm0 &= not-NaN
+                case 2: {  // FCVTZS: truncate, saturate, NaN gives 0
+                    // cvttps2dq gives INT32_MIN for a NaN and every value out of range, which is right for the negative
+                    // ones. A negative result from an x without the sign bit was too large: inverting it gives INT32_MAX.
+                    sse2_f3(0x5B, 0, n);                                 // cvttps2dq
+                    vec_op({1, 0xDF}, 1, n, 0);                          // pandn: ~x & result
+                    vec_shift(0x72, kShiftRightSigned, 1, 1, 31);
+                    vec_op({1, 0xEF}, 0, 0, 1);
+                    movdqa(1, n);
+                    sse_fp(0xC2, 1, 1); emit_byte(7);                    // cmpordps: not a NaN
+                    vec_op({1, 0xDB}, d, 0, 1);
                     break;
                 }
-                default: {  // FCVTZU — truncate; NaN and negatives → 0; saturate
-                    // x >= 2^32 and +inf saturate to UINT32_MAX (FPToFixed,
-                    // fp_to_unsigned_sat in the interpreter). The sub+OR
-                    // hi-path alone yields 0x80000000 there (cvtt of x-2^31
-                    // is indefinite), so OR the saturation mask in. The
-                    // not-NaN mask (from the ORIGINAL x) is applied last.
-                    emit_mask(8, 0x4F0000004F000000ULL);  // 2^31
-                    emit_mask(9, 0x8000000080000000ULL);  // sign bit
-                    movdqa(3, 0);
-                    sse_fp(0xC2, 3, 0); emit_byte(0);  // x==x: not NaN
-                    sse2_op(0xEF, 10, 10);             // pxor xmm10, xmm10 (0.0)
-                    sse_fp(0x5F, 0, 10);               // maxps xmm0, 0 (negatives → 0)
-                    movdqa(12, 0);                     // save x>=0 (saturation test)
-                    movdqa(11, 0);
-                    sse_fp(0xC2, 11, 8); emit_byte(5); // cmpps xmm11, 2^31, 5 (>=)
-                    movdqa(1, 0);
-                    sse_fp(0x5C, 1, 8);                // subps xmm1, xmm8 (x - 2^31)
-                    sse2_f3(0x5B, 1, 1);               // cvttps2dq xmm1 (indefinite for x≥2^32)
-                    sse2_op(0xEB, 1, 9);               // xmm1 |= 0x80000000
-                    sse2_f3(0x5B, 0, 0);               // cvttps2dq xmm0 (lo)
-                    sse2_op(0xDB, 1, 11);              // xmm1 = hi & sel
-                    sse2_op(0xDF, 11, 0);              // xmm11 = ~sel & lo
-                    sse2_op(0xEB, 1, 11);              // xmm1 = (sel&hi)|(~sel&lo)
-                    emit_mask(2, 0x4F8000004F800000ULL);  // 4294967296.0f (2^32)
-                    sse_fp(0xC2, 12, 2); emit_byte(5); // cmpps xmm12, 2^32, 5 (>=)
-                    sse2_op(0xEB, 1, 12);              // saturate: xmm1 |= mask
-                    sse2_op(0xDB, 1, 3);               // xmm1 &= not-NaN
-                    movdqa(0, 1);
+                default: {  // FCVTZU: the same for unsigned lanes; negative values give 0
+                    // `small` = cvttps2dq(x) is right below 2^31 and INT32_MIN from there on, where `big` = cvttps2dq(x - 2^31)
+                    // has the lower 31 bits, or INT32_MIN itself from 2^32 on. The subtraction is exact where it is used.
+                    vec_op({1, 0xEF}, 1, 1, 1);
+                    movdqa(0, n);
+                    sse_fp(0x5F, 0, 1);                                  // maxps with 0: negative and NaN give 0
+                    vec_op({1, 0x76}, 1, 1, 1);
+                    vec_shift(0x72, kShiftLeft, 1, 1, 31);
+                    sse_fp(0x5B, 1, 1);                                  // cvtdq2ps: -2^31
+                    sse_fp(0x58, 1, 0);                                  // addps
+                    sse2_f3(0x5B, 0, 0);                                 // small
+                    sse2_f3(0x5B, 1, 1);                                 // big
+                    vec_shift(0x72, kShiftRightSigned, 2, 1, 31);
+                    vec_op({1, 0xEB}, 1, 1, 2);                          // past 2^32: all ones
+                    vec_shift(0x72, kShiftRightSigned, 2, 0, 31);
+                    vec_op({1, 0xDB}, 1, 1, 2);                          // only where small gave up
+                    vec_op({1, 0xEB}, d, 0, 1);
                     break;
                 }
             }
-            store_vec(0, static_cast<int>(inst.dest), sp.q);
+            vec_commit(d, static_cast<int>(inst.dest), sp.q);
             return true;
         }
-        // ── SIMD ADDP (integer pairwise add) — native SSE2 ───────────
-        // Vd = Vn's pair sums, then Vm's (wrapping). Q=0 pairs only the low
-        // 64 bits of each source and zeroes v_hi.
+        // ── SIMD ADDP and SMAXP/SMINP/UMAXP/UMINP (pairwise) ─────────
         case IROp::SIMD_ADDP: {
-            if (vec_cache_active_) { emit_call_interp(inst.arm_pc, false); return true; }
             const SimdAddpParams ap = inst.addp_params();
-            const bool q = ap.q;
-            clobber_flags();
-            if (ap.esize != 1) {
-                // Load both sources before writing Vd: it may alias either.
-                load_vec(0, static_cast<int>(inst.src1));
-                load_vec(1, static_cast<int>(inst.src2));
-                if (!q) {
-                    // Pair within [Vn.lo, Vm.lo]; its low half is the result.
-                    sse2_op(0x6C, 0, 1);              // punpcklqdq xmm0, xmm1
-                    movdqa(1, 0);
-                }
-                if (ap.esize == 2) {
-                    // Each dword's low 16 bits become h0+h1 (wrapping); sign-
-                    // extending them lets PACKSSDW pack without saturating.
-                    for (int x = 0; x < 2; x++) {
-                        movdqa(2, x);
-                        sse2_imm(0x72, 2, 2, 16);     // psrld xmm2, 16 (h1)
-                        sse2_op(0xFE, x, 2);          // paddd: low 16 = h0+h1
-                        sse2_imm(0x72, x, 6, 16);     // pslld 16
-                        sse2_imm(0x72, x, 4, 16);     // psrad 16
-                    }
-                    sse2_op(0x6B, 0, 1);              // packssdw xmm0, xmm1
-                } else if (ap.esize == 4) {
-                    movdqa(2, 0);
-                    sse_fp(0xC6, 0, 1); emit_byte(0x88);  // shufps: [n0,n2,m0,m2]
-                    sse_fp(0xC6, 2, 1); emit_byte(0xDD);  // shufps: [n1,n3,m1,m3]
-                    sse2_op(0xFE, 0, 2);                  // paddd
-                } else {                                  // esize 8, Q=1
-                    movdqa(2, 0);
-                    sse2_op(0x6C, 0, 1);              // punpcklqdq: [n0, m0]
-                    sse2_op(0x6D, 2, 1);              // punpckhqdq: [n1, m1]
-                    sse2_op(0xD4, 0, 2);              // paddq
-                }
-                store_vec(0, static_cast<int>(inst.dest), q);
-                return true;
-            }
-            emit_mask(2, 0x00FF00FF00FF00FFULL);   // 0x00FF per 16-bit lane
-            auto reduce = [&](int x) {
-                movdqa(1, x);
-                sse2_imm(0x71, 1, 2, 8);   // psrlw xmm1, 8  (b1 → low bytes)
-                sse2_op(0xDB, x, 2);       // pand xmm{x}, 0x00FF (b0)
-                sse2_op(0xFD, x, 1);       // paddw xmm{x}, xmm1  (b0 + b1)
-                sse2_op(0xDB, x, 2);       // pand → (b0+b1) & 0xFF
-                sse2_op(0x67, x, x);       // packuswb xmm{x}, xmm{x}
-            };
-            load_vec(0, static_cast<int>(inst.src1));
-            reduce(0);
-            int32_t dlo = vlo_off(static_cast<int>(inst.dest));
-            if (q) {
-                // Load Vm before any destination write: Vd may alias Vm.
-                load_vec(3, static_cast<int>(inst.src2));
-                store_lo(0, dlo);
-                movdqa(0, 3);
-                reduce(0);
-                store_lo(0, vhi_off(static_cast<int>(inst.dest)));
-            } else {
-                // 8B form: dest[0..3] = Vn pairs, dest[4..7] = Vm pairs.
-                movdqa(3, 0);                        // save r_n
-                load_vec(0, static_cast<int>(inst.src2));
-                reduce(0);                           // r_m
-                emit_mask(4, 0x00000000FFFFFFFFULL); // keep low 4 bytes of r_n
-                sse2_op(0xDB, 3, 4);                 // r_n & 0xFFFFFFFF
-                sse2_imm(0x73, 0, 7, 4);             // pslldq xmm0, 4 (r_m[0..3] → bytes 4-7)
-                sse2_op(0xEB, 0, 3);                 // por
-                store_lo(0, dlo);
-                fp_zero_hi(static_cast<int>(inst.dest));
-            }
+            emit_simd_pairs(inst, lane_add(ap.esize), ap.esize, ap.q);
+            return true;
+        }
+        case IROp::SIMD_PAIRMIN: {  // imm = 0 SMAXP, 1 SMINP, 2 UMAXP, 3 UMINP; lanes of 1, 2 or 4 bytes
+            const SimdBinopParams pp = inst.pairmin_params();
+            const LaneOp op = lane_min_max(!(pp.subop & 1), pp.subop >= 2, pp.esize);
+            if (op.map == 2 && !has_sse41()) emit_call_interp(inst.arm_pc, false);
+            else emit_simd_pairs(inst, op, pp.esize, pp.q);
             return true;
         }
         // ── SIMD XTN (XTN/SQXTUN/SQXTN/UQXTN, narrowing) — native ────
@@ -417,7 +300,7 @@ bool FrostJIT::compile_simd_elements_(const IRInst& inst) {
             const int subop = static_cast<int>(sp.subop);
             // The vector cache admits only the inline forms (vec_inst_operands); the others run as boundaries.
             if (vec_cache_active_ && !simd_xtn_inline(subop, esize)) { emit_call_interp(inst.arm_pc, false); return true; }
-            clobber_flags();
+            if (subop != 0) clobber_flags();  // the saturation test
             load_vec(0, static_cast<int>(inst.src1));
             const bool native_sat = esize != 8 &&
                 (subop == 2 || (subop == 1 && esize == 2) || has_sse41());
@@ -441,15 +324,11 @@ bool FrostJIT::compile_simd_elements_(const IRInst& inst) {
             }
             switch (subop) {
                 case 0: {  // XTN — truncate
-                    if (esize == 2) {
-                        emit_mask(1, 0x00FF00FF00FF00FFULL);
-                        sse2_op(0xDB, 0, 1);      // pand 0x00FF
-                        sse2_op(0x67, 0, 0);      // packuswb
-                    } else if (esize == 4) {
-                        // The left shift already drops the high 16 bits.
-                        sse2_imm(0x72, 0, 6, 16); // pslld xmm0, 16
-                        sse2_imm(0x72, 0, 4, 16); // psrad xmm0, 16 (sign-extend)
-                        sse2_op(0x6B, 0, 0);      // packssdw
+                    if (esize != 8) {
+                        // Sign-extending the low half of each lane first keeps the signed pack from saturating.
+                        sse2_imm(lane_shift(esize), 0, kShiftLeft, static_cast<uint8_t>(4 * esize));
+                        sse2_imm(lane_shift(esize), 0, kShiftRightSigned, static_cast<uint8_t>(4 * esize));
+                        sse2_op(esize == 2 ? 0x63 : 0x6B, 0, 0);  // packsswb / packssdw
                     } else {                     // esize 8
                         sse2_op(0x70, 0, 0);      // pshufd xmm0, xmm0, 0x08
                         emit_byte(0x08);          // low 32 of each qword
@@ -499,80 +378,44 @@ bool FrostJIT::compile_simd_elements_(const IRInst& inst) {
                     break;
                 }
             }
-            // Whole-register 16-byte stores only: a later 16-byte reload cannot be forwarded from two 8-byte stores.
-            if (sp.q) {
-                const int pinned = vec_xmm(static_cast<int>(inst.dest));
-                if (pinned >= 0 && !fp_cache_active_) {
-                    sse2_op(0x6C, pinned, 0);               // punpcklqdq in place: [Vd.lo, narrowed]
-                    vec_cache_mark_dirty(static_cast<int>(inst.dest));
-                } else {
-                    load_vec(1, static_cast<int>(inst.dest));  // Vd keeps its low half
-                    sse2_op(0x6C, 1, 0);
-                    store_vec(1, static_cast<int>(inst.dest), true);
-                }
-            } else {
-                store_vec(0, static_cast<int>(inst.dest), false);
-            }
+            // One 16-byte store at most: a later 16-byte reload cannot be forwarded from two 8-byte stores.
+            vec_commit_narrow(0, static_cast<int>(inst.dest), sp.q);
             return true;
         }
-        // ── SIMD TBL/TBX (vector table lookup) — native SSSE3 ────────
-        // src1 = table base (rn; table regs are rn..rn+nregs-1), src2 =
-        // index vector (rm). flags_op = (is_tbx<<1)|Q; imm = nregs (1/2).
-        // Out-of-range indices → 0 (TBL) / keep dest byte (TBX). Only
-        // XMM0-9 used; all helpers are REX-aware. Requires SSSE3 (pshufb).
+        // ── SIMD TBL/TBX (vector table lookup), SSSE3 ────────────────
+        // src1 = the first of nregs (1-4) table registers, which wrap past V31; src2 = indices. An index past the table gives 0,
+        // or keeps the byte of Vd (TBX).
         case IROp::SIMD_TBL: {
             const SimdTblParams tp = inst.tbl_params();
-            if (vec_cache_active_ || !has_ssse3() || tp.nregs > 2) {
+            if (!has_ssse3()) {
                 emit_call_interp(inst.arm_pc, false);
                 return true;
             }
-            clobber_flags();
-            const bool is_tbx = tp.is_tbx;
-            const bool q = tp.q;
-            const int nregs = static_cast<int>(tp.nregs);
-            const int bp = 16;  // table regs are always .16B; Q sizes only the index/result
-            const int table_len = nregs * bp;
-            // ge(T) = (idx >= T) = pcmpgtb(paddb(idx,0x80), (T-129)&0xFF)
-            //   (unsigned-compare trick: idx+128 as signed > -(129-T) ⟺ idx ≥ T)
-            const uint8_t thr_bp = static_cast<uint8_t>((bp - 129) & 0xFF);
-            const uint8_t thr_tl = static_cast<uint8_t>((table_len - 129) & 0xFF);
-            load_vec(0, static_cast<int>(inst.src2));   // X0 = index vector
-            load_vec(1, static_cast<int>(inst.src1));   // X1 = table reg 1
-            if (nregs == 2)
-                load_vec(3, (static_cast<int>(inst.src1) + 1) & 31);  // X3 = table reg 2
-            emit_mask(4, 0x1010101010101010ULL);       // bp
-            emit_mask(5, 0x8080808080808080ULL);
-            emit_mask(6, static_cast<uint64_t>(thr_bp) * 0x0101010101010101ULL);
-            emit_mask(7, static_cast<uint64_t>(thr_tl) * 0x0101010101010101ULL);
-            movdqa(9, 0);                               // X9 = index copy
-            // control1 = idx | ge(bp); result1 = table1[control1]
-            movdqa(8, 9);
-            sse2_op(0xFC, 8, 5);                        // paddb X8, 0x80
-            sse2_op(0x64, 8, 6);                        // X8 = ge(bp)
-            sse2_op(0xEB, 0, 8);                        // X0 = control1
-            sse2_38(0x00, 1, 0);                        // X1 = table1[control1]
-            movdqa(2, 1);                               // X2 = result (so far)
-            if (nregs == 2) {
-                // control2 = (idx - bp) | ge(table_len); result2 = table2[control2]
-                movdqa(8, 9);
-                sse2_op(0xFC, 8, 5);
-                sse2_op(0x64, 8, 7);                    // X8 = ge(table_len)
-                movdqa(0, 9);
-                sse2_op(0xF8, 0, 4);                    // psubb X0 = idx - bp
-                sse2_op(0xEB, 0, 8);                    // X0 = control2
-                sse2_38(0x00, 3, 0);                    // X3 = table2[control2]
-                sse2_op(0xEB, 2, 3);                    // X2 |= result2
+            const int m = vec_source(3, static_cast<int>(inst.src2)), d = vec_target(0, static_cast<int>(inst.dest));
+            const auto bytes = [](unsigned b) { return b * 0x0101010101010101ULL; };
+            // pshufb takes an index's low four bits and gives 0 when bit 7 is set: adding 0x70 with saturation sets that for
+            // every index from 16 on and leaves the low bits of the others. Flipping bits 4 and 5 brings the indices of another
+            // table register down to 0-15 and all others above that.
+            emit_mask(2, bytes(0x70));
+            for (unsigned k = 0; k < tp.nregs; ++k) {
+                const bool done = k + 1u == tp.nregs && !tp.is_tbx;
+                const int table = vec_source(4, static_cast<int>((inst.src1 + k) & 31));
+                if (k) {
+                    emit_mask(1, bytes(16 * k));
+                    vec_op({1, 0xEF}, 1, 1, m);
+                }
+                vec_op({1, 0xDC}, 1, k ? 1 : m, 2);                             // paddusb
+                vec_op({2, 0x00}, k ? 1 : done ? d : 0, table, 1);              // pshufb
+                if (k) vec_op({1, 0xEB}, done ? d : 0, 0, 1);
             }
-            if (is_tbx) {
-                // out = (dest & ge) | (result & ~ge)
-                load_vec(0, static_cast<int>(inst.dest));   // X0 = dest
-                sse2_op(0xDB, 0, 8);                       // X0 = dest & ge(tl)
-                sse2_op(0xDF, 8, 2);                       // X8 = ~ge & result
-                sse2_op(0xEB, 0, 8);                       // X0 = TBX out
-            } else {
-                movdqa(0, 2);                              // X0 = TBL out
+            if (tp.is_tbx) {
+                emit_mask(1, bytes(16u * tp.nregs));
+                vec_op({1, 0xDE}, 2, 1, m);                                     // pmaxub
+                vec_op({1, 0x74}, 2, 2, m);                                     // pcmpeqb: past the table
+                vec_op({1, 0xDB}, 2, 2, vec_source(4, static_cast<int>(inst.dest)));
+                vec_op({1, 0xEB}, d, 0, 2);
             }
-            store_vec(0, static_cast<int>(inst.dest), q);
+            vec_commit(d, static_cast<int>(inst.dest), tp.q);
             return true;
         }
         // ── SIMD INS (element, vector → element) ───────────────────
@@ -689,17 +532,6 @@ bool FrostJIT::compile_simd_elements_(const IRInst& inst) {
             store_vec(0, static_cast<int>(inst.dest), q);
             return true;
         }
-        // ── SIMD PAIRMIN (SMAXP/SMINP/UMAXP/UMINP) — pairwise max/min ──
-        // Pairwise min/max = lane-wise min/max of the EVEN and ODD elements
-        // of each source (deinterleaved via pshufb), combined so Q=1 gives
-        // pairwise(Vn) ++ pairwise(Vm). imm = subop (0=SMAXP, 1=SMINP,
-        // 2=UMAXP, 3=UMINP); width = esize (1/2/4 — size==3 never encodes);
-        // flags_op = Q. Memory path (never vec-cache pinned). Signed byte/
-        // dword and ALL unsigned word/dword need SSE4.1 (pmin* ops);
-        // unsigned byte and signed word are SSE2. esize==8 is a defensive
-        // CALL_INTERP (no valid encoding exists, but the size bits are left
-        // in the classify mask). XMM0=A, XMM1=B, XMM2/3=even/odd masks,
-        // XMM4/5 = fusing scratch.
         default:
             return false;
     }

@@ -468,6 +468,13 @@ A new history section can make an older "not measured" or "next section" line wr
 - `SIMD_PERMUTE` (ZIP, UZP, TRN) and `SIMD_INS` are cached vector ops (`vec_inst_operands`; an element insert
   reads Vd). Their cache-off paths read and write `cpu.v`, and a cached operand without an XMM would fall to
   `emit_call_interp`, which the allocator does not expect: the admission scan guarantees the XMMs.
+- An operation that `vec_inst_operands` does not name writes every cached vector back and makes later readers reload it, which costs far
+  more than the operation. A new vector emitter works on `vec_source`, `vec_op`, `vec_shift` and `vec_commit` (`SIMD/Encoders.cpp`, opcodes in
+  `SIMD/LaneOps.hpp`), keeps its scratch to XMM0-2 and gets a row there. The same body then serves blocks without the cache.
+  XMM3 and up are free only without it: give them to `vec_source` as scratch, never to anything else. A form that may still step has one
+  predicate for the scan and the emitter (`simd_xtn_inline`, `simd_shrn_sat_inline`, `simd_mul_elem_inline`, `aes_inline`).
+- AESE and AESD have the state (Vd) in `src1` and the key (Vn) in `src2`. The tests of a stop at an interpreted step (`frost_cpu_api`) use
+  `SSHR .2d`, which has no native form. Whoever gives it one must pick another vector op there, or they test nothing.
 - Block growth past the cap is only for loops (`selfloop_extent`, at most twice the cap); its look-ahead
   reads mapped executable pages directly and must stay a hint that adds no code-word dependency. A known block start inside
   the loop does not cut it when the words show the loop closing on this block's start (`selfloop_extent`, or

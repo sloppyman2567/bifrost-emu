@@ -303,7 +303,8 @@ temporary to a free register for a nearby integer reader. It leaves
 constants to rematerialization and keeps the spill path under pressure.
 Other emitters still manage their own integer scratch registers and flags.
 
-The vector cache keeps values in XMM registers within a block where supported. It writes back
+The vector cache keeps values in XMM registers within a block where supported. Nearly all vector instructions work on them there. The
+rest (some saturating, 64-bit and across-lanes forms) first store the cached vectors to memory. It writes back
 whole guest vectors, including zeroed upper lanes for narrow results where Arm requires it.
 Common operations lower inline; other forms use a helper or an interpreter step. Preserve
 aliasing, NaNs, signed zero, the operation's FPCR and FPSR behavior, and the state a fallback can see.

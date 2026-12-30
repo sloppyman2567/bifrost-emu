@@ -416,7 +416,7 @@ UNIT_TESTS=(
     "native_simd_inline|External/frostjit/Tests/Unit/jit_native_simd_inline.elf||10|native_simd_inline: ALL PASS"
     "simd_reserved_forms|External/frostjit/Tests/Unit/jit_simd_reserved_forms.elf||10|checks passed"
     # Base ARMv8.0 forms from the SIMD coverage sweep, hashed under QEMU.
-    "simd_base_forms|External/frostjit/Tests/Unit/jit_simd_base_forms.elf||10|168 checks passed"
+    "simd_base_forms|External/frostjit/Tests/Unit/jit_simd_base_forms.elf||10|257 checks passed"
     # msr nzcv reads its source vreg, not a cpu.regs slot the optimizer
     # skipped storing because the block overwrites the register next.
     "msr_nzcv|External/frostjit/Tests/Unit/jit_msr_nzcv.elf||10|64001/64001 checks passed"

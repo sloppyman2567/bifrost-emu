@@ -11,9 +11,9 @@
  * SQXTN family (QC), URECPE/URSQRTE, vector and scalar FCVT{N,P,M,A,Z}{S,U},
  * AES, register and immediate shifts, halving ops, SQDMULH/SQRDMULH,
  * SQDMLAL/SQDMLSL/SQDMULL in every shape, SABA/UABA, PMUL, by-element forms
- * with M:Rm, TBL/TBX with one table register, EXT/INS, and the scalar forms
- * that execute as element 0 of the vector operation. The reserved encodings
- * below must raise SIGILL, as under QEMU.
+ * with M:Rm, TBL/TBX, EXT/INS, and the scalar forms that execute as element 0
+ * of the vector operation; UMOV and SMOV of lanes of every size against C. The reserved
+ * encodings below must raise SIGILL, as under QEMU.
  */
 #include <setjmp.h>
 #include <signal.h>
@@ -70,7 +70,21 @@
     /* AES, TBL/TBX with one table register, EXT, INS */ \
     X(0x4e284802, 1) X(0x4e285802, 1) X(0x4e286802, 1) X(0x4e287802, 1) \
     X(0x0e010002, 1) X(0x0e011002, 1) X(0x2e013802, 1) X(0x6e017802, 1) \
-    X(0x6e0d6402, 1)
+    X(0x6e0d6402, 1) \
+    /* The vector cache's: longer tables, FCVTZ*, pairwise, across, variable shifts, narrowing, by element, PMULL */ \
+    X(0x4e112002, 1) X(0x0e113002, 1) X(0x4e114002, 1) X(0x4e005022, 1) \
+    X(0x0e116002, 1) X(0x4e117002, 1) X(0x4ea1b802, 4) X(0x6ea1b802, 4) \
+    X(0x2ea1b802, 4) X(0x2e20b802, 1) X(0x6ee0b802, 1) X(0x4ee0b802, 1) \
+    X(0x0e60b802, 1) X(0x4e21bc02, 1) X(0x0e61bc02, 1) X(0x4ea1bc02, 1) \
+    X(0x0ea1bc02, 1) X(0x4ee1bc02, 1) X(0x0e21a402, 1) X(0x6e61ac02, 1) \
+    X(0x6ea1a402, 1) X(0x6e21f402, 4) X(0x2ea1f402, 4) X(0x6e61c402, 8) \
+    X(0x6e30a802, 1) X(0x0e71a802, 1) X(0x6eb1a802, 1) X(0x6ea14402, 1) \
+    X(0x0ea14402, 1) X(0x6ee14402, 1) X(0x4ee14402, 1) X(0x0e214002, 1) \
+    X(0x6e614002, 1) X(0x2ea16002, 1) X(0x6e217402, 1) X(0x4ea17402, 1) \
+    X(0x4e617002, 1) X(0x2ea15002, 1) X(0x4f179c02, 1) X(0x2f0f9c02, 1) \
+    X(0x6f0d8402, 1) X(0x4f518802, 1) X(0x2fa14802, 1) X(0x4f416002, 1) \
+    X(0x2f71a802, 1) X(0x2fb12002, 1) X(0x4f812802, 1) X(0x0ee1e002, 1) \
+    X(0x4ee1e002, 1)
 
 /* Reserved or unallocated in this CPU profile: SIGILL under QEMU too. */
 #define RESERVED(X) \
@@ -92,8 +106,8 @@
 
 typedef struct { uint8_t b[16]; } V;
 #define RUN(word) __asm__ volatile("ldr q0, [%1]\n ldr q1, [%2]\n ldr q17, [%2]\n" \
-    "ldr q2, [%3]\n .inst " #word "\n str q2, [%0]" :: "r"(out), "r"(n), "r"(m), "r"(d) \
-    : "v0", "v1", "v2", "v17", "memory")
+    "ldr q2, [%3]\n ldr q3, [%3]\n .inst " #word "\n str q2, [%0]" :: "r"(out), "r"(n), "r"(m), "r"(d) \
+    : "v0", "v1", "v2", "v3", "v17", "memory")
 static void run(uint32_t word, const V* n, const V* m, const V* d, V* out) {
     switch (word) {
 #define CASE(w, t) case (w): RUN(w); break;
@@ -163,8 +177,39 @@ static const uint32_t expected[] = {
     0x4917b605, 0xa18a6214, 0x700f8dd4, 0xef372192, 0x7e984e12, 0xba79232a,
     0x4125e7e1, 0xea03bb38, 0x978e89c7, 0x7c508d73, 0x3f36ab23, 0x6c826477,
     0x18174054, 0x3cd49a60, 0xe96c712e, 0x099db7db, 0x359fb364, 0x32d85ae1,
-    0x99f9bd04,
+    0x99f9bd04, 0x508dcf37, 0x1120ef91, 0x6f322759, 0xda238c1c, 0xd71bc662,
+    0x11d54ff5, 0x5fecf78b, 0x27242e37, 0x3c9cf20f, 0x52f6e553, 0x41124c87,
+    0xa80b3e6f, 0x14da1095, 0x3f240e6c, 0x8a339d12, 0x13c42d78, 0x397edd20,
+    0x03e6ae08, 0x05a39bc8, 0xebf933c1, 0xb98b4f7b, 0xc2241e42, 0x402b7a73,
+    0xfeb347a8, 0x6a171109, 0x225ab389, 0x6e2955ad, 0x409fa90a, 0x3abd31ae,
+    0xa94f34b4, 0x56aa2532, 0xbd152c74, 0xb07915c7, 0xc003c6fb, 0x3bef4fb0,
+    0x5cb2202a, 0x67364179, 0x9fa83409, 0x6e0f0545, 0x73144050, 0x0b708476,
+    0xaff7b6a4, 0xadb78bac, 0x0e3104cd, 0xdb6e7597, 0xb30c1bef, 0xb2b72619,
+    0xd90f2be2, 0x700000f4,
 };
+
+// One lane into a general register, beside the C conversion of the same bytes. The EOR keeps the vector in a register of the JIT's.
+#define LANE(insn, reg, size, lane, type) do { \
+    uint64_t got; type want; ++*checks; \
+    __asm__ volatile("ldr q4, [%1]\n eor v5.16b, v5.16b, v5.16b\n eor v4.16b, v4.16b, v5.16b\n " \
+                     insn " %" reg "0, v4." #size "[" #lane "]" : "=r"(got) : "r"(v.b) : "v4", "v5"); \
+    memcpy(&want, v.b + lane * sizeof(want), sizeof(want)); \
+    const uint64_t extended = reg[0] == 'w' ? (uint32_t)(int32_t)want : (uint64_t)(int64_t)want; \
+    if (got != extended) { printf("FAIL %s %s %s[%d]: %llx\n", insn, reg, #size, lane, (unsigned long long)got); ++fails; } \
+} while (0)
+static int check_lanes(int* checks) {
+    int fails = 0;
+    V v;
+    for (int i = 0; i < 16; ++i) v.b[i] = (uint8_t)(0x71 + i * 0x1d);
+#define BYTES(i) LANE("umov", "w", b, i, uint8_t); LANE("smov", "w", b, i, int8_t); LANE("smov", "x", b, i, int8_t);
+#define HALVES(i) LANE("umov", "w", h, i, uint16_t); LANE("smov", "w", h, i, int16_t); LANE("smov", "x", h, i, int16_t);
+#define WORDS(i) LANE("umov", "w", s, i, uint32_t); LANE("smov", "x", s, i, int32_t);
+    BYTES(0) BYTES(1) BYTES(6) BYTES(9) BYTES(15)
+    HALVES(0) HALVES(1) HALVES(3) HALVES(4) HALVES(7)
+    WORDS(0) WORDS(1) WORDS(2) WORDS(3)
+    LANE("umov", "x", d, 0, uint64_t); LANE("umov", "x", d, 1, uint64_t);
+    return fails;
+}
 
 int main(int argc, char** argv) {
     const int gen = argc > 1 && !strcmp(argv[1], "gen");
@@ -200,6 +245,7 @@ int main(int argc, char** argv) {
         }
     }
     if (gen) { printf("\n"); return 0; }
+    fails += check_lanes(&checks);
 
 #define TRAPS(word) do { \
         ++checks; \

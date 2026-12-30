@@ -670,9 +670,13 @@ void FrostJIT::emit_fmov_helper(int dir, int fp_field, uint16_t idx,
         int s = ensure_vreg(src1, RAX);
         // ── FP-cache path (FMOV_G2F only — lo half): ────────────────
         // Store the GPR value into the pinned XMM (reg-reg) instead of
-        // memory, mark it dirty, and zero v_hi in memory as usual. The
-        // G2FHI form (fp_field=1) always uses the memory path — v_hi is
-        // never cached in fp-cache blocks.
+        // memory, mark it dirty, and zero v_hi in memory as usual.
+        if (const int xd = vec_xmm(idx); fp_field == 1 && xd >= 0) {
+            emit_vex3(3, true, xd, 1, xd, s, true, 0x22);  // vpinsrq xd, xd, s, 1: only the vector cache admits G2FHI
+            emit_byte(1);
+            vec_cache_mark_dirty(idx);
+            return;
+        }
         if (vec_cache_active_ && fp_field == 0) {
             int xd = vec_xmm(idx);
             if (xd >= 0) {
@@ -707,6 +711,12 @@ void FrostJIT::emit_fmov_helper(int dir, int fp_field, uint16_t idx,
     } else {
         // FP → GPR: load fp_off into a fresh vreg for dest.
         int d = alloc_reg();
+        if (const int xs = vec_xmm(idx); fp_field == 1 && xs >= 0) {
+            emit_vex3(3, true, 0, 1, xs, d, true, 0x16);  // vpextrq d, xs, 1
+            emit_byte(1);
+            set_vreg_reg(dest, d);
+            return;
+        }
         if (vec_cache_active_ && fp_field == 0) {
             int xs = vec_xmm(idx);
             if (xs >= 0) {

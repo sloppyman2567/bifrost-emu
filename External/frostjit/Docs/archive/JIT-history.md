@@ -2,6 +2,29 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## The rest of the common vector instructions join the vector cache (2026-12-30)
+
+`bench_game`'s sound and pixel part ran at 14% of native speed. Nearly all of it was the pixel loop: MUL by element and ADDHN were not in the vector
+cache, so each stored all cached vectors and loaded its operands from memory. ADDHN also stored its result as two halves, which a 16-byte reload can't take from the
+store buffer. A throwaway program asked `instruction_effects` about every vector instruction in libraries of seven Android apps and of Android itself. The
+most common ones left out: USHL/SSHL, FCVTZS/FCVTZU, UMOV/SMOV and `INS d[1]` from a general register, TBL, ADDP, MVN/NEG/ABS/CNT/RBIT, the pairwise and across-lanes min and max,
+SQADD and the saturating narrowing shifts, UABD, ADDHN, multiplies by element. They now work on cached registers with XMM0-2 as scratch.
+
+Three groups stepped the interpreter and no longer do: AES (an old comment held that AES-NI can't express Arm's rounds; it can, with a zero round key),
+SMOV of any lane but the first (the decoder table's guard let only lane 0 through) and TBL/TBX with three or four table registers.
+
+`bench_game`, 5800X3D, medians of five runs in turn on a desktop in use: sound and pixels 140.9 to 56.0 us, the whole frame 1,139.9 to 1,030.6 us; the parts without such
+instructions didn't change beyond the spread. ns a pass of a small loop around one instruction, before and now: USHL 2.26 and 1.15, FCVTZS 2.31 and 0.95, TBL 2.28 and 0.93,
+ADDHN 5.65 and 0.93, SQRSHRN and SQRSHRN2 6.34 and 1.84, UMINV 32.5 and 0.95, UMOV with SMOV 46.6 and 1.43, TBL with four registers 68.3 and 2.10, AESE with AESMC 78.0 and 0.98.
+No game was measured.
+
+Checked against QEMU 11.2 with `sequence_fuzz.py` aimed at these instructions: 6,600 straight sequences, 2,400 of them with random FPCR, and 390 programs with loops; 1,800 sequences each
+with BIFROST_NO_AVX2, BIFROST_NO_FMA3 and BIFROST_NO_VEC_CACHE. The first run found AESE and AESD with key and state swapped, nothing after that. `jit_simd_base_forms`
+has 49 more forms, and UMOV and SMOV of first, middle and last lanes of each size. The two tests of a stop at an interpreted step used AESE. They use SSHR .2d now, and each fails when its fix is taken out.
+
+Still outside the cache: PMULL .8h, SSHL/USHL on bytes and halfwords, FCVTA*, the .2d integer conversions, SUQADD/USQADD, SQABS, SQSHL by immediate, SQDMLAL and SQDMULL. SSHR, SSRA and SRSRA
+on .2d step the interpreter from inside it.
+
 ## A stop at an interpreted step met a store that was left out (2026-12-28)
 
 The dead-store pass leaves out the first of two stores to a guest register when nothing between them can see it. It did not count vector instructions, but

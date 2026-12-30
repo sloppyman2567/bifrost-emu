@@ -268,7 +268,7 @@ IR_OP(SIMD_ADDP,          Vec,        Vec,    Vec,   Keeps,       Vector, 0)
 // 2=SQXTN, 3=UQXTN, flags_op = 0: low half written, high cleared; 1: high half written, low kept (the *2 forms, which read v[dest])
 IR_OP(SIMD_XTN,           Vec,        Vec,    None,  Keeps,       Vector, 0)
 // TBL/TBX: v[dest][i] = table[index[i]]; out of range gives 0 (TBL) or keeps the old lane (TBX, which reads v[dest]).
-// src1 = the first table register, src2 = the index, imm = table registers (1 or 2), flags_op = (is_tbx << 1) | Q
+// src1 = the first table register, src2 = the index, imm = table registers (1-4), flags_op = (is_tbx << 1) | Q
 IR_OP(SIMD_TBL,           Vec,        Vec,    Vec,   Keeps,       Vector, 0)
 // ZIP1/ZIP2/UZP1/UZP2/TRN1/TRN2. imm = bits 15:10 of the encoding: 0x06=UZP1, 0x0A=TRN1, 0x0E=ZIP1, 0x16=UZP2, 0x1A=TRN2, 0x1E=ZIP2
 IR_OP(SIMD_PERMUTE,       Vec,        Vec,    Vec,   Keeps,       Vector, 0)

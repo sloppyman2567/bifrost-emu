@@ -57,6 +57,7 @@
 #include "FrostJIT/Runtime/CodeCache/PcFilter.hpp"
 #include "FrostJIT/Runtime/Dispatch/Preemption.hpp"
 #include "FrostJIT/Compiler/LeanPrescan.hpp"
+#include "FrostJIT/CodeGen/FloatSIMD/SIMD/LaneOps.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -1611,6 +1612,7 @@ private:
     // ZIP/UZP/TRN between pinned XMMs (vector cache); xd may alias xa or xb.
     void emit_permute_cached(uint8_t opc6, int esize, bool q, int xd, int xa, int xb,
                              const uint8_t maskA[16], const uint8_t maskB[16]);
+    void emit_simd_pairs(const IRInst& inst, LaneOp op, int esize, bool q);  // ADDP, SMAXP, UMINP, ...
     bool compile_simd_widening_(const IRInst& inst);
     // Inline SSE/AVX2 bodies for SIMD_NATIVE_EXTRA kinds (CodeGen/Native/
     // NativeSIMDInline.cpp). The predicate is exact: the emitter succeeds
@@ -1619,6 +1621,9 @@ private:
     bool native_simd_cache_compatible(uint32_t w) const;
     // SIMD_XTN forms the emitter encodes inline (the others call the interpreter, which the cache treats as a boundary).
     bool simd_xtn_inline(unsigned subop, unsigned esize) const;
+    bool simd_shrn_sat_inline(const SimdShrnSatParams& p) const;
+    bool simd_mul_elem_inline(const SimdMulElemParams& p) const;
+    bool aes_inline(unsigned subop) const;
     bool emit_native_simd_inline(const IRInst& inst);
     bool emit_half_inline(const IRInst& inst);  // kinds HalfSimd and HalfScalar (CodeGen/Native/HalfSIMDInline.cpp)
     // SSE/VEX encoding helpers shared by the SIMD families (SIMD/Encoders.cpp).
@@ -1643,6 +1648,15 @@ private:
     void store_vec(int xmm, int vreg, bool q);
     void emit_mask(int xmm, uint64_t c);
     void emit_mask16(int xmm, const uint8_t m[16]);
+    // One integer vector instruction on the registers the vector cache holds, or on scratch when nothing is cached: VEX where the
+    // host has AVX, else a copy and the two-operand form.
+    void vec_op(LaneOp op, int dst, int a, int b);
+    void vec_shift(uint8_t group, int digit, int dst, int src, int count);  // LaneOps.hpp names both numbers
+    void vec_shuffle(int dst, int src, uint8_t order);                      // pshufd
+    int vec_source(int scratch, int vreg);        // the XMM with Vn: its own, or `scratch` after loading it
+    int vec_target(int scratch, int vreg) const;  // where an instruction may leave Vd before vec_commit
+    void vec_commit(int xmm, int vreg, bool q);   // the result is in `xmm`; Q=0 clears the upper half
+    void vec_commit_narrow(int xmm, int vreg, bool q);  // eight result bytes: Q=0 as above, Q=1 into Vd's upper half
     void emit_simd_qc_unless_equal(int xa, int xb, bool q);
     void emit_simd_qc_if_nonzero(int xmm, bool ymm = false);
     // ── ALU / memory / branch codegen ────────

@@ -117,8 +117,8 @@ void FrostJIT::load_vec(int xmm, int vreg) {
 void FrostJIT::store_vec(int xmm, int vreg, bool q) {
     const int pinned = vec_xmm(vreg);
     if (pinned >= 0 && !fp_cache_active_) {
-        movdqa(pinned, xmm);
-        if (!q) emit_vec_zero_upper(pinned);
+        if (q) movdqa(pinned, xmm);
+        else emit_vex3(1, false, 0, 2, pinned, xmm, true, 0x7E);  // vmovq: zeroes bits 127:64
         vec_cache_mark_dirty(vreg);
         return;
     }
@@ -130,31 +130,83 @@ void FrostJIT::store_vec(int xmm, int vreg, bool q) {
     }
     store_v16(xmm, vreg);
 }
+void FrostJIT::vec_op(LaneOp op, int dst, int a, int b) {
+    if (has_fma3()) {
+        emit_vex3(op.map, false, a, 1, dst, b, true, op.op);
+        return;
+    }
+    const int to = dst == b && dst != a ? 7 : dst;  // no AVX, so no cache: XMM7 is free
+    if (to != a) movdqa(to, a);
+    if (op.map == 2) sse2_38(op.op, to, b);
+    else sse2_op(op.op, to, b);
+    if (to != dst) movdqa(dst, to);
+}
+void FrostJIT::vec_shift(uint8_t group, int digit, int dst, int src, int count) {
+    if (has_fma3()) {
+        emit_vex3(1, false, dst, 1, digit, src, true, group);  // the destination is in VEX.vvvv
+        emit_byte(static_cast<uint8_t>(count));
+        return;
+    }
+    if (dst != src) movdqa(dst, src);
+    sse2_imm(group, dst, digit, static_cast<uint8_t>(count));
+}
+void FrostJIT::vec_shuffle(int dst, int src, uint8_t order) {
+    sse2_op(0x70, dst, src);
+    emit_byte(order);
+}
+int FrostJIT::vec_source(int scratch, int vreg) {
+    const int pinned = vec_xmm(vreg);
+    if (pinned >= 0 && !fp_cache_active_) return pinned;
+    load_v16(scratch, vreg);
+    return scratch;
+}
+int FrostJIT::vec_target(int scratch, int vreg) const {
+    const int pinned = vec_xmm(vreg);
+    return pinned >= 0 && !fp_cache_active_ ? pinned : scratch;
+}
+void FrostJIT::vec_commit(int xmm, int vreg, bool q) {
+    if (vec_xmm(vreg) != xmm) {
+        store_vec(xmm, vreg, q);
+        return;
+    }
+    if (!q) emit_vec_zero_upper(xmm);
+    vec_cache_mark_dirty(vreg);
+}
+void FrostJIT::vec_commit_narrow(int xmm, int vreg, bool q) {
+    if (!q) {
+        vec_commit(xmm, vreg, false);
+        return;
+    }
+    const int d = vec_source(xmm == 1 ? 0 : 1, vreg);
+    sse2_op(0x6C, d, xmm);  // punpcklqdq: Vd keeps its low half
+    vec_commit(d, vreg, true);
+}
 // Broadcast a 64-bit constant into both halves of an XMM register:
 // movabs RAX, c; vmovq xmm, rax; punpcklqdq xmm, xmm
 void FrostJIT::emit_mask(int xmm, uint64_t c) {
-    clobber_flags();
     flush_invalidate_host_regs(1u << RAX);
     clobber_host_reg(RAX);
     emit_mov_imm64(RAX, c);
     emit_vmovq_gpr_to_xmm(xmm, RAX);
     sse2_op(0x6C, xmm, xmm);  // punpcklqdq
 }
-// Load an arbitrary 16-byte constant (two 64-bit halves) into an XMM
-// reg. XMM5 is a dedicated scratch (the memory-path SIMD ops below are
-// never vec-cache pinned, so every XMM reg is free).
+// Load an arbitrary 16-byte constant (two 64-bit halves) into an XMM register.
 void FrostJIT::emit_mask16(int xmm, const uint8_t m[16]) {
     uint64_t lo = 0, hi = 0;
     memcpy(&lo, m, 8);
     memcpy(&hi, m + 8, 8);
-    clobber_flags();
     flush_invalidate_host_regs(1u << RAX);
     clobber_host_reg(RAX);
     emit_mov_imm64(RAX, lo);
     emit_vmovq_gpr_to_xmm(xmm, RAX);
     emit_mov_imm64(RAX, hi);
-    emit_vmovq_gpr_to_xmm(5, RAX);
-    sse2_op(0x6C, xmm, 5);  // punpcklqdq xmm, xmm5
+    if (has_sse41()) {
+        emit_byte(0x66); emit_byte(rex(true, xmm >= 8, false, false));  // pinsrq xmm, rax, 1
+        emit_byte(0x0F); emit_byte(0x3A); emit_byte(0x22); emit_byte(modrm(3, xmm & 7, RAX)); emit_byte(1);
+    } else {
+        emit_vmovq_gpr_to_xmm(5, RAX);  // nothing is cached without SSE4.1
+        sse2_op(0x6C, xmm, 5);          // punpcklqdq
+    }
 }
 // Saturating integer ops: set FPSR.QC unless every active byte of xa equals
 // xb (the result had the caller's non-saturated value). Q=0 tests the low

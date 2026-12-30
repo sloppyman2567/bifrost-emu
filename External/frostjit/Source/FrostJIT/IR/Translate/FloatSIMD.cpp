@@ -1172,7 +1172,9 @@ bool translate_fp(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
                     uint8_t sub_op = static_cast<uint8_t>((op >> 12) & 3);
                     AesParams ap;
                     ap.subop = sub_op;
-                    emit_aes(block, d.rd, d.rn, 0, ap, cur_pc);
+                    // AESE and AESD change the state in Vd with the key in Vn; the column mixes read Vn alone.
+                    if (sub_op <= 1) emit_aes(block, d.rd, d.rd, d.rn, ap, cur_pc);
+                    else emit_aes(block, d.rd, d.rn, 0, ap, cur_pc);
                 } else {
                     AesParams ap;
                     ap.subop = ct.subop;
@@ -1228,9 +1230,7 @@ bool translate_fp(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
             case simd::Family::TBL: {
                 // TBL/TBX (table lookup). src1 = table (rn), src2 = index
                 // (rm). flags_op = (is_tbx << 1) | Q (is_tbx = bit12);
-                // imm = nregs (1 = TBL1/TBX1, 2 = TBL2/TBX2). The codegen
-                // reads the index vector and the table from v_lo/v_hi
-                // directly (not vec-cache pinned).
+                // imm = nregs (1-4), the table registers rn, rn+1, ...
                 bool is_tbx = (op & 0x1000) != 0;
                 int nregs = ((op >> 13) & 0x3) + 1;
                 SimdTblParams tp;

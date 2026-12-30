@@ -243,7 +243,8 @@ built both sides, and all 20 runs gave the same checksum.
 | **Whole frame** | | **357.6** | **973.8** | **8,314.1** | **37%** |
 
 That's 8.5 times as fast as QEMU. Regions made no difference to the whole frame (974.6). The first frame, which includes translating the code, took 3.4 ms
-against 0.3 ms natively. The sound and pixel loops are the weak spot. It isn't a real game: it says nothing about FPS.
+against 0.3 ms natively. The sound and pixel loops were the weak spot. A change of December 30 made
+that part 2.5 times as fast (141 to 56 microseconds on a busier PC), which these tables don't have yet. It isn't a real game: it says nothing about FPS.
 
 Built for Android, in Bifrost 2.6.0 and in Waydroid (Android 13, `libndk_translation`), the same day and in the same way. The native build ran inside
 Waydroid:

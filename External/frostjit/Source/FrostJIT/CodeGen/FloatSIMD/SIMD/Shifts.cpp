@@ -3,10 +3,16 @@
 #include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include "FrostJIT/CodeGen/Native/NativeSIMD.hpp"
+#include "FrostJIT/CodeGen/FloatSIMD/SIMD/LaneOps.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 namespace arm64emu {
+// What AES_CRYPTO compiles inline with cached operands. The byte products of PMULL .8h (6, 7) are inline too, but borrow XMM3.
+bool FrostJIT::aes_inline(unsigned subop) const {
+    if (subop <= 3) return has_aesni();
+    return subop <= 5 && has_pclmulqdq();
+}
 bool FrostJIT::compile_simd_shifts_(const IRInst& inst) {
     switch (inst.op) {
         case IROp::SIMD_SHL:
@@ -157,65 +163,19 @@ bool FrostJIT::compile_simd_shifts_(const IRInst& inst) {
             store_vec(1, inst.dest, q);
             return true;
         }
-        // ── AES / PMULL native codegen ──────────────────
-        // Uses AES-NI (aesenc/aesdec/aesimc/aesmc) and PCLMULQDQ
-        // (pclmulqdq) when the host CPU supports them. Falls back to
-        // CALL_INTERP on hosts without these extensions.
-        //
-        // The 128-bit V register is stored as v_lo (bits[63:0]) +
-        // v_hi (bits[127:64]). We load both halves into XMM0 (low in
-        // bits[63:0], high in bits[127:64]), perform the 128-bit op,
-        // then store back.
-        //
-        // XMM register usage:
-        //   XMM0 = state (src1) → result (dest)
-        //   XMM1 = key (src2) for AES, or second operand for PMULL
-        //
-        // AES-NI instruction encodings (66 0F 38 DC/DE/DD/DF /r):
-        //   AESE   = 66 0F 38 DC /r  (aesenc)
-        //   AESD   = 66 0F 38 DE /r  (aesdec)
-        //   AESMC  = 66 0F 38 DD /r  (aesimc — note: AESMC maps to aesimc,
-        //                              AESIMC maps to aesmc; the x86 and
-        //                              ARM names are swapped relative to
-        //                              each other — see below)
-        //   AESIMC = 66 0F 38 DF /r
-        //
-        // IMPORTANT: ARM and x86 AES instructions are NOT identical:
-        //   ARM AESE  = AddRoundKey + SubBytes + ShiftRows
-        //   x86 AESENC = SubBytes + ShiftRows + MixColumns + XOR roundkey
-        // The x86 instruction includes MixColumns, which ARM's AESE does
-        // NOT. ARM splits this into AESE (no MixColumns) + AESMC
-        // (MixColumns). To emulate ARM AESE on x86, we would need to
-        // use the AESENC instruction WITHOUT the MixColumns step, which
-        // x86 doesn't expose directly.
-        //
-        // However, in practice, ARM code always pairs AESE+AESMC (the
-        // ARM ARM shows them used together in every AES round). The
-        // x86 AESENC instruction does both in one step. So we can't
-        // directly map them 1:1.
-        //
-        // For correctness, we fall back to CALL_INTERP for AESE/AESD
-        // (which uses the interpreter's software table-driven
-        // implementation). We DO use AES-NI for AESMC/AESIMC via the
-        // aesimc/aesmc x86 instructions... actually those also have
-        // semantic differences.
-        //
-        // Given the semantic mismatch, the safest approach is to
-        // emit CALL_INTERP for all AES ops. The native AES-NI path is
-        // left as a future optimization that requires careful mapping
-        // of ARM's split semantics to x86's combined semantics.
-        //
-        // For PMULL/PMULL2, the semantics ARE identical (carry-less
-        // multiplication is the same on both architectures), so we
-        // use PCLMULQDQ natively when available.
+        // ── AES and PMULL ────────────────────────────────────────────
+        // imm: 0 AESE, 1 AESD, 2 AESMC, 3 AESIMC, 4/5 PMULL{2} .1q, 6/7 PMULL{2} .8h. AESE and AESD add the key before the byte
+        // substitution, x86's last rounds after it: the key goes in first and the round's own is zero. Only the inverse MixColumns
+        // has an instruction of its own. The forward one is a last decryption round followed by an encryption round, whose
+        // substitutions and row shifts cancel out.
         case IROp::AES_CRYPTO: {
-            uint8_t sub_op = inst.aes_params().subop;
+            const uint8_t sub_op = inst.aes_params().subop;
             if (sub_op == 6 || sub_op == 7) {
                 // Eight independent polynomial byte products, widened to
                 // halfwords. SSE2 is sufficient; ordinary integer multiply
                 // would propagate carries and produce a different result.
-                // AES_CRYPTO disqualifies the vector/scalar FP caches, so
-                // XMM3 is available as well as the usual XMM0-2 scratch set.
+                // The vector cache does not admit it, so XMM3 is available
+                // as well as the usual XMM0-2 scratch set.
                 // Load BOTH selected halves before writing an aliased Vd.
                 const int32_t half = sub_op == 6 ? 0 : 8;  // lo or hi qword
                 emit_byte(0xF3); emit_byte(0x0F); emit_byte(0x7E);
@@ -253,48 +213,32 @@ bool FrostJIT::compile_simd_shifts_(const IRInst& inst) {
                 emit_modrm_disp(2, CPU_REG, vhi_off(static_cast<int>(inst.dest)));
                 return true;
             }
-            // PMULL/PMULL2 — use PCLMULQDQ when available.
-            if ((sub_op == 4 || sub_op == 5) && has_pclmulqdq()) {
-                clobber_flags();
-                // PCLMULQDQ path is XMM-only (movq/pclmulqdq/psrldq); the
-                // AESE/AESD fallback goes through emit_call_interp, which
-                // self-flushes. No GPR flush needed.
-                int32_t off1lo = vlo_off(static_cast<int>(inst.src1));
-                int32_t off1hi = vhi_off(static_cast<int>(inst.src1));
-                int32_t off2lo = vlo_off(static_cast<int>(inst.src2));
-                int32_t off2hi = vhi_off(static_cast<int>(inst.src2));
-                int32_t offdlo = vlo_off(static_cast<int>(inst.dest));
-                int32_t offdhi = vhi_off(static_cast<int>(inst.dest));
-                // Select the architectural source half before loading. MOVQ
-                // zeroes the other half and needs only SSE2, avoiding PINSRQ/
-                // PEXTRQ and their extra SSE4.1 and REX.W requirements.
-                const int32_t source1 = sub_op == 4 ? off1lo : off1hi;
-                const int32_t source2 = sub_op == 4 ? off2lo : off2hi;
-                emit_byte(0xF3); emit_byte(0x0F); emit_byte(0x7E);
-                emit_modrm_disp(0, CPU_REG, source1);  // movq xmm0, m64
-                emit_byte(0xF3); emit_byte(0x0F); emit_byte(0x7E);
-                emit_modrm_disp(1, CPU_REG, source2);  // movq xmm1, m64
-                emit_byte(0x66); emit_byte(0x0F); emit_byte(0x3A); emit_byte(0x44);
-                emit_byte(0xC1); emit_byte(0x00);      // pclmulqdq xmm0,xmm1,0
-                emit_byte(0x66); emit_byte(0x0F); emit_byte(0xD6);
-                emit_modrm_disp(0, CPU_REG, offdlo);   // movq m64, xmm0
-                emit_byte(0x66); emit_byte(0x0F); emit_byte(0x73);
-                emit_byte(0xD8); emit_byte(0x08);      // psrldq xmm0,8
-                emit_byte(0x66); emit_byte(0x0F); emit_byte(0xD6);
-                emit_modrm_disp(0, CPU_REG, offdhi);
+            if (!aes_inline(sub_op)) {
+                emit_call_interp(inst.arm_pc, false);
                 return true;
             }
-            // AESE/AESD/AESMC/AESIMC — fall back to CALL_INTERP.
-            // (The ARM-vs-x86 semantic mismatch makes direct AES-NI
-            // mapping incorrect. The interpreter's table-driven
-            // implementation is correct.)
-            emit_call_interp(inst.arm_pc, false);
+            const int dest = static_cast<int>(inst.dest), d = vec_target(0, dest);
+            const int n = vec_source(0, static_cast<int>(inst.src1));
+            if (sub_op <= 1) {
+                vec_op({1, 0xEF}, 0, n, vec_source(1, static_cast<int>(inst.src2)));
+                vec_op({1, 0xEF}, 1, 1, 1);
+                vec_op({2, static_cast<uint8_t>(sub_op == 0 ? 0xDD : 0xDF)}, d, 0, 1);  // aesenclast / aesdeclast
+            } else if (sub_op == 2) {
+                vec_op({1, 0xEF}, 1, 1, 1);
+                vec_op({2, 0xDF}, 0, n, 1);  // aesdeclast
+                vec_op({2, 0xDC}, d, 0, 1);  // aesenc
+            } else if (sub_op == 3) {
+                sse2_38(0xDB, d, n);         // aesimc
+            } else {                         // PMULL multiplies the low halves, PMULL2 the high ones
+                const int m = vec_source(1, static_cast<int>(inst.src2));
+                if (n != 0) movdqa(0, n);
+                emit_byte(0x66); emit_xmm_rex(0, m); emit_byte(0x0F); emit_byte(0x3A); emit_byte(0x44);  // pclmulqdq
+                modrm3(0, m); emit_byte(sub_op == 5 ? 0x11 : 0x00);
+                if (d != 0) movdqa(d, 0);
+            }
+            vec_commit(d, dest, true);
             return true;
         }
-        // ── SIMD 2-REG MISC (CNT/NOT/RBIT/ABS/NEG) — native SSE2 ─────
-        // imm = subop (0=CNT, 1=NOT, 2=RBIT, 3=ABS, 4=NEG); width = esize
-        // (CNT/NOT/RBIT are per-byte, ABS/NEG use the lane width);
-        // flags_op = Q. Full 128-bit source; Q=0 zeroes v_hi.
         default:
             return false;
     }

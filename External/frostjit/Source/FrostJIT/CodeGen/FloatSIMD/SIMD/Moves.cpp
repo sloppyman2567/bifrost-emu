@@ -3,6 +3,7 @@
 #include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include "FrostJIT/CodeGen/Native/NativeSIMD.hpp"
+#include "FrostJIT/CodeGen/FloatSIMD/SIMD/LaneOps.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -105,61 +106,41 @@ bool FrostJIT::compile_simd_moves_(const IRInst& inst) {
             // RAX holds a copy (not a cached vreg) — no mapping to update.
             return true;
         }
-        // ── SIMD UMOV (vector element -> GPR) ───────────────────────
-        // regs[dest] = element[imm] of vector src1. width = esize
-        // (1/2/4/8), imm = lane index, flags_op = Q (0=W d, 1=X d — the
-        // codegen reads the full element regardless, mirroring the interp).
-        // The vector cache treats it as a boundary, so src1 is never pinned: reading
-        // cpu.v_lo/v_hi directly is always current (no stale-XMM hazard).
-        // The zero-extending loads (emit_load32/16/8 are movzx) match the
-        // interp's zero-extended element read for esize < 8; esize == 8
-        // loads the full qword from v_lo or v_hi per the lane index.
-        case IROp::SIMD_UMOV: {
-            const SimdMovParams mp = inst.umov_params();
-            const int esize = mp.esize ? static_cast<int>(mp.esize) : 8;
-            const int index = static_cast<int>(mp.index);
-            const int byte_off = index * esize;        // offset into the 16-byte vector
-            const int32_t off = vlo_off(static_cast<int>(inst.src1)) + byte_off;  // Vn is 16 contiguous bytes
-            int d = alloc_reg();
-            switch (esize) {
-                case 1:  emit_load8(d, CPU_REG, off);  break;
-                case 2:  emit_load16(d, CPU_REG, off); break;
-                case 4:  emit_load32(d, CPU_REG, off); break;
-                default: emit_load(d, CPU_REG, off);   break;  // 8 bytes
-            }
-            set_vreg_reg(inst.dest, d);
-            return true;
-        }
-        // ── SIMD SMOV (vector element -> GPR, SIGN-extended) ────────
-        // Identical element addressing to UMOV (width = esize 1/2/4,
-        // imm = lane index, flags_op = Q), followed by a left+arithmetic-
-        // right shift pair so the sign bit propagates through the 64-bit
-        // register. Q=1 writes Xd (full 64-bit sign extension). Q=0 writes
-        // Wd: the low 32 bits hold the sign-extended element and the upper
-        // 32 of Xd are ZERO (Dispatch.cpp truncates the sext to uint32_t),
-        // so mask off the upper half with mov r32,r32. The .D form never
-        // reaches here (table guard keeps it UNKNOWN -> interp ->
-        // DecodeError).
+        // ── SIMD UMOV and SMOV (vector element -> GPR) ───────────────
+        // regs[dest] = element[index] of src1, zero-extended (UMOV) or sign-extended (SMOV: to 64 bits with Q=1, else to 32 with
+        // the upper half of Xd zero). width = esize; UMOV has 1/2/4/8, SMOV 1/2/4. Keeps the host flags.
+        case IROp::SIMD_UMOV:
         case IROp::SIMD_SMOV: {
-            const SimdMovParams mp = inst.smov_params();
-            const int esize = mp.esize ? static_cast<int>(mp.esize) : 4;
-            const int index = static_cast<int>(mp.index);
-            const int byte_off = index * esize;        // offset into the 16-byte vector
-            const int32_t off = vlo_off(static_cast<int>(inst.src1)) + byte_off;  // Vn is 16 contiguous bytes
-            int d = alloc_reg();
-            switch (esize) {
-                case 1:  emit_load8(d, CPU_REG, off);  break;
-                case 2:  emit_load16(d, CPU_REG, off); break;
-                default: emit_load32(d, CPU_REG, off); break;  // 4 bytes
+            const bool is_signed = inst.op == IROp::SIMD_SMOV;
+            const SimdMovParams mp = is_signed ? inst.smov_params() : inst.umov_params();
+            const int esize = mp.esize ? static_cast<int>(mp.esize) : 8;
+            const int index = static_cast<int>(mp.index), n = vec_xmm(static_cast<int>(inst.src1));
+            const int32_t off = vlo_off(static_cast<int>(inst.src1)) + index * esize;
+            const int d = alloc_reg();
+            if (n < 0) {
+                switch (esize) {
+                    case 1:  emit_load8(d, CPU_REG, off);  break;
+                    case 2:  emit_load16(d, CPU_REG, off); break;
+                    case 4:  emit_load32(d, CPU_REG, off); break;
+                    default: emit_load(d, CPU_REG, off);   break;
+                }
+            } else if (esize >= 4 && index == 0) {
+                emit_vex3(1, esize == 8, 0, 1, n, d, true, 0x7E);                  // vmovd / vmovq
+            } else if (esize == 2) {
+                emit_vex3(1, false, 0, 1, d, n, true, 0xC5);                       // vpextrw
+                emit_byte(static_cast<uint8_t>(index));
+            } else {
+                emit_vex3(3, esize == 8, 0, 1, n, d, true, esize == 1 ? 0x14 : 0x16);  // vpextrb / vpextrd / vpextrq
+                emit_byte(static_cast<uint8_t>(index));
             }
-            clobber_flags();                           // shifts kill RFLAGS
-            const int sh = 64 - esize * 8;             // 24 / 16 / 32
-            emit_shift_imm8(d, 4, static_cast<uint8_t>(sh));  // shl
-            emit_shift_imm8(d, 7, static_cast<uint8_t>(sh));  // sar
-            if (!mp.q) {
-                // Q=0 (Wd): zero the upper 32 bits (mov r32, r32).
-                if (d >= 8) emit_byte(rex(false, d >= 8, false, d >= 8));
-                emit_byte(0x89); emit_byte(modrm(3, d & 7, d & 7));
+            if (is_signed && (esize < 4 || mp.q)) {
+                emit_byte(rex(mp.q, d >= 8, false, d >= 8));                       // movsx / movsxd d, d
+                if (esize == 4) {
+                    emit_byte(0x63);
+                } else {
+                    emit_byte(0x0F); emit_byte(esize == 1 ? 0xBE : 0xBF);
+                }
+                emit_byte(modrm(3, d & 7, d & 7));
             }
             set_vreg_reg(inst.dest, d);
             return true;
@@ -171,31 +152,25 @@ bool FrostJIT::compile_simd_moves_(const IRInst& inst) {
         // have no compact pre-AVX512 form and stay on the interpreter.
         // FPSR.QC comes from comparing with the wrapping result.
         case IROp::SIMD_SATADDSUB: {
-            if (vec_cache_active_) { emit_call_interp(inst.arm_pc, false); return true; }
             const SimdSubopParams sp = inst.sataddsub_params();
             const int esize = static_cast<int>(sp.esize) == 2 ? 2 : 1;
-            const bool q = sp.q;
             const int subop = static_cast<int>(sp.subop);
-            // opcode[subop][esize]: PADDSB EC/W ED, PADDUSB DC/W DD,
-            // PSUBSB E8/W E9, PSUBUSB D8/W D9
-            static const uint8_t kOp[4][2] = {
-                {0xEC, 0xED},  // SQADD
-                {0xDC, 0xDD},  // UQADD
-                {0xE8, 0xE9},  // SQSUB
-                {0xD8, 0xD9},  // UQSUB
-            };
-            // Wrapping PADDB/W, PSUBB/W: a lane that differs from the
-            // saturated result saturated, which sets FPSR.QC.
-            static const uint8_t kWrap[2][2] = {{0xFC, 0xFD}, {0xF8, 0xF9}};
+            // PADDSB EC/W ED, PADDUSB DC/W DD, PSUBSB E8/W E9, PSUBUSB D8/W D9
+            static constexpr uint8_t kOp[4] = {0xEC, 0xDC, 0xE8, 0xD8};
             clobber_flags();
-            load_vec(0, static_cast<int>(inst.src1));
-            load_vec(1, static_cast<int>(inst.src2));
-            movdqa(2, 0);
-            sse2_op(kWrap[(subop & 3) >= 2][esize == 2], 2, 1);  // xmm2 = wrapped
-            sse2_op(kOp[subop & 3][esize == 2], 0, 1);  // xmm0 = xmm0 OP xmm1
-            movdqa(1, 0);
-            emit_simd_qc_unless_equal(2, 1, q);
-            store_vec(0, static_cast<int>(inst.dest), q);
+            const int n = vec_source(0, static_cast<int>(inst.src1)), m = vec_source(1, static_cast<int>(inst.src2));
+            // A lane that differs from the wrapped result saturated, which sets FPSR.QC.
+            vec_op(subop >= 2 ? lane_sub(esize) : lane_add(esize), 2, n, m);
+            vec_op({1, static_cast<uint8_t>(kOp[subop & 3] + (esize == 2))}, 0, n, m);
+            if (has_sse41()) {
+                vec_op({1, 0xEF}, 2, 2, 0);
+                if (!sp.q) { emit_byte(0xF3); emit_byte(0x0F); emit_byte(0x7E); modrm3(2, 2); }  // movq: the low half only
+                emit_simd_qc_if_nonzero(2);
+            } else {
+                movdqa(1, 0);
+                emit_simd_qc_unless_equal(2, 1, sp.q);
+            }
+            vec_commit(0, static_cast<int>(inst.dest), sp.q);
             return true;
         }
         // ── SIMD MOVI/MVNI (broadcast lane pattern, AdvSIMD modified imm) ──

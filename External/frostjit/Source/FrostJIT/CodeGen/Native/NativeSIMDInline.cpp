@@ -3,11 +3,12 @@
 // jit_native_simd_gen fixture checks both against QEMU. Every source is
 // loaded before Vd is written, so aliased registers keep the helper's
 // semantics. Cache-compatible bodies use XMM0-2 (or those registers' YMM
-// halves) and cache-aware vector loads/stores. VariableShift uses XMM0-5 and
-// the sixteen-byte SatRoundShift XMM0-3; neither is cache compatible.
+// halves) and cache-aware vector loads/stores. The sixteen-byte SatRoundShift
+// uses XMM0-3 and is not cache compatible.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/CodeGen/Native/NativeSIMD.hpp"
 #include "FrostJIT/CodeGen/Native/HalfSIMD.hpp"
+#include "FrostJIT/CodeGen/FloatSIMD/SIMD/LaneOps.hpp"
 namespace arm64emu {
 namespace {
 bool shift_lanes_inlinable(uint32_t w) {
@@ -94,6 +95,9 @@ bool FrostJIT::native_simd_inlinable(uint32_t w) const {
             return !((w >> 22) & 1) && has_fma3();       // .2s/.4s; .2d keeps the helper
         case NativeSimdKind::AcrossLong:
             return ((w >> 22) & 3) == 0 && ((w >> 29) & 1);  // UADDLV of bytes, which ends every popcount
+        case NativeSimdKind::AcrossMinMax:
+        case NativeSimdKind::PairFp:
+            return has_sse41();
         case NativeSimdKind::PairScalar:
             // ADDP Dd and FADDP; the FP max/min pairs keep the helper.
             return !((w >> 29) & 1) || ((w >> 12) & 31) == 0x0D;
@@ -103,11 +107,11 @@ bool FrostJIT::native_simd_inlinable(uint32_t w) const {
 }
 
 bool FrostJIT::native_simd_cache_compatible(uint32_t w) const {
-    // VariableShift borrows pinned XMM3-5, and a sixteen-byte SatRoundShift XMM3. Every other inline body confines
-    // scratch to XMM0-2 and accesses architectural vectors through load/store_vec.
+    // A sixteen-byte SatRoundShift borrows XMM3. Every other inline body confines scratch to XMM0-2 and accesses
+    // architectural vectors through load/store_vec.
     const NativeSimdKind kind = classify_native_simd(w);
     const bool sixteen_bytes = kind == NativeSimdKind::SatRoundShift && ((w >> 30) & 1) && !((w >> 22) & 3);
-    return native_simd_inlinable(w) && kind != NativeSimdKind::VariableShift && !sixteen_bytes;
+    return native_simd_inlinable(w) && !sixteen_bytes;
 }
 
 bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
@@ -354,46 +358,99 @@ bool FrostJIT::emit_native_simd_inline(const IRInst& inst) {
             return true;
         }
         case NativeSimdKind::VariableShift: {
-            // Each lane shifts by SInt(Vm lane<7:0>): left when positive,
-            // right when negative; a magnitude >= lane width gives 0 (or
-            // the sign for SSHL). The counts are the low byte zero-extended:
-            //   left  = n << b       (b >= 128 for a negative shift: 0)
+            // Each lane shifts by SInt(Vm lane<7:0>): left when positive, right when negative; a magnitude >= lane width
+            // gives 0 (or the sign for SSHL). The counts are that byte zero-extended:
+            //   left  = n << b           (b >= 128 for a negative shift: 0)
             //   right = n >> (-b & 255)  (>= 129 for a positive one: 0)
-            // vpsllv/vpsrlv give 0 for counts >= the lane width, so for USHL
-            // left | right is exact (both equal n when b == 0). SSHL's right
-            // shift is srl(n ^ sign, c) ^ sign, which gives the sign for a
-            // large count, so it selects right only in negative-count lanes.
-            const bool q64 = sz == 3;
-            const uint8_t lane_bits = q64 ? 64 : 32;
-            const int shift_group = q64 ? 0x73 : 0x72;
-            load_vec(0, rn);                                     // xmm0 = n
-            load_vec(1, rm);
-            sse2_imm(shift_group, 1, 6, static_cast<uint8_t>(lane_bits - 8));  // psll{d,q}
-            movdqa(5, 1);                                        // xmm5 = Vm byte at the top
-            sse2_imm(shift_group, 1, 2, static_cast<uint8_t>(lane_bits - 8));  // xmm1 = b
-            sse2_op(0xEF, 2, 2);
-            sse2_op(q64 ? 0xFB : 0xFA, 2, 1);                    // psub{q,d}: xmm2 = -b
-            sse2_imm(shift_group, 2, 6, static_cast<uint8_t>(lane_bits - 8));
-            sse2_imm(shift_group, 2, 2, static_cast<uint8_t>(lane_bits - 8));  // xmm2 = -b & 255
-            emit_vex3(2, q64, 0, 1, 3, 1, true, 0x47);           // vpsllv{d,q} xmm3, xmm0, xmm1
+            // vpsllv/vpsrlv give 0 for counts >= the lane width, so for USHL left | right is exact (both equal n when
+            // b == 0). An arithmetic right shift leaves the sign instead, so SSHL keeps it only in negative-count lanes.
+            const int esize = sz == 3 ? 8 : 4, spare = esize * 8 - 8;
+            const bool q64 = esize == 8;
+            const uint8_t group = lane_shift(esize);
+            const int n = vec_source(3, rn), m = vec_source(4, rm), d = vec_target(0, rd);  // XMM3-4 without the cache
+            auto shift_by = [&](uint8_t op, int dst, int src, int count) { emit_vex3(2, q64, src, 1, dst, count, true, op); };
+            auto right_counts = [&](int x) {                             // -b & 255
+                vec_op({1, 0xEF}, x, x, x);
+                vec_op(lane_sub(esize), x, x, m);
+                vec_shift(group, kShiftLeft, x, x, spare);
+                vec_shift(group, kShiftRight, x, x, spare);
+            };
+            right_counts(2);
             if (u) {
-                emit_vex3(2, q64, 0, 1, 4, 2, true, 0x45);       // vpsrlv{d,q} xmm4, xmm0, xmm2
-                sse2_op(0xEB, 3, 4);                             // por
-                store_vec(3, rd, q);
-                return true;
+                shift_by(0x45, 0, n, 2);                                 // vpsrlv{d,q}: right
+                vec_shift(group, kShiftLeft, 1, m, spare);
+            } else if (!q64) {
+                shift_by(0x46, 0, n, 2);                                 // vpsravd
+                vec_shift(group, kShiftLeft, 1, m, spare);
+                vec_shift(group, kShiftRightSigned, 2, 1, 31);           // b < 0
+                vec_op({1, 0xDB}, 0, 0, 2);
+            } else {
+                // No arithmetic 64-bit shift before AVX-512: (n ^ sign) >> c, ^ sign.
+                vec_op({1, 0xEF}, 1, 1, 1);
+                vec_op({2, 0x37}, 1, 1, n);                              // pcmpgtq: the sign of n
+                vec_op({1, 0xEF}, 0, n, 1);
+                shift_by(0x45, 0, 0, 2);
+                vec_op({1, 0xEF}, 0, 0, 1);
+                vec_shift(group, kShiftLeft, 1, m, spare);
+                vec_op({1, 0xEF}, 2, 2, 2);
+                vec_op({2, 0x37}, 2, 2, 1);                              // b < 0
+                vec_op({1, 0xDB}, 0, 0, 2);
             }
-            movdqa(4, 0);
-            sse2_imm(0x72, 4, 4, 31);                            // psrad xmm4, 31
-            if (q64) { sse2_op(0x70, 4, 4); emit_byte(0xF5); }  // pshufd: 64-bit sign
-            sse2_op(0xEF, 0, 4);                                 // xmm0 = n ^ sign
-            emit_vex3(2, q64, 0, 1, 0, 2, true, 0x45);           // vpsrlv xmm0, xmm0, xmm2
-            sse2_op(0xEF, 0, 4);                                 // xmm0 = right
-            sse2_imm(0x72, 5, 4, 31);                            // psrad xmm5, 31: b < 0
-            if (q64) { sse2_op(0x70, 5, 5); emit_byte(0xF5); }
-            sse2_op(0xDB, 0, 5);                                 // pand right, mask
-            sse2_op(0xDF, 5, 3);                                 // pandn: ~mask & left
-            sse2_op(0xEB, 0, 5);                                 // por
-            store_vec(0, rd, q);
+            vec_shift(group, kShiftRight, 1, 1, spare);                  // b
+            shift_by(0x47, 1, n, 1);                                     // vpsllv{d,q}: left
+            vec_op({1, 0xEB}, d, 0, 1);
+            vec_commit(d, rd, q);
+            return true;
+        }
+        case NativeSimdKind::AcrossMinMax: {
+            // SMAXV/SMINV/UMAXV/UMINV: fold the upper half onto the lower one down to a single lane, and clear the rest.
+            const int esize = 1 << sz;
+            const LaneOp op = lane_min_max(!((w >> 16) & 1), u, esize);
+            int src = vec_source(0, rn);
+            for (int bytes = q ? 8 : 4; bytes >= esize; bytes /= 2) {
+                vec_shift(kByteShift, kBytesRight, 1, src, bytes);
+                vec_op(op, 0, src, 1);
+                src = 0;
+            }
+            vec_shift(kByteShift, kBytesLeft, 0, 0, 16 - esize);
+            const int d = vec_target(0, rd);
+            vec_shift(kByteShift, kBytesRight, d, 0, 16 - esize);
+            vec_commit(d, rd, true);
+            return true;
+        }
+        case NativeSimdKind::PairFp: {
+            // FMAXP/FMINP and their NM forms. A NaN takes the cold step, where the two differ.
+            const bool is_double = sz & 1, is_min = sz & 2;
+            clobber_flags();
+            const int n = vec_source(0, rn), m = vec_source(1, rm);
+            if (is_double) {
+                vec_op({1, 0x6C}, 2, n, m);                              // punpcklqdq: the lower one of each pair
+                vec_op({1, 0x6D}, 0, n, m);                              // punpckhqdq: the upper one
+            } else if (q) {
+                movdqa(2, n);
+                sse_fp(0xC6, 2, m); emit_byte(0x88);                     // shufps
+                if (n != 0) movdqa(0, n);
+                sse_fp(0xC6, 0, m); emit_byte(0xDD);
+            } else {
+                vec_op({1, 0x62}, 2, n, m);                              // punpckldq: n0 m0 n1 m1
+                vec_shuffle(0, 2, 0xEE);
+            }
+            auto packed = [&](uint8_t opcode, int dst, int src) {
+                if (is_double) sse2_op(opcode, dst, src);
+                else sse_fp(opcode, dst, src);
+            };
+            movdqa(1, 0);
+            fp_compare(1, 2, 3, is_double);                              // unordered
+            const SimdFpGuard special_done = emit_simd_fp_nan_guard(inst, is_double ? 8 : 4, q, true);
+            // For equal operands x86 returns the second one. Arm orders the zeros: taking both orders and combining them with
+            // AND (max) or OR (min) gives +0 or -0, and changes nothing where the operands are the same or differ.
+            movdqa(1, 0);
+            packed(is_min ? 0x5D : 0x5F, 1, 2);
+            packed(is_min ? 0x5D : 0x5F, 2, 0);
+            vec_op({1, static_cast<uint8_t>(is_min ? 0xEB : 0xDB)}, 0, 1, 2);
+            emit_fp_minmax_flush(is_double);
+            vec_commit(0, rd, q);
+            finish_simd_fp_guard(special_done);
             return true;
         }
         case NativeSimdKind::Select: {

@@ -91,14 +91,11 @@ bool validate_ir_block(const IRBlock& block, FILE* out) {
             case IROp::SIMD_TBL: {
                 // Check the RAW packed fields (not the reader): the point
                 // is to catch emit/codegen disagreeing about the layout.
-                // nregs comes from ((op >> 13) & 0x3) + 1, but only the
-                // 1- and 2-register forms classify to Family::TBL
-                // (TBL3/TBL4 stay on the interpreter); codegen falls back
-                // to interp for > 2.
-                if (inst.imm < 1 || inst.imm > 2) {
+                // nregs comes from ((op >> 13) & 0x3) + 1.
+                if (inst.imm < 1 || inst.imm > 4) {
                     std::fprintf(out,
                         "[ir-validate] block pc=0x%lx inst %zu: SIMD_TBL "
-                        "nregs=%lu out of range (want 1..2, arm_pc=0x%lx)\n",
+                        "nregs=%lu out of range (want 1..4, arm_pc=0x%lx)\n",
                         block.start_pc, i, (unsigned long)inst.imm, inst.arm_pc);
                     ok = false;
                 }

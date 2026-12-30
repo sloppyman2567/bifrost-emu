@@ -750,8 +750,8 @@ static void test_stop_races() {
 static void test_stop_in_interpreted_loop() {
     constexpr uint64_t kPasses = 20000;
     const uint32_t code[] = {
-        0x4E284820, subs_x_imm(1, 1, 1),  // aese v0.16b, v1.16b; subs x1, x1, #1
-        0x4E284820, add_x_imm(2, 2, 1),   // aese v0.16b, v1.16b (writes x1 back, so only x2 can be behind); add x2, x2, #1
+        0x4F7F0420, subs_x_imm(1, 1, 1),  // sshr v0.2d, v1.2d, #1, which has no native form; subs x1, x1, #1
+        0x4F7F0420, add_x_imm(2, 2, 1),   // the same (writes x1 back, so only x2 can be behind); add x2, x2, #1
         bne_rel(-16), svc()
     };
     CPU cpu;
@@ -788,7 +788,7 @@ static void test_stop_in_interpreted_loop() {
 static void test_stop_between_two_writes() {
     constexpr uint64_t kPasses = 20000;
     const uint32_t code[] = {
-        add_x_imm(3, 1, 0), 0x4E284820,   // mov x3, x1 (as add); aese v0.16b, v1.16b
+        add_x_imm(3, 1, 0), 0x4F7F0420,   // mov x3, x1 (as add); sshr v0.2d, v1.2d, #1
         0x8B030084, movz_x(3, 0),         // add x4, x4, x3; mov x3, #0
         subs_x_imm(1, 1, 1), bne_rel(-20), svc()
     };

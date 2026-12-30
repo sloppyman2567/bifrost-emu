@@ -8,7 +8,7 @@ namespace arm64emu {
 // Typed parameter structs, one per op with parameters. Field names match the
 // IROp comments so the contract reads the same on both sides.
 struct SimdTblParams {
-    uint8_t nregs = 1;  // 1 = TBL1/TBX1, 2 = TBL2/TBX2 (packed into imm)
+    uint8_t nregs = 1;  // table registers, 1-4 (packed into imm)
     bool is_tbx = false;// packed into flags_op bit 1
     bool q = false;     // 0 = 64-bit operand, 1 = 128-bit (flags_op bit 0)
 };
@@ -153,8 +153,8 @@ struct ClzParams {
     uint8_t rd_slot = 0;  // rd (imm; codegen ignores)
 };
 // Crypto extensions (AESE/AESD/AESMC/AESIMC/PMULL/PMULL2): imm=subop
-// only (0..7); src2 is the key (AES) or second operand (PMULL), 0 for
-// the subop-0 group which derives the variant from the encoding.
+// only (0..7); src2 is the key (AESE/AESD, with the state in src1) or
+// second operand (PMULL), 0 for AESMC and AESIMC.
 struct AesParams {
     uint8_t subop = 0;  // 0..3=AES,4/5=PMULL{2}.1q,6/7=PMULL{2}.8h (imm)
 };

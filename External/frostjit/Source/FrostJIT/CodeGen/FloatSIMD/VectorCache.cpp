@@ -82,7 +82,8 @@ bool FrostJIT::vec_inst_operands(const IRInst& inst, uint32_t& reads, uint32_t& 
                 kind == NativeSimdKind::WidenThree || kind == NativeSimdKind::HalvingAdd ||
                 kind == NativeSimdKind::TestBits || kind == NativeSimdKind::AbsDiffAcc ||
                 kind == NativeSimdKind::SatAddSub || kind == NativeSimdKind::SatRoundShift ||
-                kind == NativeSimdKind::PairwiseFp || kind == NativeSimdKind::Sha3 || kind == NativeSimdKind::Dot ||
+                kind == NativeSimdKind::PairwiseFp || kind == NativeSimdKind::PairFp ||
+                kind == NativeSimdKind::VariableShift || kind == NativeSimdKind::Sha3 || kind == NativeSimdKind::Dot ||
                 kind == NativeSimdKind::Complex ||
                 (kind == NativeSimdKind::Reciprocal && ((w >> 10) & 1)))  // the steps; an estimate has one source
                 read((w >> 16) & 31);
@@ -105,22 +106,55 @@ bool FrostJIT::vec_inst_operands(const IRInst& inst, uint32_t& reads, uint32_t& 
                 (kind == NativeSimdKind::HalfFp && !(w & 0x1000)))) read(w & 31);
             return true;
         }
-        case IROp::SIMD_ABDL: {
-            const auto p = inst.abdl_params();
-            if (p.esize != 1 || p.subop != 1 || p.q || !has_sse41()) return false;
+        case IROp::SIMD_ABDL:
+            if (!has_sse41()) return false;
+            if (inst.abdl_params().subop >= 2) read(inst.dest);  // SABAL and UABAL accumulate
+            [[fallthrough]];
+        case IROp::SIMD_ABD:
+        case IROp::SIMD_ADDP:
+        case IROp::SIMD_PAIRMIN:
+        case IROp::SIMD_SATADDSUB:
             read(inst.src1); read(inst.src2); write(inst.dest); return true;
+        case IROp::SIMD_ADDHN:
+            read(inst.src1); read(inst.src2);
+            if (inst.addhn_params().q) read(inst.dest);          // the "2" forms keep the low half of Vd
+            write(inst.dest); return true;
+        case IROp::SIMD_SHRN_SAT: {
+            const auto p = inst.shrn_sat_params();
+            if (!simd_shrn_sat_inline(p)) return false;
+            read(inst.src1);
+            if (p.q) read(inst.dest);
+            write(inst.dest); return true;
         }
         case IROp::SIMD_MUL_ELEM: {
             const auto p = inst.mul_elem_params();
-            // Widening halfword multiply with an indexed lane uses XMM0-2
-            // only (reserved), and reads the old Vd only in accumulate forms.
-            if (p.esize != 2 || p.subop < 3 || p.subop > 8 || !has_sse41()) return false;
+            if (!simd_mul_elem_inline(p)) return false;
             read(inst.src1); read(inst.src2);
-            if (p.subop >= 5) read(inst.dest);
+            if (p.subop == 1 || p.subop == 2 || p.subop >= 5) read(inst.dest);
             write(inst.dest); return true;
         }
+        case IROp::SIMD_TBL: {
+            const auto p = inst.tbl_params();
+            for (unsigned k = 0; k < p.nregs; ++k) read(inst.src1 + k);
+            read(inst.src2);
+            if (p.is_tbx) read(inst.dest);
+            write(inst.dest); return true;
+        }
+        case IROp::AES_CRYPTO: {
+            const unsigned subop = inst.aes_params().subop;
+            if (!aes_inline(subop)) return false;
+            read(inst.src1);
+            if (subop != 2 && subop != 3) read(inst.src2);
+            write(inst.dest); return true;
+        }
+        case IROp::SIMD_UMOV:
+        case IROp::SIMD_SMOV:
+        case IROp::FMOV_FHI2G:
+            read(inst.src1); return true;
+        case IROp::FMOV_G2FHI:
+            read(inst.dest); write(inst.dest); return true;
+        case IROp::SIMD_2REG:
         case IROp::SIMD_CVTF:
-            if (inst.cvtf_params().subop > 1) return false;
             read(inst.src1); write(inst.dest); return true;
         case IROp::SIMD_USRA:
         case IROp::SIMD_SSRA:
@@ -192,15 +226,10 @@ bool FrostJIT::instruction_effects(const IRInst& inst, InstructionEffects& effec
         if (kind == NativeSimdKind::Select) read(word & 31);
         write(word & 31);
         effects.memory_operands = true;
-        // Inline variable shifts borrow XMM0-5. A C++ helper has the full
-        // SysV XMM clobber set, irrespective of the compiler used to build it.
-        if (native_simd_inlinable(word)) {
-            effects.xmm_clobbers = 0x003f;
-        } else {
-            effects.xmm_clobbers = 0xffff;
-            effects.gpr_clobbers = ALLOC_CALLER_SAVED_MASK;
-            effects.clobbers_flags = true;
-        }
+        // A C++ helper has the full SysV XMM clobber set, irrespective of the compiler used to build it.
+        effects.xmm_clobbers = 0xffff;
+        effects.gpr_clobbers = ALLOC_CALLER_SAVED_MASK;
+        effects.clobbers_flags = true;
         return true;
     }
     if (inst.op == IROp::SIMD_STRUCT_LANE) {
