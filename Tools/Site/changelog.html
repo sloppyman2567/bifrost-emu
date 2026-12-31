@@ -13,6 +13,7 @@
     <p>Sign in through your browser, let a game run on while you do something else, and start apps the way a phone does. Many of the Android fixes come from frostlinuxdev, who makes the Nadare launcher. Thank you!</p>
     <ul>
       <li><strong>Your browser finds the way back to the game.</strong> A game that opened its sign-in page in the browser waited forever. Now the browser asks to open <strong>Android app on Bifrost</strong>: allow it, and keep the game running until then. Links that another program on your PC handles stay with it.</li>
+      <li><strong>Honkai: Star Rail is out of slow motion.</strong> It dropped to 4 FPS a minute after the start, because Bifrost copied a piece of graphics memory back and forth many times a frame. Now the game uses it directly, and so do other Vulkan games that ask for memory the same way.</li>
       <li><strong>Let a game play on without you.</strong> By default a game pauses when its window is minimised, fully covered or on another virtual desktop. Turn on <strong>Keep running in the background</strong> in its settings, and the game and its sound go on. It uses as much power as in front, and your screen stays on.</li>
       <li><strong>Apps can make temporary files.</strong> Bifrost pointed them to a folder that doesn’t exist, so the usual way of making one failed.</li>
       <li><strong>Unpack first, then start.</strong> Some games that unpack themselves crashed at the start, because Bifrost looked for their first screen too early.</li>

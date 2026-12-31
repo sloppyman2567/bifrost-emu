@@ -98,34 +98,6 @@ struct DecodePush { int32_t width, height, bw, bh, srgb, astc_base, astc_row_uin
 struct EncodePush { int32_t width, height, blocks_x, blocks_y, rounds, out_base, rgba_base; };     // Shaders/bc7_mode6.comp
 struct EtcPush { int32_t width, height, format, unused, first_block, row_words, first_texel, unused2; };  // Shaders/etc_decode.comp
 
-// Staging memory is usually a host-visible type without HOST_CACHED (write-combined system memory, or VRAM through the
-// BAR), where every ordinary load is uncached: hashing a texture in place read 86 MB/s (7 MB/s from the BAR) on an
-// RX 7600, and the decoder then read it all again. Streaming loads (MOVNTDQA) fetch whole lines from such memory:
-// one copy into cached memory ran at 5.1 GB/s (371 MB/s from the BAR). On cached memory they are ordinary loads.
-__attribute__((target("sse4.1"))) void stream_copy_sse41(uint8_t* dst, const uint8_t* src, size_t n) {
-    size_t head = (16 - (reinterpret_cast<uintptr_t>(src) & 15)) & 15;
-    head = std::min(head, n);
-    std::memcpy(dst, src, head);
-    size_t i = head;
-    for (; i + 64 <= n; i += 64) {
-        const __m128i x0 = _mm_stream_load_si128(reinterpret_cast<__m128i*>(const_cast<uint8_t*>(src + i)));
-        const __m128i x1 = _mm_stream_load_si128(reinterpret_cast<__m128i*>(const_cast<uint8_t*>(src + i + 16)));
-        const __m128i x2 = _mm_stream_load_si128(reinterpret_cast<__m128i*>(const_cast<uint8_t*>(src + i + 32)));
-        const __m128i x3 = _mm_stream_load_si128(reinterpret_cast<__m128i*>(const_cast<uint8_t*>(src + i + 48)));
-        _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + i), x0);
-        _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + i + 16), x1);
-        _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + i + 32), x2);
-        _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + i + 48), x3);
-    }
-    std::memcpy(dst + i, src + i, n - i);
-}
-
-void copy_from_mapping(uint8_t* dst, const uint8_t* src, size_t n) {
-    static const bool sse41 = __builtin_cpu_supports("sse4.1");
-    if (sse41) stream_copy_sse41(dst, src, n);
-    else std::memcpy(dst, src, n);
-}
-
 // The copy of one upload's blocks, kept per submitting thread so uploads do not allocate.
 struct SourceCopy {
     std::unique_ptr<uint8_t[]> data;
@@ -502,7 +474,7 @@ struct VulkanTextures::State {
         thread_local SourceCopy copy;
         uint8_t* const src = copy.reserve(need);
         const bool ok = with_source(p.src_buffer, p.src_offset, need, [&](const uint8_t* mapped) {
-            copy_from_mapping(src, mapped, need);
+            vk_mapped::copy_from_mapping(src, mapped, need);
         });
         if (ok && p.etc >= 0) {
             for (uint32_t l = 0; l < p.layers; l++)

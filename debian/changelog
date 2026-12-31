@@ -1,6 +1,7 @@
 bifrost-emu (2.8.0) UNRELEASED; urgency=medium
 
   * Keep flags in the processor in copy loops, and convert floating point to integers in fewer instructions.
+  * Map dedicated Vulkan allocations of any size straight into the guest, and read copied ones with streaming loads.
   * Hand a link from the browser to the running app that declares it.
   * Add the run_in_background setting for an app whose window is out of sight.
   * Give apps a temporary folder, their data directory, android:largeHeap, the device's features, /etc and pm.

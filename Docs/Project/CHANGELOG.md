@@ -14,6 +14,8 @@ Many of the Android fixes here come from **frostlinuxdev**, who makes the Nadare
 
 - **Signing in through the browser gets back to the game.** A game that opens its sign-in page in your browser waited forever. Now the browser
   asks to open **Android app on Bifrost**; allow it, and keep the game running until then. Links that another program on your PC handles stay with it.
+- **Honkai: Star Rail no longer drops to 4 FPS** a minute after it starts. Bifrost copied a piece of graphics memory back and forth many times a frame;
+  now the game uses it directly. Other Vulkan games that ask for memory the same way gain too.
 - **A game can keep running while you do something else.** By default a game pauses when its window is minimised, fully covered or on another
   virtual desktop. Turn on **Keep running in the background** in its settings, and the game and its sound go on. It uses as much power
   as in front, and your screen stays on.

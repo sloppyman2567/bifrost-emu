@@ -45,7 +45,7 @@
   copies results back around the pointers, on every result code: `VK_INCOMPLETE` and `VK_PIPELINE_COMPILE_REQUIRED` write
   outputs too.
 - `vkAllocateMemory` keeps only chained structs whose meaning survives the bridge
-  (dedicated, allocate flags, priority, capture address); import/export structs carry guest fds or
+  (dedicated unless it can go, see the placed maps below; allocate flags, priority, capture address); import/export structs carry guest fds or
   pointers and are dropped. Acceleration structure and micromap work on the CPU is refused, and the features that announce it
   read as missing: its unions hold host pointers.
 - The Android guest's Vulkan *driver* is `Guest/Android/Adapters/vulkan_hal.c`,
@@ -170,8 +170,12 @@
   and returns base + offset. The guest then uses the real memory: no baseline, push or pull. Every
   placed map is unmapped with `VK_MEMORY_UNMAP_RESERVE_BIT_EXT` before its memory is freed or its
   device destroyed, then `Memory::restore_anonymous` puts guest memory back and the range is
-  released, so the window never has a hole. The extension is hidden from the guest's list. Anything
-  else (no extension, unaligned allocation size, unknown allocation) keeps the bounce below;
+  released, so the window never has a hole. The extension is hidden from the guest's list. The allocation size must be whole
+  pages: `allocate_memory` rounds it up, and leaves out the dedicated struct of a mappable buffer or image that the driver
+  doesn't require one for, since a dedicated size must match exactly. Anything
+  else (no extension, a required dedicated allocation of odd size, unknown allocation) keeps the bounce below, which costs a
+  read of the whole mapping per fence wait or status query (`copy_from_mapping`: never read a mapping with plain loads).
+  `vulkan_dedicated_map` covers both ways;
   `BIFROST_VK_NO_PLACED=1` forces it. Not handled: a guest munmap/MAP_FIXED over a placed range
   (the driver memory would be reused as plain memory) and a forked child inheriting the mapping.
 - Every host map, unmap or free of guest `VkDeviceMemory` holds `vk_map_calls_mu` from the look at `vk_maps_` to the driver

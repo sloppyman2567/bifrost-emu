@@ -84,6 +84,34 @@ void queue_present(DisplayThunkImpl& d, CPU& cpu, PFN_vkQueuePresentKHR present)
     cpu.regs[0] = error(ret);
 }
 
+// Whether a dedicated allocation the application asked for can be an ordinary one: memory it can map, for a buffer or image
+// that the driver doesn't require one for. Most ask because the driver, or their allocator, prefers it.
+bool can_share_allocation(DisplayThunkImpl& d, uint64_t device_handle, uint32_t memory_type,
+                          const VkMemoryDedicatedAllocateInfo& dedicated) {
+    VulkanDevice* const device = d.vk_device_of(VkObject::Device, device_handle);
+    const auto properties = reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(
+        dlsym(d.vk_lib_, "vkGetPhysicalDeviceMemoryProperties"));
+    if (!device || !properties) return false;
+    VkPhysicalDeviceMemoryProperties memory;
+    properties(reinterpret_cast<VkPhysicalDevice>(device->physical), &memory);
+    if (memory_type >= memory.memoryTypeCount ||
+        !(memory.memoryTypes[memory_type].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) return false;
+    VkMemoryDedicatedRequirements needs{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS, nullptr, VK_FALSE, VK_TRUE};
+    VkMemoryRequirements2 requirements{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, &needs, {}};
+    const auto host_device = reinterpret_cast<VkDevice>(device_handle);
+    const SymbolEntry* entry = d.vk_symbol(dedicated.buffer ? "vkGetBufferMemoryRequirements2" : "vkGetImageMemoryRequirements2");
+    void* const fn = entry ? d.vk_host_function(*entry, device_handle, device) : nullptr;
+    if (!fn) return false;
+    if (dedicated.buffer) {
+        const VkBufferMemoryRequirementsInfo2 query{VK_STRUCTURE_TYPE_BUFFER_MEMORY_REQUIREMENTS_INFO_2, nullptr, dedicated.buffer};
+        reinterpret_cast<PFN_vkGetBufferMemoryRequirements2>(fn)(host_device, &query, &requirements);
+    } else {
+        const VkImageMemoryRequirementsInfo2 query{VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2, nullptr, dedicated.image};
+        reinterpret_cast<PFN_vkGetImageMemoryRequirements2>(fn)(host_device, &query, &requirements);
+    }
+    return !needs.requiresDedicatedAllocation;
+}
+
 void allocate_memory(DisplayThunkImpl& d, CPU& cpu, PFN_vkAllocateMemory allocate, bool trace) {
     VkMemoryAllocateInfo info = read_struct<VkMemoryAllocateInfo>(*d.mem, cpu.regs[1]);
     // Of the chain only what survives the bridge is passed on: a dedicated image or buffer (host handles), the allocate
@@ -93,6 +121,7 @@ void allocate_memory(DisplayThunkImpl& d, CPU& cpu, PFN_vkAllocateMemory allocat
     VkMarshal marshal(*d.mem, stage, true);
     auto* node = static_cast<VkBaseOutStructure*>(marshal.chain(reinterpret_cast<uint64_t>(info.pNext), false));
     if (!marshal.ok()) { cpu.regs[0] = error(VK_ERROR_OUT_OF_HOST_MEMORY); return; }
+    const bool whole_pages = info.allocationSize % Memory::PAGE_SIZE == 0;
     bool dedicated = false;
     VkBaseOutStructure head{};
     VkBaseOutStructure* last = &head;
@@ -102,7 +131,12 @@ void allocate_memory(DisplayThunkImpl& d, CPU& cpu, PFN_vkAllocateMemory allocat
             type != VK_STRUCTURE_TYPE_MEMORY_PRIORITY_ALLOCATE_INFO_EXT &&
             type != VK_STRUCTURE_TYPE_MEMORY_OPAQUE_CAPTURE_ADDRESS_ALLOCATE_INFO)
             continue;
-        dedicated |= type == VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
+        if (type == VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO) {
+            const auto& asked = *reinterpret_cast<const VkMemoryDedicatedAllocateInfo*>(node);
+            if (!asked.buffer && !asked.image) continue;
+            if (!whole_pages && can_share_allocation(d, cpu.regs[0], info.memoryTypeIndex, asked)) continue;
+            dedicated = true;
+        }
         last->pNext = node;
         last = node;
     }
@@ -110,8 +144,9 @@ void allocate_memory(DisplayThunkImpl& d, CPU& cpu, PFN_vkAllocateMemory allocat
     info.pNext = head.pNext;
     // Placed maps cover whole pages, so a byte-exact size (a swapchain staging buffer of stride*height*4) would keep the
     // bounce and its copy on every fence wait. Allocating more than the requirements is valid, except that a dedicated
-    // allocation must match them exactly.
-    if (!dedicated && info.allocationSize % Memory::PAGE_SIZE)
+    // allocation must match them exactly: above, one that only prefers to be dedicated became an ordinary one (Honkai: Star
+    // Rail ran at 4 FPS with a single such buffer).
+    if (!dedicated && !whole_pages)
         info.allocationSize += Memory::PAGE_SIZE - info.allocationSize % Memory::PAGE_SIZE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
     const VkResult ret = allocate(reinterpret_cast<VkDevice>(cpu.regs[0]), &info, nullptr, &memory);

@@ -932,6 +932,9 @@ INTEGRATION_TESTS=(
     # Long lists (1025 regions, writes and command buffers, 65 ranges, 16 chained structs), pointers inside chained
     # structs, ignored junk pointers and results that are neither success nor error. Headless; 77 = no Vulkan 1.3.
     "vulkan_large_calls|Tests/Apps/test_vulkan_large_calls.elf||30|LARGE CALLS TEST PASSED"
+    # A dedicated allocation of odd size is shared with the guest, not copied at every fence wait (Honkai: Star Rail at 4 FPS).
+    # Headless; 77 = no Vulkan 1.1.
+    "vulkan_dedicated_map|Tests/Apps/test_vulkan_dedicated_map.elf||60|VULKAN DEDICATED MAP TEST PASSED"
     # Acceleration structures, ray queries, a descriptor buffer and a ray tracing pipeline, checked by where the rays
     # hit. Headless; 77 = no VK_KHR_ray_query.
     "vulkan_raytracing|Tests/Apps/test_vulkan_raytracing.elf||30|RAY TRACING TEST PASSED"
