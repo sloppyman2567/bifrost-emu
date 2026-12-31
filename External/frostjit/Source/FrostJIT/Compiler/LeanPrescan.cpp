@@ -683,6 +683,8 @@ void FrostJIT::plan_loop_nzcv(const BlockBuild& b) {
             if (set || !has_trait(op.op, kFaults)) continue;
             if ((op.op != IROp::LOAD_MEM && op.op != IROp::STORE_MEM) || !guards_scalar_access(op)) return;
             access = i;
+        } else if (flag_neutral_vector_access(op)) {
+            if (!set) access = i;
         } else if (op.op == IROp::CSEL) {
             if (!set) return;
         } else if (op.op == IROp::BRCOND || op.op == IROp::BRCOND_ZERO || op.op == IROp::BRCOND_BIT) {

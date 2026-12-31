@@ -44,6 +44,34 @@ bool FrostJIT::lazy_tag_strip(uint64_t width) const {
 bool FrostJIT::untag_with_bzhi() const {
     return data_tbi() && has_bmi2() && !dbg().no_bzhi && !recording_;
 }
+// Is RFLAGS, which holds NZCV, read by a select or branch soon after this access, with nothing in between that must store NZCV first?
+// The access itself must leave RFLAGS alone. `fault` becomes the recipe with which its fault exit gets NZCV back, and stays inactive if
+// there is none: then NZCV has to be in memory before the access.
+bool FrostJIT::flags_wanted_after_access(const IRInst& inst, NzcvRecompute& fault) const {
+    if (!flags_in_host_ || fp_raw_flags_live() || nzcv_lazy_.active || !flag_scan_active_ || !skip_fixups_.empty() || !cur_insts_)
+        return false;
+    NzcvRecompute recipe;
+    const bool recompute = nzcv_scan_ok_ && !recording_ && !host_flags_match_pstate() &&
+        nzcv_recipe(*cur_insts_, cur_op_index_, recipe);
+    const size_t reach = cur_op_index_ + (recompute ? 12 : 5);
+    for (size_t i = cur_op_index_ + 1; i < cur_insts_->size() && i <= reach; ++i) {
+        const auto& next = (*cur_insts_)[i];
+        if ((recompute && (nzcv_lazy_safe_op(next) || flag_neutral_vector_access(next))) ||
+            next.op == IROp::NOP || next.op == IROp::LOAD_REG || next.op == IROp::STORE_REG ||
+            (next.op == inst.op && next.arm_pc == inst.arm_pc)) continue;
+        if (next.op != IROp::CSEL && next.op != IROp::BRCOND) return false;
+        if (recompute) {
+            fault = recipe;
+            fault.active = true;
+        }
+        return true;
+    }
+    return false;
+}
+// A Q-register access that compile_guarded_vector makes a plain MOVUPD. Should it get checks after all, they store NZCV first.
+bool FrostJIT::flag_neutral_vector_access(const IRInst& inst) const {
+    return (inst.op == IROp::SIMD_LD16 || inst.op == IROp::SIMD_ST16) && guards_vector_access(inst) && access_unguarded(inst.arm_pc);
+}
 // Does compile_guarded_mem take this LOAD_MEM or STORE_MEM, rather than leave it to the checked paths?
 bool FrostJIT::guards_scalar_access(const IRInst& inst) const {
     if (!fault_sites_ || !guest_memory_ || !window_base_ || !inst.arm_pc) return false;
@@ -135,33 +163,13 @@ bool FrostJIT::compile_guarded_mem(const IRInst& inst, int fp_store_xmm) {
     }
 
     memory_fault_stub_ = 0;
-    // An unguarded integer access emits a flag-neutral MOV. Publish
-    // NZCV for the fault handler but keep RFLAGS for a nearby select or
-    // branch. Each half of a pair must qualify independently.
-    // If the setter's inputs are still there, the fault exit recomputes the flags instead, and nothing is published.
-    bool keep_host_nzcv = false, recompute = false;
+    // An unguarded integer access emits a flag-neutral MOV: RFLAGS stay for a nearby select or branch. Each half of a pair must
+    // qualify independently. A fault exit recomputes the flags if the setter's inputs are still there; else NZCV is published first.
     NzcvRecompute fault_nzcv;
     if (cur_op_index_ < loop_nzcv_head_ && loop_nzcv_.active) fault_nzcv = loop_nzcv_;
-    if (unguarded && flags_in_host_ && !fp_raw_flags_live() && !nzcv_lazy_.active &&
-        flag_scan_active_ && skip_fixups_.empty() && cur_insts_ && !decoded.is_vec &&
-        !decoded.writeback && !decoded.pc_relative && !tagged &&
-        (!load || !sext_load_requested(inst))) {
-        recompute = nzcv_scan_ok_ && !recording_ && !host_flags_match_pstate() &&
-            nzcv_recipe(*cur_insts_, cur_op_index_, fault_nzcv);
-        const size_t reach = cur_op_index_ + (recompute ? 12 : 5);
-        for (size_t i = cur_op_index_ + 1; i < cur_insts_->size() && i <= reach; ++i) {
-            const auto& next = (*cur_insts_)[i];
-            if ((recompute && nzcv_lazy_safe_op(next)) ||
-                next.op == IROp::NOP || next.op == IROp::LOAD_REG || next.op == IROp::STORE_REG ||
-                (next.op == inst.op && next.arm_pc == inst.arm_pc)) continue;
-            keep_host_nzcv = next.op == IROp::CSEL || next.op == IROp::BRCOND;
-            break;
-        }
-        recompute = recompute && keep_host_nzcv;
-        fault_nzcv.active = recompute;
-    }
-    if (keep_host_nzcv) {
-        if (!recompute && !host_flags_match_pstate()) {
+    const bool may_keep = unguarded && !decoded.is_vec && !decoded.pc_relative && !tagged && (!load || !sext_load_requested(inst));
+    if (may_keep && flags_wanted_after_access(inst, fault_nzcv)) {
+        if (!fault_nzcv.active && !host_flags_match_pstate()) {
             emit_materialize_flags(flags_from_sub_, rax_holds_next_pc_ || reg_vreg_[RAX] >= 0);
             // The pack leaves host CF in the saved (inverted ARM C) form.
             flags_from_sub_ = true;
@@ -489,7 +497,11 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
     const bool lazy_tag = !covered && !list && lazy_tag_strip(span);
     if (lazy_tag) core_->lazy_tag_accesses.fetch_add(1, std::memory_order_relaxed);
     memory_fault_stub_ = 0;
-    clobber_flags(false, /*preserve_gprs=*/true);
+    // As for a scalar access, but RFLAGS stay only if the fault exit has a recipe; otherwise NZCV is stored and they are given up.
+    NzcvRecompute fault_nzcv;
+    if (cur_op_index_ < loop_nzcv_head_ && loop_nzcv_.active) fault_nzcv = loop_nzcv_;
+    if (NzcvRecompute recipe; lane < 0 && unguarded && flags_wanted_after_access(inst, recipe) && recipe.active) fault_nzcv = recipe;
+    else clobber_flags(false, /*preserve_gprs=*/true);
     const int address = prior >= 0 ? prior : reuse >= 0 ? reuse : ensure_vreg(inst.src1);
     GprScope regs(*this);
     regs.hold(address);
@@ -590,6 +602,7 @@ bool FrostJIT::compile_guarded_vector(const IRInst& inst) {
     const uint8_t mask = required | Memory::GUEST_PAGE_UFFD_MISSING;
     DeferredGuard guard{inst, effective, temp, page, static_cast<uint8_t>(span), required, mask,
                         0, checked, 0, false, gated, std::move(cold), capture_guard_state()};
+    if (fault_nzcv.active) guard.state.nzcv = fault_nzcv;
     guard.covered = covered;
     guard.lazy_tag = lazy_tag;
     guard.run = open_fp_run();

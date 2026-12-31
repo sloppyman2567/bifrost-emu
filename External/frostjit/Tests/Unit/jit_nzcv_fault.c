@@ -2,8 +2,10 @@
 // with cmp, cmn or tst, faults on a guarded access, and sets them again: the JIT keeps the flags out of memory between the two setters
 // and its fault exit recomputes them from the compare's inputs. The handler checks the NZCV and registers the signal frame shows and
 // skips the access. A second set checks carry and overflow at a branch after a native load. Forms: 64 and 32 bits, register and immediate operands, all four flags, a load that overwrites a compare input,
-// a store, a fault on the second access, and a control whose input is rewritten before the access. QEMU is an oracle.
+// a store, a fault on the second access, and a control whose input is rewritten before the access. Loops that copy memory meet a closed
+// page at the load or at the store of every pass. All of it runs again after a second thread has started. QEMU is an oracle.
 #define _GNU_SOURCE
+#include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -170,6 +172,87 @@ static void loop_fault(int at) {
                -9, 1, 0, at, page + 36 - 4 * at, flags_of(ADD, 1, up - 10, 1));
 }
 
+// Loops that copy memory: a load, a setter, a store that moves its pointer, and the branch. The page at `edge` is closed, and either the
+// load (label 1) or the store (label 2) of pass `at` meets it, a pair also in its second half. The handler checks the frame and opens the
+// page, so the instruction runs again and the copy has to come out right. x10 is the destination, x11 the source, x19 the count.
+static char *edge, copied[512];
+static uint64_t want_x10, want_x11;
+static void open_edge(int signo, siginfo_t *info, void *context) {
+    const ucontext_t *uc = context;
+    const uint32_t nzcv = uc->uc_mcontext.pstate & 0xf0000000u;
+    (void)signo;
+    if ((char *)info->si_addr < edge || (char *)info->si_addr >= edge + 4096) _exit(92);
+    if (uc->uc_mcontext.pc != expected_pc || nzcv != expected_nzcv || uc->uc_mcontext.regs[19] != expected_x19 ||
+        uc->uc_mcontext.regs[10] != want_x10 || uc->uc_mcontext.regs[11] != want_x11) {
+        if (bad < 8)
+            printf("FAIL: copy, pc %+lld nzcv %08x (want %08x) x19 %+lld x10 %+lld x11 %+lld\n",
+                   (long long)(uc->uc_mcontext.pc - expected_pc), nzcv, expected_nzcv, (long long)(uc->uc_mcontext.regs[19] - expected_x19),
+                   (long long)(uc->uc_mcontext.regs[10] - want_x10), (long long)(uc->uc_mcontext.regs[11] - want_x11));
+        ++bad;
+    }
+    ++faults;
+    if (mprotect(edge, 4096, PROT_READ | PROT_WRITE)) _exit(93);
+}
+
+enum { PASSES = 6 };
+// BODY copies `size` bytes a pass. x19 goes from `count` by `step` and is x13 at the end; FLAGS(p) are what the setter leaves in pass p.
+// `before` is 1 for loops that move the pointers first.
+#define COPY_FAULT(BODY, size, half, before, count, step, limit, FLAGS) \
+    for (int store = 0; store < 2; ++store) \
+        for (int at = 0; at < PASSES; ++at) { \
+            const int seen = faults; \
+            char *const near = edge - at * (size) - (half), *const from = store ? copied + 128 : near, *const to = store ? near : copied + 128; \
+            uint64_t left, dst = (uint64_t)to - (before) * (size), src = (uint64_t)from - (before) * (size), at_end; \
+            for (int i = 0; i < PASSES * (size); ++i) { from[i] = (char)(i * 7 + at + 1); to[i] = 0; } \
+            want_x10 = dst + (uint64_t)at * (size); \
+            want_x11 = src + (uint64_t)(at + store) * (size); \
+            expected_x19 = (uint64_t)(count) + (uint64_t)(at + store) * (uint64_t)(int64_t)(step); \
+            const uint64_t first_dst = dst, first_src = src, last = (limit); \
+            (void)first_dst; (void)first_src; \
+            expected_nzcv = store || at ? FLAGS(at - !store) : 0xb0000000u; \
+            if (mprotect(edge, 4096, PROT_NONE)) _exit(94); \
+            __asm__ volatile( \
+                "adr x9, 1f\n\tadr x12, 2f\n\tcmp %[store], #0\n\tcsel x9, x9, x12, eq\n\tstr x9, [%[epc]]\n\t" \
+                "mov x19, %[n]\n\tmov x10, %[dst]\n\tmov x11, %[src]\n\tmov x13, %[last]\n\t" \
+                "mov x9, #0xb0000000\n\tmsr nzcv, x9\n\tb 1f\n\t" BODY "\n\tmrs %[left], nzcv\n\tmov %[dst], x10\n\tmov %[end], x19" \
+                : [dst] "+&r"(dst), [left] "=&r"(left), [end] "=&r"(at_end) \
+                : [epc] "r"(&expected_pc), [n] "r"((uint64_t)(count)), [src] "r"(src), [last] "r"(last), [store] "r"((uint64_t)store) \
+                : "x9", "x10", "x11", "x12", "x13", "x14", "x19", "v0", "v1", "cc", "memory"); \
+            if (faults != seen + 1 || memcmp(from, to, PASSES * (size)) || left != FLAGS(PASSES - 1) || \
+                dst != first_dst + PASSES * (size) || at_end != (uint64_t)(count) + (uint64_t)PASSES * (uint64_t)(int64_t)(step)) { \
+                if (bad < 8) printf("FAIL: copy, %s of pass %d: %s\n", store ? "store" : "load", at, BODY); \
+                ++bad; \
+            } \
+        }
+
+static void copy_faults(void) {
+    struct sigaction sa, old;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = open_edge;
+    sa.sa_flags = SA_SIGINFO;
+    sigaction(SIGSEGV, &sa, &old);
+#define DOWN(p) flags_of(SUB, 1, PASSES - (uint64_t)(p), 1)
+    COPY_FAULT("1: ldrb w12, [x11], #1\n\tsubs x19, x19, #1\n\t2: strb w12, [x10], #1\n\tb.ne 1b", 1, 0, 0, PASSES, -1, 0, DOWN)
+    COPY_FAULT("1: ldrb w12, [x11, #1]!\n\tsubs x19, x19, #1\n\t2: strb w12, [x10, #1]!\n\tb.ne 1b", 1, 0, 1, PASSES, -1, 0, DOWN)
+    COPY_FAULT("1: ldp x12, x14, [x11], #16\n\tsubs x19, x19, #1\n\t2: stp x12, x14, [x10], #16\n\tb.ne 1b", 16, 0, 0, PASSES, -1, 0, DOWN)
+    COPY_FAULT("1: ldp x12, x14, [x11], #16\n\tsubs x19, x19, #1\n\t2: stp x12, x14, [x10], #16\n\tb.ne 1b", 16, 8, 0, PASSES, -1, 0, DOWN)
+#define DOWN_W(p) flags_of(SUB, 0, 4 * (PASSES - (uint64_t)(p)), 4)
+    COPY_FAULT("1: ldr w12, [x11], #4\n\tsubs w19, w19, #4\n\t2: str w12, [x10], #4\n\tb.gt 1b", 4, 0, 0, 4 * PASSES, -4, 0, DOWN_W)
+#define DOWN_16(p) flags_of(SUB, 1, 16 * (PASSES - (uint64_t)(p)), 16)
+    COPY_FAULT("1: ldr q0, [x11], #16\n\tsubs x19, x19, #16\n\t2: str q0, [x10], #16\n\tb.ne 1b", 16, 0, 0, 16 * PASSES, -16, 0, DOWN_16)
+#define DOWN_32(p) flags_of(SUB, 1, 32 * (PASSES - (uint64_t)(p)), 32)
+    COPY_FAULT("1: ldp q0, q1, [x11], #32\n\tsubs x19, x19, #32\n\t2: stp q0, q1, [x10], #32\n\tb.hi 1b", 32, 0, 0, 32 * PASSES, -32, 0, DOWN_32)
+    COPY_FAULT("1: ldp q0, q1, [x11], #32\n\tsubs x19, x19, #32\n\t2: stp q0, q1, [x10], #32\n\tb.hi 1b", 32, 16, 0, 32 * PASSES, -32, 0, DOWN_32)
+    // The compare reads the count and a limit, the source pointer after its move, and the destination before its move.
+#define UP(p) flags_of(SUB, 1, (uint64_t)(p) + 1, PASSES)
+    COPY_FAULT("1: ldr q0, [x11], #16\n\tadd x19, x19, #1\n\tcmp x19, x13\n\t2: str q0, [x10], #16\n\tb.ne 1b", 16, 0, 0, 0, 1, PASSES, UP)
+#define SOURCE(p) flags_of(SUB, 1, first_src + 16 * ((uint64_t)(p) + 1), last)
+    COPY_FAULT("1: ldr q0, [x11], #16\n\tcmp x11, x13\n\t2: str q0, [x10], #16\n\tb.ne 1b", 16, 0, 0, 7, 0, first_src + 16 * PASSES, SOURCE)
+#define DESTINATION(p) flags_of(SUB, 1, first_dst + 8 * (uint64_t)(p), last)
+    COPY_FAULT("1: ldr x12, [x11], #8\n\tcmp x10, x13\n\t2: str x12, [x10], #8\n\tb.ne 1b", 8, 0, 0, 7, 0, first_dst + 8 * (PASSES - 1), DESTINATION)
+    sigaction(SIGSEGV, &old, NULL);
+}
+
 // A timer signal that stops the loop at its head sees the flags of the compare that ended the pass before.
 static volatile uintptr_t tick_pc;
 static uint64_t tick_limit;
@@ -184,24 +267,36 @@ static void tick(int signo, siginfo_t *info, void *context) {
     ++head_ticks;
 }
 
+#define TICK_LOOP(BODY, passes) do { \
+    struct itimerval timer = {{0, 300}, {0, 300}}; \
+    tick_limit = (passes); \
+    setitimer(ITIMER_REAL, &timer, NULL); \
+    __asm__ volatile( \
+        "adr x9, 1f\n\tstr x9, [%[epc]]\n\tmov x19, #0\n\tmov x10, %[to]\n\tmov x11, %[mem]\n\tmov x14, %[mem]\n\tmov x20, #1\n\t" \
+        "mov x9, #0xb0000000\n\tmsr nzcv, x9\n\tb 1f\n\t" BODY "\n\t3:" \
+        : : [epc] "r"(&tick_pc), [to] "r"(tick_limit), [mem] "r"(page - 16) \
+        : "x9", "x10", "x11", "x12", "x14", "x19", "x20", "v0", "cc", "memory"); \
+    memset(&timer, 0, sizeof timer); \
+    setitimer(ITIMER_REAL, &timer, NULL); \
+    tick_pc = 0; \
+} while (0)
 static void tick_loop(uint64_t passes) {
-    struct itimerval timer = {{0, 300}, {0, 300}};
-    tick_limit = passes;
-    setitimer(ITIMER_REAL, &timer, NULL);
-    __asm__ volatile(
-        "adr x9, 1f\n\tstr x9, [%[epc]]\n\tmov x19, #0\n\tmov x10, %[to]\n\tmov x11, %[mem]\n\tmov x20, #1\n\t"
-        "mov x9, #0xb0000000\n\tmsr nzcv, x9\n\tb 1f\n\t"
-        "1: ldr w12, [x11]\n\tcmp w12, w20\n\tb.eq 3f\n\tadd x19, x19, #1\n\tcmp x19, x10\n\tb.ne 1b\n\t3:"
-        : : [epc] "r"(&tick_pc), [to] "r"(tick_limit), [mem] "r"(page - 8) : "x9", "x10", "x11", "x12", "x19", "x20", "cc", "memory");
-    memset(&timer, 0, sizeof timer);
-    setitimer(ITIMER_REAL, &timer, NULL);
-    tick_pc = 0;
+    TICK_LOOP("1: ldr w12, [x11]\n\tcmp w12, w20\n\tb.eq 3f\n\tadd x19, x19, #1\n\tcmp x19, x10\n\tb.ne 1b", passes);
+}
+static void tick_copy(uint64_t passes) {
+    TICK_LOOP("1: ldr w12, [x11], #0\n\tadd x19, x19, #1\n\tcmp x19, x10\n\tstr w12, [x14], #0\n\tb.ne 1b", passes);
+}
+static void tick_copy_q(uint64_t passes) {
+    TICK_LOOP("1: ldr q0, [x11], #0\n\tadd x19, x19, #1\n\tcmp x19, x10\n\tstr q0, [x14], #0\n\tb.ne 1b", passes);
 }
 
 // Short runs first, so that the long one starts in optimized code.
 static void tick_rounds(void) {
-    for (int i = 0; i < 3000; ++i) tick_loop(3);
-    tick_loop(20000000);
+    static void (*const loops[])(uint64_t) = {tick_loop, tick_copy, tick_copy_q};
+    for (int l = 0; l < 3; ++l) {
+        for (int i = 0; i < 3000; ++i) loops[l](3);
+        loops[l](20000000);
+    }
 }
 
 // The successor decodes as FP_SCALAR but faults before its CMP. The
@@ -327,11 +422,19 @@ static void round_of_probes(void) {
           "ldr x10, [%[addr]]", SUB, 1, 0xffffffff80000001ull, 1, 0xfffffffdu);
 }
 
+static void *idle(void *arg) {
+    for (;;) pause();
+    return arg;
+}
+
 int main(void) {
     page = mmap(NULL, 12288, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (page == MAP_FAILED) return 2;
     page += 4096;
     if (mprotect(page, 4096, PROT_NONE)) return 2;
+    edge = mmap(NULL, 12288, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (edge == MAP_FAILED) return 2;
+    edge += 4096;
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
     sa.sa_sigaction = handler;
@@ -341,20 +444,22 @@ int main(void) {
     sa.sa_sigaction = tick;
     sigaction(SIGALRM, &sa, NULL);
     illegal_successor();
-    // Enough rounds for the probes to be translated again once they are hot (Lean first, Carry when hot).
-    for (int i = 0; i < 3000 && !bad; ++i) { round_of_probes(); scan_fault(); }
-    for (int i = 0; i < 1600 && !bad; ++i) native_load_branch(i % 16);
     const uint64_t keys[] = {1, 7, 8, 4, 6};
-    for (int i = 0; i < 1000 && !bad; ++i) header_fault(keys[i % 5]);
-    for (int i = 0; i < 3000 && !bad; ++i) loop_fault(i % 6);
-    if (!bad) tick_rounds();
-    // Exercise the separate tagged-address guard layout as well as plain
-    // loads. Enabling TBI retires prior translations of these four loops.
-    if (prctl(PR_SET_TAGGED_ADDR_CTRL, PR_TAGGED_ADDR_ENABLE, 0L, 0L, 0L)) return 3;
-    for (int i = 0; i < 100 && !bad; ++i) { scan_fault(); header_fault(keys[i % 5]); }
-    for (int i = 0; i < 3000 && !bad; ++i) loop_fault(i % 6);
-    for (int i = 0; i < 32 && !bad; ++i) native_load_branch(i % 16);
-    if (!bad) tick_rounds();
+    for (int round = 0; round < 3 && !bad; ++round) {
+        // Exercise the separate tagged-address guard layout as well as plain
+        // loads. Enabling TBI retires prior translations of these loops.
+        if (round == 1 && prctl(PR_SET_TAGGED_ADDR_CTRL, PR_TAGGED_ADDR_ENABLE, 0L, 0L, 0L)) return 3;
+        // With a second thread the loops poll for interruption at their end.
+        pthread_t thread;
+        if (round == 2 && pthread_create(&thread, NULL, idle, NULL)) return 4;
+        // Enough rounds for the probes to be translated again once they are hot (Lean first, Carry when hot).
+        for (int i = 0; i < (round ? 100 : 3000) && !bad; ++i) { round_of_probes(); scan_fault(); }
+        for (int i = 0; i < (round ? 32 : 1600) && !bad; ++i) native_load_branch(i % 16);
+        for (int i = 0; i < (round ? 100 : 1000) && !bad; ++i) header_fault(keys[i % 5]);
+        for (int i = 0; i < 3000 && !bad; ++i) loop_fault(i % 6);
+        for (int i = 0; i < 200 && !bad; ++i) copy_faults();
+        if (!bad) tick_rounds();
+    }
     printf("jit_nzcv_fault: %d faults, %d timer signals at a loop head\n", (int)faults, (int)head_ticks);
     if (bad) { printf("jit_nzcv_fault: %d FAIL\n", bad); return 1; }
     printf("jit_nzcv_fault: ALL PASS\n");

@@ -601,6 +601,8 @@ private:
     bool nzcv_flags_dead_ahead();  // clobber_flags: the pack can be skipped (may set nzcv_lazy_)
     bool nzcv_recipe(const std::vector<IRInst>& insts, size_t at, NzcvRecompute& r) const;
     static bool nzcv_lazy_safe_op(const IRInst& inst);
+    bool flag_neutral_vector_access(const IRInst& inst) const;                        // CodeGen/Integer/Memory.cpp, as the next
+    bool flags_wanted_after_access(const IRInst& inst, NzcvRecompute& fault) const;
     void emit_nzcv_recompute(bool from_memory);  // flags from the recipe into RFLAGS, then the pack; RAX, RCX, RDX clobbered
     void resolve_nzcv_lazy();                    // store NZCV now and forget the recipe
     // One copy per JIT of what each block's cold tail would otherwise repeat:

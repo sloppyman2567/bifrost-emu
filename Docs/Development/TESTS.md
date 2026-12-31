@@ -298,7 +298,9 @@ A last run keeps the default, Lean first: `-v` must report blocks given Carry an
 x19 of the signal frame. It also covers a load that overwrites a compare input, a fault on the second access, and a control whose input is rewritten
 before the access. A separate SIGILL probe branches to a reserved word followed by a compare. Its signal frame must show the preceding
 block's flags, not the cleared flags from before that block. The memory probes run 3,000 rounds, so the probes are translated with Carry too. Four loops that start with a load or store fault on
-their first to sixth pass, and a timer stops another one at its head: the first pass must show the entry's flags, a later one those of the pass before.
+their first to sixth pass, and a timer stops three others at their head: the first pass must show the entry's flags, a later one those of the pass before.
+Eleven loops that copy memory (bytes to pairs of Q registers, post- and pre-index) meet a closed page at the load or the store of each pass; the handler
+opens it, so the copy also has to come out right. All of this runs plain, with tagged addresses, and with a second thread.
 `-v` prints how many fault exits recompute the flags; QEMU passes it.
 
 ### Wild pointers without a bound check, and wild jumps (2026-11-29, 2026-12-27)

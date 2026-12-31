@@ -100,7 +100,7 @@ bool FrostJIT::nzcv_recipe(const std::vector<IRInst>& insts, size_t at, NzcvReco
         // Ops that leave NZCV alone: the straight-line ones, and readers that go on in the block.
         const bool reader = x.op == IROp::CSEL ||
             ((x.op == IROp::BRCOND || x.op == IROp::BRCOND_ZERO || x.op == IROp::BRCOND_BIT) && x.aux == 1);
-        if (!nzcv_lazy_safe_op(x) && !reader) return false;
+        if (!nzcv_lazy_safe_op(x) && !reader && !flag_neutral_vector_access(x)) return false;
         if (s == 0) return false;
     }
     if (s >= at) return false;
@@ -137,7 +137,7 @@ bool FrostJIT::nzcv_recipe(const std::vector<IRInst>& insts, size_t at, NzcvReco
     // register source a_imm is otherwise zero. Accept only the direct
     // writeback of this setter; any later write still invalidates it.
     size_t begin = s + 1;
-    if (r.a >= 0 && r.b < 0 && r.kind != 2 && r.b_imm > 0 && r.b_imm <= INT32_MAX && data_tbi() &&
+    if (r.a >= 0 && r.b < 0 && r.kind != 2 && r.b_imm > 0 && r.b_imm <= INT32_MAX &&
         begin < at && insts[begin].op == IROp::STORE_REG &&
         insts[begin].dest == r.a && insts[begin].src1 == setter.dest && setter.dest > 32) {
         r.a_imm = r.kind == 0 ? r.b_imm : -r.b_imm;

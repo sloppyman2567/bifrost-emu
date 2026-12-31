@@ -349,8 +349,11 @@ A new history section can make an older "not measured" or "next section" line wr
 - A loop that starts with an access keeps its flags out of memory too (`plan_loop_nzcv`, LeanPrescan.cpp): the fault exits in front of the first
   setter recompute them, unless a pinned register that every pass moves by a constant still equals its copy in `cpu.regs[]` (the first pass:
   memory holds the entry's flags). So nothing in such a loop may write that pin back or leave without the flags; `emit_selfloop_exit` stores
-  them. Loops without such a register, with FP or vector ops, or being recorded for the disk cache store them every pass. `jit_nzcv_fault` faults on
+  them. Loops without such a register, with FP or vector arithmetic, or being recorded for the disk cache store them every pass. `jit_nzcv_fault` faults on
   the first and later passes and stops a loop with a timer.
+- An unguarded access keeps RFLAGS for the select or branch after it (`flags_wanted_after_access`), also one that moves its pointer, whose ADD is
+  then a LEA, and one of a Q register (`flag_neutral_vector_access`), which is emitted as a plain MOVUPD. So nothing that `compile_guarded_vector` emits for
+  an unguarded access may write RFLAGS. A Q access keeps them only with a recipe for its fault exit; a scalar one stores NZCV first if it has none.
 - CSEL only needs RAX to reload NZCV. With direct carry, HI/LS must restore CF after SETcc or CMOVcc.
   Only keep flags across a flag-neutral unguarded access after publishing them for the fault handler, or with a recipe
   (`nzcv_recipe`) from which its fault exit recomputes them.

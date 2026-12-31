@@ -2,6 +2,20 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Copy loops keep their flags in the processor (2026-12-30)
+
+A loop that copies memory has its counter's SUBS before the store and the branch after it. An unguarded store could already keep RFLAGS for a branch, but not one that moves its
+pointer, nor one of a Q register, so such a loop packed NZCV into memory and tested it there on every pass. Both now keep them, and the pointer's ADD becomes a LEA. The fault exit
+recomputes NZCV from the setter's inputs; undoing an in-place SUBS there no longer needs data TBI. Loops that start with a load of a Q register can leave the flags of the pass before
+out of memory too (`plan_loop_nzcv`). Loops with FP or vector arithmetic, and accesses with a gate compare, are as before.
+
+In the listing four entries got shorter and none longer: copy bytes 13 to 9 instructions a pass and copy 32 bytes 20 to 14 (app), hash of a string 15 to 12 and sum of integers 12 to 9 (hot).
+Cycles a pass on a 5800X3D, medians of seven, runs of 128 passes: with app settings bytes 4.41 to 2.78, 32 bytes 4.54 to 3.36, sum 2.12 to 2.13; in a plain program bytes 4.43 to
+3.16, 32 bytes 4.44 to 3.20, sum 2.23 to 2.19. No game was measured.
+
+Checked: `jit_nzcv_fault` has eleven copy loops that fault on the load or the store of each of six passes, and runs again with a second thread. QEMU, the interpreter and eleven JIT setups
+pass it; without the recipe in the vector fault exit, without undoing the setter, or without the flags on the way out of a stopped loop, it fails.
+
 ## A float becomes an integer in half the instructions (2026-12-30)
 
 The listing showed FCVTZS with 19 instructions in a hot block and 9 in a new one. Lean and Carry compared the value with both ends of the range and with itself before
