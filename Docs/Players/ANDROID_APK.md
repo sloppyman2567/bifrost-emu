@@ -75,6 +75,9 @@ Select a game, open **Settings**, save your changes and restart the game. **F11*
   cursor. Move with the left stick and tap with **A**.
 - **Time or date problems?** Try **Compatibility → Time conversion → Stock**. Melon Sandbox, Solar Smash and
   Subway Surfers request the [optional faster version](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#managed-time-conversion) by default.
+- **Want a game to go on while you do something else?** Turn on **Keep running in the background**. Otherwise a game pauses
+  when its window is minimised, fully covered or on another virtual desktop. It uses as much power as when you see it, and
+  your screen stays on.
 - **Want a shortcut?** Enable the desktop application menu option.
 - **Want to see FPS?** Turn on **Show FPS, load and temperatures** and choose a **Stats layout**.
 - **Too many notifications, or none?** An app asks before it shows notifications on your desktop. To change your answer, use

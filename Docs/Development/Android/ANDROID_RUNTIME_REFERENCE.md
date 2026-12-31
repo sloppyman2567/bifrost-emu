@@ -3082,6 +3082,13 @@ taskbar, and the library's own hide and show come back as the same state and cha
 supervisor (`task_state`) only when there is one, so an app run directly (`bifrost-emu app.apk`) also stops and resumes.
 While the task is in the background the launcher drops input events and keeps reading device and visibility events.
 
+The per-app `run_in_background` setting (`BIFROST_ANDROID_RUN_IN_BACKGROUND=1`, read by the SDL3 backend when the window opens)
+leaves the minimised and occluded flags out: only a hidden window, which the app or the library asked for, is reported. The app
+stays in front for everything else too, so a game keeps the screen on and its play time counts. Its frames must not wait for a
+window nobody sees: OpenGL on Wayland swaps with interval 0 (below), and `VulkanWindow` presents with IMMEDIATE or MAILBOX and
+drops a frame after 100 ms without an image. Checked with `make test-android-sdl-backend` against a fake SDL; not checked: a
+game on a real compositor, and OpenGL on X11, where the app's swap interval stays.
+
 When the app or the library sends the task to the background, the Activities stop first and the window is hidden after them, as on
 Android. A swap must also never wait for a hidden window. With a swap interval, Mesa's Wayland `eglSwapBuffers` waits without a limit
 for the frame callback of the frame before (`dri2_wl_swap_buffers_with_damage` and `throttle`, `platform_wayland.c`, Mesa 26.2.5), and

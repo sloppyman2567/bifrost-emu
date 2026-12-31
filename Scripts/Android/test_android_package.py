@@ -1165,6 +1165,25 @@ class LauncherProfileTests(unittest.TestCase):
         dialog.reset_profile()
         self.assertTrue(dialog.clipboard.isChecked())
 
+    def test_running_in_the_background_is_off_by_default_and_reaches_the_host_window(self):
+        from android_settings import KEYS, WINDOW_ENVIRONMENT, launch_changes, parse
+        self.assertIn("run_in_background", KEYS)
+        self.assertIs(parse("run_in_background", "on"), True)
+        with self.assertRaises(ValueError):
+            parse("run_in_background", "sometimes")
+        self.assertEqual(launch_changes({"run_in_background": False}), ([], {}))
+        self.assertEqual(launch_changes({"run_in_background": True}), ([], {"BIFROST_ANDROID_RUN_IN_BACKGROUND": "1"}))
+        self.assertIn("BIFROST_ANDROID_RUN_IN_BACKGROUND", WINDOW_ENVIRONMENT)   # a sign-in window follows its own setting
+        backend = (ROOT / "Source/System/Android/Window/WindowBackend.cpp").read_text()
+        self.assertIn('"BIFROST_ANDROID_RUN_IN_BACKGROUND"', backend)            # and the host reads the same name
+        dialog = self.edit({})
+        self.assertFalse(dialog.background.isChecked())
+        self.assertNotIn("run_in_background", dialog.result_settings())
+        dialog.background.setChecked(True)
+        self.assertIs(dialog.result_settings()["run_in_background"], True)
+        dialog.reset_profile()
+        self.assertFalse(dialog.background.isChecked())
+
     def test_the_notifications_setting_asks_by_default_and_allow_or_block_reach_the_guest(self):
         import android_managed
         from android_settings import KEYS, WINDOW_ENVIRONMENT, launch_changes, parse

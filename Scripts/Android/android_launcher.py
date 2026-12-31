@@ -798,6 +798,12 @@ def settings_dialog(window, app, settings):
             self.clipboard.setToolTip("Copy text or a picture on the desktop and paste it in the app, or the other way round, while the app's window "
                                       "has focus. A focused app can read what you last copied, passwords included")
             form.addRow("Clipboard", self.clipboard)
+            self.background = QCheckBox("Keep running in the background")
+            self.background.setChecked(settings.get("run_in_background", False))
+            self.background.setToolTip("Off pauses the app while its window is minimised, on another virtual desktop or fully covered. On keeps "
+                                       "the app and its sound going then: it uses as much power as when you see it, and a game "
+                                       "keeps your screen on")
+            form.addRow("Background", self.background)
             self.notifications = Choice()
             for name, text in NOTIFICATIONS: self.notifications.addItem(text, name)
             self.notifications.setCurrentIndex(max(0, self.notifications.findData(settings.get("notifications", "ask"))))
@@ -1009,7 +1015,7 @@ def settings_dialog(window, app, settings):
                             self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(), self.regions.currentData(),
                             self.quick_start.currentData(), self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                             self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
-                            self.clipboard.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked(),
+                            self.clipboard.isChecked(), self.background.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked(),
                             self.graphics_card.currentData(), self.graphics_api.currentData(), self.phone.currentData())
             # The gamepad page's rows draw their own focus; the desktop widgets get a ring.
             if getattr(window, "big", False): self.pad_page(intro, tabs, buttons, managed)
@@ -1102,6 +1108,7 @@ def settings_dialog(window, app, settings):
                     choice("Back key", self.back), choice("Enter key", self.enter),
                     toggle("Show FPS, load and temperatures", self.stats), choice("Stats layout", self.stats_mode),
                     choice("Network", self.network), toggle("Share the clipboard with the desktop", self.clipboard),
+                    toggle("Keep running in the background", self.background),
                     choice("Notifications", self.notifications),
                     *([toggle("Let this app use your Google account", self.google)] if managed else []),
                     toggle("Show in the desktop's application menu", self.menu)],
@@ -1341,19 +1348,20 @@ def settings_dialog(window, app, settings):
             self.back.setCurrentIndex(0); self.enter.setCurrentIndex(0); self.disk_cache.setCurrentIndex(0)
             self.disk_cache_mb.setCurrentIndex(0); self.carry.setCurrentIndex(0); self.regions.setCurrentIndex(0); self.quick_start.setCurrentIndex(0); self.network.setCurrentIndex(0); self.window_mode.setCurrentIndex(0)
             self.resolution.setCurrentIndex(0); self.rotation.setCurrentIndex(0); self.controller.setCurrentIndex(0); self.frame_rate.setCurrentIndex(0)
-            self.menu.setChecked(self.menu_default); self.clipboard.setChecked(True); self.google.setChecked(self.google_default)
+            self.menu.setChecked(self.menu_default); self.clipboard.setChecked(True); self.background.setChecked(False); self.google.setChecked(self.google_default)
             self.notifications.setCurrentIndex(0); self.graphics_card.setCurrentIndex(0); self.graphics_api.setCurrentIndex(0); self.phone.setCurrentIndex(0)
             for key, value in defaults.items():   # the app's own defaults, not the global ones
                 if key in self.choices: self.choices[key].setCurrentIndex(max(0, self.choices[key].findData(value)))
                 elif key == "window_stats": self.stats.setChecked(value)
                 elif key == "menu_entry": self.menu.setChecked(value)
                 elif key == "clipboard": self.clipboard.setChecked(value)
+                elif key == "run_in_background": self.background.setChecked(value)
                 elif key == "google_account": self.google.setChecked(value)
             self.initial = (self.stats.isChecked(), self.stats_mode.currentData(), self.back.currentData(),
                             self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(), self.regions.currentData(),
                             self.quick_start.currentData(), self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                             self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
-                            self.clipboard.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked(),
+                            self.clipboard.isChecked(), self.background.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked(),
                             self.graphics_card.currentData(), self.graphics_api.currentData(), self.phone.currentData())
             self.amd_etc2.setChecked(True); self.gpu_name.setCurrentIndex(0); self.gpu_name.setEditText("")
             self.bionic_time.setCurrentIndex(0)
@@ -1362,13 +1370,13 @@ def settings_dialog(window, app, settings):
         def result_settings(self):
             result = {k: v for k, v in self.settings.items() if not android_settings.property_name(k)}
             for key, value, initial in zip(("window_stats", "window_stats_mode", "back_key", "enter_key", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry", "jit_regions",
-                     "jit_quick_start", "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "clipboard", "notifications",
+                     "jit_quick_start", "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "clipboard", "run_in_background", "notifications",
                      "menu_entry", "google_account", "graphics_card", "graphics_api", "phone"),
                     (self.stats.isChecked(), self.stats_mode.currentData(), self.back.currentData(),
                      self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(), self.regions.currentData(),
                      self.quick_start.currentData(), self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                      self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
-                     self.clipboard.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked(),
+                     self.clipboard.isChecked(), self.background.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked(),
                      self.graphics_card.currentData(), self.graphics_api.currentData(), self.phone.currentData()),
                     self.initial):
                 if value != initial or key in result: result[key] = value

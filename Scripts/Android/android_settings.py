@@ -109,14 +109,15 @@ CHOICES = {"bionic_time": ("stock", "inverse-v1"),
            "phone": tuple(name for name, _ in PHONES)}
 KEYS = ("window_stats", "window_stats_mode", "back_key", "enter_key", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry", "jit_regions",
         "jit_quick_start", "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "graphics_card", "graphics_api", "amd_etc2", "phone", "gpu_name", "clipboard",
-        "notifications", "menu_entry", "google_account", "bionic_time")
+        "run_in_background", "notifications", "menu_entry", "google_account", "bionic_time")
 # Settings that are on or off. amd_etc2 is on by default: Bifrost decodes ETC2 textures and leaves AMD out of the
 # renderer name on an AMD GPU without ETC2, and offers ETC2 to Vulkan apps on any GPU without it (off
 # sets BIFROST_ANDROID_AMD_ETC2=0). clipboard is on by default: text and
 # pictures copied in the app or on the desktop are shared while the app's window has focus (off sets
-# BIFROST_ANDROID_CLIPBOARD=0). google_account lets the app use the device's Google
+# BIFROST_ANDROID_CLIPBOARD=0). run_in_background is off by default: a minimised or fully covered window pauses the app; on
+# (BIFROST_ANDROID_RUN_IN_BACKGROUND=1) keeps it running. google_account lets the app use the device's Google
 # sign-in (android_google); unset, only an app that already holds the account does.
-SWITCHES = ("amd_etc2", "window_stats", "menu_entry", "clipboard", "google_account")
+SWITCHES = ("amd_etc2", "window_stats", "menu_entry", "clipboard", "run_in_background", "google_account")
 # The graphics card name the app sees (BIFROST_GPU_NAME), for a game that picks its quality by a list of phone chips. Any
 # text; the library offers these. Unset, the app sees the real card. Only the user sets it: compatibility.json cannot.
 GPU_NAMES = ("Adreno (TM) 750",)
@@ -318,6 +319,8 @@ def launch_changes(settings):
         env["BIFROST_GPU_NAME"] = card
     if settings.get("clipboard") is False:
         env["BIFROST_ANDROID_CLIPBOARD"] = "0"
+    if settings.get("run_in_background"):
+        env["BIFROST_ANDROID_RUN_IN_BACKGROUND"] = "1"
     if settings.get("notifications", "ask") != "ask":
         env["BIFROST_ANDROID_NOTIFICATIONS"] = settings["notifications"]
     return flags, env
@@ -326,7 +329,7 @@ def launch_changes(settings):
 # One app's window: never passed on to a window of another app that its session starts (a Google sign-in).
 WINDOW_ENVIRONMENT = ("BIFROST_ANDROID_WINDOW_STATE", "BIFROST_ANDROID_WINDOW_MODE", "BIFROST_ANDROID_RESOLUTION",
                       "BIFROST_ANDROID_ROTATION", "BIFROST_ANDROID_REFRESH", "BIFROST_ANDROID_CLIPBOARD",
-                      "BIFROST_ANDROID_AMD_ETC2", "BIFROST_GPU_NAME", "BIFROST_ANDROID_NOTIFICATIONS")
+                      "BIFROST_ANDROID_RUN_IN_BACKGROUND", "BIFROST_ANDROID_AMD_ETC2", "BIFROST_GPU_NAME", "BIFROST_ANDROID_NOTIFICATIONS")
 
 
 def disk_cache_folder(environment, package=""):

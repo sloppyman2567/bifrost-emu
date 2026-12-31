@@ -330,6 +330,28 @@ int main() {
     first.reset();
   }
   unsetenv("BIFROST_ANDROID_ROTATION");
+  // Keep running in the background: a window the desktop minimises, covers or puts on another virtual desktop is no change to
+  // the app. One that is hidden (the app went to the background itself, or the library sent it there) still is.
+  {
+    auto state = [&](const char *flags, const char *mode, int expected) {
+      setenv("BIFROST_TEST_SDL_WINDOW_FLAGS", flags, 1);
+      setenv("BIFROST_TEST_SDL_EVENT", mode, 1);
+      const int result = first->poll(event);
+      if (expected < 0) return result == 0 && event.type == 0;
+      return result == 1 && event.type == BIFROST_WINDOW_VISIBILITY && event.action == expected;
+    };
+    setenv("BIFROST_ANDROID_RUN_IN_BACKGROUND", "1", 1);
+    first = frost::make_sdl_android_window_backend();
+    CHECK(first->open("background", 1280, 720) == 0);
+    unsetenv("BIFROST_ANDROID_RUN_IN_BACKGROUND");
+    CHECK(state("occluded", "window:occluded", -1));
+    CHECK(state("minimized", "window:minimized", -1));
+    CHECK(state("hidden", "window:hidden", 0));
+    CHECK(state("", "window:shown", 1));
+    unsetenv("BIFROST_TEST_SDL_WINDOW_FLAGS");
+    unsetenv("BIFROST_TEST_SDL_EVENT");
+    first.reset();
+  }
   // A window that fits is untouched.
   setenv("BIFROST_TEST_SDL_WORK_AREA", "3440x1440", 1);
   first = frost::make_sdl_android_window_backend();

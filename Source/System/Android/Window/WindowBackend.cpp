@@ -1209,6 +1209,8 @@ public:
     }
     const char *rotation = std::getenv("BIFROST_ANDROID_ROTATION");
     reshape_on_rotation_ = rotation && !std::strcmp(rotation, "reshape");
+    const char *background = std::getenv("BIFROST_ANDROID_RUN_IN_BACKGROUND");
+    run_in_background_ = background && !std::strcmp(background, "1");
     resolution_ = panel_resolution::parse(std::getenv("BIFROST_ANDROID_RESOLUTION"));
     // Gamepads are optional: SDL reports the connected ones as added events.
     gamepads_ready_ = sdl_.InitSubSystem(SDL_INIT_GAMEPAD);
@@ -1593,11 +1595,14 @@ private:
       // Shown, hidden, minimised, restored, covered or uncovered: report the window's state now, once per change.
       // X11 sends minimised and restored; Wayland has no minimise event, a compositor suspends the window instead
       // (SDL's occluded, then exposed). Reading the flags here, not the event, keeps a burst consistent.
+      // An app that keeps running in the background is told only of a window that it or the library hid: the desktop's
+      // minimised and covered are one state on Wayland, so the setting covers both.
       if ((e.type == SDL_EVENT_WINDOW_SHOWN || e.type == SDL_EVENT_WINDOW_HIDDEN ||
            e.type == SDL_EVENT_WINDOW_MINIMIZED || e.type == SDL_EVENT_WINDOW_RESTORED ||
            e.type == SDL_EVENT_WINDOW_OCCLUDED || e.type == SDL_EVENT_WINDOW_EXPOSED) && e.window.windowID == id) {
-        const bool visible = !(sdl_.GetWindowFlags(window_) &
-                               (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED));
+        const SDL_WindowFlags away = run_in_background_ ? SDL_WINDOW_HIDDEN
+            : SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED;
+        const bool visible = !(sdl_.GetWindowFlags(window_) & away);
         if (visible == visible_) continue;
         visible_ = visible;
         out.type = BIFROST_WINDOW_VISIBILITY;
@@ -2453,6 +2458,7 @@ private:
   int32_t orientation_axis_ = 0;
   bool oriented_ = false;             // the app has asked for an orientation since open()
   bool reshape_on_rotation_ = false;  // BIFROST_ANDROID_ROTATION=reshape
+  bool run_in_background_ = false;    // BIFROST_ANDROID_RUN_IN_BACKGROUND=1
   std::string size_path_;                 // BIFROST_ANDROID_WINDOW_STATE: where this app's window size is kept
   int32_t saved_w_ = 0, saved_h_ = 0;     // the size read from it at open (open()'s own without one), desktop units
   bool saved_maximized_ = false;          // and whether the window was maximised

@@ -158,7 +158,8 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
 - Window visibility (`BIFROST_WINDOW_VISIBILITY`, private queue event `0x102`) is taken only by the managed launcher and
   filtered from native queues. The backend reports a change of the window's flags, never one event per SDL event, and
   `FrameworkActivities.windowVisible` stops or resumes the Activities without asking the window to hide or show again
-  (a minimised window must stay in the taskbar). It must work with no supervisor: `task_state` is reported only when
+  (a minimised window must stay in the taskbar). Wayland cannot tell minimised from covered (both are SDL's occluded), so
+  never drop occluded for everyone: `run_in_background` (`BIFROST_ANDROID_RUN_IN_BACKGROUND=1`) is the per-app way out. It must work with no supervisor: `task_state` is reported only when
   `ASGARD_PROCESS_TOKEN` is set, because an exception in the launcher's loop ends the app.
 - The desktop's colour scheme (`BIFROST_WINDOW_THEME`, private queue event `0x103`, host call 27) is the system's night mode:
   every uiMode comes from `FrameworkUiMode.configurationUiMode()`, never a constant. The backend reports a change of light or
