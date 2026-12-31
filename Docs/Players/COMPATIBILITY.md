@@ -1,9 +1,9 @@
 # What has been run
 
-**31 Android games recorded (2026-12-30): 26 playable** on bifrost-emu. Animal Revolt Battle Simulator,
-Coin Master and Earn to Die Lite **start**, and **2 are blocked** (Roblox, TrickCal).
+**31 Android games recorded (2026-12-31): 25 playable** on bifrost-emu. Animal Revolt Battle Simulator,
+Coin Master and Earn to Die Lite **start**, and **3 are blocked** (Roblox, TrickCal and the Japanese Umamusume).
 Of the Linux games, **4 of 5 are playable**; Teeworlds only reaches its menu. Umamusume counts twice, as its Global and
-JP versions. JP is playable for now: an update to the game could bring its device check back and block it again.
+JP versions. JP was playable on December 29 and 30, 2026, until the game brought its device check back.
 Apps such as YouTube and Firefox are not counted.
 
 The app library and `asgard compat` read the Android statuses from
@@ -20,7 +20,7 @@ and a picture or a video if you can. Its version and your graphics card help too
 | [Azur Lane 9.3.7](../Apps/azur-lane.md) | Android, Unity/IL2CPP | Playable online through a finished battle with good performance, sound and Google sign-in. On the LineageOS image its first launch after install crashed once before 2.0.0; the likely cause is fixed and it hasn't happened again. |
 | [Arknights 37.7.41](../Apps/arknights.md) | Android, Unity/IL2CPP | Playable: a battle with good performance, and Google sign-in works. |
 | The Battle Cats 15.7.0 | Android | Playable and stable, with good performance. The game limits itself to 30 FPS. |
-| [Umamusume: Pretty Derby](../Apps/umamusume.md) | Android, Unity | Global 1.35.5: playable with good performance; the game limits itself to 30 FPS. Set Android emulator flag to Off (with it on, the game closes at start). JP 2.34.0: playable with a new account. Older versions stopped at a device integrity check; this one doesn't ask for it, but an update could bring it back, and Bifrost can't skip it. |
+| [Umamusume: Pretty Derby](../Apps/umamusume.md) | Android, Unity | Global 1.35.5: playable with good performance; the game limits itself to 30 FPS. Set Android emulator flag to Off (with it on, the game closes at start). JP 2.34.0: blocked since December 31, 2026. It asks Google Play to vouch for the device, then says that playing on this device isn't allowed. The same version was playable on the two days before, when it didn't ask. Bifrost doesn't bypass or fake that check. |
 | Subway Surfers 3.72.10 | Android, Unity/IL2CPP | Playable and stable, with very good performance; ads work. On a Steam Deck in Desktop mode it runs well too, in landscape across the 16:10 screen with no black bars, a little stretched at that shape. It works in Game Mode as well. The JIT disk cache is on for this game unless you turn it off; it can take up to 1 GB. |
 | World of Tanks Blitz 11.22.0.925 | Android, OpenGL ES | Playable and stable: connected to a server and won a battle, with no graphical errors. It needs 2.2.2 or newer; older versions close at the opening screen. |
 | Geometry Dash Lite 2.2.148 | Android, Cocos2d-x | Playable and stable, with very good performance. It keeps the shape it opened at, because a later resize keeps the old layout until the next scene. |

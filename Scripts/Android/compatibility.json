@@ -103,11 +103,12 @@
     "jp.co.cygames.umamusume": {
       "name": "Umamusume Pretty Derby (JP)",
       "tested_version": "2.34.0",
-      "status": "playable",
-      "checked": "2026-12-29",
-      "evidence": "Connects, downloads its data and plays with a new account.",
+      "status": "blocked",
+      "checked": "2026-12-31",
+      "evidence": "The game asks Google Play to vouch for the device, then says that playing on this device isn’t allowed (この端末でのプレイは許可されていません).",
       "notes": [
-        "Older versions stopped at a device integrity check. This one doesn’t ask for it, but an update could bring it back. Bifrost can’t skip that check."
+        "The same version was playable on December 29 and 30, 2026, when it didn’t ask. Bifrost doesn’t bypass or fake integrity checks.",
+        "If you have an account there, don’t uninstall the game or clear its data before you’ve linked it."
       ],
       "settings": {
         "frame_rate": "60"

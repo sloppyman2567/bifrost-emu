@@ -10,7 +10,7 @@ Play Android games, use Android apps and run ARM64 Linux programs on an ordinary
 
 [![CI](https://github.com/sloppyman2567/bifrost-emu/actions/workflows/ci.yml/badge.svg)](https://github.com/sloppyman2567/bifrost-emu/actions/workflows/ci.yml)
 [![Source version: 2.8.0](https://img.shields.io/badge/version-2.8.0-green.svg)](Docs/Project/CHANGELOG.md)
-[![Android games: 26 of 31 playable](https://img.shields.io/badge/Android%20games-26%20of%2031%20playable-brightgreen.svg)](Docs/Players/COMPATIBILITY.md)
+[![Android games: 25 of 31 playable](https://img.shields.io/badge/Android%20games-25%20of%2031%20playable-brightgreen.svg)](Docs/Players/COMPATIBILITY.md)
 [![License: 0BSD](https://img.shields.io/badge/license-0BSD-blue.svg)](LICENSE)
 
 <img src="Docs/Images/SubwaySurfers-2026-12-29/gameplay-tv.webp" alt="Subway Surfers at about 165 FPS on a desktop PC (Android)" width="800">
@@ -57,8 +57,8 @@ For Linux programs, say yes when it offers the Linux rootfs (about 4 MB), then r
 
 ## Does my game run?
 
-**26 of 31 Android games** and **4 of 5 Linux games** we've tried are playable. Roblox and TrickCal are blocked. The Japanese
-version of Umamusume is playable for now: an update to the game could block it again.
+**25 of 31 Android games** and **4 of 5 Linux games** we've tried are playable. Roblox, TrickCal and the Japanese version of
+Umamusume are blocked: those games don't accept the device.
 [Check the tested versions and known issues](Docs/Players/COMPATIBILITY.md) before downloading a game.
 
 **Found a game or app that works?** Tell us in [the pinned issue on GitHub](https://github.com/sloppyman2567/bifrost-emu/issues/9) with a short description of how it

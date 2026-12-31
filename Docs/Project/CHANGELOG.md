@@ -33,6 +33,7 @@ Many of the Android fixes here come from **frostlinuxdev**, who makes the Nadare
 - **Installing works on a PC without `readelf` or `debugfs`** if you use the AppImage. It brought its own along, but didn't look there.
 - **Copying memory and turning decimal numbers into whole ones is faster.** In our small tests, a loop that copies memory needs 26 to 37% less time
   a step. We haven't measured a game yet. The CPU core is now **FrostJIT 1.5.6**.
+- **The Japanese Umamusume is blocked again.** The game brought its device check back, and the library now says so. The Global version is still listed as playable.
 - A build without SDL2 has OpenGL again.
 
 ## [2.7.0] — Faster sound, picture and encryption code, games with data files, and time played (2026-12-30)

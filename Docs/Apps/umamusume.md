@@ -3,7 +3,7 @@
 Global package: `com.cygames.umamusume` (tested versions 1.35.2 and 1.35.5).
 Status: **playable**, from the user's reports on October 29 and November 1, 2026. The November 1 screenshots show the
 title screen, the home screen and a Career story scene on Bifrost 2.0.0-alpha.3. The [JP client](#the-jp-client)
-is playable too. On November 25, 2026 the maintainer reports that 1.35.5 works on
+is blocked at the moment. On November 25, 2026 the maintainer reports that 1.35.5 works on
 2.0.0-beta.3 with the setting below (a session of 3 min 43 s).
 
 The Global client needs `ro.kernel.qemu` set to 0, or it exits with status 127 before its first screen
@@ -15,13 +15,15 @@ python3 Scripts/Android/asgard.py config com.cygames.umamusume property.ro.kerne
 
 ## The JP client
 
-Package: `jp.co.cygames.umamusume` (tested version 2.34.0). Status: **playable**, from the user's report on December 29, 2026 on
-Bifrost 2.6.0: it connects, downloads its data and plays with a new account.
+Package: `jp.co.cygames.umamusume` (tested version 2.34.0). Status: **blocked** since December 31, 2026 by the
+game's device check. On December 29 and 30 the same version was playable: it connected, downloaded its data and played with a new account.
 
 - **The device check:** in October 2026, version 2.32.0 asked Google for a Play Integrity token when it connected and went no further.
-  Version 2.34.0 doesn't ask. That isn't something Bifrost changed: on 2.0.0-rc.2, with the Android image used in October, 2.34.0
-  got its data from the server without asking too. The game still contains the code for the check, so an update could bring it back.
-  Bifrost doesn't bypass or fake it.
+  Version 2.34.0 didn't ask at first. That isn't something Bifrost changed: on 2.0.0-rc.2, with the Android image used in October, 2.34.0
+  got its data from the server without asking too. On December 31, 2026, the same 2.34.0 did ask, three times within 40 seconds of its start, and
+  then showed この端末でのプレイは許可されていません (playing on this device isn't allowed). The game's server most likely turned the check back on. We can't
+  be sure, because that was also the first start on Bifrost 2.8.0. Bifrost doesn't bypass or fake the check.
+- **Your account:** the message is about the device. If you haven't linked your account, don't uninstall the game or clear its data.
 - **Settings:** you don't have to change any. It has no trouble with the emulator flag, because the LineageOS image doesn't set it.
 - **Google Play and account linking:** both questions at the start can be put off (キャンセル and 後でする).
 - **Frame rate:** both versions of the game start with **Frame rate** at **60 Hz** (since 2.7.0). Matching a 165 Hz monitor, most screens ran at 27.5 FPS
