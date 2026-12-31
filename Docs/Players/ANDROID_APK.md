@@ -43,7 +43,13 @@ Run `asgard list` to see installed games and what each is doing (`idle` is one t
 
 - A signed **.apk**, or a complete **.apkm**, **.apks** or **.xapk**. Drop the whole bundle into Asgard.
 - If the game comes in pieces, get one matching set: the base APK and its required splits.
-  Asgard doesn't choose between multiple device variants or install separate OBB files from a bundle.
+  Asgard doesn't choose between multiple device variants.
+- **Does the game have data files (`.obb`)?** An `.xapk` brings them along. If they came separately, drop them on the library together with the
+  APK, or add them later the same way while the game is closed. Keep their names: they say which game they belong to. Each is copied, so you can delete the download.
+
+  ```sh
+  asgard install game.apk main.123.com.example.game.obb
+  ```
 - **If the game includes native libraries**, choose the `arm64-v8a` version. Builds with only 32-bit ARM or x86 native libraries won't run.
 
 **Updating a game?** Stop it and install the newer file over it. The package and signer must match.

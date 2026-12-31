@@ -661,7 +661,7 @@ inventory and verifies the installed platform compatibility XML against its pinn
 SHA-256. It also checks repeated and interrupted upgrades and rejects modified roots
 or conflicting paths. The real `android_bionic_bootstrap.c` regression opens all
 three legacy paths and checks that libc's resolved `__errno` uses the existing
-thread's errno storage; it passed in JIT, interpreter and Tier-2 modes. These
+thread's errno storage; it passed in both engines. These
 checks do not cover game rendering, sign-in or server access.
 
 ### Android HOME and Asgard (2026-10-22)
@@ -729,7 +729,7 @@ Procfs now reads the guest's original environment string block, with NUL
 separators and numeric-PID aliases, independently of libc's later `setenv`
 array. This follows [Linux's initial-environment contract](https://man7.org/linux/man-pages/man5/proc_pid_environ.5.html),
 including direct edits to that original memory. The focused fixture passes
-on native Linux and in Bifrost JIT, interpreter, Tier-2 and the headless build.
+on native Linux and in Bifrost's JIT, interpreter and headless build.
 QEMU agrees on initial contents and `setenv`, but does not mirror direct edits
 to the guest's original environment or argv through its procfs view. A new
 windowless Global trace confirms module 2 now passes; a later module `0x60`
@@ -1669,7 +1669,7 @@ ART also enforces read-only dynamic DEX for ordinary app UIDs. The managed
 runtime and framework harness copy their launcher/probe DEX with mode 0444;
 managed runtime schema 3 rebuilds older writable copies while retaining app data.
 The native Bionic gate checks IDs, auxv, procfs, groups, rejected ID/capability
-changes and same-ID operations in JIT, interpreter and Tier-2, with fixed/random
+changes and same-ID operations in both engines, with fixed/random
 ASLR and Binder services on/off. Package contracts pass 52 checks in each engine;
 the signed service APK passes 38 lifecycle checks and exercises WebView's
 ordinary unsupported-device gate without the privileged-process error.

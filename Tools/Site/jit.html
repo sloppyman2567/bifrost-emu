@@ -23,10 +23,10 @@
 <section id="fast" aria-labelledby="fast-title">
   <h2 id="fast-title">What makes it fast</h2>
   <div class="features">
-    <div><h3>Translated once, run many times</h3><p>Code is compiled in blocks of up to 32 instructions (a loop body up
-    to 64) the first time it runs, and kept in a code cache. Several threads can compile at once.</p></div>
-    <div><h3>Blocks jump to each other</h3><p>A translated block jumps straight into the next one. Returns and other
-    computed jumps go through a per-thread lookup table, not back through the emulator.</p></div>
+    <div><h3>Translated once, run many times</h3><p>New code is translated quickly, in blocks of up to 64 instructions, and
+    kept in a code cache. What runs often is translated again, and better. Several threads can compile at once.</p></div>
+    <div><h3>Blocks jump to each other</h3><p>A translated block jumps straight into the next one. Computed jumps
+    go through a per-thread lookup table, not back through the emulator, and most returns are the processor’s own.</p></div>
     <div><h3>Values stay in registers</h3><p>Loop counters and hot values stay in the PC's registers across loop
     iterations, past branches and from one block to the next, and ARM condition flags stay in the PC's own flags wherever the next instruction can use them.</p></div>
     <div><h3>Native vector and float math</h3><p>ARM NEON and floating-point instructions become SSE and AVX

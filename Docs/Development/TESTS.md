@@ -66,15 +66,17 @@ Its host harness checks both engines, so the interpreter-only suite skips it.
 with FPCR.DN both clear and set. The runner allows 90 seconds for the full set so
 the interpreter can finish on slower hosts.
 
-The full `run_tests.sh --strict` run for 2.6.2 on 2026-12-30 (an SDL/GL build on a desktop) selected 498 tests with the JIT and 443 with `--no-jit`, which leaves
+The full `run_tests.sh --strict` run for 2.7.0 on 2026-12-30 (an SDL/GL build on a desktop) selected 499 tests with the JIT and 444 with `--no-jit`, which leaves
 out the JIT-only ones. All pass, except `rw_busybox_df` in both modes: `df` exits 1 when a mount denies access, as Docker's `/run/docker/netns` does. `make verify` passed.
 
-Two things about the setup make tests fail that are fine:
+Three things about the setup make tests fail that are fine:
 
 - Started as `./bifrost-emu`, which is the default, the host tests that link `libbifrost.a` (`jit_mt_publication`, `jit_profiler`, `memory_high_gap`,
   `memory_allocation_room` and others) first build the headless library inside their own time limit. After a version change that is the whole library. Run with
   `--emu build/release-sdl1-gl1/bifrost-emu`, or build it first (`make USE_SDL2=0 USE_THUNK_GL=0 lib`).
 - `rw_busybox_mktemp` expects a file in `/tmp`, so it fails with `TMPDIR` set.
+- `test_android_package.py` builds an Android root for most of its managed tests, and all of them stay until it ends. It ran out of space with
+  15 GB free (`No space left on device`): run it in parts with `-k NAME`.
 
 The categories (`--unit`, `--integration`, ...) can run at the same time, but not one category in both modes: some tests build their fixture in the tree.
 

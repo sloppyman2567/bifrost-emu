@@ -30,7 +30,7 @@ sanitized environment. Do not pass through host devices, sockets, credentials,
 or directories that the guest does not need. Treat GPU and audio passthrough
 as additional trusted host interfaces.
 
-An Android app shares plain text with the desktop clipboard while its window has focus, so it can read what you copied
+An Android app shares copied text and pictures with the desktop clipboard while its window has focus, so it can read what you copied
 last, passwords included. For an app you don't trust, turn that off before starting it:
 `asgard config APP clipboard off`.
 

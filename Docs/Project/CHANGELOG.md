@@ -8,7 +8,7 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
-## [2.6.2] — Faster sound, picture and encryption code (2026-12-30)
+## [2.7.0] — Faster sound, picture and encryption code, games with data files, and time played (2026-12-30)
 
 - **Code for sound and pictures runs faster.** Many of the Arm instructions (NEON) that work on several numbers at once took a detour
   through memory. In our made-up game test, the sound and pixel part now runs 2.5 times as fast, and a whole frame takes about 10% less
@@ -23,7 +23,10 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - The CPU core is now **FrostJIT 1.5.5**, with these speedups.
 - **Umamusume gets its full 30 FPS on fast screens.** On a 165 Hz screen it only reached 27. Both versions of it, and The Battle Cats, now use the **60 Hz**
   frame rate setting by default. If you chose a frame rate yourself, it stays.
-- **`asgard stats` shows how long you have played**, in total, today, this week and in each game. Only time with the game in front counts.
+- **Games with separate data files (OBB) can be installed.** Some bigger games keep their levels and sound in such files, and without them
+  they stop or ask for a download. An `.xapk` now brings its own along. For separate ones, drop the APK and the `.obb` files on the
+  library together, or run `asgard install game.apk main.123.com.example.game.obb`. If you installed such an `.xapk` before, install it again.
+- **`asgard stats` shows how long you have played**, in total, today, in the last 7 days and in each game. Only time with the game in front counts.
   Each game's card in the library shows its time too. It starts with the sessions Asgard still has a record of, and keeps the totals from now on, even for a game you remove.
 - **The open library takes less of your processor while you play.** It read its whole list again every 1.5 seconds, about a tenth of one
   core. A running game now tells it when something changes, so it looks every 10 seconds unless you are using it.
@@ -35,6 +38,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - **A game in the background lets the screen turn off and lock.** `asgard list` calls such a game **idle**.
 - **Return to app** brings the window back on Wayland. A minimised one stayed in the taskbar, and one that a game had hidden to show the
   library could stay away for good. The button also appears as soon as a game goes to the background, not seconds later.
+- **New in the list of games:** Hill Climb Racing, Bloons Monkey City and Chess (AI Factory) are playable. Coin Master and Earn to Die Lite start,
+  but get no further than loading.
 - The library now says why **Roblox** and **TrickCal** don't work: Roblox doesn't allow emulators, and TrickCal checks for root.
 
 ## [2.6.1] — The Japanese Umamusume is playable (2026-12-29)

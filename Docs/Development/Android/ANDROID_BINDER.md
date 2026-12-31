@@ -149,8 +149,8 @@ component store. Media decoding and Surface contracts are described in
 ## Boundaries
 
 This is a transport foundation, not a complete Android Binder driver. It does
-not yet implement transaction security contexts, Binder polling/epoll, process
-freezing or Android zygote/isolated-service process launch. A synchronous
+not yet implement transaction security contexts, Binder polling/epoll or process
+freezing. A synchronous
 transaction sent while serving one goes to the first thread on the served
 call's sender chain that belongs to the target, as Linux's
 [`binder_transaction`](https://github.com/torvalds/linux/blob/v6.12/drivers/android/binder.c)

@@ -196,7 +196,7 @@ The directory is ignored by Git. An existing verified installation is reused;
 modified runtime files are rejected rather than overwritten.
 
 The test compiles a 16 KiB-aligned ARM64 fixture against these actual libraries,
-then exercises fixed/random ASLR with interpreter, default JIT and opt-in Tier 2.
+then exercises fixed/random ASLR with the interpreter and the JIT.
 It checks constructors, initial auxv, Bionic page size, pthread creation/join,
 independent ELF TLS and errno, runtime dlopen/dlsym/dlclose, a libm result,
 Binder device opening/mapping and no-new-privileges through Bionic wrappers.
@@ -231,9 +231,7 @@ report is not a compatibility verdict or signature verification.
 
 SpongeBob 5.11.5 requires a managed `CleverTapOverrideActivity` launcher and
 Android framework services despite using IL2CPP for its engine. All 21 packaged
-ARM64 libraries have 16 KiB alignment. Its installed-app creation probe above
-now executes DEX and JNI startup; the native-load diagnostic alone does not
-establish those capabilities or gameplay compatibility.
+ARM64 libraries have 16 KiB alignment.
 
 ## Additional verification
 
@@ -249,17 +247,6 @@ tagged data access/protection behavior and exact CRC opcode validity.
 adds, including operand aliases and all valid widths. `jit_crc32` covers
 2,048 IEEE/Castagnoli cases with an independent bitwise oracle. Both instruction
 fixtures also pass QEMU and Lean differential verification.
-
-After the October 5 audio fix `9403911`, the strict ART-foundation Linux suite passed 275/275
-in default JIT mode and 268/268 in interpreter mode, with seven expected
-JIT-only skips. AAudio passed in both full runs. The earlier native
-checkpoint passed 273/273 and 266/266 respectively. All six Bionic bootstrap
-variants passed after the mmap/procfs changes; see [the October 5 results](../../archive/TESTS-history.md#complete-regression-suites).
-The subsequent AAudio wake-up fix passed 20 callback stress runs, including
-injected delayed waits in both engines, and four neighboring audio/thread tests
-per engine. This resolves a reproducible lost-notification race without raising
-the guest fixture's callback deadline. The older interpreter checkpoint's
-267/268 result is in the [same report](../../archive/TESTS-history.md#complete-regression-suites).
 
 ## Recorded changes
 
@@ -282,3 +269,5 @@ Checkpoints and investigations are in [the history](../../archive/ANDROID_RUNTIM
 - [First SpongeBob rendering milestone (2026-10-07)](../../archive/ANDROID_RUNTIME-history.md#first-spongebob-rendering-milestone-2026-10-07)
 - [Native sensor-service profile (2026-10-07)](../../archive/ANDROID_RUNTIME-history.md#native-sensor-service-profile-2026-10-07)
 - [ART field lookup restart correction](../../archive/ANDROID_RUNTIME-history.md#art-field-lookup-restart-correction)
+- [Native library loading results (October 2026)](../../archive/ANDROID_RUNTIME-history.md#native-library-loading-results-october-2026)
+- [Window plugin checks (October 2026)](../../archive/ANDROID_RUNTIME-history.md#window-plugin-checks-october-2026)

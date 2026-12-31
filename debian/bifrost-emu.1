@@ -1,4 +1,4 @@
-.TH BIFROST-EMU 1 "December 2026" "bifrost-emu 2.6.2" "User Commands"
+.TH BIFROST-EMU 1 "December 2026" "bifrost-emu 2.7.0" "User Commands"
 .SH NAME
 bifrost-emu \- run AArch64 Linux programs and Android apps on x86-64
 .SH SYNOPSIS
@@ -13,9 +13,10 @@ nothing else. Dynamically linked programs need a guest root filesystem, found au
 executable, in the user's data directory or system-wide; create one with \fB\-\-setup\-rootfs\fR.
 .SH OPTIONS
 .TP
-.B \-\-setup\-rootfs [\-\-system | \-\-prefix DIR | \-\-full | \-\-profile NAME | \-\-games | \-\-uninstall]
+.B \-\-setup\-rootfs [\-\-system | \-\-prefix DIR | \-\-full | \-\-profile NAME | \-\-games | \-\-for PROGRAM | \-\-uninstall]
 Install the pinned guest glibc 2.44 and musl runtime (about 4 MB download), then exit. Normal program launches do not download it.
 \fB\-\-games\fR adds the libraries Linux games need as profile "games". Android apps use neither: Asgard brings its own.
+\fB\-\-for\fR adds the libraries that PROGRAM is missing.
 .TP
 .BI \-\-rootfs " PATH"
 Use PATH as the guest's root: libraries come from it and guest paths are confined to it.
@@ -61,6 +62,9 @@ Show presentation statistics (off by default): frames per second, CPU, GPU and m
 .TP
 .B \-\-no\-window\-stats
 Turn every statistics display off.
+.TP
+.BI \-\-graphics\-card " CARD"
+auto, dedicated or integrated, on a PC with two graphics cards. The default is auto.
 .TP
 .B \-\-render\-log\fR, \fB\-\-no\-render\-log
 Log the first frame presented (on by default).

@@ -1405,3 +1405,113 @@ so this is not established as a launcher-promotion regression. A separate live
 SpongeBob restart also encountered ART's thread-suspension timeout before its
 first frame. These failures remain unresolved; the successful age/info session
 does not establish reliable startup on every run.
+
+### Native library loading results (October 2026)
+
+Moved from the Asgard developer reference on 2026-12-30.
+
+Historical native-loading results: the user-provided SpongeBob
+5.11.5 set installs successfully: nine signed APKs
+and 21 ARM64 libraries. The normal APK runner now launches
+`com.clevertap.unity.CleverTapOverrideActivity` through ManagedLauncher.
+Its SurfaceView path provides a window and input; this remains a bounded
+framework profile rather than a complete Android system. A separate
+[installed-app framework probe](#installed-app-creation-checkpoint-2026-10-07)
+now reaches the real launcher's `onCreate`, including IL2CPP JNI startup, in
+both engines. It exits after creation and does not draw or accept input.
+Installation is not game-play compatibility evidence. The earlier native probe
+completed loading and process
+cleanup for 19/21 libraries under JIT, interpreter and opt-in Tier 2, including
+`libmain`, `libil2cpp`, Firebase Analytics/App/AppCheck/Crashlytics and the native
+Crashlytics libraries. Unity reaches a missing `libmediandk.so` dependency.
+Firebase Messaging finishes `dlopen` but aborts during process exit when probed
+directly. Its cause is now traced: App and Messaging both export
+`firebase::messaging::ListenerImpl::g_mutex`. Loading Messaging and its App
+dependency together makes both constructors register the same mutex address
+with `__cxa_atexit`, using distinct DSO handles. The App destructor
+`firebase::Mutex::~Mutex` at offset `0x1936a0` destroys it twice; the observed
+Bionic state changes from `0x4000` to the destroyed marker `0xffff` before the
+second call, matching the [pinned Bionic mutex implementation](https://android.googlesource.com/platform/bionic/+/361ba86734fb2821a6adcfdf775db8abd04e0de0/libc/bionic/pthread_mutex.cpp).
+The registrations belong to App (`__dso_handle` at `0x3ddb88`) and
+Messaging (`0x139f8`); the shared object resolves to Messaging at `0x140d8`.
+These offsets refer to this packaged version, not a general Firebase ABI.
+
+The current SpongeBob 5.12.0 gameplay and remaining WebView/Google Play gaps
+are recorded in [its application page](../Apps/spongebob.md). The earlier
+19/21-library result above is a native-load diagnostic, not the current managed
+game's compatibility status.
+
+Explicitly loading App first with `RTLD_LOCAL` gives each DSO its own mutex
+address and completes Messaging cleanup under JIT, interpreter and opt-in
+Tier 2. QEMU reproduces both the double destruction and the clean App-first
+exit. This isolates a load-order problem in the standalone probe; it does not
+establish the managed game's initialization order or successful JNI startup.
+The probe preserves normal Bionic checks and exit handlers. JNI entrypoints are
+located, never invoked. Media services, ART and framework startup remain required.
+With the explicit App preload, the full 21-library JIT probe completes 20/21
+loads and clean exits in the earlier adapter-only checkpoint; Unity remains
+blocked on `libmediandk.so` there. With the optional real-media bundle, that
+dependency resolves. The guest EGL adapter now exports every EGL function in
+Android's `libEGL.map.txt` that has a host equivalent, which covers all of
+Unity's EGL and GLES imports. `libandroid.so` now also exports
+`ALooper_forThread`, `AChoreographer_*` frame callbacks and the `ASensor*`
+API, so every Unity import resolves. With vector `FADDP` implemented (a
+Unity constructor runs `faddp v17.2s, v17.2s, v18.2s`), `libunity.so` loads
+and exits cleanly under the JIT and the interpreter, and the full probe with
+the Firebase App preload loads 21/21 libraries with 21/21 clean exits (JIT,
+fresh `android-state/choreo-sensor`). JNI entrypoints are still not invoked.
+The local real-media installation uses `android-state/real-media`.
+
+The earlier header checkpoint uses `android-state/bionic-headers`. The updated
+launcher installation uses a fresh `android-state/bionic-mutex-final`:
+
+```bash
+python3 Scripts/Android/android_package.py --state-root android-state/bionic-mutex-final \
+    probe com.tiltingpoint.spongebob --library libFirebaseCppMessaging.so \
+    --preload libFirebaseCppApp-13_8_0.so
+```
+
+At the original APK checkpoint the complete Linux regression suite passed 273/273 JIT runs and 266/266
+interpreter runs with seven JIT-only skips. The real Bionic bootstrap separately
+passes all six fixed/random ASLR and execution-mode configurations.
+For the preceding Bionic/header refinement, the full Linux runs initially
+rejected two stale fixtures;
+after rebuilding, both cases passed in each mode. Aggregate coverage then was
+273 passing JIT runs and 266 passing interpreter runs with seven JIT-only skips.
+
+### Window plugin checks (October 2026)
+
+Moved from the window plugin guide on 2026-12-30.
+
+Completed checks:
+
+- Host backend and C plugin contracts in SDL-enabled and headless builds,
+  including open failure, geometry rollback, unsupported formats, legacy ABI
+  rejection, invalid event rejection, partial-create cleanup and
+  close/destroy-before-unload. Twelve CLI cases pass in each build.
+- SDL3/helper DSO lifetime oracle, including failed creation, failed resize,
+  binding recovery, modifier/pixel conversion and 256 teardown cycles. Its
+  synthetic display has 2× pixel density and exercises logical/pixel sizing.
+- Focused Android/SDL/EGL/Wayland regressions: 21/21 JIT and 21/21 interpreter
+  with desktop/GPU access, after rebuilding the changed ARM64 surface fixture.
+- Final signed APK suite: six unittest cases in 67.182 seconds. Real Bionic and
+  Media NDK plus built-in/plugin × JIT/interpreter native Wayland graphics
+  pass with SDL3's `SDL_VIDEO_DRIVER=wayland` set explicitly.
+
+The initial sandbox run blocked the cross compiler and reported the stale surface
+fixture; restricted GPU access also produced Mesa errors in the framebuffer test.
+The subsequent provisioned focused reruns passed. Concurrent Doom 3/Neverball/
+Minecraft Weekend smoke attempts used software rendering inside that sandbox;
+they do not establish hardware performance or a gameplay stability checkpoint.
+After testing was authorized again, a separate bounded Neverball run initialized
+OpenGL on the Radeon GPU with no logged fatal error. It was forcibly stopped
+at the smoke-check deadline; this is startup/rendering evidence, not a clean
+shutdown or sustained gameplay result.
+Testing was stopped at the user's request and resumed only after authorization.
+Final X11 Android rendering and a full-suite rerun are not claimed for this V2
+checkpoint. Earlier full-suite numbers below describe older commits.
+
+At the XWayland repair checkpoint, the complete suites pass 272/272 in JIT
+mode and 265/265 in interpreter mode (seven JIT-only tests skipped). BFM and
+flag-passthrough oracles also pass with Tier-2 enabled; BFM passes differential
+verification. The native Wayland Android surface test still passes 25/25.

@@ -146,7 +146,7 @@ command's options, and a package name, part of one, or an app's title is enough 
 
 | Command | What it does |
 |---|---|
-| `install` | Install an `.apk`, `.apkm`, `.apks` or `.xapk`. |
+| `install` | Install an `.apk`, `.apkm`, `.apks` or `.xapk`, and `.obb` data files. |
 | `run` | Run an app in the foreground (an APK file is installed first). |
 | `start` | Start apps in the background. |
 | `list` (`apps`) | Installed apps and what each is doing. |
@@ -159,7 +159,10 @@ command's options, and a package name, part of one, or an app's title is enough 
 | `clear-data` | Reset an app's saves and settings; it stays installed (see [uninstall and reset](#uninstall-and-reset)). |
 | `setup` | Download and build what Asgard needs, in a source checkout (`--check` lists what is missing). |
 | `launcher` | Open the desktop app library. |
+| `stats` | The time played, in total and per app (see [time played](#time-played-2026-12-30)). |
+| `benchmark` | Show and compare the recordings made with F9 (see [benchmarks](#benchmarks-2026-12-24)). |
 | `desktop` | Put installed apps in the desktop's application menu, or take them out. |
+| `steam-target` | Make a file that Steam can add as a shortcut, for the library or one app (see [Steam shortcuts](#steam-shortcuts)). |
 | `refresh-icons` | Read the icons of apps installed by an older version. |
 | `compat` | What is known to work, from the compatibility records. |
 | `google` | Sign in to Google (microG) and manage accounts: `sign-in`, `settings`, `accounts`, `remove`, `games-profile` (see [Google account](#google-account)). |
@@ -229,7 +232,7 @@ file and, when an installed app with an existing root recorded the same hash,
 skips the installer and runs that package (it prints `Already installed ...`).
 The run still verifies every installed file, so a modified install is caught.
 Skipping needs a hash: an app installed before this field existed is installed
-once more, which records it. A changed or different file, or an app installed
+once more, which records it. So is an `.xapk` that a version before 2.7.0 installed, because its OBBs were left out. A changed or different file, or an app installed
 from another file with the same package id, takes the full install path, which
 verifies signatures and the version, as `asgard.py install FILE` always does.
 Upgrades and identical-version reinstalls retain app data and saved settings.
@@ -310,6 +313,11 @@ from the library.
 - `uninstall` renames the app directory out of the library, deletes it (the
   installed code is read-only, so directories are made writable first) and frees
   the app's UID. Google accounts in `<state>/.google` are shared and stay.
+- `install` puts a game's expansion files (OBB, `android_obb.py`) in `storage/emulated/0/Android/obb/PKG` of the install root and of the managed
+  root, as two links to one copy. From a bundle it takes every file in `Android/obb/PKG/` and any `(main|patch).VERSION.PKG.obb` elsewhere; the
+  record lists them as `expansions`. A separate `.obb` must have such a name, its app must be installed and closed, and in one command the APKs go first. As
+  Google Play does, a new file replaces an older one of its kind, unless its version is above the installed APK's. 256 MB of the disk stay
+  free. The 4 GiB limit of a package file includes the OBBs inside it. `StorageManager.mountObb` (an OBB mounted like a disk) is not implemented.
 - `clear-data` empties `data/user/0/PKG`, `data/user_de/0/PKG`, both ART
   profile directories and `storage/emulated/0/Android/{data,media}/PKG` in the
   install root and the managed root, then recreates the empty directories a
@@ -358,8 +366,8 @@ The launcher and the CLI edit the same per-app settings. In the desktop launcher
   the bundled Android API and lets you open the app folder, clear data or uninstall.
   Window stats and remembered size apply to the main app, not helper windows such as microG.
 - **Performance** has the graphics card, the JIT disk cache and its size, Carry, regions and quick start.
-- **Compatibility** has ETC2 texture decoding, Time conversion, the Android
-  emulator flag (Runtime default / Off / On) and an editable property list.
+- **Compatibility** has Graphics (Vulkan or OpenGL only), ETC2 texture decoding, Appear as, the graphics card name, Time conversion, the
+  Android emulator flag (Runtime default / Off / On) and an editable property list.
 - **Benchmarks** has the app's [recordings](#benchmarks-2026-12-24): one's figures, or the two latest versions compared, to copy, show in the
   file manager or delete. The gamepad layout has a **Benchmarks…** row under **Performance**, and a game's menu has the same pages.
 
@@ -414,7 +422,7 @@ mean the game process has already launched.
 | `amd_etc2` | `on`, `off` | `on` (the default) decodes ETC2 textures of OpenGL ES apps on the graphics card and leaves AMD out of the renderer name, on AMD cards without ETC2, and offers ETC2 to Vulkan apps on any card without it; `off` sets `BIFROST_ANDROID_AMD_ETC2=0` |
 | `phone` | `own`, `s24-ultra` | the phone a managed app is told it runs on, for a game that turns on higher resolution or quality only for phones it knows: `own` (the default) is Bifrost's device; `s24-ultra` is a Galaxy S24 Ultra (brand, manufacturer, model `SM-S928B`, device, product name, chip `SM8650`) with `Adreno (TM) 750` as the graphics card name. A saved `property.*` or `gpu_name` wins over it. The build fingerprint stays the image's |
 | `gpu_name` | any text up to 255 bytes, such as `Adreno (TM) 750` | the graphics card name the app sees in Vulkan and OpenGL ES (`BIFROST_GPU_NAME`), for a game that picks its quality by a list of phone chips. Unset (the default; `--reset`), it sees your own card. Only the name changes: the vendor, the limits and the features stay the card's. Bifrost never sets it for you, and an online game may have rules against it |
-| `clipboard` | `on`, `off` | `on` (the default) shares copied plain text with the desktop while the app's window has focus; `off` sets `BIFROST_ANDROID_CLIPBOARD=0`, and the desktop clipboard is then neither read nor written for the app |
+| `clipboard` | `on`, `off` | `on` (the default) shares copied text and pictures with the desktop while the app's window has focus; `off` sets `BIFROST_ANDROID_CLIPBOARD=0`, and the desktop clipboard is then neither read nor written for the app |
 | `notifications` | `ask`, `allow`, `block` | whether the app may post notifications. `ask` (the default) keeps them off until the app asks for the permission, then shows Android's own question in the app's window and saves your answer here; `allow` and `block` answer for the app (`BIFROST_ANDROID_NOTIFICATIONS`). An answer you or the question saved can't be changed by the app. An allowed app's notifications show on the desktop through its notification service, and clicks, buttons and dismissals go back to the app ([details](ANDROID_RUNTIME_REFERENCE.md#desktop-notifications-2026-12-09)) |
 
 ### Frames on a fast monitor (2026-12-01)
@@ -473,7 +481,7 @@ asgard stats --json                            # the numbers, in seconds, with t
   `Session.update` keeps the seconds in `session.json` (`played_seconds`), at least once a minute, so a crash or a power cut loses a minute at most.
 - Session records go after a week, so `android_playtime.collect` adds them to `STATE/.playtime/PACKAGE.json` when a session ends, before the next
   launch prunes them and before an uninstall. Clearing an app's data or removing it keeps its time.
-- Sessions from before 2.6.2 count from start to end, background included, and those whose record was already gone are not in the total.
+- Sessions from before 2.7.0 count from start to end, background included, and those whose record was already gone are not in the total.
 - A session counts for the day it began. System apps (microG) are left out.
 - The library shows an app's total on its card, and after the last session in the gamepad layout, from one minute on (`played_seconds` in
   `asgard list --json`), and counts it live while the app is in front.
@@ -519,10 +527,9 @@ python3 Scripts/Android/asgard.py compat game.apk                # the same, for
 
 `Scripts/Android/compatibility.json` records what has actually been observed
 per app, in five categories: `playable` (a person played it and confirmed
-gameplay), `flaky` (played but crashed too often to count as playable), `title` (reached its title, login or main menu on screen),
-`runs` (a bounded session reached its window and surface without a fatal
-error; nothing more is claimed) and `blocked` (it starts, then the app itself
-ends the session). An installed app with no entry is `untested`. Every entry
+gameplay), `works` (an app that isn't a game, used and confirmed by a person), `starts` (it starts and runs, but nobody has
+confirmed it as fully playable), `flaky` (played but crashed too often to count as playable) and `blocked` (the app itself
+ends the session, for example at an integrity check). An installed app with no entry is `untested`. Every entry
 carries its evidence, the date and, where known, the version, and many link to
 an app page under `Docs/Apps/`. The library's app settings show the same text.
 This is documentation of past observations, not a guarantee for other
@@ -557,7 +564,7 @@ and Right along the buttons beside it. Right from a card's last button, or from 
 and Left back, and Down from the last row reaches the developer options; Enter or Space presses the button with the focus, Esc leaves the search, and the context menu or Menu key offers Open/Stop, app settings, last session,
 clear data and uninstall (the last two are disabled while the app runs). Search matches the
 label or package ID, and Sort offers Name or Recently opened. Dropping `.apk`, `.apkm`,
-`.apks` or `.xapk` files anywhere on the window installs them one at a time (the Install
+`.apks`, `.xapk` or `.obb` files anywhere on the window installs them one at a time, data files last (the Install
 button accepts several files too), and a failure in one does not stop the rest. The window
 size and sort order are remembered (Qt settings, `Asgard/Library`). The library refreshes every 1.5 s
 while the window is focused or an app starts or stops, every 10 s otherwise, and not at all while
@@ -605,7 +612,7 @@ keeps steering it: A changes a row, Start saves, Y restores the defaults and B c
 layout's dialogs are unchanged.
 
 In the desktop layout the dialog is the one a mouse uses, and a pad drives it too: Up and Down walk the controls, A toggles a
-check box or opens a combo box's list (Up, Down and A choose in it), LB and RB switch between General and Compatibility, and the
+check box or opens a combo box's list (Up, Down and A choose in it), LB and RB switch between the tabs, and the
 device-property table keeps Up and Down until its cursor is on the first or last row and then lets go. A ring is drawn around the
 control that has the focus, since check boxes and combo boxes show none of their own under the library's stylesheet. Typing a
 property name or value needs a keyboard: on SteamOS, Steam's on-screen keyboard types into the focused cell.
@@ -1007,67 +1014,7 @@ compatibility. Missing adapter exports fail explicitly.
 framework. The managed launcher separately supplies Activity/Package manager
 contracts and limited SurfaceFlinger endpoints; it is not a full Android system.
 See [framework service scope](ANDROID_RUNTIME_REFERENCE.md#managed-framework-service-modules-2026-10-09).
-
-Historical native-loading results: the user-provided SpongeBob
-5.11.5 set installs successfully: nine signed APKs
-and 21 ARM64 libraries. The normal APK runner now launches
-`com.clevertap.unity.CleverTapOverrideActivity` through ManagedLauncher.
-Its SurfaceView path provides a window and input; this remains a bounded
-framework profile rather than a complete Android system. A separate
-[installed-app framework probe](../../archive/ANDROID_RUNTIME-history.md#installed-app-creation-checkpoint-2026-10-07)
-now reaches the real launcher's `onCreate`, including IL2CPP JNI startup, in
-both engines. It exits after creation and does not draw or accept input.
-Installation is not game-play compatibility evidence. The earlier native probe
-completed loading and process
-cleanup for 19/21 libraries under JIT, interpreter and opt-in Tier 2, including
-`libmain`, `libil2cpp`, Firebase Analytics/App/AppCheck/Crashlytics and the native
-Crashlytics libraries. Unity reaches a missing `libmediandk.so` dependency.
-Firebase Messaging finishes `dlopen` but aborts during process exit when probed
-directly. Its cause is now traced: App and Messaging both export
-`firebase::messaging::ListenerImpl::g_mutex`. Loading Messaging and its App
-dependency together makes both constructors register the same mutex address
-with `__cxa_atexit`, using distinct DSO handles. The App destructor
-`firebase::Mutex::~Mutex` at offset `0x1936a0` destroys it twice; the observed
-Bionic state changes from `0x4000` to the destroyed marker `0xffff` before the
-second call, matching the [pinned Bionic mutex implementation](https://android.googlesource.com/platform/bionic/+/361ba86734fb2821a6adcfdf775db8abd04e0de0/libc/bionic/pthread_mutex.cpp).
-The registrations belong to App (`__dso_handle` at `0x3ddb88`) and
-Messaging (`0x139f8`); the shared object resolves to Messaging at `0x140d8`.
-These offsets refer to this packaged version, not a general Firebase ABI.
-
-The current SpongeBob 5.12.0 gameplay and remaining WebView/Google Play gaps
-are recorded in [its application page](../../Apps/spongebob.md). The earlier
-19/21-library result above is a native-load diagnostic, not the current managed
-game's compatibility status.
-
-Explicitly loading App first with `RTLD_LOCAL` gives each DSO its own mutex
-address and completes Messaging cleanup under JIT, interpreter and opt-in
-Tier 2. QEMU reproduces both the double destruction and the clean App-first
-exit. This isolates a load-order problem in the standalone probe; it does not
-establish the managed game's initialization order or successful JNI startup.
-The probe preserves normal Bionic checks and exit handlers. JNI entrypoints are
-located, never invoked. Media services, ART and framework startup remain required.
-With the explicit App preload, the full 21-library JIT probe completes 20/21
-loads and clean exits in the earlier adapter-only checkpoint; Unity remains
-blocked on `libmediandk.so` there. With the optional real-media bundle, that
-dependency resolves. The guest EGL adapter now exports every EGL function in
-Android's `libEGL.map.txt` that has a host equivalent, which covers all of
-Unity's EGL and GLES imports. `libandroid.so` now also exports
-`ALooper_forThread`, `AChoreographer_*` frame callbacks and the `ASensor*`
-API, so every Unity import resolves. With vector `FADDP` implemented (a
-Unity constructor runs `faddp v17.2s, v17.2s, v18.2s`), `libunity.so` loads
-and exits cleanly under the JIT and the interpreter, and the full probe with
-the Firebase App preload loads 21/21 libraries with 21/21 clean exits (JIT,
-fresh `android-state/choreo-sensor`). JNI entrypoints are still not invoked.
-The local real-media installation uses `android-state/real-media`.
-
-The earlier header checkpoint uses `android-state/bionic-headers`. The updated
-launcher installation uses a fresh `android-state/bionic-mutex-final`:
-
-```bash
-python3 Scripts/Android/android_package.py --state-root android-state/bionic-mutex-final \
-    probe com.tiltingpoint.spongebob --library libFirebaseCppMessaging.so \
-    --preload libFirebaseCppApp-13_8_0.so
-```
+Early results of loading native libraries with `probe` are in [the history](../../archive/ANDROID_RUNTIME-history.md#native-library-loading-results-october-2026).
 
 ## Verification
 
@@ -1100,14 +1047,6 @@ cycles per fixture process in each of those four combinations.
 These checks exercise metadata, not Android media services or decoding.
 Modified installed media libraries and namespace configuration are rejected
 before the emulator can execute.
-
-At the original APK checkpoint the complete Linux regression suite passed 273/273 JIT runs and 266/266
-interpreter runs with seven JIT-only skips. The real Bionic bootstrap separately
-passes all six fixed/random ASLR and execution-mode configurations.
-For the preceding Bionic/header refinement, the full Linux runs initially
-rejected two stale fixtures;
-after rebuilding, both cases passed in each mode. Aggregate coverage then was
-273 passing JIT runs and 266 passing interpreter runs with seven JIT-only skips.
 
 ### Steam shortcuts
 

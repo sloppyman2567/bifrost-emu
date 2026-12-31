@@ -36,9 +36,9 @@ picker. Choose a **new** local filename in Asgard's Linux dialog. Cancel leaves 
 not overwrite an existing file.
 
 This exports one file up to 8 MiB, once, if the app successfully closes the write stream. Use a local filesystem
-that supports unnamed temporary files; if it doesn't, the export fails without replacing anything. Asgard can cancel
-before Asgard starts publishing the final filename. If Linux is still finishing that write, check the selected folder instead
-of assuming it was canceled. This does not let the app browse or read your Linux files. It does not export private progress automatically, import anything, or change where
+that supports unnamed temporary files; if it doesn't, the export fails without replacing anything. You can cancel until Asgard
+starts writing under the final name. After that, look in the folder to see whether the file is there. This does not let the app browse or
+read your Linux files. It does not export private progress automatically or change where
 games keep their normal saves and screenshots. Apps that use their own picker or require a reusable handle may not work.
 
 ## My library looks empty

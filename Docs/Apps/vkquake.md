@@ -16,8 +16,8 @@ Both were emulator bugs ([changelog](../Project/CHANGELOG.md)). With the fixes, 
 user reached a map and saw no texture corruption. That is LibreQuake data: whether the original corruption is gone on Quake's own data is
 untested, and no link between these bugs and that corruption has been shown.
 
-The successful runs used the default linker. With `--guest-ld`, vkQuake crashed on a texture worker
-before the stack repair and was not retested afterward. That rerun is among
+The successful runs used the built-in linker, the default then (`--native-ld` now). With today's default, the program's own `ld.so`,
+vkQuake crashed on a texture worker before the stack repair and was not retested afterward. That rerun is among
 the [open Linux checks](../archive/roadmap-2026-12-29.md#linux-games).
 
 To reproduce: no arm64 Linux release exists and Debian's 1.37 package needs glibc 2.43 and SDL3, so cross-compile tag 1.33.1 with

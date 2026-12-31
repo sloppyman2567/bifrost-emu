@@ -30,7 +30,7 @@ devices, `Android/` Android host integration, and `Graphics/`/`Audio/` host APIs
   the JIT helpers and the native sequences share its protocol, so change them together
   (see the FrostJIT guide).
 - `Core/WaitProfile.*` (`BIFROST_PROF`'s per-thread waiting report) counts guest syscalls with a `WaitTimer` at the top of
-  `Emulator::syscall` and in the JIT's thunk fast path (`jit_thunk_svc`), which bypasses it. A new path that runs guest
+  `Emulator::syscall` and in the JIT's thunk fast path (`Emulator::thunk_syscall`), which bypasses it. A new path that runs guest
   syscalls without `Emulator::syscall` needs its own timer, or its time shows as unaccounted. A call of a second or more on a thread
   that is busy (5% CPU) also prints a `[stall]` line: five per call site (keyed by the thread's record, not its reusable tid),
   then counted in the report's `repeated stalls` lines. Its table, name, caller and descriptor lookups

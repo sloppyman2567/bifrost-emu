@@ -1,7 +1,10 @@
-bifrost-emu (2.6.2) UNRELEASED; urgency=medium
+bifrost-emu (2.7.0) UNRELEASED; urgency=medium
 
   * Keep vectors in registers for the rest of the common NEON integer instructions.
   * Run AES, SMOV of every lane and table lookups with three or four registers natively.
+  * Run SHA-1 and SHA-256 on SHA-NI, and report AES and SHA to programs where the host has them.
+  * Keep flags in registers in loops that start with a load, and load the disk cache in groups.
+  * Install the OBB files of an .xapk, and separate .obb files.
   * Report ro.debuggable as 0, as on a phone.
   * Say in the library why Roblox and TrickCal don't work.
   * Give Umamusume (both versions) and The Battle Cats a 60 Hz display by default.

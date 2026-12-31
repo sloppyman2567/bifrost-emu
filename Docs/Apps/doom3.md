@@ -27,9 +27,9 @@ this an apparent improvement, not a matched-scene comparison.
 
 ### Previous gameplay checkpoint (2026-10-05)
 
-Use the default Lean JIT with MT chaining. Tier-2 was made opt-in after a
-reported gameplay slowdown with MT region promotion (it was removed on 2026-11-24).
-The live comparison logs showed higher reported throughput with tier-2 off,
+A second JIT tier of that time, Tier-2, was turned off by default after a
+reported gameplay slowdown (it was removed on 2026-11-24).
+The live comparison logs showed higher reported throughput with it off,
 but were not a matched-scene FPS benchmark. A renderer fault in a recent
 new-game session remains unresolved; this default change is not a crash fix.
 

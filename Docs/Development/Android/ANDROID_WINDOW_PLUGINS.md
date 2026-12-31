@@ -284,34 +284,6 @@ guest side is in [desktop clipboard](ANDROID_RUNTIME_REFERENCE.md#desktop-clipbo
 
 ## Validation and reproduction
 
-Completed checks:
-
-- Host backend and C plugin contracts in SDL-enabled and headless builds,
-  including open failure, geometry rollback, unsupported formats, legacy ABI
-  rejection, invalid event rejection, partial-create cleanup and
-  close/destroy-before-unload. Twelve CLI cases pass in each build.
-- SDL3/helper DSO lifetime oracle, including failed creation, failed resize,
-  binding recovery, modifier/pixel conversion and 256 teardown cycles. Its
-  synthetic display has 2× pixel density and exercises logical/pixel sizing.
-- Focused Android/SDL/EGL/Wayland regressions: 21/21 JIT and 21/21 interpreter
-  with desktop/GPU access, after rebuilding the changed ARM64 surface fixture.
-- Final signed APK suite: six unittest cases in 67.182 seconds. Real Bionic and
-  Media NDK plus built-in/plugin × JIT/interpreter native Wayland graphics
-  pass with SDL3's `SDL_VIDEO_DRIVER=wayland` set explicitly.
-
-The initial sandbox run blocked the cross compiler and reported the stale surface
-fixture; restricted GPU access also produced Mesa errors in the framebuffer test.
-The subsequent provisioned focused reruns passed. Concurrent Doom 3/Neverball/
-Minecraft Weekend smoke attempts used software rendering inside that sandbox;
-they do not establish hardware performance or a gameplay stability checkpoint.
-After testing was authorized again, a separate bounded Neverball run initialized
-OpenGL on the Radeon GPU with no logged fatal error. It was forcibly stopped
-at the smoke-check deadline; this is startup/rendering evidence, not a clean
-shutdown or sustained gameplay result.
-Testing was stopped at the user's request and resumed only after authorization.
-Final X11 Android rendering and a full-suite rerun are not claimed for this V2
-checkpoint. Earlier full-suite numbers below describe older commits.
-
 These commands open windows; run them only when desktop testing is wanted:
 
 ```bash
@@ -364,8 +336,3 @@ The socket investigation also corrected `recvmsg`'s LP64 control-length/flags
 offsets and bounded copyback to bytes received. `socket_msg_layout` checks
 truncation flags and untouched tails after a short scatter receive. Descriptor
 translation for ancillary `SCM_RIGHTS` messages remains outside this repair.
-
-At the XWayland repair checkpoint, the complete suites pass 272/272 in JIT
-mode and 265/265 in interpreter mode (seven JIT-only tests skipped). BFM and
-flag-passthrough oracles also pass with Tier-2 enabled; BFM passes differential
-verification. The native Wayland Android surface test still passes 25/25.

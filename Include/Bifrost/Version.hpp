@@ -280,7 +280,7 @@ namespace arm64emu {
 // 2.6.0 (2026-12-29): Firefox's pages stay visible and reach the window in one copy, values survive a stop at an interpreted
 //   instruction such as AES, and the optional instructions of Apple's M1; see CHANGELOG.md.
 // 2.6.1 (2026-12-29): Umamusume JP is playable, and Open keeps the focus on its app in the library.
-// 2.6.2 (2026-12-30): the common NEON integer instructions work in registers and AES runs on the host's own instructions.
-constexpr const char* VERSION  = "2.6.2";
+// 2.7.0 (2026-12-30): the common NEON integer instructions work in registers and AES runs on the host's own instructions.
+constexpr const char* VERSION  = "2.7.0";
 constexpr const char* CODENAME = "bifrost-emu";
 } // namespace arm64emu

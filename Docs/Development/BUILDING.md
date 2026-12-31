@@ -102,8 +102,8 @@ Useful switches:
 - `-d` traces every instruction.
 - `--no-jit` forces the reference interpreter. It is slow: use it for debugging, or on a CPU without SSE4.1 and FMA3.
 - `--window-stats` shows FPS and load statistics (see [window stats](window-stats.md)).
-- For dynamically linked Linux programs, use [`--guest-ld`](ROOTFS.md#choose-the-linux-dynamic-linker).
-  Without it, the deprecated built-in linker still runs by default. Android already uses its own linker.
+- A dynamically linked Linux program runs its own `ld.so` from the rootfs. `--native-ld` picks the deprecated built-in linker instead, for
+  [troubleshooting](ROOTFS.md#choose-the-linux-dynamic-linker). Android has its own linker.
 - `--jit-disk-cache` reuses eligible Lean translations across launches. Recording adds work on a cold
   launch. [Compare cold and warm runs](PROFILING.md#compare-cold-and-warm-jit-runs) before assuming a speedup.
 

@@ -175,8 +175,8 @@ EOF
 cat > "$ROOTFS/etc/os-release" <<'EOF'
 NAME="Bifrost Linux"
 ID=bifrost
-VERSION_ID=2.6.2
-PRETTY_NAME="Bifrost Linux 2.6.2 (AArch64 Emulator)"
+VERSION_ID=2.7.0
+PRETTY_NAME="Bifrost Linux 2.7.0 (AArch64 Emulator)"
 HOME_URL="https://github.com/sloppyman2567/bifrost-emu"
 EOF
 
