@@ -39,6 +39,7 @@ static int access_guest_path(int hfd, const std::string& guest, int mode, int fl
         ScopedHostFd target(Yggdrasil::open_confined_path(
             hfd, guest, !(flags & AT_SYMLINK_NOFOLLOW)));
         if (target.fd < 0) return -errno;
+        if (Yggdrasil::android_folder_denies(target.fd, mode)) return -EACCES;
         // W_OK on a read-only mount is EROFS (fs/open.c do_faccessat) for files, directories and symlinks.
         struct stat st {};
         if ((mode & W_OK) && Yggdrasil::readonly_fd(target.fd) && ::fstat(target.fd, &st) == 0 &&
@@ -63,9 +64,13 @@ static int access_guest_path(int hfd, const std::string& guest, int mode, int fl
 // Read-only partitions (Yggdrasil::readonly_entry) answer as Linux does on a read-only mount (fs/namei.c):
 // creating a name there is EEXIST when it exists (looked up first), else EROFS; removing or renaming is EROFS.
 static int readonly_create_error(const Yggdrasil::ParentDir& pd) {
-    if (!Yggdrasil::readonly_entry(pd)) return 0;
+    if (!Yggdrasil::readonly_entry(pd)) return Yggdrasil::android_create_error(pd);
     struct stat st;
     return ::fstatat(pd.fd, pd.base.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 ? EEXIST : EROFS;
+}
+// A folder with every app's data lets the app neither take a name out nor put one in.
+static bool rename_denied(const Yggdrasil::ParentDir& from, const Yggdrasil::ParentDir& to) {
+    return Yggdrasil::android_remove_denied(from) || Yggdrasil::android_create_error(to);
 }
 // A rename or link between a read-only partition and anything else crosses mounts on Android: EXDEV.
 static int readonly_rename_error(const Yggdrasil::ParentDir& from, const Yggdrasil::ParentDir& to) {
@@ -234,6 +239,7 @@ int64_t syscall_fs_paths(Emulator& emu, CPU& cpu, uint64_t num) {
             if (!pd.valid()) { ret_errno(); return 0; }
             if (!(a2 & AT_REMOVEDIR) && slash_names_non_directory(pd)) { ret_err(ENOTDIR); return 0; }
             if (Yggdrasil::readonly_entry(pd)) { ret_err(EROFS); return 0; }
+            if (Yggdrasil::android_remove_denied(pd)) { ret_err(EACCES); return 0; }
             if (pd.dotdot && (a2 & AT_REMOVEDIR)) { ret_err(ENOTEMPTY); return 0; }
             int r = ::unlinkat(pd.fd, pd.base.c_str(), static_cast<int>(a2));
             if (r < 0) { ret_errno(); return 0; }
@@ -259,6 +265,7 @@ int64_t syscall_fs_paths(Emulator& emu, CPU& cpu, uint64_t num) {
             if (!new_pd.valid()) { ret_errno(); return 0; }
             if (rename_slash_violation(old_pd, new_pd)) { ret_err(ENOTDIR); return 0; }
             if (int e = readonly_rename_error(old_pd, new_pd)) { ret_err(e); return 0; }
+            if (rename_denied(old_pd, new_pd)) { ret_err(EACCES); return 0; }
             int r = ::renameat(old_pd.fd, old_pd.base.c_str(),
                                new_pd.fd, new_pd.base.c_str());
             if (r < 0) { ret_errno(); return 0; }
@@ -290,6 +297,7 @@ int64_t syscall_fs_paths(Emulator& emu, CPU& cpu, uint64_t num) {
             if (!new_pd.valid()) { ret_errno(); return 0; }
             if (rename_slash_violation(old_pd, new_pd)) { ret_err(ENOTDIR); return 0; }
             if (int e = readonly_rename_error(old_pd, new_pd)) { ret_err(e); return 0; }
+            if (rename_denied(old_pd, new_pd)) { ret_err(EACCES); return 0; }
 #ifdef SYS_renameat2
             int r = ::syscall(SYS_renameat2, old_pd.fd, old_pd.base.c_str(),
                               new_pd.fd, new_pd.base.c_str(),

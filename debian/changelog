@@ -7,6 +7,7 @@ bifrost-emu (2.8.0) UNRELEASED; urgency=medium
   * Give apps a temporary folder, their data directory, android:largeHeap, the device's features, /etc and pm.
   * Install the image's toybox, toolbox and other commands, and list an app's processes in /proc.
   * Answer SIOCGIFCONF.
+  * Show Android apps Android's file owners, and keep them from listing or changing the folders with every app's data.
   * Give service processes the app's screen size, density and night mode.
   * Load the start Activity's class after the Application ran.
   * Drop a Binder reference only after the owner confirmed it.

@@ -923,6 +923,11 @@ def prune_runtime_images(state, keep):
         shutil.rmtree(image, ignore_errors=True)
 
 
+# The image's own packages that run beside an app and keep data. They can't make their folders themselves: /data/user/0 is the
+# system's (Source/System/VFS/AndroidOwners.cpp).
+SYSTEM_PACKAGES = ("com.google.android.gms", "com.android.vending", "com.android.webview")
+
+
 def ensure_app_data(root, package):
     # installd creates CE/DE app data at every start; ContextImpl only creates
     # subdirectories and fails with ENOENT when the package directory is gone.
@@ -1449,7 +1454,7 @@ def prepare_root(app, metadata, code, installed_root, framework, art, adapters, 
             backup = managed / "previous-rootfs"
             if backup.exists(): remove_runtime(backup)
             android_framework.protect_shared_libraries(root)
-            ensure_app_data(root, metadata["package"])
+            for package in (metadata["package"], *SYSTEM_PACKAGES): ensure_app_data(root, package)
             return root, environment
     backup = managed / "previous-rootfs"
     if backup.exists() and not root.exists(): backup.rename(root)
@@ -1501,7 +1506,7 @@ def prepare_root(app, metadata, code, installed_root, framework, art, adapters, 
                          "data/system/users/0/bifrost-accounts.json"):
             if data_source is not None and (data_source / retained).is_file():
                 shutil.copy2(data_source / retained, fresh / retained)
-        ensure_app_data(fresh, metadata["package"])
+        for package in (metadata["package"], *SYSTEM_PACKAGES): ensure_app_data(fresh, package)
         (fresh / "data/data").symlink_to("user/0")
         (fresh / "data/dalvik-cache/arm64").mkdir(parents=True, exist_ok=True)
         (fresh / "storage/emulated/0").mkdir(parents=True, exist_ok=True)

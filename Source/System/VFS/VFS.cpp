@@ -77,9 +77,9 @@ std::unique_ptr<Node> Yggdrasil::open_at(int host_dirfd,
                                          int* err_out) {
     if (!guest_path.empty() && guest_path[0] == '/')
         return open(guest_path, flags, mode, err_out);
-    int fd = open_host_at(host_dirfd, guest_path, flags, mode);
+    int fd = open_for_guest(host_dirfd, guest_path, flags, mode);
     if (fd < 0 && errno == EINVAL && (flags & O_DIRECT)) {
-        fd = open_host_at(host_dirfd, guest_path, flags & ~O_DIRECT, mode);
+        fd = open_for_guest(host_dirfd, guest_path, flags & ~O_DIRECT, mode);
     }
     if (fd < 0) {
         *err_out = -errno;

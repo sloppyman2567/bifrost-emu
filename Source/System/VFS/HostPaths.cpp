@@ -341,7 +341,7 @@ std::unique_ptr<Node> Yggdrasil::open_host(const std::string& guest_path,
     // Route the raw open through the confined helper so symlink/.. escapes
     // and denied proc paths share one policy. Empty (denied) paths fail
     // inside with ENOENT instead of reaching the host.
-    int fd = open_host_fd(guest_path, flags, mode);
+    int fd = open_for_guest(AT_FDCWD, guest_path, flags, mode);
     if (fd < 0) {
         *err_out = -errno;
         return nullptr;

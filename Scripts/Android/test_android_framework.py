@@ -23,10 +23,13 @@ sys.path.insert(0, str(ROOT / "Tools/Android"))
 from android_framework import install
 
 
-from android_managed import (LogdReceiver, install_managed_graphics, installed_arguments,
+from android_managed import (LogdReceiver, ensure_app_data, install_managed_graphics, installed_arguments,
                              host_network_environment, install_settings_key, add_trace_arguments,
                              trace_options, collect_trace)
 
+# The probes that act as an installed app, and the package whose data folder they need: an app can't make its own.
+OWN_FOLDERS = {"ActivityProbe": "org.bifrost.activity", "ManagedServiceBatch": "org.bifrost.servicebatch",
+               "FrameworkServiceRoutingProbe": "org.bifrost.routing"}
 # ManagedServiceBatch's PICTURE, and the names of the files it picks in the stand-in for the desktop's file window.
 PICTURE = b"\x89PNG\r\n\x1a\nbifrost"
 PICKED_FILES = ("caf\u00e9.png", "second.png")
@@ -78,6 +81,7 @@ def run(emu, runtime, art_root, probe, mode, output, timeout, art_options=(), pr
         (root / "data/local/tmp").mkdir(parents=True)
         (root / "data/dalvik-cache/arm64").mkdir(parents=True)
         (root / "storage/emulated/0").mkdir(parents=True, exist_ok=True)
+        if main_class in OWN_FOLDERS: ensure_app_data(root, OWN_FOLDERS[main_class])
         shutil.copy2(probe, root / "data/local/tmp/probe.dex")
         (root / "data/local/tmp/probe.dex").chmod(0o444)
         for library in libraries:
@@ -97,7 +101,7 @@ def run(emu, runtime, art_root, probe, mode, output, timeout, art_options=(), pr
                     directory.chmod(0o755)  # installed trees are read-only
             (root / "data/app" / app.name).chmod(0o755)
             for user in ("data/user/0", "data/user_de/0"):
-                (root / user / package).mkdir(parents=True)
+                (root / user / package).mkdir(parents=True, exist_ok=True)
             (root / "data/data").symlink_to("user/0")
         if managed_graphics:
             install_managed_graphics(root, managed_graphics)

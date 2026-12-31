@@ -36,8 +36,9 @@ static int stat_guest_path(int hfd, const std::string& raw_path, int flags,
     if (Yggdrasil::path_confined(hfd, raw_path)) {
         ScopedHostFd target(Yggdrasil::open_confined_path(
             hfd, raw_path, !(flags & AT_SYMLINK_NOFOLLOW)));
-        if (target.fd < 0) return -errno;
-        return ::fstatat(target.fd, "", st, AT_EMPTY_PATH) < 0 ? -errno : 0;
+        if (target.fd < 0 || ::fstatat(target.fd, "", st, AT_EMPTY_PATH) < 0) return -errno;
+        Yggdrasil::show_android_owner(target.fd, st);
+        return 0;
     }
     ScopedHostFd overlaid(Yggdrasil::open_overlay_path(raw_path, !(flags & AT_SYMLINK_NOFOLLOW)));
     if (overlaid.fd != Yggdrasil::NO_OVERLAY) {  // a library path: the default rootfs decides
@@ -47,7 +48,9 @@ static int stat_guest_path(int hfd, const std::string& raw_path, int flags,
     const std::string path = Yggdrasil::remap_path(raw_path);
     // An absolute path ignores dirfd (POSIX).
     const int dir = !path.empty() && path[0] == '/' ? AT_FDCWD : hfd;
-    return ::fstatat(dir, path.c_str(), st, flags) < 0 ? -errno : 0;
+    if (::fstatat(dir, path.c_str(), st, flags) < 0) return -errno;
+    Yggdrasil::show_android_owner(raw_path.empty() ? hfd : -1, st);
+    return 0;
 }
 // procfs has no blocks or inodes to count.
 static struct statfs procfs_statfs() {
@@ -92,6 +95,7 @@ int64_t syscall_fs_metadata(Emulator& emu, CPU& cpu, uint64_t num) {
             if (!node) { cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EBADF)); return 0; }
             struct stat st{};
             int r = node->guest_stat(&st);
+            if (r >= 0 && !node->has_proc_identity() && node->host_fd() >= 0) Yggdrasil::show_android_owner(node->host_fd(), &st);
             // Build AArch64 struct stat (128 bytes) — same layout as fstatat.
             uint8_t buf[128] = {0};
             if (r >= 0) {
@@ -395,6 +399,7 @@ int64_t syscall_fs_metadata(Emulator& emu, CPU& cpu, uint64_t num) {
             int hfd = node->host_fd();
             if (hfd < 0) { ret_err(EINVAL); return 0; }
             if (Yggdrasil::readonly_fd(hfd)) { ret_err(EROFS); return 0; }  // a read-only partition
+            if (Yggdrasil::android_folder_denies(hfd, W_OK)) { ret_err(EPERM); return 0; }  // the system's folder
             int r = ::fchmod(hfd, (mode_t)a1);
             if (r < 0) { ret_errno(); return 0; }
             ret_host(r);
@@ -428,6 +433,7 @@ int64_t syscall_fs_metadata(Emulator& emu, CPU& cpu, uint64_t num) {
                 // A symlink itself has no mode to change.
                 if (target.fd >= 0 && ::fstat(target.fd, &st) == 0 && S_ISLNK(st.st_mode)) { ret_err(EOPNOTSUPP); return 0; }
                 if (target.fd >= 0 && Yggdrasil::readonly_fd(target.fd)) { ret_err(EROFS); return 0; }
+                if (target.fd >= 0 && Yggdrasil::android_folder_denies(target.fd, W_OK)) { ret_err(EPERM); return 0; }
                 r = target.fd < 0 ? -1
                     : ::chmod(Yggdrasil::proc_fd_path(target.fd).c_str(), (mode_t)a2);
             } else {
@@ -502,6 +508,8 @@ int64_t syscall_fs_metadata(Emulator& emu, CPU& cpu, uint64_t num) {
             }
             std::string guest = Yggdrasil::read_path(mem_, a1);
             const int flags = static_cast<int>(a4);
+            uint32_t uid = static_cast<uint32_t>(a2), gid = static_cast<uint32_t>(a3);
+            Yggdrasil::host_owner(uid, gid);
             int r;
             if (Yggdrasil::path_confined(hfd, guest)) {
                 if (flags & ~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)) { ret_err(EINVAL); return 0; }
@@ -509,12 +517,10 @@ int64_t syscall_fs_metadata(Emulator& emu, CPU& cpu, uint64_t num) {
                     hfd, guest, !(flags & AT_SYMLINK_NOFOLLOW)));
                 if (target.fd >= 0 && Yggdrasil::readonly_fd(target.fd)) { ret_err(EROFS); return 0; }
                 r = target.fd < 0 ? -1
-                    : ::fchownat(target.fd, "", static_cast<uid_t>(a2),
-                                 static_cast<gid_t>(a3), AT_EMPTY_PATH);
+                    : ::fchownat(target.fd, "", uid, gid, AT_EMPTY_PATH);
             } else {
                 std::string path = Yggdrasil::remap_path(guest);
-                r = ::fchownat(hfd, path.c_str(), static_cast<uid_t>(a2),
-                               static_cast<gid_t>(a3), flags);
+                r = ::fchownat(hfd, path.c_str(), uid, gid, flags);
             }
             if (r < 0) { ret_errno(); return 0; }
             ret_host(0); return 0;
@@ -528,7 +534,9 @@ int64_t syscall_fs_metadata(Emulator& emu, CPU& cpu, uint64_t num) {
             int hfd = node->host_fd();
             if (hfd < 0) { ret_err(EINVAL); return 0; }
             if (Yggdrasil::readonly_fd(hfd)) { ret_err(EROFS); return 0; }
-            int r = ::fchown(hfd, static_cast<uid_t>(a1), static_cast<gid_t>(a2));
+            uint32_t uid = static_cast<uint32_t>(a1), gid = static_cast<uint32_t>(a2);
+            Yggdrasil::host_owner(uid, gid);
+            int r = ::fchown(hfd, uid, gid);
             if (r < 0) { ret_errno(); return 0; }
             ret_host(0); return 0;
         }

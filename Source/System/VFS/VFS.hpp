@@ -84,16 +84,19 @@ public:
     void enable_android_properties() { android_properties_ = true; }
     // Credentials a guest sees: the host account's until the Android runtime sets the single installed-app
     // process's fixed identity before load, which is also its Binder sender UID.
-    void set_process_identity(uint32_t uid, uint32_t gid) { process_uid_ = binder_uid_ = uid; process_gid_ = gid; }
+    void set_process_identity(uint32_t uid, uint32_t gid) {
+        process_uid_ = binder_uid_ = uid; process_gid_ = gid;
+        set_android_user(uid, gid);
+    }
     uint32_t process_uid() const { return process_uid_; }
     uint32_t process_gid() const { return process_gid_; }
     // An Android Zygote (--android-zygote) starts as uid/gid 0 and specializes each forked child once, as
     // SpecializeCommon does: the group while still uid 0, then the user, both to an app or isolated identity.
     // A uid-0 Zygote never opens Binder, so the broker never sees a root sender.
-    void set_zygote_identity() { process_uid_ = process_gid_ = binder_uid_ = 0; zygote_ = true; }
+    void set_zygote_identity() { set_process_identity(0, 0); zygote_ = true; }
     bool zygote_unspecialized() const { return zygote_ && process_uid_ == 0; }
-    void specialize_gid(uint32_t gid) { process_gid_ = gid; }
-    void specialize_uid(uint32_t uid) { process_uid_ = binder_uid_ = uid; }
+    void specialize_gid(uint32_t gid) { set_process_identity(process_uid_, gid); }
+    void specialize_uid(uint32_t uid) { set_process_identity(uid, process_gid_); }
     static bool binder_device_stat(const std::string& path, struct stat* st);
     // Synthetic stat for the SysFS tree (fstatat/statx/faccessat do
     // not consult Yggdrasil::open — they go straight to the host via
@@ -200,6 +203,17 @@ public:
     static bool readonly_fd(int host_fd);
     // True when the entry `pd.base` of the directory `pd.fd` lies in one, or is one (a partition's own name).
     static bool readonly_entry(const ParentDir& pd);
+    // ── Owners as an Android app sees them (AndroidOwners.cpp) ──
+    // Off until the Android runtime names this process's user. `host_fd` is what a path or descriptor led to.
+    static void set_android_user(uint32_t uid, uint32_t gid);
+    static void show_android_owner(int host_fd, struct stat* st);  // host_fd -1: a file with no descriptor at hand
+    // Whether one of the folders with every app's data refuses the app R_OK, W_OK or X_OK in `access`.
+    static bool android_folder_denies(int host_fd, int access);
+    static int android_create_error(const ParentDir& parent);    // EEXIST, EACCES or 0
+    static bool android_remove_denied(const ParentDir& parent);
+    // open_host_at, or EACCES where the app may not list or create. Bifrost's own opens go to open_host_at itself.
+    static int open_for_guest(int host_dirfd, const std::string& path, int flags, mode_t mode);
+    static void host_owner(uint32_t& uid, uint32_t& gid);  // chown to the app itself is chown to the host's user
     // True when an open with these flags may change what it opens (write access, create, truncate, O_TMPFILE).
     static bool open_mutates(int flags);
     // True when a BIFROST_ROOT sandbox is active.

@@ -2778,6 +2778,7 @@ public final class ManagedServiceBatch {
         info.enabled = true; info.targetSdkVersion = 35;
         info.sourceDir = info.publicSourceDir = "/system/framework/framework-res.apk";
         info.dataDir = "/data/user/0/" + NAME;
+        ApplicationInfo.class.getField("deviceProtectedDataDir").set(info, "/data/user_de/0/" + NAME);
         ActivityInfo receiver = new ActivityInfo();
         receiver.name = ProbeReceiver.class.getName(); receiver.packageName = NAME; receiver.applicationInfo = info;
         receiver.enabled = true; receiver.exported = false; receiver.processName = NAME;
@@ -2786,7 +2787,6 @@ public final class ManagedServiceBatch {
         service.name = ProbeService.class.getName(); service.packageName = NAME; service.applicationInfo = info;
         service.enabled = true; service.exported = false; service.processName = NAME;
         pkg.services = new ServiceInfo[] {service};
-        new File(info.dataDir).mkdirs();
         pkg.requestedPermissions = new String[] {"android.permission.WAKE_LOCK", "android.permission.MODIFY_AUDIO_SETTINGS",
                 "android.permission.ACCESS_WIFI_STATE", "android.permission.CHANGE_WIFI_STATE",
                 "android.permission.VIBRATE", "android.permission.DISABLE_KEYGUARD",

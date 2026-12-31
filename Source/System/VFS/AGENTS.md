@@ -99,6 +99,16 @@
   guest view of the resolved path (`guest_view_of_host_path`, as fd readlink
   does). Report real process/thread identity and retain the existing fd-node
   ownership/lifetime rules.
+- An Android app sees Android's owners, not the host user's (`AndroidOwners.cpp`, `kFolders`): stat, fstat and statx give it its own files, the
+  system its folders, root `/system` and the like. In a `guarded` folder (`/data`, `/data/app`, `/data/user`, `/data/user/0` and the
+  `user_de` ones) it has only the permissions of Android's mode: it can pass through, not list, create, remove, rename or chmod
+  (EACCES, EPERM). Folders where Bifrost's own framework code writes from inside the app (`/data/misc`, `/data/system`) only show the
+  owner. The host files keep the modes they have. A guest-controlled open goes through `open_for_guest`, a call that adds or removes a
+  name through `android_create_error` or `android_remove_denied`; Bifrost's own opens call `open_host_at`. Judge the resolved
+  descriptor, never the path's text. A process with a uid under 10000 (an unspecialized Zygote) isn't held to this, and what Asgard
+  puts into those folders has to come from the host (`ensure_app_data` at each start; `SYSTEM_PACKAGES` in `android_managed.py` names the
+  image's packages that need a folder: add a new one there). chown to the app itself becomes chown to the host user (`host_owner`).
+  Another package's files look like the app's own. `test_android_owners` covers it.
 - `/dev/random` and `/dev/urandom` use host entropy, not deterministic counters.
   Synthetic `/sys` CPU topology shares the emulator's configured guest CPU count
   with sysconf/getcpu/affinity interfaces; do not hardcode the developer's host.

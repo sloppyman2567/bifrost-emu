@@ -143,7 +143,8 @@ public final class FrameworkServiceRoutingProbe {
         info.flags = ApplicationInfo.FLAG_HAS_CODE;
         info.sourceDir = info.publicSourceDir = "/data/app/org.bifrost.routing-fixture/base.apk";
         info.nativeLibraryDir = "/system/lib64";
-        info.dataDir = "/data/user/0/" + NAME; new File(info.dataDir).mkdirs();
+        info.dataDir = "/data/user/0/" + NAME;
+        ApplicationInfo.class.getField("deviceProtectedDataDir").set(info, "/data/user_de/0/" + NAME);
         Class<?>[] classes = {Root.class, Child.class, Helper.class}; pkg.services = new ServiceInfo[3];
         for (int i = 0; i < 3; i++) {
             ServiceInfo service = pkg.services[i] = new ServiceInfo();
@@ -164,6 +165,8 @@ public final class FrameworkServiceRoutingProbe {
         field = type.getDeclaredField("mInitialApplication"); field.setAccessible(true); field.set(thread, context);
         field = ManagedLauncher.class.getDeclaredField("serviceRuntime"); field.setAccessible(true);
         FrameworkServiceRuntime runtime = (FrameworkServiceRuntime) field.get(null); runtime.attach(thread, info);
+        java.lang.reflect.Field screen = ManagedLauncher.class.getDeclaredField("displays"); screen.setAccessible(true);
+        runtime.processes().displays((FrameworkDisplay) screen.get(null));  // a child asks for it when it starts
         marker(context).delete();
         new Thread(() -> {
             try {

@@ -2408,8 +2408,8 @@ public final class ManagedLauncher {
             probeInfo.sourceDir = probeInfo.publicSourceDir = "/system/framework/framework-res.apk";
             probeInfo.nativeLibraryDir = "/data/local/tmp";
             probeInfo.dataDir = "/data/user/0/" + probeInfo.packageName;
-            if (!new File(probeInfo.dataDir).mkdirs())
-                throw new IllegalStateException("Cannot create probe data directory");
+            if (!new File(probeInfo.dataDir).isDirectory())
+                throw new IllegalStateException("The probe's data directory is missing");
             setField(probeInfo, "credentialProtectedDataDir", probeInfo.dataDir);
             setField(probeInfo, "deviceProtectedDataDir", "/data/user_de/0/" + probeInfo.packageName);
             probeInfo.flags &= ~(ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_HAS_CODE);

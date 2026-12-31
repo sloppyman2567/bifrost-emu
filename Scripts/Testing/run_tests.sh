@@ -582,6 +582,9 @@ UNIT_TESTS=(
     "test_proc_child_task|Tests/Unit/test_proc_child_task.elf||10|test_proc_child_task: ALL PASS"
     # /proc lists the family's processes and serves each one's stat, statm, cmdline, comm and exe, as ps reads them.
     "test_proc_processes|Tests/Unit/test_proc_processes.elf||15|test_proc_processes: ALL PASS"
+    # File owners, and the folders with every app's data, as an Android app sees them.
+    "test_android_owners|Scripts/Testing/test_android_owners.sh||20|test_android_owners: ALL PASS|HOST_JIT"
+    "test_android_owners_no_jit|Scripts/Testing/test_android_owners.sh|--no-jit|20|test_android_owners: ALL PASS|HOST_JIT"
     # SIOCGIFCONF lists the network interfaces (ifconfig).
     "test_interface_list|Tests/Unit/test_interface_list.elf||10|test_interface_list: ALL PASS"
     # Guest ptrace ownership, blocked-parent attach, regsets and stepping.
