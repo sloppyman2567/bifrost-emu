@@ -551,7 +551,7 @@ make test-android-x11-layers                   # layers on a real X server (Xway
 make test-android-vulkan-window                # VulkanWindow on the host's driver: format, size and colours of frames read back from an X11 window (skips without a driver; no pixels without an X server)
 make test-android-properties                   # which property source wins: the image, Bifrost's device identity and defaults, the host's time zone, then an app's saved overrides
 make test-android-window-size                  # the remembered window size file (SDL-free): load/store, damaged files, fitting to the room; test-android-sdl-backend restores and saves it through the backend
-./Scripts/Testing/test_window_stats.sh         # window stats modes, overlay, sensors and the benchmark recorder (SDL probes open windows unless SDL_VIDEODRIVER=offscreen; exit 77 without host SDL2)
+./Scripts/Testing/test_window_stats.sh         # window stats modes, overlay, sensors and the benchmark recorder (about 25 s; SDL probes stay offscreen unless SDL_VIDEODRIVER says otherwise; exit 77 without host SDL2)
 ./Scripts/Testing/test_rootfs_profile.sh   # named rootfs profiles: install, list, select, errors, uninstall (exit 77 without the fetched toolchains)
 ./Scripts/Testing/test_setup_rootfs.sh     # bifrost-emu --setup-rootfs installs, uninstalls, runs a packaged installer from the cache, reports a missing one, and names a program's missing libraries
 ./Scripts/Testing/test_guest_env.sh         # the guest gets the caller's environment (curated one in a sandbox)
@@ -608,12 +608,20 @@ bash Scripts/Testing/run_tests.sh --integration          # integration tests
 bash Scripts/Testing/run_tests.sh --dynamic              # dynamic-linker tests
 bash Scripts/Testing/run_tests.sh --filter 'sig|brk|pipe' # filter test names
 bash Scripts/Testing/run_tests.sh --no-jit --quick       # interpreter quick suite
+bash Scripts/Testing/run_tests.sh --jobs 1               # one test at a time
 bash Scripts/Testing/run_tests.sh --help                 # all runner options
 ```
 
 `make check-nojit` and `make check-fwd` use quick mode. To include
 benchmarks in either mode, invoke the script directly with `--no-jit` or
 `--fwd` and omit `--quick`.
+
+The runner does several tests at a time: half as many as there are CPUs, 8 at most, or what `--jobs N` says. The full suite took
+about 2 minutes on a Ryzen 7 5800X3D, and 5 to 6 one by one. The results are listed in the usual order. Tests that measure time, open windows,
+or use the GPU or the sound card follow one by one: add a new one of that kind to `ALONE_TESTS` in the script. A test that runs out of time beside
+others is tried again alone (`AGAIN` in the list). Any other failure counts at once, because a crash that needs a busy machine is a bug too.
+
+A new test must not share anything with the others: take temporary files from `mktemp` and ports from the system (port 0).
 
 The default runner includes interactive and real-world categories. It
 attempts to fetch the BusyBox fixture when missing; set a name filter to

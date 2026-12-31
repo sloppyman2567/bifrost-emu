@@ -21,6 +21,7 @@
 #   ./Scripts/Testing/run_tests.sh --filter foo # only run tests matching "foo"
 #   ./Scripts/Testing/run_tests.sh --filter 'sig|brk' # filter without downloading fixtures
 #   ./Scripts/Testing/run_tests.sh --quick      # skip benchmarks
+#   ./Scripts/Testing/run_tests.sh --jobs N     # run N tests at a time (default: half the CPUs, 8 at most; 1 = one by one)
 #   ./Scripts/Testing/run_tests.sh --strict     # missing selected fixtures are failures
 #   ./Scripts/Testing/run_tests.sh --allow-missing REGEX # explicit optional fixture exception
 #   ./Scripts/Testing/run_tests.sh --emu PATH   # use an emulator build at PATH
@@ -42,16 +43,21 @@
 # Rootfs-dependent tests require a rootfs; --strict rejects missing fixtures. On a new machine, make check-fresh
 # provisions everything and runs all of it (Docs/Development/TESTS.md).
 #
+# Tests of a category run side by side and are listed in their usual order. Those that measure time, open windows or use
+# the sound card (ALONE_TESTS) follow one by one. A test that times out beside others gets a second try on its own; any other
+# failure counts at once, since a crash that only shows on a busy machine is a bug.
+#
 # Exit code: 0 if all tests pass, 1 if any fail.
 
 set -u
 
-TEMP_FILES=()
 TEMP_DIRS=()
 cleanup_temp_files() {
-    local path
-    for path in "${TEMP_FILES[@]}"; do
-        [ -n "$path" ] && rm -f -- "$path"
+    local path job child
+    # Tests still running after an interrupt: each is a process group of its own, led by the `timeout` its job waits for.
+    for job in $(jobs -rp); do
+        for child in $(cat "/proc/$job/task/$job/children" 2>/dev/null); do kill -KILL -- "-$child" 2>/dev/null; done
+        kill -KILL "$job" 2>/dev/null
     done
     for path in "${TEMP_DIRS[@]}"; do
         [ -n "$path" ] && rm -rf -- "$path"
@@ -67,6 +73,8 @@ TIMEOUT=15
 TIMEOUT_LONG=60
 STRICT=0
 ALLOW_MISSING=()
+JOBS=$(($(nproc) / 2))
+[ "$JOBS" -gt 8 ] && JOBS=8
 
 # No display: the GL tests cannot open a window, so they get Mesa's display-less EGL, which renders on a GPU render node
 # when there is one and on the CPU otherwise. Without it they exit 77 (skip) on a headless machine. A session with a
@@ -116,6 +124,13 @@ while [ $# -gt 0 ]; do
         --verbose|-v)   VERBOSE=1 ;;
         --quick)        QUICK=1 ;;
         --strict)       STRICT=1 ;;
+        --jobs)
+            if [ "$#" -lt 2 ]; then
+                echo "error: --jobs requires a number" >&2
+                exit 2
+            fi
+            JOBS="$2"; shift ;;
+        --jobs=*)       JOBS="${1#--jobs=}" ;;
         --allow-missing)
             if [ "$#" -lt 2 ] || [ -z "$2" ]; then
                 echo "error: --allow-missing requires a non-empty regular expression" >&2
@@ -154,6 +169,10 @@ while [ $# -gt 0 ]; do
     shift
 done
 
+if ! [[ "$JOBS" =~ ^[0-9]+$ ]]; then
+    echo "error: --jobs requires a number, not '$JOBS'" >&2
+    exit 2
+fi
 if [ -n "$FILTER" ]; then
     grep -E -- "$FILTER" </dev/null >/dev/null 2>&1
     grep_rc=$?
@@ -1199,7 +1218,15 @@ REALWORLD_TESTS=(
     "rw_coreutils_readlink|Tests/Apps/realworld/readlink /proc/self/exe||5|readlink|DYN"
 )
 
+# Tests that other tests would disturb, as whole names: they measure time, open windows, or use the GPU or the sound card.
+ALONE_TESTS='bench_.*|test_posix_timers|test_futex_timed|test_poll_signals|test_fork_lock_contention|test_call_cost'
+ALONE_TESTS+='|futex_shared_memfd|vdso_clock|fork_stuck_report|wait_profile'
+ALONE_TESTS+='|(sdl|gl|gles|vulkan|wayland|xwayland|test_dyn_sdl)_.*|vulkan|audio_.*|.*_audio|android_(surface|activity|looper)'
+ALONE_TESTS+='|start_page|game_demo|gamepad_test|input_test|window_stats|graphics_card'
+
 # ── Helpers ────────────────────────────────────────────────────────────
+RUN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/bifrost-tests.XXXXXX") || { echo "error: could not create a temporary directory" >&2; exit 1; }
+TEMP_DIRS+=("$RUN_DIR")
 PASS_COUNT=0
 FAIL_COUNT=0
 SKIP_COUNT=0
@@ -1324,17 +1351,15 @@ run_test() {
         test_runner=(bash "${test_command[@]}")
         test_env+=("BIFROST_EMU=$EMU")
     fi
-    tmpout=$(mktemp "${TMPDIR:-/tmp}/bifrost-test-out.XXXXXX") || {
+    tmpout=$(mktemp "$RUN_DIR/out.XXXXXX") || {
         record_failure "$name" "could not create test output file"
         return 0
     }
-    TEMP_FILES+=("$tmpout")
     if [ -n "$stdin" ]; then
-        tmpin=$(mktemp "${TMPDIR:-/tmp}/bifrost-test-in.XXXXXX") || {
+        tmpin=$(mktemp "$RUN_DIR/in.XXXXXX") || {
             record_failure "$name" "could not create test input file"
             return 0
         }
-        TEMP_FILES+=("$tmpin")
         printf '%b' "$stdin" > "$tmpin"
         env "${test_env[@]}" timeout -s KILL "$tout" \
             "${test_runner[@]}" < "$tmpin" > "$tmpout" 2>&1
@@ -1446,10 +1471,91 @@ run_category() {
     else
         echo -e "\n${C_BOLD}${C_BLU}[$title]${C_RST} ($count tests)"
     fi
-    for t in "${tests[@]}"; do
-        IFS='|' read -r name file stdin tout pattern mode <<< "$t"
-        run_test "$name" "$file" "$stdin" "$tout" "$pattern" "$mode"
+    local t alone=("${tests[@]}")
+    [ "$JOBS" -gt 1 ] && run_side_by_side
+    for t in "${alone[@]}"; do
+        run_entry "$t"
     done
+}
+
+run_entry() {
+    local name file stdin tout pattern mode
+    IFS='|' read -r name file stdin tout pattern mode <<< "$1"
+    run_test "$name" "$file" "$stdin" "$tout" "$pattern" "$mode"
+}
+
+# A test in a job of its own: what it prints goes to $2, its counts and failures to $2.done.
+run_entry_apart() {
+    PASS_COUNT=0; FAIL_COUNT=0; SKIP_COUNT=0; FILTER_MATCH_COUNT=0; FAILED_TESTS=()
+    run_entry "$1" > "$2" 2>&1
+    printf '%s\n' "$PASS_COUNT $FAIL_COUNT $SKIP_COUNT $FILTER_MATCH_COUNT" "${FAILED_TESTS[@]}" > "$2.part"
+    mv -- "$2.part" "$2.done"
+}
+
+# Runs the tests of run_category's list that may share the machine, and leaves in `alone` those still to be run one by one.
+run_side_by_side() {
+    local dir started=() shown=0 running=0 name file mode
+    dir=$(mktemp -d "$RUN_DIR/jobs.XXXXXX") || return
+    alone=()
+    for t in "${tests[@]}"; do
+        IFS='|' read -r name file _ _ _ mode <<< "$t"
+        [ -n "$FILTER" ] && ! grep -qiE -- "$FILTER" <<< "$name" && continue
+        if [[ "$name" =~ ^($ALONE_TESTS)$ ]]; then
+            alone+=("$t")
+            continue
+        fi
+        [ "$mode" = HOST_JIT ] && prepare_host_library "${file%% *}"
+        if [ "$running" -ge "$JOBS" ]; then
+            wait -n
+            running=$((running - 1))
+            show_finished
+        fi
+        run_entry_apart "$t" "$dir/${#started[@]}" &
+        started+=("$t")
+        running=$((running + 1))
+    done
+    while [ "$running" -gt 0 ]; do
+        wait -n
+        running=$((running - 1))
+        show_finished
+    done
+    while [ "$shown" -lt "${#started[@]}" ]; do  # a job that something killed left no result
+        FILTER_MATCH_COUNT=$((FILTER_MATCH_COUNT + 1))
+        record_failure "${started[$shown]%%|*}" "its job ended without a result"
+        shown=$((shown + 1))
+        show_finished
+    done
+    rm -rf -- "$dir"
+}
+
+# Prints and counts the finished tests of run_side_by_side as far as every test before them has finished too.
+show_finished() {
+    local pass fail skip match failures failure
+    while [ -f "$dir/$shown.done" ]; do
+        { read -r pass fail skip match; mapfile -t failures; } < "$dir/$shown.done"
+        if [[ "${failures[*]}" == *"(timeout (rc="* ]]; then
+            printf "  ${C_YLW}%-8s${C_RST} ${C_DIM}%-40s${C_RST} %s\n" "AGAIN" "${started[$shown]%%|*}" "timed out beside other tests, runs alone below"
+            alone+=("${started[$shown]}")
+        else
+            cat -- "$dir/$shown"
+            PASS_COUNT=$((PASS_COUNT + pass)); FAIL_COUNT=$((FAIL_COUNT + fail)); SKIP_COUNT=$((SKIP_COUNT + skip))
+            FILTER_MATCH_COUNT=$((FILTER_MATCH_COUNT + match))
+            for failure in "${failures[@]}"; do FAILED_TESTS+=("$failure"); done
+        fi
+        shown=$((shown + 1))
+    done
+}
+
+# The harnesses that link libbifrost.a each run make for it, one after another (host_library.sh). Build it before the first of
+# them, so that they only find it up to date: a whole build doesn't fit into a test's time limit.
+HOST_LIBRARY_READY=0
+prepare_host_library() {
+    [ "$HOST_LIBRARY_READY" = 1 ] && return
+    [[ " ${EMU_FLAGS[*]} " == *" --no-jit "* ]] && return
+    [ -f "$1" ] && grep -q 'host_library\.sh' "$1" || return
+    HOST_LIBRARY_READY=1
+    echo -e "  ${C_DIM}building the library for the host tests${C_RST}"
+    ( BIFROST_EMU="$EMU"; . Scripts/Testing/host_library.sh; build_host_library "$RUN_DIR/host-library.log" )
 }
 
 # ── Run ────────────────────────────────────────────────────────────────

@@ -119,6 +119,10 @@ make verify
 bash Scripts/Testing/run_tests.sh --strict --filter 'NAMES'   # the tests for what changed, once
 ```
 
+The runner does several tests at once. A new test that measures time, opens a window, or uses the GPU or the sound card belongs in its
+`ALONE_TESTS`; any other must share no file name or port with the rest. Don't edit `run_tests.sh` in place while it runs: bash reads it
+as it goes, so write a new file and rename it.
+
 Before a release, or for a risky change (memory, signals, atomics), run the full suite in both modes:
 
 ```sh
