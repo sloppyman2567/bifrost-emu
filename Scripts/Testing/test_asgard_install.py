@@ -885,7 +885,16 @@ class AsgardInstallTests(unittest.TestCase):
 
     def test_uninstall_removes_the_install_and_refuses_foreign_directories(self):
         self.run_installer()
-        self.run_installer("--uninstall")
+        entry = self.prefix / "data/applications/bifrost-app-links.desktop"      # what android_links.register writes
+        entry.parent.mkdir(parents=True)
+        environment = {"XDG_DATA_HOME": str(self.prefix / "data")}
+        entry.write_text("[Desktop Entry]\nExec=python3 /elsewhere/Scripts/Android/asgard.py open-link %u\n")
+        self.run_installer("--uninstall", env=environment)
+        self.assertTrue(entry.exists())                                          # another install's
+        self.run_installer()
+        entry.write_text(f"[Desktop Entry]\nExec=python3 {self.tree}/Scripts/Android/asgard.py open-link %u\n")
+        self.run_installer("--uninstall", env=environment)
+        self.assertFalse(entry.exists())
         self.assertFalse(self.tree.exists())
         self.assertFalse((self.prefix / "bin/asgard").exists())
         foreign = self.prefix / "share/bifrost/asgard"

@@ -3904,6 +3904,15 @@ default browser.
   needs a valid package id in `id`, and leaves every other link, and a `/d` link
   without one, unchanged. `market://details?id=` uses the same page builder.
 
+**The way back.** A sign-in in the browser ends with a link of the app's own scheme (`mygame://…`). `android_links.register` writes one
+hidden desktop entry, `bifrost-app-links.desktop`, with the schemes of every installed app's exported `BROWSABLE` filters, after each
+install, uninstall and launch. It leaves out the web's, files' and well-known programs' schemes (`RESERVED`) and any scheme another
+program's desktop entry names. The desktop runs `asgard open-link URL`, which gives the link to the running app that declares the
+scheme; of several, the one that opened the browser last. Schemes such as `fbconnect` are shared by many games. The app's next
+`poll_task` takes it, and `FrameworkActivities.openLink` starts the matching Activity as a browser on a phone would. Nothing is
+started for an app that isn't running, and no link is printed. Only the user's own state root registers, and not with
+`ASGARD_DESKTOP_ENTRIES=0`; `asgard desktop --remove` and uninstalling Asgard take the entry away.
+
 Observed live (Hungry Shark World, 358 s session): the game's links (a
 conservation site, its Twitter page) and Play Store ad links reached the host as
 `APP_ACTIVITY_BROWSER`; a burst inside one second logged `BROWSER_REFUSED` and fell

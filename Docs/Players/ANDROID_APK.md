@@ -117,7 +117,7 @@ Asgard stores the sign-in unencrypted. Keep your Android data folder private.
 
 Some games open their sign-in page in your browser. When you finish, the browser asks whether to open a link with
 **Android app on Bifrost**. Allow it, and keep the game running until it has the sign-in.
-If nothing comes back, another program may be chosen for that game's links in your desktop's default applications.
+If nothing comes back, another program on your PC may handle that game's links. Bifrost leaves those to it.
 
 ## Compatibility status
 

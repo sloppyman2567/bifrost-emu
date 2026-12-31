@@ -625,6 +625,18 @@ def install(prefix, verify, dry_run, build=True, offline=False):
               "  Everything else, including bifrost-emu app.apk, works without it.")
 
 
+def remove_link_entry(tree):
+    """Take away the desktop entry that hands browser links to this Asgard (Scripts/Android/android_links.py), which it can't take
+    any more."""
+    data = os.environ.get("XDG_DATA_HOME", "")
+    entry = (Path(data) if data.startswith("/") else Path.home() / ".local/share") / "applications/bifrost-app-links.desktop"
+    try:
+        if entry.is_symlink() or str(tree / "Scripts/Android/asgard.py") not in entry.read_text(encoding="utf-8"): return
+        entry.unlink()
+    except OSError: return
+    print(f"removed {entry}")
+
+
 def uninstall(prefix):
     tree = prefix / "share/bifrost/asgard"
     wrapper = prefix / "bin/asgard"
@@ -633,6 +645,7 @@ def uninstall(prefix):
     if tree.exists():
         remove(tree)
         print(f"removed {tree}")
+        remove_link_entry(tree)
     else:
         print(f"nothing to remove at {tree}")
         # make uses /usr/local unless PREFIX is set, and under sudo HOME may be root's: look in the usual places.

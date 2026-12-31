@@ -254,6 +254,10 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   pickers follow the same 5 s. Anything else
   stays `START_INTENT_NOT_RESOLVED`; keep apps' fallbacks working. Another app's
   package in the Intent is never mapped to the browser.
+- Links back from the browser (`android_links.py`, `FrameworkActivities.openLink`): one hidden desktop entry names the schemes of
+  every installed app, and only a running app gets a link. Never take a scheme of `RESERVED` or one that another program's desktop
+  entry names, never change the user's defaults, and never print or log a link: it can carry a sign-in code.
+  `test_android_links.py` and `test_managed_link_reaches_the_running_app` cover it.
 - Settings defaults are generated from pinned AOSP inputs with
   `Tools/Android/generate-settings-defaults.py`; regenerate rather than edit
   `FrameworkSettingsDefaults.java`. Preserve System overrides through runtime

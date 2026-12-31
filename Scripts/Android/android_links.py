@@ -4,8 +4,8 @@ An app names the link schemes it answers in its manifest (`mygame://`). On a pho
 hidden desktop entry takes the schemes of every installed app and passes a link to `asgard open-link`, which gives it to the running
 app. The app's own intent filters then choose the Activity (FrameworkActivities.openLink).
 
-Schemes of the web, of files and of well-known desktop programs are never taken. The user's default programs are not changed: a scheme
-that already has one keeps it. A link can carry a sign-in code, so it is never printed."""
+Schemes of the web, of files and of well-known desktop programs are never taken, nor one that another program's desktop entry names:
+without a default the desktop would pick either. The user's default programs are not changed: a scheme that already has one keeps it. A link can carry a sign-in code, so it is never printed."""
 import json
 import os
 from pathlib import Path
@@ -101,9 +101,29 @@ def remove(state):
         refresh(path.parent)
 
 
+def taken_elsewhere():
+    """Schemes that other programs' desktop entries handle, in every folder the desktop reads. An entry of the user's hides one of
+    the same name in a system folder."""
+    shared = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
+    folders = [android_desktop.applications_dir()] + [Path(x) / "applications" for x in shared.split(":") if x.startswith("/")]
+    taken, seen = set(), {ENTRY}
+    for folder in folders:
+        for path in folder.rglob("*.desktop") if folder.is_dir() else ():
+            name = "-".join(path.relative_to(folder).parts)   # its desktop file ID
+            if name in seen: continue
+            seen.add(name)
+            try: text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError: continue
+            for line in text.splitlines():
+                if line.startswith("MimeType"):
+                    taken.update(scheme.lower() for scheme in re.findall(r"x-scheme-handler/([^;\s]+)", line))
+    return taken
+
+
 def register(state, aapt2):
     """Keep the desktop entry in step with the installed apps. Its path, or None when there is none of ours."""
-    schemes = sorted({scheme for app in apps(state) for scheme in app_schemes(app, aapt2)})
+    schemes = {scheme for app in apps(state) for scheme in app_schemes(app, aapt2)}
+    schemes = sorted(schemes - taken_elsewhere()) if schemes else []
     if not schemes:
         remove(state)
         return None

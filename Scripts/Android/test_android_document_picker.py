@@ -292,7 +292,7 @@ print(json.dumps({str(self.path)!r}))"""
         manager = SlowStage(lambda *_: self.path, allowed_pid=lambda p: p == real_pid, attempt_interval=0)
         self.addCleanup(manager.close)
         host = object.__new__(ProcessHost)
-        host.document_export, host.task_visible, host.notifier = manager, None, None
+        host.document_export, host.task_visible, host.notifier, host.links = manager, None, None, []
         host.token, host.lock = "private test socket only", threading.Lock()
 
         def request(operation, **values):

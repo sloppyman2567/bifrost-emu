@@ -69,7 +69,8 @@ class LinkTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.state = self.root / "state"
-        self.enterContext(patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root / "data")}))
+        self.enterContext(patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root / "data"),
+                                                      "XDG_DATA_DIRS": str(self.root / "system")}))
 
     def app(self, package, *schemes, system=False):
         app = self.state / package
@@ -112,6 +113,19 @@ class LinkTests(unittest.TestCase):
         path.write_text("[Desktop Entry]\nName=Mine\n")
         self.assertIsNone(self.register()[0])
         self.assertEqual(path.read_text(), "[Desktop Entry]\nName=Mine\n")
+
+    def test_a_scheme_another_program_handles_is_left_to_it(self):
+        self.app("org.example.one", "one", "chat", "music")
+        for folder, name, scheme in (("system", "chat.desktop", "Chat"), ("data", "kde/music.desktop", "music")):
+            entry = self.root / folder / "applications" / name
+            entry.parent.mkdir(parents=True)
+            entry.write_text(f"[Desktop Entry]\nName=Other\nMimeType=text/plain;x-scheme-handler/{scheme};\n")
+        path, _ = self.register()
+        self.assertIn("MimeType=x-scheme-handler/one;", path.read_text().splitlines())
+        self.assertEqual(self.register()[0], path)         # its own entry does not count as another program
+        (self.root / "system/applications/chat.desktop").unlink()
+        self.register()
+        self.assertIn("MimeType=x-scheme-handler/chat;x-scheme-handler/one;", path.read_text().splitlines())
 
     def test_a_system_app_takes_no_links(self):
         self.app("org.example.system", "one", system=True)
