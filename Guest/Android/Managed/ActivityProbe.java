@@ -97,7 +97,7 @@ public final class ActivityProbe {
             }, 1000);
         }
         public static void main(String[] args) {
-            System.load("/data/local/tmp/libbifrost-activity.so");
+            System.load("/system/lib64/libbifrost-activity.so");
             Looper.prepareMainLooper();
             android.os.Handler main = new android.os.Handler(Looper.getMainLooper());
             check(main, () -> {
@@ -132,7 +132,7 @@ public final class ActivityProbe {
         private static native boolean attached(long window);
         private static native int hwuiSurface(android.view.Surface surface);
         public static void main(String[] args) {
-            System.load("/data/local/tmp/libbifrost-activity.so");
+            System.load("/system/lib64/libbifrost-activity.so");
             int line = check();
             if (line != 0) throw new AssertionError("EGL contract failed at activity_window.c:" + line);
             System.out.println("ANDROID_EGL_CONTRACT_OK");

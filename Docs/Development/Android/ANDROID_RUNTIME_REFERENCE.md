@@ -684,6 +684,12 @@ unresolved intents, other users and unsupported options fail explicitly.
 packages` (`-f`, `-s`, `-3`, `-U` and a name filter) and `pm path PACKAGE` from
 the packages the app process registered, the same ones `PackageManager` returns.
 Other `pm` commands fail with an error.
+
+Before any app code runs, `ManagedLauncher.bindApplicationMetadata` tells ART the package name and data directory and sets the
+Java memory limit, as `ActivityThread.handleBindApplication` does: `dalvik.vm.heapsize` (512 MB) for an app that declares
+`android:largeHeap`, `dalvik.vm.heapgrowthlimit` (192 MB) for the others. Without the data directory ART writes its start-up image
+to `/arm64` at the top of the root. The launcher's own `libbifrost-activity.so` is in `/system/lib64`, part of the read-only
+image, and `/system/etc/security/cacerts` links to the Conscrypt APEX's certificates for native code that reads the older path.
 Cached framework inventories acquire the pinned shell after verification;
 changing its bytes or mode fails verification. No host shell executes guest
 commands. The desktop launcher requires PySide6 or PyQt6 (`qt_binding.py` uses PySide6 when both are installed).
@@ -2033,7 +2039,7 @@ timeout -s KILL 165 python3 Scripts/Android/test_android_framework.py --mode int
 
 `--services` enables Bifrost's Binder service registry
 (`--android-services`). `--library` copies a probe JNI `.so` into
-`/data/local/tmp`. `BIFROST_BINDER_TRACE=1` logs Binder transactions,
+`/data/local/tmp` (`libbifrost-activity.so` into `/system/lib64`). `BIFROST_BINDER_TRACE=1` logs Binder transactions,
 registry calls and failures.
 
 Both Bifrost engines reach `FRAMEWORK_OK` and exit zero with ART's nterp and
