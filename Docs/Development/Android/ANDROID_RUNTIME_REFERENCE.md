@@ -352,7 +352,9 @@ authenticator transaction (an authenticator reading its own account data).
   that already holds a Google account is, and that is then saved. Every other
   root has the Google accounts and microG's and the companion's data directories
   removed (once, if it ever had them), and `ActivityRelay` refuses the Google
-  windows it asks for, since they would run with the account. microG's settings
+  windows it asks for, since they would run with the account. Play Games' own
+  `GamesResolutionActivity` isn't started then: its cancelled result goes to the
+  caller, and to the SDK's `resultReceiver` extra, which its sign-in waits for. microG's settings
   file stays per root.
 - Asgard's library window has a "Google account…" dialog: the account list,
   "Sign in with Google…", "microG settings…" and "Remove". The system app is

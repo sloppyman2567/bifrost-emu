@@ -512,9 +512,13 @@ final class FrameworkActivities {
         // The SDK's local resolution Activity pauses the game before requesting the remote
         // Google window. That request is already denied for this session; return its
         // canceled result without pausing the caller or starting a doomed Activity.
+        // The SDK starts it without a request code and waits for the answer in the
+        // ResultReceiver it passes along: without one, the game's sign-in never ends.
         if ("com.google.android.gms.games.internal.v2.resolution.GamesResolutionActivity".equals(info.name)
                 && "0".equals(System.getenv("BIFROST_ANDROID_GOOGLE_ACCOUNT"))) {
             System.out.println("APP_ACTIVITY_GOOGLE_CANCELED " + info.name);
+            android.os.ResultReceiver receiver = intent.getParcelableExtra("resultReceiver", android.os.ResultReceiver.class);
+            if (receiver != null) receiver.send(Activity.RESULT_CANCELED, new android.os.Bundle());
             if (caller != null) deliverRemote(resultTo, resultWho, requestCode, Activity.RESULT_CANCELED, null);
             return;
         }

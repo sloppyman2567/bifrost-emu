@@ -8351,6 +8351,9 @@ class PackageTests(unittest.TestCase):
                 result = f"MANAGED_GOOGLE_RESOLUTION_RESULT 17 {expected}\n"
                 self.assertEqual(text.count("MANAGED_GOOGLE_RESOLUTION_RESULT "), 1, text[-8000:])
                 self.assertIn(result, text)
+                # The SDK's own way of asking gets its answer too, once; without it the app never finishes.
+                self.assertEqual(text.count("MANAGED_GOOGLE_RESOLUTION_RECEIVED "), 1, text[-8000:])
+                self.assertIn(f"MANAGED_GOOGLE_RESOLUTION_RECEIVED {expected} data=true\n", text)
                 self.assertEqual("MANAGED_GOOGLE_RESOLUTION_LAUNCHED" in text, allowed, text[-8000:])
                 self.assertEqual("MANAGED_GOOGLE_RESOLUTION_CALLER_PAUSE" in text.split(result)[0], allowed)
                 self.assertEqual("APP_ACTIVITY_GOOGLE_CANCELED " in text, not allowed)

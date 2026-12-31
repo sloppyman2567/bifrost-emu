@@ -45,7 +45,14 @@ public final class ManagedGoogleActivity extends Activity {
         @Override protected void onActivityResult(int request, int result, Intent data) {
             super.onActivityResult(request, result, data);
             System.out.println("MANAGED_GOOGLE_RESOLUTION_RESULT " + request + " " + result);
-            new Handler(getMainLooper()).postDelayed(this::finish, 100);
+            // As the Play Games SDK does it: no request code, and the answer comes through a ResultReceiver.
+            startActivity(new Intent().setClassName(getPackageName(), "com.google.android.gms.games.internal.v2.resolution.GamesResolutionActivity")
+                    .putExtra("resultReceiver", new android.os.ResultReceiver(new Handler(getMainLooper())) {
+                @Override protected void onReceiveResult(int code, Bundle data) {
+                    System.out.println("MANAGED_GOOGLE_RESOLUTION_RECEIVED " + code + " data=" + (data != null));
+                    new Handler(getMainLooper()).postDelayed(ResolutionCaller.this::finish, 100);
+                }
+            }));
         }
 
         @Override protected void onPause() {
@@ -58,6 +65,8 @@ public final class ManagedGoogleActivity extends Activity {
         @Override public void onCreate(Bundle state) {
             super.onCreate(state);
             System.out.println("MANAGED_GOOGLE_RESOLUTION_LAUNCHED");
+            android.os.ResultReceiver receiver = getIntent().getParcelableExtra("resultReceiver", android.os.ResultReceiver.class);
+            if (receiver != null) receiver.send(RESULT_OK, new Bundle());
             setResult(RESULT_OK);
             finish();
         }

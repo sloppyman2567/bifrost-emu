@@ -22,6 +22,8 @@ Many of the Android fixes here come from **frostlinuxdev**, who makes the Nadare
 - **Apps can make temporary files.** Bifrost pointed them to a folder that doesn't exist, so the usual way of making one failed.
 - **Some games that unpack themselves no longer crash at the start.** Bifrost looked for the game's first screen before the game had unpacked it.
 - **Apps that ask for more memory get it:** 512 MB for their Java code instead of 192 MB.
+- **Games hear that a Google sign-in was cancelled.** With **Google account** off, a game that uses Google Play Games never got an answer, and one that
+  waits for it would hang.
 - **Android's video decoder no longer stops at random** when your PC is busy.
 - **Parts of an app that run on their own see the same screen as the app.** Pictures they made could come out at half size.
 - **An app's files belong to it, and other folders don't.** Before, every file seemed to belong to an Android system account, and an app could list the
