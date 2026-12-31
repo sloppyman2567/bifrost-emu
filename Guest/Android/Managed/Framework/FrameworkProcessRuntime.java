@@ -42,6 +42,7 @@ final class FrameworkProcessRuntime {
     private Handler main;
     private String registryName;
     private FrameworkContent content;
+    private FrameworkDisplay displays;
 
     static final class Child {
         final String key = UUID.randomUUID().toString().replace("-", "");
@@ -70,6 +71,7 @@ final class FrameworkProcessRuntime {
     }
 
     void content(FrameworkContent content) { this.content = content; }
+    void displays(FrameworkDisplay displays) { this.displays = displays; }
 
     static void binderPool() throws Exception {
         Thread thread = new Thread(() -> {
@@ -187,6 +189,8 @@ final class FrameworkProcessRuntime {
                             PackageInfo session = packages.installedPackage();
                             reply.writeTypedObject(session == null
                                     || session.packageName.equals(child.info.packageName) ? null : session, 0);
+                            reply.writeIntArray(displays.state());
+                            reply.writeBoolean(FrameworkUiMode.night());
                             return true;
                         }
                         case READY: {
@@ -383,6 +387,8 @@ final class FrameworkProcessRuntime {
         PackageInfo webViewProvider;
         List<PackageInfo> systemPackages;
         PackageInfo session;
+        int[] display;  // FrameworkDisplay.state of the session
+        boolean night;
         Remote(String name, String key) throws Exception {
             controller = (IBinder) Class.forName("android.os.ServiceManager")
                     .getMethod("getService", String.class).invoke(null, name);
@@ -409,6 +415,8 @@ final class FrameworkProcessRuntime {
                 webViewProvider = reply.readTypedObject(PackageInfo.CREATOR);
                 systemPackages = reply.createTypedArrayList(PackageInfo.CREATOR);
                 session = reply.readTypedObject(PackageInfo.CREATOR);
+                display = reply.createIntArray();
+                night = reply.readBoolean();
                 return result;
             } finally { reply.recycle(); }
         }

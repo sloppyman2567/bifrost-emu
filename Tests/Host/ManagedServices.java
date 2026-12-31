@@ -195,10 +195,32 @@ public final class ManagedServices extends Activity {
         @Override public void onDestroy() { System.exit(0); }
         @Override public IBinder onBind(Intent intent) { return new Binder(); }
     }
+    // What ActivityThread.handleBindApplication gives a process before the app's code runs, in the app's process and in a child.
+    private static String startupState(android.content.Context context) {
+        try {
+            String cache = context.getCacheDir().getPath();
+            require(cache.equals(System.getProperty("java.io.tmpdir")) && cache.equals(System.getenv("TMPDIR")),
+                    "temporary folder: " + System.getProperty("java.io.tmpdir") + ", " + System.getenv("TMPDIR"));
+            java.io.File file = java.io.File.createTempFile("startup", null);
+            require(file.getParent().equals(cache) && file.delete(), "temporary file: " + file);
+            require(!(Boolean) Class.forName("dalvik.system.CloseGuard").getMethod("isEnabled").invoke(null), "CloseGuard is on");
+            // A downloadable font whose provider is missing is no font, not a crash on the fonts thread.
+            Class<?> request = Class.forName("android.provider.FontRequest");
+            require(Class.forName("android.provider.FontsContract").getMethod("getFontSync", request).invoke(null,
+                    request.getConstructor(String.class, String.class, String.class).newInstance("org.bifrost.none", "org.bifrost.none", "x"))
+                    == null, "a font without a provider");
+            android.util.DisplayMetrics metrics = context.getResources().getDisplayMetrics();
+            android.content.res.Configuration config = context.getResources().getConfiguration();
+            int bitmap = android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888).getDensity();
+            require(bitmap == metrics.densityDpi && bitmap == config.densityDpi, "bitmap density " + bitmap + ", display " + metrics.densityDpi);
+            return config.screenWidthDp + "x" + config.screenHeightDp + "dp density=" + bitmap + " uiMode=" + config.uiMode;
+        } catch (java.io.IOException | ReflectiveOperationException error) { throw new AssertionError(error); }
+    }
     public static final class LifecycleRemote extends Service {
         @Override public IBinder onBind(Intent intent) {
             return new Binder() {
                 @Override protected boolean onTransact(int code, android.os.Parcel data, android.os.Parcel reply, int flags) {
+                    if (code == 43) { reply.writeString(startupState(LifecycleRemote.this)); return true; }
                     if (code != 42) return false;
                     reply.writeInt(android.os.Process.myPid()); reply.writeInt(android.os.Process.myUid());
                     reply.writeInt(data.readInt() + 1);
@@ -416,6 +438,12 @@ public final class ManagedServices extends Activity {
                 Object sensors = Class.forName("android.os.ServiceManager")
                         .getMethod("checkService", String.class).invoke(null, "sensorservice");
                 check(sensors instanceof android.os.Binder, "service child replaced sensorservice: " + sensors);
+                android.os.Parcel state = android.os.Parcel.obtain();
+                check(remote.binder.transact(43, data, state, 0), "remote startup state failed");
+                String here = startupState(getApplicationContext()), there = state.readString();
+                state.recycle();
+                check(here.equals(there), "a child starts with " + there + ", the app with " + here);
+                System.out.println("SERVICE_STARTUP_OK " + here);
                 System.out.println("SERVICE_PROCESS_OK");
             } catch (ReflectiveOperationException | android.os.RemoteException error) {
                 throw new AssertionError(error);

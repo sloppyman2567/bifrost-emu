@@ -94,6 +94,18 @@ final class FrameworkDisplay implements FrameworkServices.Call {
         return new int[] {width, height, densityDpi};
     }
 
+    // What a service child needs to describe the session's display as this process does (FrameworkProcessRuntime BOOTSTRAP).
+    // It is the display at the child's start: a later resize or rotation does not reach the child.
+    synchronized int[] state() {
+        return new int[] {width, height, densityDpi, rotation, maxWidth, maxHeight};
+    }
+
+    void adopt(int[] state) throws Exception {
+        setMetrics(state[0], state[1], state[2]);
+        setRotation(state[3]);
+        if (state[4] > 0) setMaxBounds(state[4], state[5]);  // 0 before the session's window opens
+    }
+
     synchronized int rotation() { return rotation; }
 
     // WindowManagerService.watchRotation: the current rotation now, each later one through the watcher.

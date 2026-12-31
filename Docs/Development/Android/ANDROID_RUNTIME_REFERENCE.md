@@ -690,6 +690,17 @@ Java memory limit, as `ActivityThread.handleBindApplication` does: `dalvik.vm.he
 `android:largeHeap`, `dalvik.vm.heapgrowthlimit` (192 MB) for the others. Without the data directory ART writes its start-up image
 to `/arm64` at the top of the root. The launcher's own `libbifrost-activity.so` is in `/system/lib64`, part of the read-only
 image, and `/system/etc/security/cacerts` links to the Conscrypt APEX's certificates for native code that reads the older path.
+
+The app's process and its service children take the same further steps, in the order of `ActivityThread` (android15-release).
+`setupGraphicsSupport` puts `java.io.tmpdir` and `TMPDIR` in the app's cache folder (not in an isolated process, as in AOSP; the
+default, `/tmp`, does not exist) and sets RenderScript's cache. `applyDisplay` gives the process's resources and new bitmaps the
+display's size and density. `startApplication` calls `Application.onCreate` and then gives `FontsContract` its context, without which
+a platform downloadable font ends the app. `CloseGuard` is off from the start. A child gets the display (`FrameworkDisplay.state`) and
+the night mode in the `BOOTSTRAP` reply, as they are when it starts: a later resize, rotation or theme change does not reach it.
+`test_managed_service_execution` compares the two processes. Steps of `handleBindApplication` still left out: HWUI's shader cache
+folder, the process start times, `registerSensitiveThread`, preloaded fonts, and the StrictMode, zip path and old-target defaults,
+which are only more lenient here.
+
 Cached framework inventories acquire the pinned shell after verification;
 changing its bytes or mode fails verification. No host shell executes guest
 commands. The desktop launcher requires PySide6 or PyQt6 (`qt_binding.py` uses PySide6 when both are installed).

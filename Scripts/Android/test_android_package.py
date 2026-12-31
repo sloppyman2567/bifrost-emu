@@ -7420,6 +7420,7 @@ class PackageTests(unittest.TestCase):
         self.assertIn("SERVICE_EXECUTION_OK", text)
         self.assertIn("JOB_SCHEDULER_OK", text)
         self.assertIn("SERVICE_PROCESS_OK", text)
+        self.assertIn("SERVICE_STARTUP_OK", text)   # a child has the app's temporary folder, screen and density
         self.assertIn("FOREGROUND_SERVICE_OK Foreground", text)
         self.assertIn("FOREGROUND_SERVICE_OK ForegroundRemote", text)
         self.assertIn("REMOTE_RECEIVER_OK", text)

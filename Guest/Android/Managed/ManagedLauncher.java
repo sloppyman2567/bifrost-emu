@@ -1574,12 +1574,44 @@ public final class ManagedLauncher {
         // throws for an app that differs on cleartext and has per-domain rules (Zenless Zone Zero).
         Object appContext = call(Class.forName("android.app.ContextImpl"), "createAppContext",
                 new Class<?>[] {thread.getClass(), loaded.getClass()}, thread, loaded);
+        if (!Process.isIsolated()) setupGraphicsSupport((Context) appContext);
         call(Class.forName("android.security.net.config.NetworkSecurityConfigProvider"), "install",
                 new Class<?>[] {Context.class}, appContext);
         // handleBindApplication then hands TrafficStats the app context (once per process, not in isolated ones).
         // Without it every counter read, such as getUidRxBytes, throws IllegalStateException.
         if (!Process.isIsolated())
             call(android.net.TrafficStats.class, "init", new Class<?>[] {Context.class}, appContext);
+    }
+
+    // ActivityThread.setupGraphicsSupport, before the Application exists. Temporary files go in the app's cache: the
+    // default, /tmp, does not exist on Android, so File.createTempFile failed. RenderScript.create throws without its folder.
+    private static void setupGraphicsSupport(Context appContext) throws Exception {
+        String temporary = appContext.getCacheDir().getAbsolutePath();
+        System.setProperty("java.io.tmpdir", temporary);
+        android.system.Os.setenv("TMPDIR", temporary, true);
+        Class.forName("android.renderscript.RenderScriptCacheDir").getMethod("setupDiskCache", File.class)
+                .invoke(null, appContext.createDeviceProtectedStorageContext().getCodeCacheDir());
+    }
+
+    // The process and system resources use the display's size and density before the Application and Activity contexts are
+    // created, as ActivityThread.handleBindApplication applies them. Bitmaps an app creates or decodes without a density carry
+    // the display's (updateDefaultDensity). Without it they get DisplayMetrics.DENSITY_DEVICE (ro.sf.lcd_density, unset here:
+    // 160) and an image drawable that scales by density draws them at half size on a 320 dpi window (YouTube's like, dislike
+    // and comment icons).
+    private static void applyDisplay() throws Exception {
+        Configuration config = displays.processConfiguration();
+        android.graphics.Bitmap.class.getMethod("setDefaultDensity", int.class).invoke(null, config.densityDpi);
+        Object resources = Class.forName("android.app.ResourcesManager").getMethod("getInstance").invoke(null);
+        call(resources, "applyConfigurationToResources",
+                new Class<?>[] {Configuration.class, Class.forName("android.content.res.CompatibilityInfo")}, config, null);
+    }
+
+    // Application.onCreate, then the context handleBindApplication gives the platform's downloadable fonts: without it the first
+    // one an app asks for throws on their own thread and ends the app.
+    private static void startApplication(Instrumentation instrumentation, Application application) throws Exception {
+        instrumentation.callApplicationOnCreate(application);
+        call(Class.forName("android.provider.FontsContract"), "setApplicationContextForResources",
+                new Class<?>[] {Context.class}, application);
     }
 
     // The bound app's config answers for TLS and cleartext, and its trust managers reach the CA store.
@@ -1715,9 +1747,6 @@ public final class ManagedLauncher {
             long[] connected = new long[55];
             for (int i = 0; i < 16 && connectedGamepad(connected) == 0 && connected[0] == 0x101; i++)
                 gamepads.deviceEvent(connected, KeyCharacterMap.VIRTUAL_KEYBOARD);
-            // ActivityThread.updateDefaultDensity: bitmaps an app creates or decodes without a density carry the display's.
-            // Without it they get DisplayMetrics.DENSITY_DEVICE (ro.sf.lcd_density, unset here: 160) and an image drawable that
-            // scales by density draws them at half size on a 320 dpi window (YouTube's like, dislike and comment icons).
             // resizeableActivity=false: Android keeps such an app's window at its size and scales it
             // (size compatibility mode) instead of resizing it, so a maximized host window must not
             // grow the app's surface (the game would keep drawing its first, smaller scene in a corner).
@@ -1755,7 +1784,6 @@ public final class ManagedLauncher {
                     }
                 }
             }
-            Class.forName("android.graphics.Bitmap").getMethod("setDefaultDensity", int.class).invoke(null, (int) metrics[2]);
             long[] display = new long[2];
             error = displaySize(display);
             if (error != 0) throw new IllegalStateException("host display size: " + error);
@@ -1763,13 +1791,7 @@ public final class ManagedLauncher {
             // the display's: Battle Cats sizes its WebView from getMaximumWindowMetrics().
             if (fixedWindow) displays.setMaxBounds(width, height);
             else displays.setMaxBounds((int) display[0], (int) display[1]);
-            // What ActivityThread.handleConfigurationChanged applies: the
-            // process and system resources use the display's density before
-            // the Application and Activity contexts are created.
-            Object resources = Class.forName("android.app.ResourcesManager").getMethod("getInstance").invoke(null);
-            call(resources, "applyConfigurationToResources",
-                    new Class<?>[] {Configuration.class, Class.forName("android.content.res.CompatibilityInfo")},
-                    displays.processConfiguration(), null);
+            applyDisplay();
             windowOpen = true;
             System.out.println("APP_WINDOW_OPEN " + width + "x" + height + " density=" + metrics[2]
                     + " max=" + display[0] + "x" + display[1]);
@@ -1798,9 +1820,6 @@ public final class ManagedLauncher {
         Application application = (Application) call(loaded, "makeApplicationInner",
                 new Class<?>[] {boolean.class, Instrumentation.class}, false, null);
         setField(thread, "mInitialApplication", application);
-        // ActivityThread.setupGraphicsSupport: RenderScript.create throws without it. Before onCreate.
-        Class.forName("android.renderscript.RenderScriptCacheDir").getMethod("setupDiskCache", java.io.File.class)
-                .invoke(null, application.createDeviceProtectedStorageContext().getCodeCacheDir());
         if (diagnostic) checkApplicationRestrictions(application);
         System.out.println("APP_APPLICATION_CREATED " + application.getClass().getName());
         if (play) {
@@ -1860,7 +1879,7 @@ public final class ManagedLauncher {
         // handleBindApplication installs this process's manifest providers
         // before Application.onCreate (SDK startup providers depend on it).
         content.installProviders(thread, application, packageInfo);
-        instrumentation.callApplicationOnCreate(application);
+        startApplication(instrumentation, application);
         System.out.println("APP_APPLICATION_STARTED");
 
         Binder token = new Binder();
@@ -2266,11 +2285,15 @@ public final class ManagedLauncher {
         // Match ActivityThread.main before any SDK can access mainline APIs.
         // systemMain() alone does not initialize their per-process service managers.
         threadType.getMethod("initializeMainlineModules").invoke(null);
+        // ActivityThread.main turns CloseGuard off too: it records a stack for every file and cursor opened. A process forked
+        // from the Zygote starts with it on.
+        Class.forName("dalvik.system.CloseGuard").getMethod("setEnabled", boolean.class).invoke(null, false);
         Looper.prepareMainLooper();
         boolean serviceChild = args.length == 3 && args[0].equals("--service-child");
         if (diagnostic) checkServiceRegistration();
         installServices(serviceChild || inventory);
         serviceRuntime.processes().content(content);
+        serviceRuntime.processes().displays(displays);
         broadcasts.processes(serviceRuntime.processes());
         // Only the session's supervisor capability can start provider processes.
         if (!serviceChild) content.processes(serviceRuntime.processes());
@@ -2341,6 +2364,10 @@ public final class ManagedLauncher {
             ApplicationInfo app = pkg.applicationInfo;
             new File(app.dataDir).mkdirs();
             packages.install(context, pkg); installed = pkg;
+            // The session's display and night mode, as bindApplication carries the global configuration.
+            FrameworkUiMode.setNight(parent.night);
+            displays.adopt(parent.display);
+            applyDisplay();
             Class<?> compat = Class.forName("android.content.res.CompatibilityInfo");
             Object loaded = call(thread, "getPackageInfoNoCheck", new Class<?>[] {ApplicationInfo.class, compat},
                     app, compat.getField("DEFAULT_COMPATIBILITY_INFO").get(null));
@@ -2357,8 +2384,7 @@ public final class ManagedLauncher {
             // the session, then Application.onCreate.
             content.remote(parent);
             content.installProviders(thread, application, pkg);
-            ((Instrumentation) call(thread, "getInstrumentation", new Class<?>[0]))
-                    .callApplicationOnCreate(application);
+            startApplication((Instrumentation) call(thread, "getInstrumentation", new Class<?>[0]), application);
             parent.ready(call(thread, "getApplicationThread", new Class<?>[0]));
             Looper.loop();
             return;
