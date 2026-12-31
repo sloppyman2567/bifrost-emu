@@ -6491,6 +6491,24 @@ class AndroidPathsTests(unittest.TestCase):
         java.unlink()
         self.assertEqual(self.paths.java(), "java")              # an install made without the AppImage
 
+    def test_the_bundled_readelf_and_debugfs_are_found_only_beside_an_installed_tree(self):
+        import asgard
+        tools = self.root.parent / "runtime/tools/bin"
+        java = self.root.parent / "runtime/java/bin/java"  # what marks the AppImage's runtime
+        for tool in (tools / "readelf", tools / "debugfs", java):
+            tool.parent.mkdir(parents=True, exist_ok=True)
+            tool.write_text("#!/bin/sh\n")
+            tool.chmod(0o755)
+        with patch.dict(os.environ, {"PATH": "/nowhere"}):
+            asgard.use_runtime_tools()
+            self.assertEqual(os.environ["PATH"], "/nowhere")     # a checkout uses the host's
+            (self.root / ".asgard-install").write_text("{}")
+            asgard.use_runtime_tools()
+            asgard.use_runtime_tools()                           # added once
+            self.assertEqual(os.environ["PATH"], f"{tools}{os.pathsep}/nowhere")
+            self.assertEqual(shutil.which("readelf"), str(tools / "readelf"))
+            self.assertEqual(shutil.which("debugfs"), str(tools / "debugfs"))
+
     def test_javac_prefers_the_environment_then_the_newest_jdk_off_path(self):
         jvm = Path(self.work.name) / "jvm"
         for name in ("java-8-openjdk", "java-25-openjdk", "java-21-openjdk"):

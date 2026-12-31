@@ -165,7 +165,8 @@ an `EINVAL` extended error. Handle 0 is pinned while its manager endpoint is ope
 Each endpoint is limited to 1,024 live objects, 1,024 live handles, 1,024 outstanding death records,
 64 objects and 64 descriptors per parcel. As in Linux, a handle is freed with its last strong or weak
 reference, and an object once no handle, unanswered `BR_INCREFS`/`BR_ACQUIRE` or one-way call refers
-to it, so the limits count only what is still in use. The 1 MiB transaction budget includes
+to it, so the limits count only what is still in use. The owner is asked to drop a reference
+(`BR_RELEASE`, `BR_DECREFS`) only after it has answered the `BR_INCREFS`/`BR_ACQUIRE` before it. The 1 MiB transaction budget includes
 aligned data, offsets and scatter buffers. The first transaction an endpoint refuses for one of these
 limits prints a `[binder] limits:` line; `BIFROST_BINDER_TRACE=1` prints one for every refusal.
 
