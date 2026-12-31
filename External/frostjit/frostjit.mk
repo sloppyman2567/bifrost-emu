@@ -126,11 +126,12 @@ test-native-simd-helpers:
 	  -o $(OBJDIR)/native_simd_helpers $(LDFLAGS)
 	$(OBJDIR)/native_simd_helpers $(FROST_PREFIX)Tools/CodeGen/native_simd_expected.txt
 
-# The x86-64 code that the JIT makes of common ARM64 code, against the listing in emitted_code.txt. After a change that is
+# The x86-64 instructions that run for common ARM64 code, against the listing in emitted_code.txt. After a change that is
 # meant to alter it, `make emitted-code-update` rewrites the listing (it needs MUSL_CC); commit that with the change.
 FROST_EMITTED := $(FROST_PREFIX)Tests/Host/emitted_code
+FROST_EMITTED_WRAPS := _ZN8arm64emu19make_standalone_jitERNS_6MemoryE _ZN8arm64emu24jit_start_preempt_tickerEv
 $(OBJDIR)/emitted_code: $(FROST_EMITTED).cpp $(FROST_LIB)
-	$(CXX) $(CXXFLAGS) $< $(FROST_LIB) $(LDFLAGS) -ldl -o $@
+	$(CXX) $(CXXFLAGS) $< $(FROST_LIB) $(FROST_EMITTED_WRAPS:%=-Wl,--wrap=%) $(LDFLAGS) -ldl -o $@
 test-emitted-code: $(OBJDIR)/emitted_code
 	@python3 $(FROST_PREFIX)Scripts/Testing/emitted_code.py check $< $(FROST_EMITTED).txt
 emitted-code-update: $(OBJDIR)/emitted_code

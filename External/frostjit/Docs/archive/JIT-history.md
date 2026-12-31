@@ -2,11 +2,21 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## The listing shows the instructions that run, also as in an Android app (2026-12-30)
+
+The first version listed a block up to its last jump, with the slow ways that it jumps over: 119 instructions for taking a free lock, of which 72 run, and LD2-LD4 longer after
+a change that made them run 10 less. The tool now runs each piece twice, the second time with the processor's trap flag set, and lists what ran, of a loop one pass. A third
+column has the hot code with the settings of Bifrost's shared JIT in an Android app. Loops there were translated again at random moments, by the ticker that interrupts them; the
+tool leaves it off, and fails should it ever step through a piece that was translated meanwhile.
+
+Checked with `perf stat` on `frost-run`: a byte copy takes 16.03 instructions a pass (listed: 16), scaling floats 26.15 (26), copying 32 bytes 28.35 (28). The same listing 12 times,
+four of them with every core busy.
+
 ## Atomic and conversion results stay in a register; structure loads skip the page flags (2026-12-30)
 
 The first two items from the listing below. LDXR, STXR, CAS, SWP, the other LSE atomics and FCVT to an integer wrote their result to its stack slot, and
 the next op read it back; now it stays in the register, as LDADD's did. LD2-LD4 looked up the page flags on every run, though their guard already
-reads both ends of the span at fault sites. While software checks are off they now go straight to those reads. The listing shows them 2 longer, as it counts the
+reads both ends of the span at fault sites. While software checks are off they now go straight to those reads. The listing of that day showed them 2 longer, as it counted the
 skipped lookup.
 
 One instruction in a loop on `frost-run`, a 5800X3D, medians of five, instructions and cycles a pass: LD2 .4s 43 to 33 and 9.1 to 7.6, LD3 .8b 95 to 85 and 19.5 to 19.3,

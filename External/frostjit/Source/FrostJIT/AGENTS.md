@@ -616,7 +616,8 @@ A new history section can make an older "not measured" or "next section" line wr
   keyed by vreg or ARM register belongs there, not in an `unordered_map`.
 - A change to the code the JIT makes changes `Tests/Host/emitted_code.txt` too: read what `make test-emitted-code` says got longer,
   run `make emitted-code-update` and commit the listing in the same commit. An entry stands for code that programs really run;
-  add one with a new lowering that matters. It proves neither correctness nor speed.
+  add one with a new lowering that matters, and give it start values (`given`) with which it takes the usual way. It proves neither
+  correctness nor speed, and shows code that did not run only by its size.
 - Run `make verify` and relevant guest regressions after behavior changes. A
   file split also needs a complete link/library build: missing definitions and
   old archive members can evade per-file compilation checks.
