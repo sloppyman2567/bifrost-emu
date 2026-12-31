@@ -22,6 +22,55 @@ public final class ManagedServices extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private int checks;
 
+    /** What `line` prints in the shell, as an app runs it; fails when it takes longer than ten seconds. */
+    private static String shell(String line) {
+        try {
+            return output(line);
+        } catch (java.io.IOException | InterruptedException error) {
+            throw new AssertionError(line, error);
+        }
+    }
+
+    private static String output(String line) throws java.io.IOException, InterruptedException {
+        Process process = new ProcessBuilder("sh", "-c", line).redirectErrorStream(true).start();
+        process.getOutputStream().close();
+        java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+        Thread reader = new Thread(() -> {
+            try (java.io.InputStream input = process.getInputStream()) {
+                byte[] part = new byte[4096];
+                for (int n; (n = input.read(part)) > 0;) output.write(part, 0, n);
+            } catch (java.io.IOException ignored) { }
+        });
+        reader.start();
+        if (!process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) {
+            process.destroyForcibly();
+            throw new AssertionError("The shell command hangs: " + line);
+        }
+        reader.join();
+        return output.toString("UTF-8").trim();
+    }
+
+    /** The image's own programs, in an app: they are found through PATH, see its processes and reach the service manager. */
+    private static void shellCommands() {
+        String[][] checks = {
+                {"ls /system/bin/toybox", "/system/bin/toybox"}, {"getprop ro.build.version.sdk", "35"},
+                {"echo b a | tr ' ' '\\n' | sort | head -n 1", "a"}, {"id -u", String.valueOf(android.os.Process.myUid())},
+                {"echo '6*7' | bc", "42"}, {"echo one two | awk '{print $2}'", "two"}, {"echo hi | bzip2 | bunzip2", "hi"}};
+        for (String[] check : checks) {
+            String answer = shell(check[0]);
+            if (!answer.equals(check[1])) throw new AssertionError(check[0] + ": " + answer);
+        }
+        String processes = shell("ps -A -o PID,NAME");
+        if (!java.util.regex.Pattern.compile("(?m)^\\s*" + android.os.Process.myPid() + "\\s").matcher(processes).find()) {
+            throw new AssertionError("ps doesn't list the app: " + processes);
+        }
+        for (String list : new String[] {"service list", "cmd -l", "dumpsys -l"}) {
+            String answer = shell(list);
+            if (!answer.contains("processinfo")) throw new AssertionError(list + ": " + answer);
+        }
+        System.out.println("SHELL_COMMANDS_OK " + processes.replace('\n', ';'));
+    }
+
     private static void require(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
     }
@@ -444,6 +493,7 @@ public final class ManagedServices extends Activity {
                 state.recycle();
                 check(here.equals(there), "a child starts with " + there + ", the app with " + here);
                 System.out.println("SERVICE_STARTUP_OK " + here);
+                shellCommands();
                 System.out.println("SERVICE_PROCESS_OK");
             } catch (ReflectiveOperationException | android.os.RemoteException error) {
                 throw new AssertionError(error);

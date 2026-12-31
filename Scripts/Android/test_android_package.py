@@ -168,6 +168,7 @@ class BionicCompatibilityTests(unittest.TestCase):
                 after = android_framework.install(root, root / "unused")
                 self.assertEqual(after["files"], {**before["files"], **BIONIC_LINKS,
                                                 'system/bin/sh': android_framework.shell_inventory(),
+                                                **android_framework.command_inventory(),
                                                 **android_framework.shared_library_inventory(),
                                                 **android_framework.media_extractor_inventory(),
                                                 android_framework.PLATFORM_COMPAT: android_framework.platform_compat_inventory()})
@@ -7421,6 +7422,7 @@ class PackageTests(unittest.TestCase):
         self.assertIn("JOB_SCHEDULER_OK", text)
         self.assertIn("SERVICE_PROCESS_OK", text)
         self.assertIn("SERVICE_STARTUP_OK", text)   # a child has the app's temporary folder, screen and density
+        self.assertIn("SHELL_COMMANDS_OK", text)
         self.assertIn("FOREGROUND_SERVICE_OK Foreground", text)
         self.assertIn("FOREGROUND_SERVICE_OK ForegroundRemote", text)
         self.assertIn("REMOTE_RECEIVER_OK", text)

@@ -24,6 +24,8 @@ Many of the Android fixes here come from **frostlinuxdev**, who makes the Nadare
 - **Apps that ask for more memory get it:** 512 MB for their Java code instead of 192 MB.
 - **Android's video decoder no longer stops at random** when your PC is busy.
 - **Parts of an app that run on their own see the same screen as the app.** Pictures they made could come out at half size.
+- **Android's own shell commands are there.** Apps and their scripts can run about 200 of them, such as `ls`, `ps`, `getprop` and `ping`. The Android
+  files Asgard downloads grew by 0.4 MB for that. `ps` lists the app's own processes, as on a phone.
 - **Apps find more of what a phone has:** a touchscreen in the list of features, the installed apps through `pm`, `/etc`, and the folder where older
   apps look for security certificates.
 - **Installing works on a PC without `readelf` or `debugfs`** if you use the AppImage. It brought its own along, but didn't look there.

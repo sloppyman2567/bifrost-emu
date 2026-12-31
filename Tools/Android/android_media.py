@@ -37,11 +37,11 @@ IMAGE_SIZE = 1086466161
 IMAGE_SHA256 = "f13a0caafa4c936ffd79a361402c83591b25fc772bd22e57f44a11a5d706b855"
 # The same image cut down to what setup takes from it (android_pack.py), from a release of its own that every Bifrost
 # version can use. Setup downloads this one, and the whole image only when GitHub fails.
-PACK_REVISION = 1
+PACK_REVISION = 2
 PACK_NAME = f"android-15-files-{PACK_REVISION}.img.xz"
 PACK_URL = f"https://github.com/sloppyman2567/bifrost-emu/releases/download/android-15-files/{PACK_NAME}"
-PACK_SIZE = 342037796
-PACK_SHA256 = "b64990e6af50892a27506407aeaff71b2bf336363c94f44c448099dc5c211ec5"
+PACK_SIZE = 342409260
+PACK_SHA256 = "4bcecc9f75e4f48022faebca802faaa1f0917d5538861e01bf10e3b245606a7d"
 CACHE_ENV = "BIFROST_MEDIA_CACHE"  # where the image is kept, when not the checkout's build/android-media-source
 MAX_SYSTEM_IMAGE = 8 << 30
 # The archive carries no NOTICE of its own; this is the provenance every bundle keeps.

@@ -685,6 +685,14 @@ packages` (`-f`, `-s`, `-3`, `-U` and a name filter) and `pm path PACKAGE` from
 the packages the app process registered, the same ones `PackageManager` returns.
 Other `pm` commands fail with an error.
 
+The image's command-line programs are in `/system/bin` too (`COMMANDS` and `COMMAND_LINKS` in `Tools/Android/android_framework.py`,
+pinned by digest): `toybox` and `toolbox` with the 195 names that link to them, `awk`, `bc`, `bzip2`, `curl`, `ping`, `cmd`, `dumpsys` and
+`service`. `ps` and `pgrep` list the app's own processes. `cmd`, `dumpsys` and `service` wait for the service manager, so outside a
+session they need `--android-services`; they find the services that are registered with it, not those that live in the app's own
+process (`activity`, `package`, `window`), and say that they aren't there. Left out: `logcat` (no log daemon to read from), the
+scripts around `cmd` such as `settings` and `wm`, and what a retail phone doesn't have (`strace`, `sqlite3`). `setprop` can't set a
+property. `test_managed_service_execution` runs some of them in an app.
+
 Before any app code runs, `ManagedLauncher.bindApplicationMetadata` tells ART the package name and data directory and sets the
 Java memory limit, as `ActivityThread.handleBindApplication` does: `dalvik.vm.heapsize` (512 MB) for an app that declares
 `android:largeHeap`, `dalvik.vm.heapgrowthlimit` (192 MB) for the others. Without the data directory ART writes its start-up image

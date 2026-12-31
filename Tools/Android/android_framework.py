@@ -59,6 +59,80 @@ def shell_inventory():
     return {"sha256": SHELL_SHA256, "executable": True}
 
 
+# The image's command-line programs that work here and that a phone has too, which apps and their scripts run (getprop, ls,
+# ps), by digest. Each needs only libraries that are in the runtime. am and pm are Bifrost's own (Guest/Android/Managed).
+COMMANDS = {
+    "toybox": "e307f9cfb3c19a133824806a1286e04e0439b9e849e7f32c62f634b6e667b393",
+    "toolbox": "ac9baf31dbb8db3faf68a757a347689192aaffec9d92d8f388fbfa69226ff947",
+    "awk": "8159939a644f2f7d8f05db161a1b106f7e2ca335da2ddc5076f8d98edae3959e",
+    "bc": "a161ead073c24211d6220c7a999bdc2ca136a379be644b89f45ca40674001090",
+    "bzip2": "a64d18c93b22bc38bbf905d849739a08526faeacbd5f19b475af5c7f9c02bf3b",
+    "cmd": "639101f3f96918fc61b1821cd729cc6a980cfe80b3a63e3d48f15927d6770a6c",
+    "curl": "3f3a039a49c65d4129a6f0541a93c4558376d08ffc6ea3dd584f537fd6525481",
+    "dumpsys": "b91e5b2b67ea26d43e3402dfad4b21e77dbafc167138acc0c46be333a61506e3",
+    "ping": "69afe68d1cd15f532f9020eea0066d796a70a2ba52f627c3acaacc0c87e36c63",
+    "ping6": "e745b645782ac92a167c7ff2216ff2e36f0289378fceaa6596f35d12d5a7058f",
+    "service": "b05e1d6be4aa0c3d3c5fe539d4936e9d44f8bb0d5247e83a2da93c24eb358e47",
+}
+# The names that are links to one of those programs, which looks at the name it was started by.
+COMMAND_LINKS = {
+    "toybox": (
+        "[ acpi base64 basename blkdiscard blockdev brctl cal cat chattr chcon chgrp chmod chown chroot chrt cksum "
+        "clear cmp comm cp cpio cut date dd devmem df diff dirname dmesg dos2unix du echo egrep env expand expr "
+        "fallocate false fgrep file find flock fmt free fsync getconf getenforce getfattr getopt gpiodetect gpiofind "
+        "gpioget gpioinfo gpioset grep groups gunzip gzip head hostname hwclock i2cdetect i2cdump i2cget i2cset "
+        "i2ctransfer iconv id ifconfig inotifyd insmod install ionice iorenice kill killall ln load_policy log logger "
+        "logname losetup ls lsattr lsmod lsof lspci lsusb md5sum memeater microcom mkdir mkfifo mknod mkswap mktemp "
+        "modinfo more mount mountpoint mv nc netcat netstat nice nl nohup nproc nsenter od paste patch pgrep pidof "
+        "pkill pmap printenv printf ps pwd readelf readlink realpath renice restorecon rm rmdir rmmod rtcwake runcon "
+        "sed sendevent seq setenforce setfattr setsid sha1sum sha224sum sha256sum sha384sum sha512sum sleep sort "
+        "split stat strings stty swapoff swapon sync sysctl tac tail tar taskset tee test time timeout top touch tr "
+        "true truncate tty uclampset ulimit umount uname uniq unix2dos unlink unshare uptime usleep uudecode uuencode "
+        "uuidgen vi vmstat watch wc which whoami xargs xxd yes zcat"),
+    "toolbox": "getevent getprop modprobe setprop start stop",
+    "bzip2": "bunzip2 bzcat",
+}
+
+
+def command_inventory():
+    links = {f"system/bin/{name}": {"link": program} for program, names in COMMAND_LINKS.items() for name in names.split()}
+    return links | {f"system/bin/{name}": {"sha256": pin, "executable": True} for name, pin in COMMANDS.items()}
+
+
+def without_commands(files):
+    result = dict(files)
+    for name, expected in command_inventory().items():
+        if name in result and result.pop(name) != expected:
+            raise ValueError(f"Modified Android command: {name}")
+    return result
+
+
+def install_commands(root, image):
+    """Add the image's command-line programs and the links to them, verified against the pins."""
+    missing = []
+    for name, expected in command_inventory().items():
+        target = root / name
+        if not target.exists() and not target.is_symlink():
+            missing.append((target, expected))
+        elif (os.readlink(target) if target.is_symlink() else None) != expected.get("link") or \
+                ("sha256" in expected and digest(target) != expected["sha256"]):
+            raise ValueError(f"Modified Android command: {name}")
+    if not missing:
+        return
+    with tempfile.TemporaryDirectory(prefix=".android-commands-") as directory:
+        for target, expected in missing:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if "link" in expected:
+                target.symlink_to(expected["link"])
+                continue
+            system, _ = image.unpack()
+            staged = Path(directory) / target.name
+            dump(system, f"/system/bin/{target.name}", staged)
+            if digest(staged) != expected["sha256"]: raise ValueError(f"{target.name} differs from the pinned image")
+            staged.chmod(0o755)
+            shutil.copy2(staged, target)
+
+
 # The image's shared libraries: SystemConfig's <library> declarations that name a jar in /system/framework, which an
 # app's <uses-library> resolves against (FrameworkSharedLibraries). name -> (sha256 of
 # /system/etc/permissions/NAME.xml, sha256 of /system/framework/NAME.jar). org.apache.http.legacy left the boot
@@ -199,7 +273,7 @@ def without_shared_libraries(files):
 
 
 def without_shell(files):
-    files = without_media_extractor(without_shared_libraries(without_bionic_links(files)))
+    files = without_commands(without_media_extractor(without_shared_libraries(without_bionic_links(files))))
     if "system/bin/sh" in files and files.pop("system/bin/sh") != shell_inventory():
         raise ValueError("Modified Android shell")
     if PLATFORM_COMPAT in files and files.pop(PLATFORM_COMPAT) != platform_compat_inventory():
@@ -260,6 +334,7 @@ def install_shared_libraries(root, image):
 def install_additions(root, image):
     """The files a tree may lack because it is older than they are: verified, or taken from `image` (SystemImage)."""
     install_shell(root, image)
+    install_commands(root, image)
     install_shared_libraries(root, image)
     install_media_extractor(root, image)
     install_platform_compat(root, image)
@@ -412,7 +487,7 @@ def framework_linker_configuration(apexes, paths):
 
 def in_place_inventory():
     """Manifest entries of the files this version adds to an existing runtime after its image pin."""
-    return {**BIONIC_LINKS, "system/bin/sh": shell_inventory(), **shared_library_inventory(),
+    return {**BIONIC_LINKS, "system/bin/sh": shell_inventory(), **command_inventory(), **shared_library_inventory(),
             **media_extractor_inventory(), PLATFORM_COMPAT: platform_compat_inventory()}
 
 
