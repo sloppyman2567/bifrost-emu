@@ -18,7 +18,7 @@ chmod +x Bifrost-Installer-*-x86_64.AppImage
 
 The default folder is `~/.local`. You don’t need an administrator password there.
 Choose **Bifrost + Asgard** for Android games or **Bifrost** for ARM64 Linux apps only.
-For Android, allow about 7 GB of free space during setup, including a download of about 350 MB.
+For Android, allow about 5 GB of free space during setup, including a download of about 350 MB.
 The installer checks the install folder and the download cache separately if they’re on different drives.
 Updates can reuse files and may need less space.
 

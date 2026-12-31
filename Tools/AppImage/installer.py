@@ -169,12 +169,13 @@ def space_estimate(prefix, asgard):
     """Conservative first-install budgets, in decimal GB. Updates can reuse cached files.
     Combine the budgets only if the destination and staging area share a filesystem.
     """
-    # The bundled runtime takes about 0.5 GB, installed Asgard another 1.4 GB.
-    # Setup also keeps the download, its unpacked image and a staged Android tree. The budget is for the whole LineageOS
-    # image (1.1 GB, 2.4 GB unpacked), which setup takes when GitHub has no pack for it.
+    # The bundled runtime takes about 0.5 GB, installed Asgard another 1.3 GB.
+    # Setup also keeps the download, its unpacked image and a staged Android tree: a first install with the Android pack
+    # peaked at 3.1 GB in all. The whole LineageOS image (1.1 GB, 2.4 GB unpacked), which setup takes when GitHub fails,
+    # needs a little more than this budget.
     locations = [(Path(prefix).expanduser(), 2 if asgard else 0.6)]
     if asgard:
-        locations.append((stage_dir(), 5))
+        locations.append((stage_dir(), 3))
     volumes = {}
     for path, needed in locations:
         parent = path.resolve()

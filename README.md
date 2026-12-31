@@ -33,7 +33,7 @@ Already installed? [Open a game in Asgard](Docs/Players/ANDROID_APK.md).
 
 Download the installer (the file that ends in `x86_64.AppImage`) from the
 [newest release](https://github.com/sloppyman2567/bifrost-emu/releases/latest), allow it to run as a program and open it.
-You'll need x86_64 Linux with glibc 2.38 or newer, a CPU with SSE4.1 and FMA3, and about 7 GB of free space for Android.
+You'll need x86_64 Linux with glibc 2.38 or newer, a CPU with SSE4.1 and FMA3, and about 5 GB of free space for Android.
 [Check requirements or choose another install method](Docs/Players/INSTALL.md).
 
 Drop an APK, APKM, APKS or XAPK into the library, select the game and choose **Open**.
