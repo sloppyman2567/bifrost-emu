@@ -16,7 +16,22 @@ Iterations per second, higher is better, three rounds. The program of December 2
 | Bifrost | 20,525 / 21,865 / 22,298 | 21,865 | 67% |
 | Bifrost, regions on | 21,686 / 21,185 / 21,038 | 21,185 | 65% |
 
-All four, native included, were 2 to 5% below the December 25 medians, and more with regions on (24,385 then). Why was not looked at.
+Native and Waydroid were 3 to 4% below their December 25 medians. Then, Bifrost had 22,934 with quick start off, and 24,141 with it on, as it is by default now.
+
+### Regions, and the build of December 25
+
+The 24,385 with regions on December 25 was with quick start off. With it on, regions added nothing then either (24,274 against 24,141). Seven more rounds
+the same evening, the saved 2.4.0 build and 2.7.0 taking turns, quick start on, 150,000 iterations:
+
+| Build | Regions off | Regions on | Gain from regions, median of the pairs |
+|---|---:|---:|---:|
+| 2.4.0 | 23,249 (20,227–24,280) | 23,073 (22,268–24,155) | −2.2% |
+| 2.7.0 | 22,315 (19,453–22,838) | 21,923 (21,383–22,652) | −2.0% |
+
+2.7.0 was slower in 12 of the 14 pairs, by 4 to 5% going by the medians. It isn't doing more work: `perf stat` counted 674,483 instructions an iteration
+against 669,968 (+0.7%) with quick start, and 671,566 against 671,958 without. In those eight runs neither build was ahead every time, and one build swung
+from 21,066 to 24,237. With quick start on, 2.7.0 had about twice the branch misses (367 and 470 an iteration, against 208 and 171). The cause wasn't
+traced. Two video encoders were running on other cores when the rounds began.
 
 ## The made-up game
 
