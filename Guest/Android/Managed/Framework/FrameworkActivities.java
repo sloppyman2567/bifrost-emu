@@ -199,6 +199,28 @@ final class FrameworkActivities {
         org.json.JSONArray answers = command.optJSONArray("notifications");
         for (int i = 0; answers != null && i < answers.length(); i++)
             notifications.fromDesktop(answers.getJSONObject(i), this);
+        org.json.JSONArray links = command.optJSONArray("links");
+        for (int i = 0; links != null && i < links.length(); i++) openLink(links.getString(i));
+    }
+
+    // A link the desktop hands back, as a browser on the device starts it: an implicit VIEW that only the app's exported
+    // BROWSABLE Activities answer. It can carry a sign-in code, so the log does not show it.
+    private void openLink(String link) throws Exception {
+        String own = application.getPackageName();
+        Intent intent = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE)
+                .setPackage(own).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        ActivityInfo target = null;
+        for (android.content.pm.ResolveInfo found
+                : application.getPackageManager().queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY))
+            if (target == null && found.activityInfo.exported) target = found.activityInfo;
+        if (target == null) {
+            System.out.println("APP_LINK_UNRESOLVED");
+            return;
+        }
+        System.out.println("APP_LINK_OPENED " + target.name);
+        comeForward(null);
+        intent.setComponent(new ComponentName(own, target.name));
+        start(new Object[] {null, own, null, intent, null, null, null, -1, 0, null, null});
     }
 
     FrameworkActivities(Map<IBinder, Integer> orientations, FrameworkDisplay displays,

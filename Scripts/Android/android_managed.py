@@ -1685,6 +1685,7 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
                 settings=None if metadata.get("system") else app, notifier=notifier, document_export=document_export,
                 document_import=document_import)))
             process_session.task_control = process_host.task
+            process_session.link_control = process_host.open_link
             environment = process_host.environment
             command[1:1] = ["--android-binder-broker", process_host.socket]
             services.enter_context(closing(LogdReceiver(guest_root, sink)))

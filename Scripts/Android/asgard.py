@@ -531,6 +531,7 @@ COMMANDS = {
     "status": "whether an app is running",
     "stop": "stop an app",
     "resume": "bring a backgrounded app back",
+    "open-link": "give a link from the browser to the running app it belongs to",
     "logs": "the end of an app's session log",
     "config": "show or change an app's saved settings",
     "uninstall": "remove an app with its code and all its data",

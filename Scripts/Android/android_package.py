@@ -844,8 +844,14 @@ def update_desktop(state, package=None):
         return
     try:
         android_desktop.sync(state, installed_apps(state, only=package, sessions=False), only=package)
+        register_links(state)
     except (OSError, ValueError, TypeError) as error:
         print(f"Menu entry not updated: {error}", file=sys.stderr)
+
+
+def register_links(state):
+    import android_links
+    android_links.register(state, ROOT / "Tools/android-tools/aapt2")
 
 
 def register_session(state, package, session_id):
@@ -861,6 +867,11 @@ def register_session(state, package, session_id):
     except (OSError, ValueError, TypeError) as error:
         print(f"Desktop identity not updated: {error}", file=sys.stderr)
     enter_app_scope(android_desktop.desktop_id(package), session_id)
+    try:
+        # After the scope: reading a manifest starts a child.
+        if android_desktop.enabled(state): register_links(state)
+    except (OSError, ValueError, TypeError) as error:
+        print(f"Links not registered: {error}", file=sys.stderr)
 
 
 def installed_apps(state, *, only=None, sessions=True):
@@ -1259,6 +1270,8 @@ def main():
         if name == "logs":
             command.add_argument("--lines", type=int, default=80)
             command.add_argument("--logd", action="store_true")
+    link = commands.add_parser("open-link", help="give a link from the browser to the running app it belongs to (the desktop calls this)")
+    link.add_argument("url")
     compatibility = commands.add_parser("compat", help="show the documented compatibility status of tested apps")
     compatibility.add_argument("package", nargs="?", help="package name, or an .apk file to read it from")
     compatibility.add_argument("--aapt2", type=Path, default=ROOT / "Tools/android-tools/aapt2")
@@ -1350,7 +1363,9 @@ def main():
             if args.default:
                 android_desktop.set_default(args.state_root, args.default == "on")
             if args.remove:
+                import android_links
                 removed = android_desktop.remove_all(args.state_root)
+                android_links.remove(args.state_root)
                 print(f"Removed {len(removed)} desktop records from {android_desktop.applications_dir()}")
             else:
                 written, removed = android_desktop.sync(args.state_root, installed_apps(args.state_root, sessions=False))
@@ -1392,6 +1407,10 @@ def main():
                 if args.command == "status" and value.get("bionic_time"):
                     reason = value.get("bionic_time_fallback")
                     print("Android time conversion: " + value["bionic_time"] + (f" (fallback: {reason})" if reason else ""))
+            return 0
+        if args.command == "open-link":
+            import android_links
+            print("Given to " + android_links.open_link(args.state_root, args.url))
             return 0
         if args.command == "config":
             return configure(args)

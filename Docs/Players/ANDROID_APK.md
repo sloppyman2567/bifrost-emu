@@ -113,6 +113,12 @@ Sign-in is experimental. Choose **Google account… → Sign in with Google…**
 If access is off, a Play Games sign-in request can be cancelled without opening a window or pausing the game.
 Asgard stores the sign-in unencrypted. Keep your Android data folder private.
 
+### Signing in through the browser
+
+Some games open their sign-in page in your browser. When you finish, the browser asks whether to open a link with
+**Android app on Bifrost**. Allow it, and keep the game running until it has the sign-in.
+If nothing comes back, another program may be chosen for that game's links in your desktop's default applications.
+
 ## Compatibility status
 
 [Find your game](COMPATIBILITY.md) or run `asgard compat`. The badge describes the version someone tried.

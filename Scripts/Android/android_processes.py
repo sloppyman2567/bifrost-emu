@@ -409,6 +409,7 @@ class ProcessHost:
         self.activity_finished = activity_finished
         self.task_session, self.state = task_session, state
         self.task_visible = None
+        self.links = deque(maxlen=8)  # from the desktop, for the app's next poll_task
         self.home_active = False
         self.packages = None  # what `pm` reports; the app process registers it before its own code runs
         self.last_url = [-SAME_LINK_WINDOW, None]
@@ -560,6 +561,10 @@ class ProcessHost:
         with self.lock:
             self.task_visible = visible
             if visible: self.home_active = False
+
+    def open_link(self, url):
+        """Queue a link for the app (android_links has checked it)."""
+        with self.lock: self.links.append(url)
 
     def home(self):
         if self.state is None: raise ValueError('HOME is unavailable outside an app session')
@@ -774,6 +779,8 @@ class ProcessHost:
                 response = self.activity_finished()
             elif request['operation'] == 'open_url':
                 response = open_url(request['url'], self.last_url, activation=request.get('activation'))
+                # A sign-in's link comes back to the app that opened the browser last (android_links).
+                if self.task_session is not None: self.task_session.update(browser_opened_at=time.time())
             elif request['operation'] == 'open_media':
                 if self.media_destinations is None:
                     raise ValueError('Saving files to the host is unavailable')
@@ -848,6 +855,9 @@ class ProcessHost:
                 with self.lock:
                     response = {} if self.task_visible is None else dict(visible=self.task_visible)
                     self.task_visible = None
+                    if self.links:
+                        response['links'] = list(self.links)
+                        self.links.clear()
                 # What the user did with the app's notifications on the desktop.
                 if self.notifier is not None and (answers := self.notifier.answers()): response['notifications'] = answers
             elif request['operation'] == 'task_state':

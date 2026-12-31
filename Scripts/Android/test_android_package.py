@@ -6974,6 +6974,13 @@ class PackageTests(unittest.TestCase):
             component += f'<activity android:name="{activity}$Main" android:exported="false"/>'
         if managed == "ManagedNotifications" and not split:
             component += f'<activity android:name="{activity}$Detail" android:exported="false"/>'
+        if managed == "ManagedLinks" and not split:
+            # As a game that signs in through the browser declares it.
+            component = component.replace(f'<activity android:name="{activity}"',
+                                          f'<activity android:name="{activity}" android:launchMode="singleTask"')
+            component = component.replace("</activity>", """<intent-filter><action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="bifrostfixture" android:host="auth"/></intent-filter></activity>""")
         if managed == "ManagedActivities" and not split:
             component += f'<activity android:name="{activity}$Second" android:exported="false"/>'
             component += (f'<activity android:name="{activity}$Translucent" android:exported="false" '
@@ -7682,6 +7689,42 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(text.count("APP_TASK_FOREGROUND"), 2, text[-12000:])
         # A game keeps the desktop's screen on, but not while it waits in the background.
         self.assertEqual(re.findall(r"APP_AWAKE (\w+)", text), ["game", "no", "game", "no", "game"])
+
+    def test_managed_link_reaches_the_running_app(self):
+        """A link the desktop hands back: to the matching Activity, with the window in front; one nothing matches is dropped."""
+        import threading
+        import android_links
+        state = self.work / "links-state"
+        bundle = self.work / "links.apkm"
+        with zipfile.ZipFile(bundle, "w") as archive:
+            archive.write(self.apk("links", managed="ManagedLinks"), "base.apk")
+            archive.write(self.split, "split.apk")
+        self.install(bundle, state)
+        self.enterContext(patch.dict(os.environ, {"XDG_DATA_HOME": str(self.work / "links-data")}))
+        self.enterContext(patch("android_launcher.activate_launcher"))
+        self.assertIn("MimeType=x-scheme-handler/bifrostfixture;",
+                      android_links.register(state, self.tools / "aapt2").read_text().splitlines())
+        errors, done = [], threading.Event()
+        log = state / "org.bifrost.fixture/managed/last-run.log"
+        def desktop():
+            try:
+                deadline = time.monotonic() + 60
+                while not (log.is_file() and "APP_TASK_BACKGROUND" in log.read_text(errors="replace")):
+                    if done.wait(0.1) or time.monotonic() > deadline: raise AssertionError("The app did not hide itself")
+                android_links.open_link(state, "bifrostfixture://elsewhere/x?code=wrong")
+                android_links.open_link(state, "bifrostfixture://auth/x?code=right")
+            except Exception as error: errors.append(error)
+        worker = threading.Thread(target=desktop, daemon=True)
+        worker.start()
+        try: status = package.launch("org.bifrost.fixture", state, ARGS.emu.resolve(), timeout=90)
+        finally: done.set(); worker.join(5)
+        text = log.read_text()
+        self.assertEqual((errors, status), ([], 0), text[-20000:])
+        self.assertEqual(re.findall(r"LINK_.*|APP_LINK_\w+|APP_TASK_\w+", text),
+                         ["LINK_CREATED null", "APP_TASK_BACKGROUND", "APP_LINK_UNRESOLVED", "APP_LINK_OPENED", "APP_TASK_FOREGROUND",
+                          "LINK_RECEIVED android.intent.action.VIEW right browsable=true"])
+        # The log names no link: it can carry a sign-in code.
+        self.assertNotIn("code=", text)
 
     def test_managed_dialog_and_popup_windows(self):
         state = self.work / "dialog-state"

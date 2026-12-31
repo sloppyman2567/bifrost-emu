@@ -363,7 +363,7 @@ def session_log(session):
 ACTIVE = ("preparing", "running", "stopping")
 
 
-def control(app, operation="status"):
+def control(app, operation="status", **fields):
     path = app / "managed/session.json"
     if not path.is_file(): return {"state": "stopped"}
     saved = json.loads(path.read_text())
@@ -372,7 +372,7 @@ def control(app, operation="status"):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
             client.settimeout(1)
             client.connect(saved["socket"])
-            client.sendall(json.dumps({"operation": operation, "token": saved["token"]}).encode() + b"\n")
+            client.sendall(json.dumps(dict(fields, operation=operation, token=saved["token"])).encode() + b"\n")
             data = client.makefile("rb").readline(65537)
             if len(data) > 65536: raise ValueError("Oversized session reply")
             reply = json.loads(data)
@@ -594,6 +594,7 @@ class Session:
     def __init__(self, app, package, uid, session_id=None):
         self.app = app
         self.task_control = None
+        self.link_control = None  # gives the app a link from the desktop (android_links)
         self.id = session_id or uuid.uuid4().hex
         if not SESSION_ID.fullmatch(self.id):
             raise ValueError("Invalid session ID")
@@ -657,7 +658,7 @@ class Session:
                     client.settimeout(1)
                     _, uid, _ = struct.unpack("3i", client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
                     if uid != os.getuid(): continue
-                    request = json.loads(client.makefile("rb").readline(4097))
+                    request = json.loads(client.makefile("rb").readline(16385))  # an open_link carries a link
                     if not hmac.compare_digest(str(request.get("token", "")), self.data["token"]): continue
                     if request.get("operation") == "stop": self.stop.set()
                     elif request.get("operation") == "resume":
@@ -665,6 +666,15 @@ class Session:
                             client.sendall(json.dumps(dict(self.snapshot(), error="Task resume is unavailable")).encode() + b"\n")
                             continue
                         self.task_control(True)
+                    elif request.get("operation") == "open_link":
+                        from android_links import checked
+                        try:
+                            checked(request.get("url"))
+                            if self.link_control is None: raise ValueError("The app cannot take a link yet")
+                            self.link_control(request["url"])
+                        except ValueError as refused:
+                            client.sendall(json.dumps(dict(self.snapshot(), error=str(refused))).encode() + b"\n")
+                            continue
                     elif request.get("operation") != "status": continue
                     client.sendall(json.dumps(self.snapshot()).encode() + b"\n")
                 except (OSError, ValueError): continue
