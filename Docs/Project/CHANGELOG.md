@@ -12,7 +12,7 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 - **Code for sound and pictures runs faster.** Many of the Arm instructions (NEON) that work on several numbers at once took a detour
   through memory. In our made-up game test, the sound and pixel part now runs 2.5 times as fast, and a whole frame takes about 10% less
-  time.
+  time. Built for Android, the same test runs 53% faster than on Waydroid; with 2.6.0 it was 34%.
 - **Encryption and checksums are much faster.** In Android's own crypto library, AES-GCM, which most secure connections use, went from 65
   to about 1,400 MB/s, SHA-256 from about 200 to 1,180 MB/s, and SHA-1 at least doubled. They now run on your processor's own AES and SHA
   instructions. Some older Intel processors have no SHA ones; SHA stays as fast as it was there.

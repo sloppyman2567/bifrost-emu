@@ -124,13 +124,20 @@ for where the results changed and where ARMeilleure led.
 
 ## Android binaries on Bifrost and Waydroid
 
-On [December 25](../archive/perf/android-waydroid-2026-12-25.md#second-race-with-quick-start-the-same-evening), the same ARM64 build of Android CoreMark reached
-**22,934 iterations/s (68% of native)** on Bifrost 2.4.0 and **19,327 (57%)** on Waydroid's `libndk_translation`: Bifrost was 19% ahead.
-With JIT regions on, which is an option, it reached **24,385 (72%)**, 26% ahead. With four threads the lead was 13%.
+On [December 30](../archive/perf/android-waydroid-2026-12-30.md), the same ARM64 build of Android CoreMark reached **21,865 iterations/s (67% of native)** on
+Bifrost 2.7.0 and **18,521 (57%)** on Waydroid's `libndk_translation`: Bifrost was 18% ahead. JIT regions, which are an option, made no clear difference (21,185).
 The two translators use different loaders and Bionic libraries, so this doesn't isolate the JIT.
 
-Smaller programs from the same session, in milliseconds (lower is better). The last column has two options on, JIT regions and JIT quick start.
-Quick start was still off by default then:
+Three C programs from the same session, in milliseconds (lower is better). Waydroid won both matrix rows on December 15:
+
+| Program | Waydroid | Bifrost | Bifrost's lead |
+|---|---:|---:|---:|
+| Mixed: hashing, memory, floating point and vectors | 315.6 | 105.1 | 3.0 times as fast |
+| 64×64 matrix products | 230.4 | 182.5 | 26% faster |
+| 128×128 matrix products | 160.1 | 148.3 | 8% faster |
+
+Smaller programs with Bifrost 2.4.0, from [December 25](../archive/perf/android-waydroid-2026-12-25.md#second-race-with-quick-start-the-same-evening), in
+milliseconds (lower is better). The last column has two options on, JIT regions and JIT quick start. Quick start was still off by default then:
 
 | Part | Waydroid | Bifrost | Bifrost, both options on |
 |---|---:|---:|---:|
@@ -150,8 +157,8 @@ Quick start was still off by default then:
 | Vector multiply, then add | 0.541 | 1.085 | 1.085 |
 | Allocating and freeing memory | 5.582 | 13.89 | 11.49 |
 
-With both options on, Bifrost is faster in 17 of all 27 programs. It's ahead in calls, lookups, sorting, physics, hashing, locks and opening a menu for the
-first time. Waydroid is still ahead on vector and matrix arithmetic, on allocating memory, where it uses its own native allocator, and by a little on
+With both options on, Bifrost was faster in 17 of all 27 programs. It was ahead in calls, lookups, sorting, physics, hashing, locks and opening a menu for the
+first time. Waydroid was ahead on vector and matrix arithmetic, on allocating memory, where it uses its own native allocator, and by a little on
 the very first run of new code. The report has all 27 rows.
 
 Older reports, with other loops: [December 15](../archive/perf/android-frostjit-waydroid-2026-12-15.md) and
@@ -245,22 +252,22 @@ FrostJIT 1.5.5 on `frost-run`, one core of a Ryzen 7 5800X3D, December 30, 2026.
 That's 9.2 times as fast as QEMU. Regions made little difference to the whole frame (838.4). The first frame, which includes translating the code, took 3.1 ms
 against 0.3 ms natively. The sound and pixel loops used to be the weak spot, at 14% of native with FrostJIT 1.5.4. It isn't a real game: it says nothing about FPS.
 
-Built for Android, in Bifrost 2.6.0 and in Waydroid (Android 13, `libndk_translation`), on December 29. This is from before the sound and pixel loops got
-faster. The native build ran inside Waydroid, and each time is the median of five runs:
+Built for Android, in Bifrost 2.7.0 and in Waydroid (Android 13, `libndk_translation`), on December 30. The native build ran inside Waydroid, and each
+time is the median of five runs:
 
 | Part | Native x86-64 | Bifrost | Waydroid | Bifrost's share of native | Waydroid's |
 |---|---:|---:|---:|---:|---:|
-| Objects | 34.2 | 74.7 | 85.6 | 46% | 40% |
-| Collisions | 141.5 | 339.9 | 365.5 | 42% | 39% |
-| Animation | 31.7 | 73.5 | 76.9 | 43% | 41% |
-| Script | 54.9 | 97.0 | 145.8 | 57% | 38% |
-| Draw list | 66.3 | 121.7 | 134.1 | 54% | 49% |
-| Sound and pixels | 16.8 | 127.4 | 310.2 | 13% | 5% |
-| **Whole frame** | **345.0** | **836.1** | **1,117.4** | **41%** | **31%** |
+| Objects | 35.1 | 76.5 | 88.1 | 46% | 40% |
+| Collisions | 145.6 | 343.4 | 376.3 | 42% | 39% |
+| Animation | 32.3 | 75.7 | 78.5 | 43% | 41% |
+| Script | 56.7 | 100.1 | 149.2 | 57% | 38% |
+| Draw list | 66.8 | 125.1 | 139.4 | 53% | 48% |
+| Sound and pixels | 17.5 | 32.8 | 318.7 | 53% | 5% |
+| **Whole frame** | **353.5** | **753.4** | **1,150.7** | **47%** | **31%** |
 
-Bifrost is 34% faster over the whole frame and ahead in every part, most in the hot loops (2.4 times) and the script (1.5 times). The first frame took
-2.4 ms against 3.9. With regions on, the whole frame took 830.7. The two use different loaders and Bionic libraries, NDK r30 built the programs at `-O2`,
-and Bifrost's disk cache was off.
+Bifrost is 53% faster over the whole frame and ahead in every part, most in the hot loops (9.7 times) and the script (1.5 times). With 2.6.0 the lead was
+34%, and the hot loops took 127.4. The first frame took 2.4 ms against 4.0. With regions on, the whole frame took 759.0. The two use different loaders and
+Bionic libraries, NDK r30 built the programs at `-O2`, and Bifrost's disk cache was off.
 
 To run it: `make cross SRC=Tests/Apps/bench_game.c OUT=Tests/Apps/bench_game.elf`, then `Scripts/Bench/run_benchmarks.py --bench game`. That builds
 it with GCC 11, which writes much slower pixel code than Clang, so don't compare it with this table.
