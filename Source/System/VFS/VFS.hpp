@@ -252,6 +252,15 @@ public:
         family_tasks_provider_ = std::move(tasks);
         family_status_provider_ = std::move(status);
     }
+    // The processes this one sees in /proc, and what one of them reads in a /proc/self file (GuestDebugger::process_file).
+    void set_process_providers(std::function<std::vector<int>()> list, std::function<bool(int, const std::string&, std::string&)> file) {
+        process_list_provider_ = std::move(list);
+        process_file_provider_ = std::move(file);
+    }
+    // This process's /proc/self/{stat,statm,cmdline,comm} or the path behind exe, for the others.
+    std::string own_process_file(const std::string& file) const;
+    // The program of the process that `path`, a /proc/<pid>/exe, names; false if this process can't see it.
+    bool process_exe(const std::string& path, std::string& program) const;
     void set_debug_status_provider(std::function<bool(int, std::string&)> cb) {
         debug_status_provider_ = std::move(cb);
     }
@@ -393,6 +402,8 @@ private:
     std::function<bool(int, std::string&)> debug_status_provider_;
     std::function<std::vector<int>(int)> family_tasks_provider_;
     std::function<bool(int, int, std::string&)> family_status_provider_;
+    std::function<std::vector<int>()> process_list_provider_;
+    std::function<bool(int, const std::string&, std::string&)> process_file_provider_;
     int self_pid_ = 1;
     ::arm64emu::FrostGraphics* gfx_ = nullptr;
     ::arm64emu::Audio* audio_ = nullptr;

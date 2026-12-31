@@ -51,6 +51,16 @@ struct Task {
     uint8_t siginfo[128]{};
     char name[16]{};
 };
+// One process's question for another one's /proc file. An unanswered one ends at `expires`, whoever asked.
+struct FileQuestion {
+    int pid = 0;             // who is asked; 0: free
+    uint32_t serial = 0;     // tells the questions apart
+    int64_t expires = 0;     // steady_clock, in ms: the host's processes share it
+    bool answered = false;
+    char file[16]{};
+    unsigned size = 0;
+    char text[4096];
+};
 struct Shared {
     pthread_mutex_t mutex;
     std::atomic<unsigned> count{0};
@@ -58,6 +68,7 @@ struct Shared {
     std::atomic<bool> forked{false};
     std::atomic<bool> affinity_used{false};
     Task tasks[kTasks];
+    FileQuestion question;
 };
 struct Lock {
     pthread_mutex_t* mutex;
@@ -84,6 +95,10 @@ void wake(Shared* shared) {
     ::syscall(SYS_futex, &shared->epoch, 1 /* FUTEX_WAKE, process-shared */, INT32_MAX, nullptr, nullptr, 0);
 }
 constexpr timespec kPause{0, 10 * 1000 * 1000};
+constexpr int64_t kAnswerTime = 200;  // ms a process has to answer a FileQuestion
+int64_t steady_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 void pause(Shared* shared, uint32_t epoch) {
     ::syscall(SYS_futex, &shared->epoch, 0 /* FUTEX_WAIT */, epoch, &kPause, nullptr, 0);
 }
@@ -200,6 +215,25 @@ struct GuestDebugger::Impl {
         int group = selector == 0 ? emu.vfs().process_ids().pgid : -selector;
         return emu.vfs().process_ids().pid == 1 ? t.pgid == group : ::getpgid(t.host_pid) == group;  // it can change
     }
+    // Another process of the family wants to read one of this process's /proc files.
+    void answer_question(int self) {
+        std::string file;
+        uint32_t serial;
+        {
+            Lock lock(shared);
+            const auto& q = shared->question;
+            if (q.pid != self || q.answered) return;
+            file = q.file; serial = q.serial;
+        }
+        const std::string text = emu.vfs().own_process_file(file);
+        Lock lock(shared);
+        auto& q = shared->question;
+        if (q.pid != self || q.serial != serial) return;  // too late: the asker left
+        q.size = static_cast<unsigned>(std::min(text.size(), sizeof(q.text)));
+        memcpy(q.text, text.data(), q.size);
+        q.answered = true;
+        wake(shared);
+    }
     void start_service() {
         if (service) return;
         // A signal sent to the process is for the guest's threads, so this thread never takes one. Passed on from here, a SIGCHLD could
@@ -256,6 +290,7 @@ struct GuestDebugger::Impl {
                     emu.wake_all_futexes();
                     for (int tid : kicks) ::syscall(SYS_tgkill, self, tid, Emulator::KICK_SIGNAL);
                 }
+                answer_question(self);
                 pause(shared, epoch);
             }
         });
@@ -790,6 +825,62 @@ std::vector<int> GuestDebugger::process_tasks(int pid) const {
     }
     std::sort(tids.begin(), tids.end(), [pid](int a, int b) { return (a == pid) != (b == pid) ? a == pid : a < b; });
     return tids;
+}
+std::vector<int> GuestDebugger::visible_processes() const {
+    auto pids = group_members(-1);
+    if (impl_->emu.android_runtime()) {
+        auto& d = *impl_; Lock lock(d.shared);
+        pids.erase(std::remove_if(pids.begin(), pids.end(), [&](int pid) {
+            for (unsigned i = 0; i < d.shared->count; ++i) {
+                const auto& t = d.shared->tasks[i];
+                if (t.host_pid == pid && t.state != kExited) return t.uid != d.emu.vfs().process_uid();
+            }
+            return true;
+        }), pids.end());
+    }
+    std::sort(pids.begin(), pids.end());
+    return pids;
+}
+bool GuestDebugger::process_file(int pid, const std::string& file, std::string& text) const {
+    const auto pids = visible_processes();
+    if (std::find(pids.begin(), pids.end(), pid) == pids.end() || dead_process(pid)) return false;
+    auto& shared = *impl_->shared;
+    auto& q = shared.question;
+    uint32_t serial = 0;
+    for (const int64_t give_up = steady_ms() + 2 * kAnswerTime;;) {
+        const uint32_t epoch = shared.epoch.load(std::memory_order_acquire);
+        {
+            Lock lock(&shared);
+            const int64_t now = steady_ms();
+            if (serial && q.serial != serial) return false;  // expired, and someone else asked since
+            if (serial && q.answered) {
+                text.assign(q.text, q.size);
+                q.pid = 0;
+                wake(&shared);
+                return true;
+            }
+            if (serial ? now >= q.expires : now >= give_up) {
+                if (serial) q.pid = 0;
+                return false;
+            }
+            if (!serial && (!q.pid || now >= q.expires)) {
+                serial = ++q.serial ? q.serial : ++q.serial;
+                q.pid = pid; q.answered = false; q.expires = now + kAnswerTime;
+                snprintf(q.file, sizeof(q.file), "%s", file.c_str());
+                wake(&shared);
+                continue;
+            }
+        }
+        pause(&shared, epoch);
+    }
+}
+void GuestDebugger::set_credentials() {
+    auto& d = *impl_; Lock lock(d.shared);
+    for (unsigned i = 0; i < d.shared->count; ++i) {
+        auto& t = d.shared->tasks[i];
+        if (t.host_pid != ::getpid()) continue;
+        t.uid = d.emu.vfs().process_uid(); t.gid = d.emu.vfs().process_gid();
+    }
 }
 bool GuestDebugger::status(int tid, std::string& text, int pid) const {
     auto& d = *impl_; Lock lock(d.shared);

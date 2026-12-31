@@ -81,6 +81,13 @@
 - `/proc/<pid>/task` of another process in the fork family comes from the debugger's shared table (`GuestDebugger::process_tasks`):
   its guest threads, each with `status` and `comm`. Look threads up by process and tid, because worker tids can repeat between
   processes. Any other pid stays denied in a sandbox. `test_proc_child_task` covers it.
+- `/proc` lists the fork family's processes (`GuestDebugger::visible_processes`); an Android app sees only those with its own
+  user id, as Android mounts `/proc` with `hidepid=2`. Another process's `stat`, `statm`, `cmdline`, `comm` and the target of `exe` are its
+  own `/proc/self` answers: `GuestDebugger::process_file` puts a question in the shared table and that process's service thread answers
+  through `own_process_file` (4 KiB at most, 200 ms, one question at a time; a stopped process doesn't answer: ESRCH). Never read the
+  host's files for them. `stat` and `open` of another process's `exe` still give the caller's own program.
+- Files and folders under `/proc/<pid>` belong to `process_uid`, the rest of `/proc` to root. A path relative to a served `/proc` folder
+  resolves by the folder's name, because it has no host descriptor (`open_guest_path`, `stat_proc_path`). `test_proc_processes` covers all this.
 - The maps provider returns a shared immutable list (`Yggdrasil::MapList`) that stays the same object until the guest's
   mappings, `brk` or the stack/vdso ranges change, and `/proc/self/maps` keeps the text built from the last list. Both
   caches are guarded by locks that `Emulator::fork_guest` does not hold, so they are only try-locked: a failed try means

@@ -466,6 +466,7 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
             if (target != current) {
                 if (user) emu.vfs().specialize_uid(target);
                 else emu.vfs().specialize_gid(target);
+                emu.debugger().set_credentials();
             }
             ret_host(0); return 0;
         }

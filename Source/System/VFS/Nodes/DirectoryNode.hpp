@@ -67,6 +67,10 @@ public:
         st->st_mode = S_IFDIR | 0755;
         st->st_size = static_cast<off_t>(entries_.size());
         st->st_nlink = 2;
+        if (has_proc_identity()) {
+            st->st_mode = S_IFDIR | 0555;
+            st->st_size = 0;
+        }
         return 0;
     }
     bool is_dir() const override { return true; }

@@ -22,6 +22,7 @@
 #include "System/Core/GuestMemoryView.hpp"
 #include <sstream>
 #include <algorithm>
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -151,6 +152,27 @@ static std::vector<DirNode::Entry> proc_self_entries() {
         {"task",    0x4 /*DT_DIR*/},
     };
 }
+// A path under another process's /proc/<pid>, split into the pid and the rest ("" or "/stat"); 0 for any other path.
+static int split_process_path(const std::string& path, std::string& rest) {
+    int pid = 0, used = 0;
+    if (path.size() < 7 || path[6] < '0' || path[6] > '9' || sscanf(path.c_str(), "/proc/%9d%n", &pid, &used) != 1) return 0;
+    if (path.size() != static_cast<size_t>(used) && path[used] != '/') return 0;
+    rest = path.substr(used);
+    return pid;
+}
+std::string Yggdrasil::own_process_file(const std::string& file) const {
+    if (file == "stat") return proc_stat_text();
+    if (file == "statm") return proc_statm_text();
+    if (file == "cmdline") return cmdline_provider_ ? cmdline_provider_() : elf_path_ + '\0';
+    if (file == "comm") return (comm_provider_ ? comm_provider_() : std::string()) + '\n';
+    if (file == "exe") return elf_path_;
+    return {};
+}
+bool Yggdrasil::process_exe(const std::string& path, std::string& program) const {
+    std::string rest;
+    const int pid = split_process_path(path, rest);
+    return pid && process_file_provider_ && process_file_provider_(pid, "exe", program);
+}
 // ── Yggdrasil::open_procfs ────────────────────────────────────────────
 std::unique_ptr<Node> Yggdrasil::open_procfs(const std::string& requested,
                                              int flags, mode_t mode,
@@ -164,7 +186,7 @@ std::unique_ptr<Node> Yggdrasil::open_procfs(const std::string& requested,
     }
     // /proc/self/exe follows the real executable's identity, or presents
     // its existing symlink node for O_PATH|O_NOFOLLOW.
-    if (node && !is_proc_exe_path(path)) node->set_proc_identity(path);
+    if (node && !is_proc_exe_path(path)) node->set_proc_identity(path, process_uid_, process_gid_);
     return node;
 }
 
@@ -388,6 +410,23 @@ std::unique_ptr<Node> Yggdrasil::resolve_procfs(const std::string& path,
             return nullptr;
         }
     }
+    // ── /proc/<pid> of another process that this one may see ────────
+    // The process itself says what is in its files; status and task, above, come from the family's table.
+    if (std::string rest; const int pid = process_list_provider_ ? split_process_path(path, rest) : 0) {
+        const auto pids = process_list_provider_();
+        if (std::find(pids.begin(), pids.end(), pid) != pids.end()) {
+            if (rest.empty())
+                return serve_dir(path, {{"cmdline", 0x1 /*DT_REG*/}, {"comm", 0x1}, {"exe", 0x2 /*DT_LNK*/}, {"stat", 0x1},
+                                        {"statm", 0x1}, {"status", 0x1}, {"task", 0x4 /*DT_DIR*/}}, flags);
+            if (rest == "/stat" || rest == "/statm" || rest == "/cmdline" || rest == "/comm") {
+                if ((flags & O_ACCMODE) != O_RDONLY) { *err_out = -EACCES; return nullptr; }
+                std::string text;
+                if (flags & O_PATH || process_file_provider_(pid, rest.substr(1), text)) return serve_static(text, flags);
+                *err_out = -ESRCH;  // it ended meanwhile, or it is stopped and can't answer
+                return nullptr;
+            }
+        }
+    }
     // Guest memory and its page flags, over the guest's own address space (not the host's).
     if (path == "/proc/self/mem" || path == "/proc/self/pagemap") {
         const bool mem = path == "/proc/self/mem";
@@ -398,7 +437,11 @@ std::unique_ptr<Node> Yggdrasil::resolve_procfs(const std::string& path,
     }
     // Directory listings.
     if (path == "/proc" || path == "/proc/") {
-        return serve_dir("/proc", proc_entries(), flags);
+        auto entries = proc_entries();
+        std::vector<int> pids = process_list_provider_ ? process_list_provider_() : std::vector<int>{};
+        if (std::find(pids.begin(), pids.end(), self_pid_) == pids.end()) pids.insert(pids.begin(), self_pid_);
+        for (int pid : pids) entries.push_back({std::to_string(pid), 0x4 /*DT_DIR*/});
+        return serve_dir("/proc", std::move(entries), flags);
     }
     if (path == "/proc/self" || path == "/proc/self/") {
         return serve_dir("/proc/self", proc_self_entries(), flags);

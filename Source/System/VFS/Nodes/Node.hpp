@@ -57,12 +57,17 @@ public:
         for (unsigned char c : path) { h ^= c; h *= 1099511628211ULL; }
         return h | 0x8000000000000000ULL;
     }
-    void set_proc_identity(const std::string& path) {
+    // `uid` and `gid` are the guest's: what a process's own files belong to.
+    void set_proc_identity(const std::string& path, uint32_t uid, uint32_t gid) {
+        proc_uid_ = uid; proc_gid_ = gid;
         proc_inode_ = synthetic_inode(path);
         proc_mode_ = path == "/proc/self/auxv" || path == "/proc/self/environ" ? 0400
                      : path == "/proc/sys/kernel/hostname"                     ? 0644
                                                                                : 0444;
-        proc_root_owned_ = path.compare(0, 11, "/proc/self/") != 0;
+        // A process's directory and the files in it belong to its user.
+        const bool process = path == "/proc/self" || path.compare(0, 11, "/proc/self/") == 0 ||
+                             (path.size() > 6 && path[6] >= '0' && path[6] <= '9');
+        proc_root_owned_ = !process;
     }
     bool has_proc_identity() const { return proc_inode_ != 0; }
     // What Linux reports for the procfs file, for nodes whose backing object has a mode and owner of its own.
@@ -73,6 +78,7 @@ public:
         if (r == 0 && proc_inode_) {
             st->st_dev = 0;
             st->st_ino = proc_inode_;
+            if (!proc_root_owned_) { st->st_uid = proc_uid_; st->st_gid = proc_gid_; }
         }
         return r;
     }
@@ -144,5 +150,6 @@ private:
     uint64_t proc_inode_ = 0;
     mode_t proc_mode_ = 0444;
     bool proc_root_owned_ = false;
+    uint32_t proc_uid_ = 0, proc_gid_ = 0;
 };
 } // namespace arm64emu::yggdrasil

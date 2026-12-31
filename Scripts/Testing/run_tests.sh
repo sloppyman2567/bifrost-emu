@@ -580,6 +580,10 @@ UNIT_TESTS=(
     "test_proc_pid_status|Tests/Unit/test_proc_pid_status.elf||10|test_proc_pid_status: ALL PASS"
     # /proc/<pid>/task of a forked child lists its guest threads, each with its status and comm.
     "test_proc_child_task|Tests/Unit/test_proc_child_task.elf||10|test_proc_child_task: ALL PASS"
+    # /proc lists the family's processes and serves each one's stat, statm, cmdline, comm and exe, as ps reads them.
+    "test_proc_processes|Tests/Unit/test_proc_processes.elf||15|test_proc_processes: ALL PASS"
+    # SIOCGIFCONF lists the network interfaces (ifconfig).
+    "test_interface_list|Tests/Unit/test_interface_list.elf||10|test_interface_list: ALL PASS"
     # Guest ptrace ownership, blocked-parent attach, regsets and stepping.
     "test_ptrace|Tests/Unit/test_ptrace.elf||30|ALL PASS"
     # exit_group / fatal default signals from any thread end the process;

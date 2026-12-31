@@ -53,6 +53,13 @@ public:
     bool status(int tid, std::string& text, int pid = 0) const;
     // The live guest threads of process `pid` of this fork family, its leader first; empty if it isn't one.
     std::vector<int> process_tasks(int pid) const;
+    // The processes of this fork family that this one sees in /proc: all of them, or in an Android app those with its own
+    // user id, as Android mounts /proc (hidepid=2).
+    std::vector<int> visible_processes() const;
+    // What process `pid` itself reads in /proc/self/<file> (Yggdrasil::own_process_file), up to 4 KiB of it. Its service
+    // thread answers. False if the process isn't visible, or doesn't answer because it is stopped.
+    bool process_file(int pid, const std::string& file, std::string& text) const;
+    void set_credentials();  // after a Zygote's child took its user id
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

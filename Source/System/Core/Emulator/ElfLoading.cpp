@@ -295,6 +295,9 @@ void Emulator::load_initial_elf(const std::string& path, std::vector<std::string
     vfs_.set_family_task_providers(
         [this](int pid) { return debugger_->process_tasks(pid); },
         [this](int pid, int tid, std::string& text) { return debugger_->status(tid, text, pid); });
+    vfs_.set_process_providers(
+        [this] { return debugger_->visible_processes(); },
+        [this](int pid, const std::string& file, std::string& text) { return debugger_->process_file(pid, file, text); });
     vfs_.set_audio(&audio_);
     // /proc/self/mem: reads and writes of guest memory that fail where it is not mapped.
     vfs_.set_memory_access(

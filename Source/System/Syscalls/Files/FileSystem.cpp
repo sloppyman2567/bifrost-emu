@@ -13,6 +13,7 @@
 #include "System/Syscalls/Syscalls.hpp"
 #include "System/Syscalls/Files/FilesInternal.hpp"
 #include "System/VFS/Nodes/Node.hpp"
+#include "System/VFS/Nodes/DirectoryNode.hpp"
 #include <cerrno>
 #include <climits>
 #include <cstdio>
@@ -146,13 +147,18 @@ std::unique_ptr<yggdrasil::Node> open_guest_path(Emulator& emu, int tid, uint64_
     const std::string& requested, int guest_flags, mode_t guest_mode, int* err) {
     // /proc/thread-self links to /proc/self/task/<caller's TID>.
     static const std::string thread_self_comm = "/proc/thread-self/comm";
-    const std::string path = requested == thread_self_comm
+    std::string path = requested == thread_self_comm
         ? "/proc/self/task/" + std::to_string(tid) + "/comm" : requested;
     auto& vfs = emu.vfs();
     auto& fds = emu.fds();
     const int host_flags = open_flags_to_host(guest_flags);
     // Apply guest umask to the creation mode (kernel behavior).
     const mode_t mode = guest_mode & ~emu.guest_umask();
+    // A served /proc directory has no host descriptor to look in: use its name, as stat does.
+    if (!path.empty() && path[0] != '/') {
+        auto dir = std::dynamic_pointer_cast<yggdrasil::DirNode>(fds.get(static_cast<int>(guest_dirfd)));
+        if (dir && dir->has_proc_identity()) path = path == "." ? dir->name() : dir->name() + "/" + path;
+    }
     if (!path.empty() && path[0] != '/') {
         // Relative path: honor an explicit dirfd. AT_FDCWD keeps the
         // legacy host-cwd behavior; anything else invalid is EBADF.

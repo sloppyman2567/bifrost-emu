@@ -426,11 +426,13 @@ int64_t syscall_fs_paths(Emulator& emu, CPU& cpu, uint64_t num) {
                     ret_host(count);
                     return 0;
                 }
-                if (is_proc_exe_path(path_str)) {
+                if (const std::string link = vfs_.canonical_proc_path(proc_path); is_proc_exe_path(link)) {
                     if (a3 == 0) { ret_err(EINVAL); return 0; }
+                    std::string program = elf_path_;
+                    if (link.compare(0, 11, "/proc/self/") != 0 && !vfs_.process_exe(link, program)) { ret_err(ENOENT); return 0; }
                     // readlink truncates to bufsiz and never appends a NUL.
-                    const size_t count = std::min<size_t>(a3, elf_path_.size());
-                    try { mem_.write(a2, elf_path_.data(), count); }
+                    const size_t count = std::min<size_t>(a3, program.size());
+                    try { mem_.write(a2, program.data(), count); }
                     catch (...) { ret_err(EFAULT); return 0; }
                     ret_host(count);
                     return 0;
