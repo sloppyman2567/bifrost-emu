@@ -66,7 +66,7 @@ Its host harness checks both engines, so the interpreter-only suite skips it.
 with FPCR.DN both clear and set. The runner allows 90 seconds for the full set so
 the interpreter can finish on slower hosts.
 
-The full `run_tests.sh --strict` run for 2.7.0 on 2026-12-30 (an SDL/GL build on a desktop) selected 499 tests with the JIT and 444 with `--no-jit`, which leaves
+The full `run_tests.sh --strict` run for 2.8.0 on 2026-12-31 (an SDL/GL build on a desktop) selected 500 tests with the JIT and 445 with `--no-jit`, which leaves
 out the JIT-only ones. All pass, except `rw_busybox_df` in both modes: `df` exits 1 when a mount denies access, as Docker's `/run/docker/netns` does. `make verify` passed.
 
 Three things about the setup make tests fail that are fine:

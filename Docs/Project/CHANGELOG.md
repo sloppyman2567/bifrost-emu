@@ -8,6 +8,27 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
+## [2.8.0] — Signing in through the browser, games that keep running, and apps that start as on a phone (2026-12-31)
+
+Many of the Android fixes here come from **frostlinuxdev**, who makes the Nadare launcher. Thank you!
+
+- **Signing in through the browser gets back to the game.** A game that opens its sign-in page in your browser waited forever. Now the browser
+  asks to open **Android app on Bifrost**; allow it, and keep the game running until then. Links that another program on your PC handles stay with it.
+- **A game can keep running while you do something else.** By default a game pauses when its window is minimised, fully covered or on another
+  virtual desktop. Turn on **Keep running in the background** in its settings, and the game and its sound go on. It uses as much power
+  as in front, and your screen stays on.
+- **Apps can make temporary files.** Bifrost pointed them to a folder that doesn't exist, so the usual way of making one failed.
+- **Some games that unpack themselves no longer crash at the start.** Bifrost looked for the game's first screen before the game had unpacked it.
+- **Apps that ask for more memory get it:** 512 MB for their Java code instead of 192 MB.
+- **Android's video decoder no longer stops at random** when your PC is busy.
+- **Parts of an app that run on their own see the same screen as the app.** Pictures they made could come out at half size.
+- **Apps find more of what a phone has:** a touchscreen in the list of features, the installed apps through `pm`, `/etc`, and the folder where older
+  apps look for security certificates.
+- **Installing works on a PC without `readelf` or `debugfs`** if you use the AppImage. It brought its own along, but didn't look there.
+- **Copying memory and turning decimal numbers into whole ones is faster.** In our small tests, a loop that copies memory needs 26 to 37% less time
+  a step. We haven't measured a game yet. The CPU core is now **FrostJIT 1.5.6**.
+- A build without SDL2 has OpenGL again.
+
 ## [2.7.0] — Faster sound, picture and encryption code, games with data files, and time played (2026-12-30)
 
 - **Code for sound and pictures runs faster.** Many of the Arm instructions (NEON) that work on several numbers at once took a detour

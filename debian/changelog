@@ -1,3 +1,18 @@
+bifrost-emu (2.8.0) UNRELEASED; urgency=medium
+
+  * Keep flags in the processor in copy loops, and convert floating point to integers in fewer instructions.
+  * Hand a link from the browser to the running app that declares it.
+  * Add the run_in_background setting for an app whose window is out of sight.
+  * Give apps a temporary folder, their data directory, android:largeHeap, the device's features, /etc and pm.
+  * Give service processes the app's screen size, density and night mode.
+  * Load the start Activity's class after the Application ran.
+  * Drop a Binder reference only after the owner confirmed it.
+  * Link the older certificate folder, and keep the launcher's library in /system/lib64.
+  * Find the readelf and debugfs that the AppImage carries.
+  * Build OpenGL without SDL2.
+
+ -- sloppyman2567 <sloppyman2567@users.noreply.github.com>  Thu, 31 Dec 2026 16:32:48 -0500
+
 bifrost-emu (2.7.0) UNRELEASED; urgency=medium
 
   * Keep vectors in registers for the rest of the common NEON integer instructions.

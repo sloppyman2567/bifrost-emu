@@ -281,6 +281,8 @@ namespace arm64emu {
 //   instruction such as AES, and the optional instructions of Apple's M1; see CHANGELOG.md.
 // 2.6.1 (2026-12-29): Umamusume JP is playable, and Open keeps the focus on its app in the library.
 // 2.7.0 (2026-12-30): the common NEON integer instructions work in registers and AES runs on the host's own instructions.
-constexpr const char* VERSION  = "2.7.0";
+// 2.8.0 (2026-12-31): Android apps start with what a phone gives them (temporary files, memory limit, data directory, features),
+//   links from the browser reach the app, and an app can keep running in the background; see CHANGELOG.md.
+constexpr const char* VERSION  = "2.8.0";
 constexpr const char* CODENAME = "bifrost-emu";
 } // namespace arm64emu
