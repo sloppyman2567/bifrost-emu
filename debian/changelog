@@ -8,6 +8,7 @@ bifrost-emu (2.8.0) UNRELEASED; urgency=medium
   * Install the image's toybox, toolbox and other commands, and list an app's processes in /proc.
   * Answer SIOCGIFCONF.
   * Tell a game that uses Play Games when its Google sign-in is cancelled.
+  * Give a traced thread its own signal when the tracer exits.
   * Show Android apps Android's file owners, and keep them from listing or changing the folders with every app's data.
   * Give service processes the app's screen size, density and night mode.
   * Load the start Activity's class after the Application ran.

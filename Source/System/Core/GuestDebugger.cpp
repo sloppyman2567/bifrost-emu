@@ -34,6 +34,8 @@ struct Task {
     int dumpable = 1, tracer = 0, tracer_tid = 0, tracer_pid = 0;
     int tracer_slot = -1;
     unsigned state = 0, stepping = 0;
+    // resume_signal is what a stopped thread goes on with, as Linux's exit_code: the signal it stopped with, nothing once the
+    // tracer has waited for the stop, then what PTRACE_CONT says. A tracer that exits leaves it as it is.
     int stop_signal = 0, resume_signal = 0, wait_status = 0;
     uint64_t affinity = 0;
     bool executed = false;
@@ -364,12 +366,14 @@ struct GuestDebugger::Impl {
         t.command = 0;
         t.reply = t.request;
     }
-    int stopped_loop(CPU& cpu, int signo, int code, uint64_t address) {
+    // Returns the signal the thread goes on with. `own_signal` is false for a stop that no signal caused (a request or a single step).
+    int stopped_loop(CPU& cpu, int signo, int code, uint64_t address, bool own_signal) {
         {
             Lock lock(shared);
             Task* t = own(cpu);
             if (!t || !t->tracer) return signo;
             stop_event(shared, *t, signo, code, address);
+            t->resume_signal = own_signal ? signo : 0;
             cpu.excl_tag_valid = false;
         }
         wake(shared);
@@ -519,7 +523,7 @@ bool GuestDebugger::poll(CPU& cpu) {
         else if (task->stepping == 2) { stop = true; signo = SIGTRAP; code = 2 /* TRAP_TRACE */; task->stepping = 0; }
     }
     if (stop) {
-        int injected = d.stopped_loop(cpu, signo, code, signo == SIGTRAP ? cpu.pc : 0);
+        int injected = d.stopped_loop(cpu, signo, code, signo == SIGTRAP ? cpu.pc : 0, false);
         if (injected && cpu.running) {
             { Lock lock(d.shared); task->bypass_signal = true; }
             deliver_signal(d.emu, cpu, d.emu.signals(), injected);
@@ -544,7 +548,12 @@ bool GuestDebugger::signal(CPU& cpu, int& signo, int& code, uint64_t& address) {
         if (!t || !t->tracer) return false;
         if (t->bypass_signal) { t->bypass_signal = false; return false; }
     }
-    signo = d.stopped_loop(cpu, signo, code, address);
+    const int raised = signo;
+    signo = d.stopped_loop(cpu, signo, code, address, true);
+    // Without this line a crash report blames the program for a signal that its debugger chose.
+    if (signo && signo != raised)
+        fprintf(stderr, "[%s] signal %d at pc=0x%llx became signal %d: the process debugging tid %d changed it\n", CODENAME, raised,
+                static_cast<unsigned long long>(cpu.pc), signo, cpu.tid);
     return true;
 }
 int64_t GuestDebugger::ptrace(CPU& cpu, uint64_t request, int tid, uint64_t addr, uint64_t data) {
@@ -794,6 +803,7 @@ bool GuestDebugger::take_wait(int selector, bool stopped, bool exited, bool cons
         tid = t.tid; status = t.wait_status;
         if (consume) {
             t.pending = false;
+            if (t.state == kStopped) t.resume_signal = 0;
             if (t.state == kExited) { t.tracer = t.tracer_tid = t.tracer_pid = 0; t.tracer_slot = -1; }
         }
         return true;

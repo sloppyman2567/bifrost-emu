@@ -124,6 +124,34 @@ static void tracer_death(int exitkill) {
                 WIFEXITED(status) && !WEXITSTATUS(status)),
           exitkill ? "EXITKILL kills tracee when tracer exits" : "tracer exit releases a stopped tracee");
 }
+static volatile sig_atomic_t first, second;
+static void count(int signo) { if (signo == SIGUSR1) ++first; else ++second; }
+// The tracer passes SIGUSR1 on and exits. A SIGUSR2 it has not waited for still reaches the tracee, and never as another SIGUSR1; one it has
+// waited for and not passed on is gone.
+static void tracer_death_signal(int waited) {
+    pid_t victim = fork();
+    if (!victim) {
+        int ready[2], done[2]; pipe(ready); pipe(done);
+        signal(SIGUSR1, count); signal(SIGUSR2, count);
+        pid_t parent = getpid(), tracer = fork();
+        if (!tracer) {
+            int status;
+            if (!byte_read(ready[0]) || ptrace(PTRACE_SEIZE, parent, 0, 0)) _exit(92);
+            byte_write(done[1]);
+            if (waitpid(parent, &status, 0) != parent || !WIFSTOPPED(status) || WSTOPSIG(status) != SIGUSR1 ||
+                ptrace(PTRACE_CONT, parent, 0, (void*)(uintptr_t)SIGUSR1)) _exit(93);
+            if (waited && (waitpid(parent, &status, 0) != parent || !WIFSTOPPED(status) || WSTOPSIG(status) != SIGUSR2)) _exit(94);
+            _exit(0);
+        }
+        prctl(PR_SET_PTRACER, tracer, 0, 0, 0); byte_write(ready[1]);
+        int ok = byte_read(done[0]);
+        raise(SIGUSR1); raise(SIGUSR2);
+        _exit(ok && first == 1 && second == !waited ? 0 : 95);
+    }
+    int status;
+    check(waitpid(victim, &status, 0) == victim && WIFEXITED(status) && !WEXITSTATUS(status),
+          waited ? "tracer exit drops a signal it has seen" : "tracer exit leaves its tracee a signal it has not seen");
+}
 static void attach_parent(void) {
     int ready[2], done[2]; pipe(ready); pipe(done);
     pid_t parent = getpid();
@@ -210,7 +238,8 @@ static void exec_stop(void) {
 int main(int argc, char** argv) {
     if (argc == 2 && !strcmp(argv[1], "--exec-child")) return 37;
     setbuf(stdout, NULL); alarm(20);
-    traceme(); attach_parent(); seize(); tracer_death(0); tracer_death(1); signal_stops(); exec_stop();
+    traceme(); attach_parent(); seize(); tracer_death(0); tracer_death(1); for (int i = 0; i < 20; ++i) tracer_death_signal(0);
+    tracer_death_signal(1); signal_stops(); exec_stop();
     errno = 0;
     check(ptrace(PTRACE_ATTACH, getpid(), 0, 0) == -1 && errno == EPERM, "cannot attach to own thread group");
     if (failures) { printf("%d FAILED\n", failures); return 1; }

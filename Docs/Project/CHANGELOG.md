@@ -36,6 +36,8 @@ Many of the Android fixes here come from **frostlinuxdev**, who makes the Nadare
 - **Copying memory and turning decimal numbers into whole ones is faster.** In our small tests, a loop that copies memory needs 26 to 37% less time
   a step. We haven't measured a game yet. The CPU core is now **FrostJIT 1.5.6**.
 - **The Japanese Umamusume is blocked again.** The game brought its device check back, and the library now says so. The Global version is still listed as playable.
+- **Games that debug themselves no longer crash at random.** Some games start a second process that watches them. When it ended, Bifrost could mix up two
+  signals and end the game, as in Umamusume a few seconds after the start.
 - A build without SDL2 has OpenGL again.
 
 ## [2.7.0] — Faster sound, picture and encryption code, games with data files, and time played (2026-12-30)

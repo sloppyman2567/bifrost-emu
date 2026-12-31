@@ -1,6 +1,6 @@
 # Umamusume: Pretty Derby
 
-Global package: `com.cygames.umamusume` (tested versions 1.35.2 and 1.35.5).
+Global package: `com.cygames.umamusume` (tested versions 1.35.2, 1.35.5 and 1.36.0).
 Status: **playable**, from the user's reports on October 29 and November 1, 2026. The November 1 screenshots show the
 title screen, the home screen and a Career story scene on Bifrost 2.0.0-alpha.3. The [JP client](#the-jp-client)
 is blocked at the moment. On November 25, 2026 the maintainer reports that 1.35.5 works on
@@ -12,6 +12,9 @@ The Global client needs `ro.kernel.qemu` set to 0, or it exits with status 127 b
 ```sh
 python3 Scripts/Android/asgard.py config com.cygames.umamusume property.ro.kernel.qemu 0
 ```
+
+On December 31, 2026, 1.36.0 often crashed about 7 seconds after it started on a test build of Bifrost 2.8.0. That was a bug in
+Bifrost, and it's fixed: when a process that debugs the game ended, a thread could get an earlier signal again instead of the new one.
 
 ## The JP client
 
