@@ -33,6 +33,17 @@ against 669,968 (+0.7%) with quick start, and 671,566 against 671,958 without. I
 from 21,066 to 24,237. With quick start on, 2.7.0 had about twice the branch misses (367 and 470 an iteration, against 208 and 171). The cause wasn't
 traced. Two video encoders were running on other cores when the rounds began.
 
+Then the same with quick start off, 100,000 iterations, seven rounds, no encoders:
+
+| Build | Regions off | Regions on | Gain from regions, median of the pairs | Branch misses an iteration, off / on |
+|---|---:|---:|---:|---:|
+| 2.4.0 | 23,283 (21,901–23,657) | 23,084 (22,095–23,657) | +0.2% | 184 / 180 |
+| 2.7.0 | 22,748 (19,619–23,958) | 22,821 (22,336–23,524) | +2.4% | 184 / 174 |
+
+So the 6% that regions gained on December 25, in three rounds, didn't come back in either build. They save 1.6% of the instructions, and single pairs differ by
+up to 14%. 2.7.0 against 2.4.0 is −2.3% without regions and −0.2% with them, within that noise, and the branch misses are equal. The larger gap and the extra
+misses above came only with quick start on.
+
 ## The made-up game
 
 `Tests/Apps/bench_game.c`, 3,000 frames, microseconds a frame, medians of five rounds, lower is better.
