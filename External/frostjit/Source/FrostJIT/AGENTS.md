@@ -603,9 +603,10 @@ A new history section can make an older "not measured" or "next section" line wr
   saturated lanes; with Q=0 the unused lanes must not reach either); differential
   verification does not compare FPSR, so check it against QEMU. `jit_native_simd_gen`
   and the helper host test hash QC, over integer corner inputs as well.
-- Scalar `FCVT{N,P,M,Z,A}{S,U}` round XMM0 to an integral value and then share one
-  saturating truncation per signedness. `jit_fcvt_unsigned` checks the unsigned forms
-  against integer arithmetic on the input bits. `FP_F2I_FIXED` (fraction bits, or a SIMD-register result) narrows an unsigned
+- Scalar `FCVT{N,P,M,Z,A}{S,U}` round XMM0 to an integral value, convert it, and test the result once: x86 gives the smallest integer for
+  a NaN and for a value out of range. Then `emit_f2i_saturated` works out Arm's answer after the block and goes back, so it may use only
+  what the op had cleared (RAX, RCX, XMM0-2). A W result is zero-extended by the op itself. `jit_fcvt_int` checks every form against integer
+  arithmetic on the input bits, also in a loop with both kinds of values. `FP_F2I_FIXED` (fraction bits, or a SIMD-register result) narrows an unsigned
   32-bit result with an unsigned compare: a scaled input in [2^63, 2^64) leaves bit 63 set and must saturate, never read as
   negative. `jit_fcvt_fixed` checks those forms.
 - Translation cost counts: a pass that costs more translation time than the code it saves is not worth running on every block

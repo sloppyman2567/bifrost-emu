@@ -326,7 +326,7 @@ UNIT_TESTS=(
     "jit_unallocated_encodings|External/frostjit/Tests/Unit/jit_unallocated_encodings.elf||10|jit_unallocated_encodings: ALL PASS"
     "jit_sha3|External/frostjit/Tests/Unit/jit_sha3.elf||10|jit_sha3: ALL PASS"
     "round_away|External/frostjit/Tests/Unit/jit_round_away.elf||5|round_away: ALL PASS"
-    "jit_fcvt_unsigned|External/frostjit/Tests/Unit/jit_fcvt_unsigned.elf||20|jit_fcvt_unsigned: 120000 cases, ALL PASS"
+    "jit_fcvt_int|External/frostjit/Tests/Unit/jit_fcvt_int.elf||20|jit_fcvt_int: 240000 cases, ALL PASS"
     "jit_fcvt_fixed|External/frostjit/Tests/Unit/jit_fcvt_fixed.elf||20|jit_fcvt_fixed: ALL PASS"
     "doom_gap|External/frostjit/Tests/Unit/jit_doom_gap.elf||10|doom_gap: ALL PASS"
     # An exec'd fork child drops the parent's memory instead of copying it (host /proc measurement).

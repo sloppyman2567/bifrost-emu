@@ -280,6 +280,7 @@ void FrostJIT::compile_block_ops(const BlockBuild& b) {
     // Guarded-access cold paths are emitted after the block (emit_block_cold_code).
     deferred_guards_.clear();
     deferred_fp_steps_.clear();
+    deferred_f2i_.clear();
     defer_guards_ = true;
     for (size_t i = 0; i < b.ir_block.insts.size(); i++) {
         const IRInst& inst = b.ir_block.insts[i];

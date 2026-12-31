@@ -165,6 +165,7 @@ void FrostJIT::emit_block_cold_code(BlockBuild& b) {
     b.recovery_start = code_buf_used_;
     flush_deferred_guards();
     flush_deferred_fp_steps();
+    flush_deferred_f2i();
     flush_deferred_side_exits();
     emit_carry_trip_stub(b.start_pc);
     emit_accumulator_stub(b.start_pc);

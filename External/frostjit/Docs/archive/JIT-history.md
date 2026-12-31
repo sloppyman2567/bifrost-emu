@@ -2,6 +2,19 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## A float becomes an integer in half the instructions (2026-12-30)
+
+The listing showed FCVTZS with 19 instructions in a hot block and 9 in a new one. Lean and Carry compared the value with both ends of the range and with itself before
+they converted it. Now they convert it first and test the result once, as quick start does: x86 answers a NaN and a value out of range with the smallest integer. The right
+answer is then worked out after the block (`emit_f2i_saturated`). This covers all five rounding modes, signed and unsigned, from S and D into W and X. The forms with fraction bits or a
+SIMD result (`FP_F2I_FIXED`) are as before.
+
+One conversion in a loop on `frost-run`, a 5800X3D, medians of five, cycles a pass with the loop's own 2: FCVTZS W,S 5.1 to 3.2, to an integer and back 6.6 to 3.6, FCVTMS 5.1 to
+3.1, FCVTZU W 6.2 to 3.2, FCVTZS X,D 5.4 to 3.0. A value that is too big takes 7.3 instead of 6.3 and a NaN 6.2 instead of 5.2. No game was measured.
+
+`jit_fcvt_int` (it was `jit_fcvt_unsigned`) now has the signed forms too: 240,000 cases against integer arithmetic, and a loop with both kinds of values. QEMU, the interpreter and
+six JIT setups pass it.
+
 ## The listing shows the instructions that run, also as in an Android app (2026-12-30)
 
 The first version listed a block up to its last jump, with the slow ways that it jumps over: 119 instructions for taking a free lock, of which 72 run, and LD2-LD4 longer after

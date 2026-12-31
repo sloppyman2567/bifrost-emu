@@ -52,6 +52,66 @@ void FrostJIT::emit_u64_to_fp_xmm0(bool is_double, int value, int low) {
     cvt64();
     patch_jmp_rel32(jmp_done, static_cast<int32_t>(code_buf_used_ - (jmp_done + 5)));
 }
+// FP_F2I when the conversion's own answer may be wrong: the integral XMM0 is a NaN, out of range, or the smallest integer itself.
+// RAX gets what Arm gives: 0 for a NaN, else the nearest integer of the type. Clobbers RCX and XMM1, as the op does.
+void FrostJIT::emit_f2i_saturated(const FpF2IParams& fp) {
+    const bool is_double = fp.ftype == 1;
+    auto compare_with = [&](int xmm) {  // ucomis{s,d} xmm0, xmm
+        if (is_double) emit_byte(0x66);
+        emit_byte(0x0F); emit_byte(0x2E); emit_byte(modrm(3, 0, xmm));
+    };
+    auto constant = [&](uint64_t for_double, uint64_t for_single) {  // into XMM1
+        emit_mov_imm64(RCX, is_double ? for_double : for_single);
+        emit_vmovq_gpr_to_xmm(1, RCX);
+    };
+    std::vector<size_t> done;
+    size_t zero;
+    if (!fp.is_unsigned) {
+        compare_with(0);
+        zero = emit_jcc_rel32_placeholder(0xA);  // JP: NaN
+        // The largest integer, or one more for a negative value, which wraps to the smallest.
+        emit_byte(0x66); if (is_double) emit_byte(0x48);
+        emit_byte(0x0F); emit_byte(0x7E); emit_byte(0xC0);  // mov{d,q} eax/rax, xmm0
+        emit_shift_imm8(RAX, 5, is_double ? 63 : 31);
+        if (fp.sf) {
+            emit_mov_imm64(RCX, INT64_MAX);
+            emit_add_reg(RAX, RCX);
+        } else {
+            emit_byte(0x05); emit_u32(INT32_MAX);  // add eax, INT32_MAX
+        }
+    } else {
+        emit_byte(0x66); emit_byte(0x0F); emit_byte(0xEF); emit_byte(0xC9);  // pxor xmm1, xmm1
+        compare_with(1);
+        zero = emit_jcc_rel32_placeholder(0x6);  // JBE: negative, or NaN
+        if (fp.sf) {  // from 2^63 up
+            constant(0x43F0000000000000ULL, 0x5F800000ULL);  // 2^64
+            compare_with(1);
+            const size_t too_big = emit_jcc_rel32_placeholder(0x3);  // JAE
+            constant(0x43E0000000000000ULL, 0x5F000000ULL);  // 2^63
+            emit_byte(is_double ? 0xF2 : 0xF3); emit_byte(0x0F); emit_byte(0x5C); emit_byte(0xC1);                   // subs{s,d} xmm0, xmm1
+            emit_byte(is_double ? 0xF2 : 0xF3); emit_byte(0x48); emit_byte(0x0F); emit_byte(0x2C); emit_byte(0xC0);  // cvtts{s,d}2si rax, xmm0
+            emit_mov_imm64(RCX, 0x8000000000000000ULL);
+            emit_add_reg(RAX, RCX);
+            done.push_back(emit_jmp_rel32_placeholder());
+            patch_jcc_rel32(too_big, static_cast<int32_t>(code_buf_used_ - (too_big + 6)));
+        }
+        emit_mov_imm64(RAX, fp.sf ? UINT64_MAX : UINT32_MAX);
+    }
+    done.push_back(emit_jmp_rel32_placeholder());
+    patch_jcc_rel32(zero, static_cast<int32_t>(code_buf_used_ - (zero + 6)));
+    emit_byte(0x31); emit_byte(0xC0);  // xor eax, eax
+    for (size_t jump : done) patch_jmp_rel32(jump, static_cast<int32_t>(code_buf_used_ - (jump + 5)));
+}
+// The block goes on with RAX as after the conversion. RCX, XMM1 and XMM2 hold nothing there either: the op had cleared them.
+void FrostJIT::flush_deferred_f2i() {
+    for (const DeferredF2I& one : deferred_f2i_) {
+        patch_jcc_rel32(one.branch, static_cast<int32_t>(code_buf_used_ - (one.branch + 6)));
+        emit_f2i_saturated(one.params);
+        const size_t back = emit_jmp_rel32_placeholder();
+        patch_jmp_rel32(back, static_cast<int32_t>(static_cast<int64_t>(one.resume) - static_cast<int64_t>(back + 5)));
+    }
+    deferred_f2i_.clear();
+}
 // Round by truncating first, then adjust only when the fractional magnitude
 // is >= 0.5. Adding 0.5 to the input would mis-round values just below a tie
 // and large already-integral values. Scratch XMM0-2 stay below pinned XMM3-15.

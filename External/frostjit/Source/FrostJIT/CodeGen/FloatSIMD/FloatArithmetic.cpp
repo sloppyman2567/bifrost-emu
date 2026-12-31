@@ -382,22 +382,9 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
         }
         // ── FP→int conversion (FCVTZS/FCVTZU) ──────────────────────
         case IROp::FP_F2I: {
-            // regs[dest] = (int/uint)(v[src1].lo)
-            // proper unsigned conversion via the
-            // "subtract 2^63, convert signed, add 2^63" trick.
-            //
-            // sf (flags_op) selects the 32/64-bit saturation limits for the
-            // range pre-check; conversion itself is always 64-bit CVTT, and
-            // 32-bit dest truncation (sf=0) is handled by an explicit
-            // IROp::ZEXT emitted by Integer.cpp after FP_F2I, which
-            // zero-extends the low 32 bits per AArch64
-            // 32-bit register write semantics.
-            //
-            // For the unsigned path, the 2^63 constant must match the FP
-            // precision: 0x43E0000000000000 (double) for width=1, or
-            // 0x5F000000 (float) for width=0. Using the double constant
-            // with single-precision ucomiss/subss reads only the low 32
-            // bits (0x00000000 = 0.0f), breaking the >= 2^63 detection.
+            // regs[dest] = (int/uint)(v[src1].lo), a W result zero-extended.
+            // Convert first, then look whether the result can be right: x86 answers a NaN and a value out of range with the
+            // smallest integer. That answer (emit_f2i_saturated) is out of the way after the block.
             const FpF2IParams fp = inst.fp_f2i_params();
             bool is_double = (fp.ftype == 1);
             bool is_unsigned = fp.is_unsigned;
@@ -424,183 +411,40 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
             check_fp_reg_index(inst.src1, "FP_F2I src1");
             clobber_flags(false, /*preserve_gprs=*/true);
             flush_invalidate_host_regs(scalar_fp_scratch(inst));
-            // Load FP value into XMM0 (reg-reg move when the fp cache pins
-            // src1, else memory load). `prefix` is reused below for the
-            // CVTTSD2SI/CVTSI2SD family.
-            uint8_t prefix = is_double ? 0xF2 : 0xF3;
+            // XMM0 = the value, rounded to an integral one unless the conversion itself truncates (Z).
             fp_load_operand(0, inst.src1, is_double);
-            if (is_unsigned) {
-                // Unsigned conversion: x86 lacks CVTTSD2USI, so we use:
-                //   if (xmm0 >= 2^63) { xmm0 -= 2^63; CVTTSD2SI rax; rax += 2^63 }
-                //   else                CVTTSD2SI rax
-                // Use RCX for the comparison constant.
-                //
-                // The other rounding modes round XMM0 to an integral value
-                // first; the saturation tests and the truncation then see it
-                // (a value that rounds up to -0.0 still converts to 0).
-                if (is_away) {
-                    emit_fp_round_away(is_double);
-                } else if (rmode != 3) {
-                    emit_byte(0x66); emit_byte(0x0F); emit_byte(0x3A);
-                    emit_byte(is_double ? 0x0B : 0x0A); emit_byte(0xC0);  // rounds{s,d} xmm0, xmm0
-                    emit_byte(rmode == 0 ? 0 : rmode == 1 ? 2 : 1);      // N nearest-even, P ceil, M floor
-                }
-                //
-                // Upper saturation first: src >= 2^64 (X dest) or >= 2^32
-                // (W dest) must give all-ones. Without this, 2^64+ took the
-                // 2^63 path below (cvtt sentinel 0x8000... + 2^63 wraps to 0)
-                // and a W dest relied on the trailing ZEXT, which truncates
-                // instead of saturating. NaN is unordered (CF=1): it skips
-                // this JAE and reaches the zero path.
-                const uint64_t sat_limit = fp.sf
-                    ? (is_double ? 0x43F0000000000000ULL : 0x5F800000ULL)   // 2^64
-                    : (is_double ? 0x41F0000000000000ULL : 0x4F800000ULL);  // 2^32
-                emit_mov_imm64(RCX, sat_limit);
-                emit_byte(0x66); emit_byte(0x48); emit_byte(0x0F); emit_byte(0x6E); emit_byte(0xC9);  // movq xmm1, rcx
-                if (is_double) emit_byte(0x66);
-                emit_byte(0x0F); emit_byte(0x2E); emit_byte(0xC1);  // ucomi(s/d) xmm0, xmm1
-                const size_t jae_sat = emit_jcc_rel32_placeholder(0x3);  // JAE: src >= limit
-                // 2^63 in the matching FP precision.
-                uint64_t pow63 = is_double ? 0x43E0000000000000ULL
-                                           : 0x5F000000ULL;
-                // mov rcx, pow63
-                emit_mov_imm64(RCX, pow63);
-                // movq xmm1, rcx
-                emit_byte(0x66); emit_byte(0x48); emit_byte(0x0F); emit_byte(0x6E); emit_byte(0xC9);
-                // ucomisd/iss xmm0, xmm1 (compare src against 2^63)
-                // NOTE: ucomisd takes the 0x66 prefix, ucomiss takes NO
-                // mandatory prefix. Using 0xF2/0xF3 here (as we do for
-                // cvtsi2sd/ss) would generate invalid instruction encodings
-                // on some CPUs and crash with SIGILL. The SSE/SSE2 prefix
-                // conventions are NOT uniform across instructions.
-                if (is_double) emit_byte(0x66);
-                emit_byte(0x0F); emit_byte(0x2E); emit_byte(0xC1);
-                // jae .large (CF=0 means src >= 2^63)
-                size_t jae_patch = emit_jcc_rel32_placeholder(0x3);  // JAE rel32
-                // Small path (src in (-inf, 2^63)). ARM FCVTZU semantics:
-                // negative (or NaN) input → 0. x86 CVTTSD2SI would turn a
-                // negative value into a huge unsigned, so clamp to 0 first
-                 // via ucomisd/iss against 0.0 (CF=1 iff src < 0 or NaN).
-                 // NOTE: must emit SSE pxor (0x66 0F EF) — the MMX form
-                 // (0F EF, no 0x66) does NOT zero xmm1 on all hosts, which
-                 // left 2^63 in xmm1 and sent positives down the zero path.
-                 emit_byte(0x66); emit_byte(0x0F); emit_byte(0xEF); emit_byte(0xC9);  // pxor xmm1, xmm1
-                 if (is_double) emit_byte(0x66);
-                 emit_byte(0x0F); emit_byte(0x2E); emit_byte(0xC1);   // ucomi(s/d) xmm0, xmm1
-                size_t jb_zero = emit_jcc_rel32_placeholder(0x2);   // JB rel32 (src < 0)
-                // CVTTSD2SI rax, xmm0 (non-negative small path)
-                emit_byte(prefix); emit_byte(0x48); emit_byte(0x0F); emit_byte(0x2C);
-                emit_byte(0xC0);  // rax, xmm0
-                size_t jmp_small_done = emit_jmp_rel32_placeholder();
-                size_t zero_path = code_buf_used_;
-                patch_jcc_rel32(jb_zero, static_cast<int32_t>(zero_path - (jb_zero + 6)));
-                emit_byte(0x31); emit_byte(0xC0);  // xor eax, eax → result 0
-                size_t small_done = code_buf_used_;
-                patch_jmp_rel32(jmp_small_done, static_cast<int32_t>(small_done - (jmp_small_done + 5)));
-                // jmp .done
-                size_t jmp_done = emit_jmp_rel32_placeholder();
-                size_t large_path = code_buf_used_;
-                patch_jcc_rel32(jae_patch, static_cast<int32_t>(large_path - (jae_patch + 6)));
-                // subsd/ss xmm0, xmm1
-                emit_byte(prefix); emit_byte(0x0F); emit_byte(0x5C); emit_byte(0xC1);
-                // CVTTSD2SI rax, xmm0
-                emit_byte(prefix); emit_byte(0x48); emit_byte(0x0F); emit_byte(0x2C);
-                emit_byte(0xC0);  // rax, xmm0
-                // add rax, 0x8000000000000000 (using mov + add to avoid imm64 in add)
-                emit_mov_imm64(RCX, 0x8000000000000000ULL);
-                emit_byte(0x48); emit_byte(0x01); emit_byte(0xC8);  // add rax, rcx
-                const size_t jmp_after_large = emit_jmp_rel32_placeholder();
-                // Saturated path: all-ones for the destination width.
-                const size_t sat_path = code_buf_used_;
-                patch_jcc_rel32(jae_sat, static_cast<int32_t>(sat_path - (jae_sat + 6)));
-                emit_mov_imm64(RAX, fp.sf ? ~0ULL : 0xFFFFFFFFULL);
-                size_t done_path = code_buf_used_;
-                patch_jmp_rel32(jmp_done, static_cast<int32_t>(done_path - (jmp_done + 5)));
-                patch_jmp_rel32(jmp_after_large,
-                                static_cast<int32_t>(done_path - (jmp_after_large + 5)));
+            if (is_away) {
+                emit_fp_round_away(is_double);
+            } else if (rmode != 3) {
+                emit_byte(0x66); emit_byte(0x0F); emit_byte(0x3A);
+                emit_byte(is_double ? 0x0B : 0x0A); emit_byte(0xC0);  // rounds{s,d} xmm0, xmm0
+                emit_byte(rmode == 0 ? 0 : rmode == 1 ? 2 : 1);       // N nearest-even, P ceil, M floor
+            }
+            // An unsigned W result is converted to 64 bits, where its whole range fits.
+            const bool wide = fp.sf || is_unsigned;
+            emit_byte(is_double ? 0xF2 : 0xF3);
+            if (wide) emit_byte(0x48);
+            emit_byte(0x0F); emit_byte(0x2C); emit_byte(0xC0);        // cvtts{s,d}2si rax/eax, xmm0
+            size_t special;
+            if (!is_unsigned) {
+                if (wide) emit_byte(0x48);
+                emit_byte(0x83); emit_byte(0xF8); emit_byte(1);       // cmp rax/eax, 1: overflows for the smallest integer alone
+                special = emit_jcc_rel32_placeholder(0x0);            // JO
+            } else if (fp.sf) {
+                emit_byte(0x48); emit_byte(0x85); emit_byte(0xC0);    // test rax, rax: negative, or 2^63 and more
+                special = emit_jcc_rel32_placeholder(0x8);            // JS
             } else {
-                // signed fp->int with arm saturation (mirrors interp
-                // fp_to_signed_sat): nan -> 0, >=hi -> max, <lo -> min.
-                // raw cvtt returns the indefinite 0x8000... sentinel for
-                // any out-of-range input, so post-clamp can't tell +ovf
-                // from -ovf. range-check the rounded value first.
-                bool is_64bit_dest = fp.sf;
-                // round N/P/M to an fp integer in xmm1 (explicit roundss/sd
-                // mode so host mxcsr can't leak in); Z converts xmm0 direct.
-                int rsrc = 0;
-                if (is_away) {
-                    emit_fp_round_away(is_double);
-                } else if (rmode == 0) {
-                    emit_byte(0x66); emit_byte(0x0F); emit_byte(0x3A);
-                    emit_byte(is_double ? 0x0B : 0x0A);
-                    emit_byte(0xC8); emit_byte(0);  // round nearest-even xmm1,xmm0
-                    rsrc = 1;
-                } else if (rmode == 1 || rmode == 2) {
-                    emit_byte(0x66); emit_byte(0x0F); emit_byte(0x3A);
-                    emit_byte(is_double ? 0x0B : 0x0A);
-                    emit_byte(0xC8);
-                    emit_byte(rmode == 2 ? 1 : 2);  // M->floor, P->ceil
-                    rsrc = 1;
-                } else {
-                    rsrc = 0;
-                }
-                // fp limits for this dest width + src precision.
-                uint64_t hi_bits, lo_bits;
-                if (is_64bit_dest) {
-                    if (is_double) { hi_bits = 0x43E0000000000000ULL; lo_bits = 0xC3E0000000000000ULL; }
-                    else { hi_bits = 0x5F000000ULL; lo_bits = 0xDF000000ULL; }
-                } else {
-                    if (is_double) { hi_bits = 0x41E0000000000000ULL; lo_bits = 0xC1E0000000000000ULL; }
-                    else { hi_bits = 0x4F000000ULL; lo_bits = 0xCF000000ULL; }
-                }
-                auto emit_const_to_xmm2 = [&](uint64_t bits) {
-                    if (is_double) {
-                        emit_mov_imm64(RCX, bits);
-                        emit_byte(0x66); emit_byte(0x48); emit_byte(0x0F); emit_byte(0x6E);
-                        emit_byte(0xD1);  // movq xmm2, rcx
-                    } else {
-                        emit_mov_imm32_zext(RCX, static_cast<uint32_t>(bits));
-                        emit_byte(0x66); emit_byte(0x48); emit_byte(0x0F); emit_byte(0x6E);
-                        emit_byte(0xD1);  // movq xmm2, rcx (low32 = float bits)
-                    }
-                };
-                auto emit_ucomi = [&](int a, int b) {
-                    if (is_double) emit_byte(0x66);
-                    emit_byte(0x0F); emit_byte(0x2E);
-                    emit_byte(modrm(3, a & 7, b & 7));
-                };
-                // nan -> 0 (ucomi self sets PF=1 only when unordered).
-                emit_ucomi(rsrc, rsrc);
-                size_t jp_nan = emit_jcc_rel32_placeholder(0xA);  // JP
-                // >= hi -> max.
-                emit_const_to_xmm2(hi_bits);
-                emit_ucomi(rsrc, 2);
-                size_t jae_max = emit_jcc_rel32_placeholder(0x3);  // JAE
-                // < lo -> min.
-                emit_const_to_xmm2(lo_bits);
-                emit_ucomi(rsrc, 2);
-                size_t jb_min = emit_jcc_rel32_placeholder(0x2);  // JB
-                // in range: truncate.
-                emit_byte(prefix); emit_byte(0x48); emit_byte(0x0F); emit_byte(0x2C);
-                emit_byte(static_cast<uint8_t>(0xC0 | (rsrc & 7)));  // cvtt rax, xmmR
-                size_t jmp_done = emit_jmp_rel32_placeholder();
-                size_t zero_path = code_buf_used_;
-                patch_jcc_rel32(jp_nan, static_cast<int32_t>(zero_path - (jp_nan + 6)));
-                emit_byte(0x31); emit_byte(0xC0);  // xor eax, eax -> 0
-                size_t jmp_z = emit_jmp_rel32_placeholder();
-                size_t max_path = code_buf_used_;
-                patch_jcc_rel32(jae_max, static_cast<int32_t>(max_path - (jae_max + 6)));
-                if (is_64bit_dest) emit_mov_imm64(RAX, 0x7FFFFFFFFFFFFFFFULL);
-                else emit_mov_imm32_zext(RAX, 0x7FFFFFFFu);
-                size_t jmp_mx = emit_jmp_rel32_placeholder();
-                size_t min_path = code_buf_used_;
-                patch_jcc_rel32(jb_min, static_cast<int32_t>(min_path - (jb_min + 6)));
-                if (is_64bit_dest) emit_mov_imm64(RAX, 0x8000000000000000ULL);
-                else emit_mov_imm32_zext(RAX, 0x80000000u);
-                size_t done_path = code_buf_used_;
-                patch_jmp_rel32(jmp_done, static_cast<int32_t>(done_path - (jmp_done + 5)));
-                patch_jmp_rel32(jmp_z, static_cast<int32_t>(done_path - (jmp_z + 5)));
-                patch_jmp_rel32(jmp_mx, static_cast<int32_t>(done_path - (jmp_mx + 5)));
+                emit_byte(0x89); emit_byte(0xC1);                     // mov ecx, eax
+                emit_byte(0x48); emit_byte(0x39); emit_byte(0xC1);    // cmp rcx, rax: does it fit in 32 bits?
+                special = emit_jcc_rel32_placeholder(0x5);            // JNE
+            }
+            if (defer_guards_) {
+                deferred_f2i_.push_back({fp, special, code_buf_used_});
+            } else {
+                const size_t done = emit_jmp_rel32_placeholder();
+                patch_jcc_rel32(special, static_cast<int32_t>(code_buf_used_ - (special + 6)));
+                emit_f2i_saturated(fp);
+                patch_jmp_rel32(done, static_cast<int32_t>(code_buf_used_ - (done + 5)));
             }
             set_vreg_reg(inst.dest, RAX);
             return true;

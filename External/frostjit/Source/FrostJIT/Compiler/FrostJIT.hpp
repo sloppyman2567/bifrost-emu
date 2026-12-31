@@ -841,6 +841,7 @@ private:
                                                   uint8_t required, uint8_t mask, bool bound);
     void patch_guard_jumps(const std::vector<GuardJump>& jumps, size_t target);
     void flush_deferred_fp_steps();
+    void flush_deferred_f2i();
     static thread_local std::atomic<FrostJIT*> fault_jit_;
     uint64_t run_generated(uint64_t (*fn)(CPU*, ExecutionContext*), CPU& cpu, ExecutionContext& emu);
     void init_fault_recovery();
@@ -1582,6 +1583,7 @@ private:
     // the call, the caller falls through to the integer switch.
     // Defined in Dispatch.cpp.
     void emit_fp_round_away(bool is_double); // XMM0 in/out; scratch XMM1/2, RAX/RCX
+    void emit_f2i_saturated(const FpF2IParams& fp);  // XMM0 to RAX; scratch XMM1, RCX
     // Both GPRs are scratch. The input arrives in value, the result leaves in XMM0.
     void emit_u64_to_fp_xmm0(bool is_double, int value, int low);
     void emit_flag_op(SystemOp op);  // CFINV/AXFLAG/XAFLAG on cpu.nzcv_host; scratch RAX/RCX and the host flags

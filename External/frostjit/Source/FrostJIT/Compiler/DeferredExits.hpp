@@ -89,6 +89,8 @@ struct DeferredExits {
         FpRunPart run{};
     };
     std::vector<DeferredFpStep> deferred_fp_steps_;
+    struct DeferredF2I { FpF2IParams params; size_t branch, resume; };  // a float that did not fit the integer (emit_f2i_saturated)
+    std::vector<DeferredF2I> deferred_f2i_;
     // A conditional exit out of the middle of a block (CBZ/CBNZ whose IR `aux` is 1): the test and a jcc stay in the hot path, and the
     // exit (commit every mapped guest register, then a chain slot to `target`) is emitted after the block from the captured layout.
     // Each exit's slot is recorded in side_exit_table_ and published as a stub entry of its own (publish_translation), so chaining,

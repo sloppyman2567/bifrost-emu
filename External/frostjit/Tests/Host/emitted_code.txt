@@ -5950,27 +5950,17 @@ new: 9, 73 bytes
     mov rsi,rax
     mov QWORD PTR [rbx-0x60],rsi
     jmp exit
-hot: 19, 123 bytes
+hot: 9, 89 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movaps xmm0,xmm3
-    ucomiss xmm0,xmm0
-    jp no
-    mov ecx,0x4f000000
-    movq xmm2,rcx
-    ucomiss xmm0,xmm2
-    jae no
-    mov ecx,0xcf000000
-    movq xmm2,rcx
-    ucomiss xmm0,xmm2
-    jb no
-    cvttss2si rax,xmm0
-    jmp
-    mov eax,eax
+    cvttss2si eax,xmm0
+    cmp eax,0x1
+    jo no
     mov QWORD PTR [rbx-0x60],rax
     jmp exit
-app: 19, 123 bytes (the same)
+app: 9, 92 bytes (the same)
 
 == frintm s0, s1
 words 1e254020
@@ -6485,25 +6475,15 @@ new: 18, 127 bytes
     jp no
     movups XMMWORD PTR [rbx+0xc0],xmm0
     jmp exit
-hot: 32, 218 bytes
+hot: 22, 184 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     movups xmm4,XMMWORD PTR [rbx+0xd0]
     movaps xmm0,xmm3
-    ucomiss xmm0,xmm0
-    jp no
-    mov ecx,0x4f000000
-    movq xmm2,rcx
-    ucomiss xmm0,xmm2
-    jae no
-    mov ecx,0xcf000000
-    movq xmm2,rcx
-    ucomiss xmm0,xmm2
-    jb no
-    cvttss2si rax,xmm0
-    jmp
-    mov eax,eax
+    cvttss2si eax,xmm0
+    cmp eax,0x1
+    jo no
     mov QWORD PTR [rbx-0x20],rax
     mov rax,QWORD PTR [rbx-0x20]
     cvtsi2ss xmm0,eax
@@ -6518,7 +6498,7 @@ hot: 32, 218 bytes
     movups XMMWORD PTR [rbx+0xc0],xmm3
     movups XMMWORD PTR [rbx+0xd0],xmm4
     jmp exit
-app: 32, 219 bytes (the same)
+app: 22, 184 bytes (the same)
 
 ## Vectors
 

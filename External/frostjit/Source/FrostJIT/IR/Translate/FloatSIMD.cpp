@@ -501,13 +501,6 @@ bool translate_fp(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
                         block.insts.push_back(IRInst::make(IROp::CALL_INTERP, 0, 0, 0, 0, cur_pc));
                         return true;
                     }
-                    // For 32-bit dest (sf=0), the JIT's CVTTSD2SI produces a
-                    // 64-bit result. AArch64 32-bit register writes must zero
-                    // the upper 32 bits — otherwise a subsequent 64-bit read
-                    // of Xd would see sign-extension instead of zero-extension,
-                    // and a cbz/cbnz w0 test on the 32-bit result could see
-                    // stale high bits from a previous computation. We emit a
-                    // ZEXT after FP_F2I when sf=0 to enforce this.
                     uint16_t tmp = g_alloc.alloc();
                     // Rounding mode rides in `cond`: (is_away<<2) | rmode.
                     FpF2IParams fp;
@@ -517,13 +510,7 @@ bool translate_fp(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
                     fp.is_unsigned = is_unsigned;
                     fp.rd = static_cast<uint8_t>(rd);
                     emit_fp_f2i(block, tmp, rn, fp, cur_pc);
-                    if (!sf) {
-                        uint16_t z = g_alloc.alloc();
-                        emit_zext(block, z, tmp, 32);
-                        store_arm_reg(block, rd, z);
-                    } else {
-                        store_arm_reg(block, rd, tmp);
-                    }
+                    store_arm_reg(block, rd, tmp);  // the op zero-extends a W result
                     return true;
                 }
             }
