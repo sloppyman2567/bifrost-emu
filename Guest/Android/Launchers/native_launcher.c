@@ -77,7 +77,14 @@ int main(int argc, char **argv, char **envp) {
     activity.internalDataPath = argv[3];
     activity.externalDataPath = argv[4];
     activity.assetManager = bifrost_asset_manager_create(argv[5]);
-    activity.obbPath = "";
+    // Android/data/PACKAGE/files has Android/obb/PACKAGE beside it, as getObbDir() answers.
+    char obb[4096] = "";
+    const char *data = strstr(argv[4], "/Android/data/");
+    if (data) {
+        const char *package = data + strlen("/Android/data/");
+        snprintf(obb, sizeof(obb), "%.*s/Android/obb/%.*s", (int)(data - argv[4]), argv[4], (int)strcspn(package, "/"), package);
+    }
+    activity.obbPath = obb;
     activity.sdkVersion = sdk;
     if (!activity.assetManager)
         return 2;

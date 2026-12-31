@@ -27,6 +27,7 @@ import unittest
 from unittest.mock import Mock, patch
 import urllib.request
 import zipfile
+from contextlib import contextmanager
 
 import android_package as package
 import android_paths
@@ -3548,6 +3549,20 @@ echo "$2" | tr -d , > {limit}; echo "saved"; echo "Note: something overrides thi
         self.window.install_files([files[0]]); started[-1][1](0, "Installed org.single 2.0\n")
         self.assertEqual(self.window.announce, "org.single")
 
+    def test_a_games_data_files_wait_for_the_game_and_are_not_counted_as_apps(self):
+        for name in ("main.5.org.one.obb", "one.apk"): (self.root / name).write_bytes(b"x")
+        started = []
+        self.window.command = lambda args, done=None, env=None, progress=None: started.append((Path(args[1]).name, done))
+        self.window.install_files([str(self.root / "main.5.org.one.obb"), str(self.root / "one.apk")])
+        started[-1][1](0, "Installed org.one 1.0\n")
+        self.assertEqual([name for name, _ in started], ["one.apk", "main.5.org.one.obb"])
+        self.assertTrue(self.window.progress_text.text().startswith("Adding main.5.org.one.obb (2 of 2)… copying"))
+        started[-1][1](0, "Added main.5.org.one.obb to org.one\n")
+        self.assertEqual(self.window.announce, "org.one")
+        self.window.install_files([str(self.root / "main.5.org.one.obb")])
+        started[-1][1](0, "Added main.5.org.one.obb to org.one\n")
+        self.assertEqual(self.window.notice_text.text(), "The game's data was added.")
+
     SETUP_REPORT = {"missing": [{"id": "runtime", "title": "Android runtime", "why": "the Android C library", "command": "a"},
                                 {"id": "tools", "title": "APK tools", "why": "aapt2 and apksigner", "command": "b"}],
                     "can_set_up": True, "installed": False}
@@ -3860,6 +3875,105 @@ echo "$2" | tr -d , > {limit}; echo "saved"; echo "Note: something overrides thi
                     except ProcessLookupError: pass
 
 
+@contextmanager
+def stand_in_toolchain(report, name, layers=lambda paths, aapt2: None):
+    """install() without the toolchain: `report` stands in for what aapt2 reads from an APK."""
+    runtime = SimpleNamespace(FILES=[], FILE_HASHES={})
+    with patch.object(package, "require_toolchain"), patch.object(package, "verify_runtime", return_value=runtime), \
+            patch.object(package, "verify_adapters", return_value={"files": {}}), \
+            patch.object(package, "signers", return_value=["certificate"]), \
+            patch.object(package, "manifest_contract", return_value=([], False)), \
+            patch.object(package.preflight, "inspect_apk", return_value=report), \
+            patch.object(package.preflight, "summarize", return_value={"package": name}), \
+            patch.object(package.preflight, "require_arm64"), \
+            patch.object(package.preflight, "adaptive_icon_layers", layers):
+        yield
+
+
+def apk_report(version, icon=None):
+    return {"split": None, "version_code": version, "version_name": version, "min_sdk": None, "abis": [],
+            "arm64_libraries": [], "split_required": False, "label": "Game", "icon": icon,
+            "launcher": {"kind": "managed_activity"}}
+
+
+class ExpansionFileTests(unittest.TestCase):
+    """A game's data files (OBB), from a bundle or on their own, end up where getObbDir() points."""
+
+    NAME = "org.example.game"
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="bifrost-expansions-")
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        (self.root / "runtime").mkdir()
+        (self.root / "runtime/NOTICE.html.gz").write_bytes(b"")
+        self.app = self.root / "state" / self.NAME
+        self.folder = self.app / "rootfs/storage/emulated/0/Android/obb" / self.NAME
+
+    def install(self, version, members):
+        bundle = self.root / f"{version}.xapk"
+        with zipfile.ZipFile(bundle, "w") as archive:
+            with archive.open("base.apk", "w") as nested, zipfile.ZipFile(nested, "w") as apk:
+                apk.writestr("AndroidManifest.xml", version)
+            for name, data in members.items(): archive.writestr(name, data)
+        with stand_in_toolchain(apk_report(version), self.NAME):
+            return package.install(bundle, self.root / "state", self.root / "runtime", self.root, "aapt2", "apksigner")
+
+    def data_file(self, name, data="data"):
+        path = self.root / name; path.write_text(data)
+        return path
+
+    def names(self, folder=None):
+        return sorted(path.name for path in (folder or self.folder).iterdir())
+
+    def test_a_bundle_brings_its_data_files_and_an_update_replaces_the_older_ones(self):
+        main, patch_file = f"main.5.{self.NAME}.obb", f"patch.4.{self.NAME}.obb"
+        value = self.install("5", {f"Android/obb/{self.NAME}/{main}": "five", patch_file: "four",
+                                   f"Android/obb/{self.NAME}/extra.pak": "extra", "Android/obb/org.other/main.5.org.other.obb": "no",
+                                   "manifest.json": "{}"})
+        self.assertEqual(value["expansions"], ["extra.pak", main, patch_file])
+        self.assertEqual(self.names(), ["extra.pak", main, patch_file])
+        self.assertEqual((self.folder / main).read_text(), "five")
+        # As with Google Play, a new main file replaces the old one and leaves the patch file.
+        self.install("7", {f"Android/obb/{self.NAME}/main.7.{self.NAME}.obb": "seven"})
+        self.assertEqual(self.names(), ["extra.pak", f"main.7.{self.NAME}.obb", patch_file])
+        self.assertEqual(list((self.root / "state").glob(".apk-validation-*")), [])
+
+    def test_a_separate_data_file_reaches_the_root_the_app_runs_in_and_is_stored_once(self):
+        self.install("5", {})
+        (self.app / "managed/rootfs").mkdir(parents=True)
+        name = f"main.3.{self.NAME}.obb"
+        self.assertEqual(package.install_expansion(self.root / "state", self.data_file(name)), self.NAME)
+        running = self.app / "managed/rootfs/storage/emulated/0/Android/obb" / self.NAME
+        self.assertEqual((self.names(), self.names(running)), ([name], [name]))
+        self.assertTrue((self.folder / name).samefile(running / name))
+        # The installed version doesn't know a newer file yet: the one it uses stays. Without hard links it is copied.
+        with patch.object(package.android_obb.os, "link", side_effect=OSError("no links here")):
+            package.install_expansion(self.root / "state", self.data_file(f"main.9.{self.NAME}.obb"))
+        self.assertEqual(self.names(running), [name, f"main.9.{self.NAME}.obb"])
+        self.assertEqual(list(self.app.glob(".expansion-*")), [])
+
+    def test_a_data_file_is_refused_without_its_app_or_a_proper_name_and_when_the_app_or_disk_is_busy(self):
+        state = self.root / "state"
+        with self.assertRaisesRegex(ValueError, "isn't installed"):
+            package.install_expansion(state, self.data_file(f"main.5.{self.NAME}.obb"))
+        with self.assertRaisesRegex(ValueError, "main.123.com.example.game.obb"):
+            package.install_expansion(state, self.data_file("data.obb"))
+        self.install("5", {})
+        source = self.data_file(f"main.5.{self.NAME}.obb")
+        with package.app_lock(self.app), self.assertRaisesRegex(ValueError, "busy"):
+            package.install_expansion(state, source)
+        with patch.object(package.android_obb.shutil, "disk_usage", return_value=SimpleNamespace(free=1000)), \
+                self.assertRaisesRegex(ValueError, "Not enough disk space"):
+            package.install_expansion(state, source)
+        # An app can make its own folder a link; nothing may be written through it.
+        outside = self.root / "outside"; outside.mkdir()
+        self.folder.parent.mkdir(parents=True); self.folder.symlink_to(outside)
+        with self.assertRaisesRegex(ValueError, "redirected"):
+            package.install_expansion(state, source)
+        self.assertEqual(self.names(outside), [])
+
+
 class InstallIconTests(unittest.TestCase):
     """install() saves the icon files its record names. The toolchain, signature and manifest checks are stand-ins."""
 
@@ -3878,19 +3992,8 @@ class InstallIconTests(unittest.TestCase):
             archive.writestr("AndroidManifest.xml", version)
             for name in ("bitmap", "foreground", "background"):
                 archive.writestr(f"res/{name}.png", self.PNG + name.encode())
-        report = {"split": None, "version_code": version, "version_name": version, "min_sdk": None, "abis": [],
-                  "arm64_libraries": [], "split_required": False, "label": "Game", "icon": "res/bitmap.png",
-                  "launcher": {"kind": "managed_activity"}}
         layers = lambda paths, aapt2: {name: (paths[0], f"res/{name}.png") for name in adaptive} or None
-        runtime = SimpleNamespace(FILES=[], FILE_HASHES={})
-        with patch.object(package, "require_toolchain"), patch.object(package, "verify_runtime", return_value=runtime), \
-                patch.object(package, "verify_adapters", return_value={"files": {}}), \
-                patch.object(package, "signers", return_value=["certificate"]), \
-                patch.object(package, "manifest_contract", return_value=([], False)), \
-                patch.object(package.preflight, "inspect_apk", return_value=report), \
-                patch.object(package.preflight, "summarize", return_value={"package": "org.example.game"}), \
-                patch.object(package.preflight, "require_arm64"), \
-                patch.object(package.preflight, "adaptive_icon_layers", layers):
+        with stand_in_toolchain(apk_report(version, "res/bitmap.png"), "org.example.game", layers):
             package.install(apk, self.root / "state", self.root / "runtime", self.root, "aapt2", "apksigner")
         app = self.root / "state/org.example.game"
         return json.loads((app / "package.json").read_text()), {
@@ -6478,7 +6581,7 @@ class CompatibilityTests(unittest.TestCase):
             self.assertEqual((report["com.tiltingpoint.spongebob"]["status"], report["com.tiltingpoint.spongebob"]["installed"]),
                              ("playable", True))
             self.assertFalse(report["com.roblox.client"]["installed"])
-            self.assertIn("com.roblox.client  blocked  (2026-10-19)  [not installed]", run().stdout)
+            self.assertIn("com.roblox.client  blocked  (v2.750.2046, 2026-12-30)  [not installed]", run().stdout)
             detail = run("com.tiltingpoint.spongebob").stdout   # evidence and the app page
             self.assertIn("Evidence: ", detail); self.assertIn("Details: Docs/Apps/spongebob.md", detail)
             self.assertIn("\n  - ", run("com.roblox.client").stdout)   # and each note on a line of its own
@@ -8140,6 +8243,8 @@ class PackageTests(unittest.TestCase):
             archive.write(self.apk("parse-cache", managed="ManagedSplash"), "base.apk")
             archive.write(self.split, "split.apk")
         self.install(bundle, state)
+        # PackageParser2 logs what it parsed only on a debuggable device (LOG_PARSE_TIMINGS).
+        android_settings.save(state / "org.bifrost.fixture", {"property.ro.debuggable": "1"})
         log = state / "org.bifrost.fixture/managed/last-run.log"
         cache = state / "org.bifrost.fixture/managed/rootfs/data/local/tmp/package-cache"
         parsed = lambda: re.findall(r"Parse times for '([^']+)'", log.read_text())
@@ -8163,10 +8268,14 @@ class PackageTests(unittest.TestCase):
             archive.write(self.apk("splash", managed="ManagedSplash"), "base.apk")
             archive.write(self.split, "split.apk")
         self.install(bundle, state)
+        data = self.work / "main.1.org.bifrost.fixture.obb"
+        data.write_text("level data\n")
+        package.install_expansion(state, data)
         status = package.launch("org.bifrost.fixture", state, ARGS.emu.resolve(), timeout=90)
         text = (state / "org.bifrost.fixture/managed/last-run.log").read_text()
         self.assertEqual(status, 0, text[-30000:])
         self.assertNotRegex(text, r"FATAL EXCEPTION|NoSuchMethodException|Unable to start activity")
+        self.assertIn("MANAGED_SPLASH_OBB /storage/emulated/0/Android/obb/org.bifrost.fixture/main.1.org.bifrost.fixture.obb level data", text)
         markers = ["MANAGED_SPLASH_FINISHING", "MANAGED_SPLASH_MAIN_RESUMED",
                    "MANAGED_SPLASH_DESTROYED", "MANAGED_SPLASH_MAIN_DESTROYED"]
         positions = [text.index(marker) for marker in markers]

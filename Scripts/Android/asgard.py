@@ -468,6 +468,9 @@ def installed_from(state, source):
             continue
         wanted = wanted or file_sha256(source)
         if recorded == wanted:
+            # Versions before 2.7.0 left a bundle's data files out: install it again.
+            if source.suffix.lower() == ".xapk" and "expansions" not in metadata:
+                return None
             return metadata["package"]
     return None
 
@@ -502,7 +505,7 @@ def install_for_run(script, state, arguments):
 
 # One line per command for `asgard --help`. android_package.py implements all but `realm` and `setup`; tests check the list.
 COMMANDS = {
-    "install": "install an .apk, .apkm, .apks or .xapk",
+    "install": "install an .apk, .apkm, .apks or .xapk, and a game's .obb data files",
     "run": "run an app in the foreground (an APK file is installed first)",
     "start": "start apps in the background",
     "list": "installed apps and what each is doing (also: apps)",

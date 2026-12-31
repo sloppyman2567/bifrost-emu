@@ -193,6 +193,7 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
     REQUIRE(a && !a->vm && !a->env && !a->clazz && a->assetManager && a->sdkVersion == 35);
     REQUIRE(strncmp(a->internalDataPath, "/data/user/0/org.bifrost.fixture/",
                     strlen("/data/user/0/org.bifrost.fixture/")) == 0);
+    REQUIRE(!strcmp(a->obbPath, "/storage/emulated/0/Android/obb/org.bifrost.fixture"));
     tls = 31;
     unsigned long thread;
     void *result = 0;

@@ -135,7 +135,7 @@ def launch_request(app, trace=False):
     return args
 
 
-INSTALLABLE = (".apk", ".apkm", ".apks", ".xapk")
+INSTALLABLE = (".apk", ".apkm", ".apks", ".xapk", ".obb")
 SORTS = (("name", "Name"), ("played", "Recently opened"))
 FAILED = ("failed", "timed_out", "interrupted")
 MIN_CARD, MAX_CARD, GAP = 208, 280, 18
@@ -152,6 +152,11 @@ TYPE_SHARE, TYPE_WIDTH_SHARE, TYPE_LIMIT = .02, .0125, 24
 def installable(paths):
     """The existing package files among chosen or dropped paths."""
     return [str(path) for path in paths if Path(path).suffix.lower() in INSTALLABLE and Path(path).is_file()]
+
+
+def is_data_file(path):
+    """An expansion file (OBB): data for a game, not an app."""
+    return Path(path).suffix.lower() == ".obb"
 
 
 def sort_apps(apps, mode):
@@ -3865,18 +3870,18 @@ def build(state, application, settings=None, pads=None, *, emu=None):
 
         def install(self):
             paths, _ = QFileDialog.getOpenFileNames(self, "Install Android apps", str(Path.home()),
-                "Android packages (*.apk *.apkm *.apks *.xapk);;All files (*)")
+                "Android packages (*.apk *.apkm *.apks *.xapk *.obb);;All files (*)")
             self.install_files(paths)
 
         def install_files(self, paths):
             """Queue packages; they install one at a time, and anything already queued keeps its place."""
-            paths = installable(paths)
+            paths = sorted(installable(paths), key=is_data_file)      # a game's data files need the game
             if not paths: return
             if self.setup_status and self.install_batch is None:
                 self.offer_setup(); return
             fresh = self.install_batch is None
             if fresh:
-                self.install_batch = {"total": 0, "done": 0, "installed": 0, "failed": [], "announce": None}
+                self.install_batch = {"total": 0, "done": 0, "installed": 0, "data": 0, "failed": [], "announce": None}
                 self.hide_notice()
             self.install_queue.extend(paths); self.install_batch["total"] += len(paths)
             if fresh: self.install_next()
@@ -3885,7 +3890,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             batch = self.install_batch
             if not self.install_queue: return self.install_finished()
             path = self.install_queue.pop(0); name = Path(path).name; started = time.monotonic()
-            title, phase = f"Checking {name}", "verifying signatures"
+            data = is_data_file(path)
+            title, phase = (f"Adding {name}", "copying") if data else (f"Checking {name}", "verifying signatures")
             def tick():
                 position = f" ({batch['done'] + 1} of {batch['total']})" if batch["total"] > 1 else ""
                 self.progress_text.setText(f"{title}{position}… {phase} ({span(time.monotonic() - started)})")
@@ -3908,7 +3914,7 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 batch["done"] += 1
                 if code: batch["failed"].append((name, short_error(output)))
                 else:
-                    batch["installed"] += 1
+                    batch["data" if data else "installed"] += 1
                     match = re.search(r"^Installed (\S+) ", output, re.M)
                     if match: batch["announce"] = match[1]
                 self.install_next()
@@ -3921,10 +3927,12 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             if batch["failed"]:
                 name, error = batch["failed"][0]
                 more = f" ({len(batch['failed']) - 1} more failed)" if len(batch["failed"]) > 1 else ""
-                done = f"{batch['installed']} of {batch['total']} installed. " if batch["total"] > 1 else ""
+                done = f"{batch['installed'] + batch['data']} of {batch['total']} installed. " if batch["total"] > 1 else ""
                 self.show_notice(f"{done}Couldn't install {name}: {error}{more}", error=True)
-            elif batch["total"] > 1:
+            elif batch["installed"] > 1:
                 self.show_notice(f"{batch['installed']} apps installed.", timeout=8000)
+            elif batch["data"] and not batch["installed"]:
+                self.show_notice("The game's data was added.", timeout=8000)
             # A lone install is announced by the first listing that contains the package.
             if batch["installed"] == 1: self.announce = batch["announce"]
             self.refresh()

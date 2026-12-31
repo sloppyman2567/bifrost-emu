@@ -19,6 +19,13 @@ public final class ManagedSplash extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        // A data file (OBB) installed beside the app, where Android says to look for it.
+        java.io.File[] data = getObbDir().listFiles();
+        for (java.io.File file : data == null ? new java.io.File[0] : data) {
+            try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.FileReader(file))) {
+                System.out.println("MANAGED_SPLASH_OBB " + file + " " + reader.readLine());
+            } catch (java.io.IOException error) { throw new AssertionError(error); }
+        }
         startActivity(new Intent(this, Main.class));
         finish();
         System.out.println("MANAGED_SPLASH_FINISHING");

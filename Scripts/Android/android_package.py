@@ -21,6 +21,7 @@ import uuid
 import zipfile
 
 import android_paths
+import android_obb
 import android_preflight as preflight
 import android_settings
 
@@ -301,7 +302,7 @@ def install(source, state, runtime, adapters, aapt2, apksigner, media_root=None,
         snapshot_input(source, snapshot)
         source_sha256 = digest(snapshot)
         with zipfile.ZipFile(snapshot) as archive:
-            regular_archive(archive)
+            bundle = regular_archive(archive)
         with preflight.apk_paths(snapshot, staging) as paths:
             packages = []
             certificates = None
@@ -389,6 +390,15 @@ def install(source, state, runtime, adapters, aapt2, apksigner, media_root=None,
                             raise ValueError(f"Conflicting split member: {relative}")
                         candidate.replace(target)
                         files[relative] = checksum
+            expansions = {} if any(item.filename == "AndroidManifest.xml" for item in bundle) \
+                else android_obb.members(bundle, name)
+            if expansions:
+                android_obb.check_room(state, sum(item.file_size for item in expansions.values()))
+                with zipfile.ZipFile(snapshot) as archive:
+                    for index, (filename, item) in enumerate(expansions.items()):
+                        expansions[filename] = staging / f"expansion-{index}"
+                        with archive.open(item) as incoming, expansions[filename].open("wb") as output:
+                            shutil.copyfileobj(incoming, output, 1024 * 1024)
             # What a device shows: the adaptive icon, whose bitmap fallback can be unrelated art
             # (FNAF Mobile Port's is the Catrobat template's panda).
             base_path = next(p for r, p in packages if not r["split"])
@@ -508,6 +518,7 @@ def install(source, state, runtime, adapters, aapt2, apksigner, media_root=None,
                         path.chmod(0o555 if path.is_dir() else 0o444)
                     code.rename(destination)
                     destination.chmod(0o555)
+                android_obb.publish(app, name, expansions, int(base["version_code"]))
                 # The record names the bitmap or the adaptive layer files: they move in, an earlier version's go.
                 images = [icon] if icon else [staging / value for value in (adaptive or {}).values()
                                               if isinstance(value, str) and ICON_LAYER_FILE.fullmatch(value)]
@@ -533,6 +544,7 @@ def install(source, state, runtime, adapters, aapt2, apksigner, media_root=None,
                     "launcher": base["launcher"],
                     "sdk_version": API,
                     "files": files,
+                    "expansions": sorted(expansions),
                     "packages": reports,
                     "runtime_files": runtime_module.FILE_HASHES,
                     "adapters": adapter_metadata,
@@ -959,6 +971,22 @@ def idle_app(state, package):
         yield app
 
 
+def install_expansion(state, source):
+    """Give an installed app a data file (OBB) that came separately; its name says which app it belongs to."""
+    package = android_obb.required(source.name)[2]
+    if not source.is_file():
+        raise ValueError(f"No such file: {source}")
+    if not (state / package / "package.json").is_file():
+        raise ValueError(f"{source.name} belongs to {package}, which isn't installed. Install the app first")
+    with idle_app(state, package) as app, tempfile.TemporaryDirectory(prefix=".expansion-", dir=app) as work:
+        android_obb.check_room(work, source.stat().st_size)
+        staged = Path(work) / "data"
+        shutil.copyfile(source, staged)
+        version = json.loads((app / "package.json").read_text())["version_code"]
+        android_obb.publish(app, package, {source.name: staged}, int(version))
+    return package
+
+
 def remove_tree(path):
     if path.is_symlink():
         path.unlink()
@@ -1193,8 +1221,8 @@ def main():
     parser = argparse.ArgumentParser(prog="asgard", description=__doc__)
     parser.add_argument("--state-root", type=Path, default=android_paths.state_root())
     commands = parser.add_subparsers(dest="command", required=True)
-    installer = commands.add_parser("install", help="install an .apk, .apkm, .apks or .xapk")
-    installer.add_argument("input", type=Path)
+    installer = commands.add_parser("install", help="install an .apk, .apkm, .apks or .xapk, and a game's .obb data files")
+    installer.add_argument("input", type=Path, nargs="+")
     installer.add_argument("--launcher-progress", action="store_true", help=argparse.SUPPRESS)
     installer.add_argument("-d", "--allow-downgrade", action="store_true",
                            help="allow an older signed version, preserving app data and settings")
@@ -1388,21 +1416,29 @@ def main():
                     "label": (existing["label"] if existing else label) or package,
                 }), flush=True)
 
-            value = install(
-                args.input,
-                args.state_root,
-                args.runtime_root,
-                args.adapters,
-                args.aapt2,
-                args.apksigner,
-                args.media_root,
-                allow_downgrade=args.allow_downgrade,
-                progress=progress if args.launcher_progress else None,
-            )
-            print(
-                f"Installed {value['package']} version {value['version_code']}: {value['apk_count']} signed APKs, {value['arm64_library_count']} ARM64 libraries"
-            )
-            update_desktop(args.state_root, value["package"])
+            data = [source for source in args.input if source.suffix.lower() == ".obb"]
+            for source in data: android_obb.required(source.name)      # before anything is installed
+            for source in args.input:
+                if source in data: continue
+                value = install(
+                    source,
+                    args.state_root,
+                    args.runtime_root,
+                    args.adapters,
+                    args.aapt2,
+                    args.apksigner,
+                    args.media_root,
+                    allow_downgrade=args.allow_downgrade,
+                    progress=progress if args.launcher_progress else None,
+                )
+                count = len(value["expansions"])
+                files = f", {count} data file{'s' if count > 1 else ''}" if count else ""
+                print(
+                    f"Installed {value['package']} version {value['version_code']}: {value['apk_count']} signed APKs, {value['arm64_library_count']} ARM64 libraries{files}"
+                )
+                update_desktop(args.state_root, value["package"])
+            for source in data:
+                print(f"Added {source.name} to {install_expansion(args.state_root, source)}")
             return 0
         if args.command == "probe":
             return probe(args.package, args.state_root, args.emu.resolve(), args.library,
