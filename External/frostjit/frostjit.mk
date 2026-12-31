@@ -20,7 +20,7 @@ FROST_TEST_OBJECTS := $(OBJDIR)/$(FROST_PREFIX)Tests/Unit/frost_cpu_api.o
 DEPS += $(FROST_LIB_OBJECTS:.o=.d) $(FROST_TEST_OBJECTS:.o=.d)
 
 .PHONY: frostlib lib-frost test-frost-cpu core-include-check frost-run test-frost-run frost-fixtures \
-        test-native-simd-helpers opgen opgen-check opgen-fpfixed opgen-fpfixed-check nativegen nativegen-check \
+        test-native-simd-helpers test-emitted-code emitted-code-update opgen opgen-check opgen-fpfixed opgen-fpfixed-check nativegen nativegen-check \
         nativegen-expect frost-generated-check
 
 # ── libfrostjit.a ─────────────────────────────────────────────────────────
@@ -125,6 +125,16 @@ test-native-simd-helpers:
 	  $(FROST_PREFIX)Source/Interpreter/Decoder/Decoder.cpp $(FROST_PREFIX)Source/FrostJIT/Backend/CpuFeatures.cpp \
 	  -o $(OBJDIR)/native_simd_helpers $(LDFLAGS)
 	$(OBJDIR)/native_simd_helpers $(FROST_PREFIX)Tools/CodeGen/native_simd_expected.txt
+
+# The x86-64 code that the JIT makes of common ARM64 code, against the listing in emitted_code.txt. After a change that is
+# meant to alter it, `make emitted-code-update` rewrites the listing (it needs MUSL_CC); commit that with the change.
+FROST_EMITTED := $(FROST_PREFIX)Tests/Host/emitted_code
+$(OBJDIR)/emitted_code: $(FROST_EMITTED).cpp $(FROST_LIB)
+	$(CXX) $(CXXFLAGS) $< $(FROST_LIB) $(LDFLAGS) -ldl -o $@
+test-emitted-code: $(OBJDIR)/emitted_code
+	@python3 $(FROST_PREFIX)Scripts/Testing/emitted_code.py check $< $(FROST_EMITTED).txt
+emitted-code-update: $(OBJDIR)/emitted_code
+	@python3 $(FROST_PREFIX)Scripts/Testing/emitted_code.py update $< $(FROST_EMITTED).txt $(MUSL_CC)
 
 # ── Generated tables ──────────────────────────────────────────────────────
 # The headers are committed, so a plain build never runs these; run the generator target after editing a spec.

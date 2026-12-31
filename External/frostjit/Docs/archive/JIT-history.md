@@ -2,6 +2,17 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## A listing of the code the JIT makes (2026-12-30)
+
+A slower lowering passes every test, and a race on a desktop can't show a few percent. FEX-Emu keeps the expected ARM64 code of its JIT in the tree
+(`unittests/InstructionCountCI`, about 8,600 entries) and lets the diff show the cost of a change. `Tests/Host/emitted_code.txt` is a small one of that kind:
+302 entries, each with the code of a new and of a hot block. The single instructions come from a count of eight libraries of installed Android games (16.5 million
+instructions, each library weighted the same): 202 forms make up 95% of it. The rest are short idioms and loops written by hand.
+
+The instructions chosen don't depend on addresses, which are left out of the listing. Checked: the same listing 20 times in a row, six times at once, with every
+core busy, and from a build with GCC 13 and binutils 2.42 in Ubuntu 24.04; all on one 5800X3D. The core of December 25 (Bifrost 2.4.0) differs in 242 entries, among them
+the known gains: AESE and AESMC took 35 instructions in a hot block and take 12, a vector FCVTZS 27 and 12.
+
 ## Disk cache records are loaded in groups (2026-12-30)
 
 Each cached block took a trip to the dispatcher, a claim, a file lookup, a read and an install: about 1.4 us, a fifth of a warm start of `dex2oat64` (52,000 blocks). In

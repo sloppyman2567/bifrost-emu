@@ -14,7 +14,7 @@ is written relative to this folder.
   (`frost::CPU`, its C API and the standalone host hooks).
 - `Include/FrostJIT/` (public headers), `Include/Bifrost/Types.hpp` (shared types; its include path stays as it was),
   `Include/Generated/` (tables generated from `Tools/CodeGen/`).
-- `Tests/Unit/jit_*.c` (guest fixtures), `Tests/Unit/frost_cpu_api.cpp` (API test), `Tests/Host/` (host tests),
+- `Tests/Unit/jit_*.c` (guest fixtures), `Tests/Unit/frost_cpu_api.cpp` (API test), `Tests/Host/` (host tests, and `emitted_code.txt`, the listing of the code the JIT makes),
   `Tests/FrostRun/` (the runner), `Scripts/Testing/` (the include check and the frost-run suite).
 
 ## Host contract

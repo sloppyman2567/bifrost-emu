@@ -516,6 +516,13 @@ The CL fallback, allocator setup, guard decisions and recovery code stay
 outside the check. Use fault tests and differential runs for memory
 effects and guest behavior. Normal builds have no Capstone dependency.
 
+`make test-emitted-code` (in `make check` and Bifrost's `make verify`) compares the x86 code of about 300 common instructions and
+short pieces of code with [`emitted_code.txt`](../Tests/Host/emitted_code.txt), and names what got longer or shorter. Each has the code
+of a new block (quick start, or Lean) and of a hot one (Carry). After a change that is meant to alter it, run
+`make emitted-code-update` and commit the listing with the change. It shows neither speed nor correctness, and leaves out what
+blocks do together: chaining, regions, several threads. The answers are for a CPU with AVX2, FMA, BMI2, AES and SHA; without
+them the check is skipped.
+
 Check the shared decoder and interpreter before changing native lowering. Use the typed IR
 factories. What the interpreter steps is the translator's decision: the block splitter and the loop scans ask it
 (`instr_will_call_interp`) and keep no list of their own.
