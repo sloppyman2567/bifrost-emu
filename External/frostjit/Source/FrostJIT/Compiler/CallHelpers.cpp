@@ -148,8 +148,13 @@ void FrostJIT::emit_memory_guard(const IRInst& inst) {
     emit_window_limit(RCX, size);
     emit_cmp_reg(RAX, RCX);
     cold.push_back(emit_jcc_rel32_placeholder(7)); // JA (also catches wrap/negative addresses)
+    // Accesses without a recovery stub of their own touch both ends of the span first (below). That read faults on a page the
+    // guest can't read, so a load needs the page flags no more than an access with a stub does. It proves nothing for a store.
+    const bool probed = !recoverable && fault_sites_ && inst.arm_pc && !struct_stores_have_sites(inst);
+    const bool host_faults = recoverable ? !(inst.op == IROp::ATOMIC && inst.atomic_params().atom_op == kAtomExclusiveOr)
+                                         : probed && access == Memory::GUEST_PROT_READ;
     size_t bypass_pages = 0;
-    if (recoverable && !(inst.op == IROp::ATOMIC && inst.atomic_params().atom_op == kAtomExclusiveOr)) {
+    if (host_faults) {
         // The bound remains mandatory: base+an arbitrary 64-bit guest address
         // could wrap into unrelated host storage without taking a host fault.
         // Cached code observes fallback activation without recompilation.
@@ -186,10 +191,14 @@ void FrostJIT::emit_memory_guard(const IRInst& inst) {
         cold.push_back(emit_jcc_rel32_placeholder(5));
         patch_jcc_rel32(same_page, static_cast<int32_t>(code_buf_used_ - (same_page + 6)));
     }
-    // Accesses without a recovery stub of their own touch both ends of the span first. A page that went away with the
-    // end of its file then faults here, where the cold path below still has the state before the instruction.
+    // A page that went away with the end of its file also faults here, where the cold path below still has the state before
+    // the instruction.
+    if (bypass_pages && probed) {
+        patch_jcc_rel32(bypass_pages, static_cast<int32_t>(code_buf_used_ - (bypass_pages + 6)));
+        bypass_pages = 0;
+    }
     std::vector<size_t> probes;
-    if (!recoverable && fault_sites_ && inst.arm_pc && !struct_stores_have_sites(inst)) {
+    if (probed) {
         load_vreg_to_reg(RAX, address);
         if (offset) {
             emit_mov_imm64(RDX, offset);

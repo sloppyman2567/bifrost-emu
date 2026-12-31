@@ -417,8 +417,8 @@ A new history section can make an older "not measured" or "next section" line wr
   that JNS targets the small conversion after JMP and JMP skips just that conversion.
 - `SIMD_STRUCT_MEM` is LD2-LD4/ST2-ST4 (multiple structures) and does not end the block, unlike the `SIMD_NATIVE_STRUCT`
   helper that still serves the replicate loads (`LD2R`-`LD4R` and `LD1R` `.1d`) and register lists that wrap past V31. The translator emits the
-  post-index base update as separate IR after it, so the op itself never writes a GPR. Its guard covers the whole span with
-  software checks and steps the guest instruction on any failure, and `compile_ir_inst` emits it before the vector cache is
+  post-index base update as separate IR after it, so the op itself never writes a GPR. Its guard covers the whole span
+  (a store always checks the page flags, a load only while software checks are on) and steps the guest instruction on any failure, and `compile_ir_inst` emits it before the vector cache is
   switched off (`struct_guard_emitted_`): the fault exit publishes dirty pinned vectors only while the cache is active.
   `compile_simd_structure_` uses XMM0-2 and XMM12-15 only; `fixed_effects` declares that clobber set (0xF007) and the
   registers read or written, so change them together. A post-index `Rm` is any of X0-X30 and only 31
@@ -468,7 +468,9 @@ A new history section can make an older "not measured" or "next section" line wr
 - A load whose guard has no recovery stub (`emit_memory_guard` for pairs, structures and several lanes, and the register
   lists in `compile_guarded_vector`) reads the first and last byte of its span in the guard, as registered fault sites that
   lead to the guard's own cold path. A page lost to a shrinking file
-  faults there, with the state from before the instruction; the access itself has no site and would kill the process.
+  faults there, with the state from before the instruction; the access itself has no site and would kill the process. In
+  `emit_memory_guard` that read also stands in for the page flags while software checks are off. A store must keep them: a read
+  proves no write permission. `jit_neon_struct` closes either page of a crossing LD2-LD4.
 - A store must not read its destination first: that memory may be write-combined (a game's buffers on the graphics card), where a
   read takes hundreds of nanoseconds or more. A vector store of several registers changes no register, so each of its host stores is
   a fault site, and the step after a fault repeats the ones already done: lists through the guard's exit, `SIMD_ST16` through the

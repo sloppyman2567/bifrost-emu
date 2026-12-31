@@ -2,6 +2,16 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Atomic and conversion results stay in a register; structure loads skip the page flags (2026-12-30)
+
+The first two items from the listing below. LDXR, STXR, CAS, SWP, the other LSE atomics and FCVT to an integer wrote their result to its stack slot, and
+the next op read it back; now it stays in the register, as LDADD's did. LD2-LD4 looked up the page flags on every run, though their guard already
+reads both ends of the span at fault sites. While software checks are off they now go straight to those reads. The listing shows them 2 longer, as it counts the
+skipped lookup.
+
+One instruction in a loop on `frost-run`, a 5800X3D, medians of five, instructions and cycles a pass: LD2 .4s 43 to 33 and 9.1 to 7.6, LD3 .8b 95 to 85 and 19.5 to 19.3,
+LD4 .8b 64 to 54 and 12.1 to 11.2, a free lock taken and released 85 to 81 and 22.2 to 21.3; FCVTZS and CASAL 2 instructions less and no change in cycles. No game was measured.
+
 ## A listing of the code the JIT makes (2026-12-30)
 
 A slower lowering passes every test, and a race on a desktop can't show a few percent. FEX-Emu keeps the expected ARM64 code of its JIT in the tree

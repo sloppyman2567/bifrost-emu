@@ -73,6 +73,7 @@ bool FrostJIT::compile_llsc_native(const IRInst& inst) {
     clobber_flags();
     flush_invalidate_host_regs(MEM_CLOBBER);
     load_vreg_to_reg(RAX, inst.src1);  // guest address
+    int result = -1;                   // the register that holds inst.dest at the end
 
     // R9 = &bucket(RAX); clobbers RDX.
     auto bucket_address = [&] {
@@ -142,7 +143,7 @@ bool FrostJIT::compile_llsc_native(const IRInst& inst) {
         unlock_bump();
         emit_mov_reg(RDX, RAX);
         mov_byte_cpu(kTagValid, 0);
-        store_reg_to_vreg(inst.dest, RDX);
+        result = RDX;
     } else if (inst.op == IROp::LDXR_FAST) {
         if (exclusive) {
             bucket_address();
@@ -169,7 +170,7 @@ bool FrostJIT::compile_llsc_native(const IRInst& inst) {
             emit_byte(0xC7); emit_modrm_disp(0, CPU_REG, kTagSize); emit_u32(w);
             emit_store(CPU_REG, kValue, RCX);
         }
-        store_reg_to_vreg(inst.dest, RCX);
+        result = RCX;
     } else if (inst.op == IROp::STLR_FAST) {
         load_vreg_to_reg(RCX, inst.src2);
         bucket_address();
@@ -271,9 +272,10 @@ bool FrostJIT::compile_llsc_native(const IRInst& inst) {
         mov_byte_cpu(kTagValid, 0);
         emit_mov_imm32_zext(RDX, 1);
         patch_jmp_rel32(done, static_cast<int32_t>(code_buf_used_ - (done + 5)));
-        store_reg_to_vreg(inst.dest, RDX);
+        result = RDX;
     }
     invalidate_host_regs(MEM_CLOBBER);
+    if (result >= 0) set_vreg_reg(inst.dest, result);
     return true;
 }
 

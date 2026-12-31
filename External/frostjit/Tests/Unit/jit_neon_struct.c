@@ -431,14 +431,14 @@ static void lane_loop_case(void) {
 // ---- one element, or one Q register, at a page edge ---------------------------------------------
 // The access faults on the second page. The handler opens that page and returns, so the instruction runs
 // again: the result, the other lanes, the base and the bytes around must come out as if it never faulted.
-static uint8_t *edge_pages;
+static uint8_t *edge_pages, *edge_closed;  // two pages, and the one on_edge opens
 static volatile uint64_t edge_pc, edge_addr, edge_count;
 static void on_edge(int sig, siginfo_t *si, void *ctx) {
     (void)sig;
     edge_pc = ((ucontext_t *)ctx)->uc_mcontext.pc;
     edge_addr = (uint64_t)si->si_addr;
     edge_count++;
-    mprotect(edge_pages + 4096, 4096, PROT_READ | PROT_WRITE);
+    mprotect(edge_closed, 4096, PROT_READ | PROT_WRITE);
 }
 // v0 is twice `in` (computed in the block, so a cached vector is dirty), then the access with a post-index
 // of its size, then v1 = v0 + in.
@@ -476,6 +476,7 @@ static void lane_edge_cases(void) {
     };
     edge_pages = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (edge_pages == MAP_FAILED) { CHECK(0, "cannot map the edge pages"); return; }
+    edge_closed = edge_pages + 4096;
     struct sigaction sa = {0}, old;
     sa.sa_sigaction = on_edge;
     sa.sa_flags = SA_SIGINFO;
@@ -513,6 +514,32 @@ static void lane_edge_cases(void) {
                 CHECK(!memcmp(window, want, 64), "%s at %d: memory wrong", access[a].name, starts[s]);
             }
     }
+    // LD2, LD3 and LD4 with the second page closed and with the first: one fault, then every register comes out
+    // right, also V0, which the block has just written.
+    for (int n = 2; n <= 4; n++)
+        for (int first = 0; first < 2; first++) {
+            const int span = n * 16;
+            uint8_t *start = edge_pages + 4096 - span / 2, *base = start, got[64];
+            uint64_t ins;
+            for (int i = 0; i < span; ++i) start[i] = (uint8_t)(i * 11 + 3);
+            edge_closed = first ? edge_pages : edge_pages + 4096;
+            mprotect(edge_closed, 4096, PROT_NONE);
+            edge_count = 0;
+#define EDGE_STRUCT(list)                                                                                      \
+    __asm__ volatile("ldr q0, [%[in]]\n add v0.16b, v0.16b, v0.16b\n adr %[ins], 1f\n"                       \
+                     "1: " list ", [%[b]], %[step]\n stp q0, q1, [%[out]]\n stp q2, q3, [%[out], #32]"         \
+                     : [b] "+&r"(base), [ins] "=&r"(ins) : [in] "r"(in), [out] "r"(got), [step] "r"((long)span) \
+                     : "memory", "v0", "v1", "v2", "v3")
+            if (n == 2) EDGE_STRUCT("ld2 {v0.16b, v1.16b}");
+            else if (n == 3) EDGE_STRUCT("ld3 {v0.16b, v1.16b, v2.16b}");
+            else EDGE_STRUCT("ld4 {v0.16b, v1.16b, v2.16b, v3.16b}");
+            CHECK(edge_count == 1 && edge_pc == ins, "LD%d, page %d: %llu faults", n, !first, (unsigned long long)edge_count);
+            CHECK(edge_addr == (uint64_t)(first ? start : edge_pages + 4096), "LD%d, page %d: fault address", n, !first);
+            int right = base == start + span;
+            for (int i = 0; i < span; ++i) right &= got[i % n * 16 + i / n] == start[i];
+            CHECK(right, "LD%d, page %d: wrong registers or base after the fault", n, !first);
+        }
+    edge_closed = edge_pages + 4096;
     // Only the last byte of a wrapped LD1 list crosses. Retry the entire
     // instruction and advance the base exactly once.
     uint8_t *start = edge_pages + 4096 - 63, *base = start, out[64];

@@ -602,8 +602,7 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
                 patch_jmp_rel32(jmp_z, static_cast<int32_t>(done_path - (jmp_z + 5)));
                 patch_jmp_rel32(jmp_mx, static_cast<int32_t>(done_path - (jmp_mx + 5)));
             }
-            // Store result to cpu.regs[dest]
-            store_reg_to_vreg(inst.dest, RAX);
+            set_vreg_reg(inst.dest, RAX);
             return true;
         }
         // ── int→FP conversion (SCVTF/UCVTF) ────────────────────────
@@ -811,7 +810,7 @@ bool FrostJIT::compile_ir_fparith(const IRInst& inst) {
                 }
                 fp_zero_hi(inst.dest);
             } else {
-                store_reg_to_vreg(inst.dest, RAX);
+                set_vreg_reg(inst.dest, RAX);
             }
             return true;
         }

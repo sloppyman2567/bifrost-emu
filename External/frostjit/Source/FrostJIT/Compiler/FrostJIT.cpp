@@ -317,6 +317,13 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
             clobber_flags();
             constexpr uint16_t MEM_CLOBBER = ALLOC_CALLER_SAVED_MASK;
             flush_invalidate_host_regs(MEM_CLOBBER);
+            // The old value stays in its register. Without a recovery stub it goes to memory, where the slow path leaves it too.
+            int result = -1;
+            auto take_result = [&](int reg) {
+                if (!is_load) return;
+                if (memory_fault_stub_) result = reg;
+                else store_reg_to_vreg(inst.dest, reg);
+            };
             // Load base address → RAX.
             load_vreg_to_reg(RAX, inst.src1);
             emit_untag_data_address(RAX);
@@ -363,14 +370,12 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                 emit_byte(0x0F); emit_byte(is_8 ? 0xB0 : 0xB1);  // cmpxchg r/m, r
                 emit_byte(0x09);                    // modrm(0, rcx, r9)
                 emit_zero_extend_rax();
-                if (is_load) {
-                    store_reg_to_vreg(inst.dest, RAX);
-                }
+                take_result(RAX);
             } else if (atom_op == 0x8) {
                 // SWP: lock xchg [RAX], RCX (RCX gets old value)
                 emit_lock_op(0x87, RCX);
                 emit_zero_extend_rcx();
-                if (is_load) store_reg_to_vreg(inst.dest, RCX);
+                take_result(RCX);
             } else if (atom_op == 0x0) {
                 // LDADD/STADD
                 if (is_load) {
@@ -383,7 +388,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                     emit_byte(0x0F); emit_byte(is_8 ? 0xC0 : 0xC1);  // xadd r/m, r
                     emit_byte(modrm(0, RCX & 7, RAX & 7));
                     emit_zero_extend_rcx();
-                    if (!memory_fault_stub_) store_reg_to_vreg(inst.dest, RCX);
+                    take_result(RCX);
                 } else {
                     // STADD: lock add [RAX], RCX
                     emit_lock_op(0x01, RCX);
@@ -500,9 +505,7 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                 int32_t loop_rel = static_cast<int32_t>(loop_start - (code_buf_used_ + 6));
                 emit_byte(0x0F); emit_byte(0x85); emit_u32(static_cast<uint32_t>(loop_rel));
                 if (is_minmax && is_signed) emit_zero_extend_rax();
-                if (is_load) {
-                    store_reg_to_vreg(inst.dest, RAX);
-                }
+                take_result(RAX);
             }
             if (!memory_fault_stub_) {
                 // Jump past slow path.
@@ -521,9 +524,8 @@ bool FrostJIT::compile_ir_inst_body(const IRInst& inst) {
                 patch_jmp_rel32(jmp_past, end_rel);
             }
             invalidate_host_regs(MEM_CLOBBER);
-            // Recovery leaves the frame. Only a successful XADD reaches this point,
-            // so the next guest write can consume the zero-extended old value in RCX.
-            if (memory_fault_stub_ && atom_op == 0 && is_load) set_vreg_reg(inst.dest, RCX);
+            // Recovery leaves the frame, so only a successful access reaches this point with the zero-extended old value.
+            if (result >= 0) set_vreg_reg(inst.dest, result);
             return false;
         }
         case IROp::LDXR_FAST: {

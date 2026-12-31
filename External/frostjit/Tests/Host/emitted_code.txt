@@ -3995,7 +3995,7 @@ hot: 37, cold 14
 
 == swpal w0, w1, [x2]
 words b8e08041
-new: 44, cold 78
+new: 42, cold 78
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
     movabs rax,HOST
@@ -4039,11 +4039,9 @@ new: 44, cold 78
     add rax,r10
     mov rcx,QWORD PTR [rbp-0x10]
     lock xchg DWORD PTR [rax],ecx
-    mov QWORD PTR [rbp-0x18],rcx
-    mov rax,QWORD PTR [rbp-0x18]
-    mov QWORD PTR [rbx-0x58],rax
+    mov QWORD PTR [rbx-0x58],rcx
     jmp exit
-hot: 39, cold 14
+hot: 37, cold 14
     mov r14,QWORD PTR [rbx-0x50]
     mov r12,QWORD PTR [rbx-0x60]
     mov eax,0x400000
@@ -4082,14 +4080,12 @@ hot: 39, cold 14
     add rax,r10
     mov rcx,r12
     lock xchg DWORD PTR [rax],ecx
-    mov QWORD PTR [rbp-0x18],rcx
-    mov rax,QWORD PTR [rbp-0x18]
-    mov QWORD PTR [rbx-0x58],rax
+    mov QWORD PTR [rbx-0x58],rcx
     jmp exit
 
 == casal w0, w1, [x2]
 words 88e0fc41
-new: 48, cold 78
+new: 46, cold 78
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
     movabs rax,HOST
@@ -4137,11 +4133,9 @@ new: 48, cold 78
     mov rax,QWORD PTR [rbx-0x60]
     lock cmpxchg DWORD PTR [r9],ecx
     mov eax,eax
-    mov QWORD PTR [rbp-0x20],rax
-    mov rax,QWORD PTR [rbp-0x20]
     mov QWORD PTR [rbx-0x60],rax
     jmp exit
-hot: 43, cold 14
+hot: 41, cold 14
     mov r14,QWORD PTR [rbx-0x50]
     mov r12,QWORD PTR [rbx-0x60]
     mov r13,QWORD PTR [rbx-0x58]
@@ -4184,14 +4178,12 @@ hot: 43, cold 14
     mov rax,QWORD PTR [rbx-0x60]
     lock cmpxchg DWORD PTR [r9],ecx
     mov eax,eax
-    mov QWORD PTR [rbp-0x20],rax
-    mov rax,QWORD PTR [rbp-0x20]
     mov QWORD PTR [rbx-0x60],rax
     jmp exit
 
 == ldaxr w0, [x1]
 words 885ffc20
-new: 54, cold 78
+new: 52, cold 78
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
     movabs rax,HOST
@@ -4245,11 +4237,9 @@ new: 54, cold 78
     mov QWORD PTR [rbx+0xe10],rax
     mov DWORD PTR [rbx+0xe18],0x4
     mov QWORD PTR [rbx+0xe20],rcx
-    mov QWORD PTR [rbp-0x10],rcx
-    mov rax,QWORD PTR [rbp-0x10]
-    mov QWORD PTR [rbx-0x60],rax
+    mov QWORD PTR [rbx-0x60],rcx
     jmp exit
-hot: 50, cold 14
+hot: 48, cold 14
     mov r13,QWORD PTR [rbx-0x58]
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
@@ -4299,14 +4289,12 @@ hot: 50, cold 14
     mov QWORD PTR [rbx+0xe10],rax
     mov DWORD PTR [rbx+0xe18],0x4
     mov QWORD PTR [rbx+0xe20],rcx
-    mov QWORD PTR [rbp-0x10],rcx
-    mov rax,QWORD PTR [rbp-0x10]
-    mov QWORD PTR [rbx-0x60],rax
+    mov QWORD PTR [rbx-0x60],rcx
     jmp exit
 
 == stlxr w0, w1, [x2]
 words 8800fc41
-new: 78, cold 78
+new: 76, cold 78
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
     movabs rax,HOST
@@ -4388,11 +4376,9 @@ new: 78, cold 78
     mov BYTE PTR [rbx+0xe08],0x0
     mov edx,0x1
     L7:
-    mov QWORD PTR [rbp-0x18],rdx
-    mov rax,QWORD PTR [rbp-0x18]
-    mov QWORD PTR [rbx-0x60],rax
+    mov QWORD PTR [rbx-0x60],rdx
     jmp exit
-hot: 73, cold 14
+hot: 71, cold 14
     mov r14,QWORD PTR [rbx-0x50]
     mov r13,QWORD PTR [rbx-0x58]
     mov eax,0x400000
@@ -4469,9 +4455,7 @@ hot: 73, cold 14
     mov BYTE PTR [rbx+0xe08],0x0
     mov edx,0x1
     L7:
-    mov QWORD PTR [rbp-0x18],rdx
-    mov rax,QWORD PTR [rbp-0x18]
-    mov QWORD PTR [rbx-0x60],rax
+    mov QWORD PTR [rbx-0x60],rdx
     jmp exit
 
 == dmb ish
@@ -4593,7 +4577,7 @@ hot: 39, cold 14
     stlxr w10, w9, [x0]
     cbnz w10, .-12
 words 885ffc08 11000509 880afc09 35ffffaa
-new: 152, cold 14
+new: 149, cold 14
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
     mov r15,QWORD PTR [rbx-0x60]
@@ -4654,12 +4638,10 @@ new: 152, cold 14
     mov QWORD PTR [rbx+0xe10],rax
     mov DWORD PTR [rbx+0xe18],0x4
     mov QWORD PTR [rbx+0xe20],rcx
-    mov QWORD PTR [rbp-0x10],rcx
-    mov rax,QWORD PTR [rbp-0x10]
-    mov r12,rax
-    lea r13d,[rax+0x1]
-    mov rcx,r13
-    mov QWORD PTR [rbp-0x30],rcx
+    mov r12,rcx
+    lea r13d,[rcx+0x1]
+    mov rax,r13
+    mov QWORD PTR [rbp-0x30],rax
     mov rax,QWORD PTR [rbp-0x8]
     movabs rcx,0x3ffffffffffc
     cmp rax,rcx
@@ -4730,16 +4712,15 @@ new: 152, cold 14
     mov BYTE PTR [rbx+0xe08],0x0
     mov edx,0x1
     L11:
-    mov QWORD PTR [rbp-0x48],rdx
-    mov rax,QWORD PTR [rbp-0x48]
-    mov r14,rax
-    test eax,eax
+    mov r14,rdx
+    test edx,edx
     jne L12
     jmp L13
     L12:
     mov eax,DWORD PTR [HOST]
     jmp L1
     mov eax,0x400000
+    mov QWORD PTR [rbp-0x48],rdx
     mov QWORD PTR [rbx-0x20],r12
     mov QWORD PTR [rbx-0x18],r13
     mov QWORD PTR [rbx-0x10],r14
@@ -4759,7 +4740,7 @@ new: 152, cold 14
     mov QWORD PTR [rbx-0x18],r13
     mov QWORD PTR [rbx-0x10],r14
     jmp exit
-hot: 152, cold 14 (the same)
+hot: 149, cold 14 (the same)
 
 == Take a free lock
     mov w8, #1
@@ -4768,7 +4749,7 @@ hot: 152, cold 14 (the same)
     stxr w10, w8, [x0]
     cbnz w10, .+8
 words 52800028 885ffc09 35000089 880a7c08 3500004a
-new: 151, cold 193
+new: 147, cold 193
     sub DWORD PTR [HOST],0x1
     jle cold
     mov esi,0x1
@@ -4828,10 +4809,8 @@ new: 151, cold 193
     mov QWORD PTR [rbx+0xe10],rax
     mov DWORD PTR [rbx+0xe18],0x4
     mov QWORD PTR [rbx+0xe20],rcx
-    mov QWORD PTR [rbp-0x10],rcx
-    mov rax,QWORD PTR [rbp-0x10]
-    mov QWORD PTR [rbx-0x18],rax
-    test eax,eax
+    mov QWORD PTR [rbx-0x18],rcx
+    test ecx,ecx
     jne L4
     jmp L5
     L4:
@@ -4923,10 +4902,8 @@ new: 151, cold 193
     mov BYTE PTR [rbx+0xe08],0x0
     mov edx,0x1
     L7:
-    mov QWORD PTR [rbp-0x18],rdx
-    mov rax,QWORD PTR [rbp-0x18]
-    mov QWORD PTR [rbx-0x10],rax
-    test eax,eax
+    mov QWORD PTR [rbx-0x10],rdx
+    test edx,edx
     jne L8
     jmp L9
     L8:
@@ -4936,7 +4913,7 @@ new: 151, cold 193
     jmp exit
     L9:
     jmp exit
-hot: 123, cold 52
+hot: 119, cold 52
     mov r12,QWORD PTR [rbx-0x60]
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
@@ -4987,10 +4964,8 @@ hot: 123, cold 52
     mov QWORD PTR [rbx+0xe10],rax
     mov DWORD PTR [rbx+0xe18],0x4
     mov QWORD PTR [rbx+0xe20],rcx
-    mov QWORD PTR [rbp-0x18],rcx
-    mov rax,QWORD PTR [rbp-0x18]
-    mov QWORD PTR [rbx-0x18],rax
-    test eax,eax
+    mov QWORD PTR [rbx-0x18],rcx
+    test ecx,ecx
     jne cold
     mov rax,r12
     movabs rcx,0x3ffffffffffc
@@ -5064,10 +5039,8 @@ hot: 123, cold 52
     mov BYTE PTR [rbx+0xe08],0x0
     mov edx,0x1
     L10:
-    mov QWORD PTR [rbp-0x38],rdx
-    mov rax,QWORD PTR [rbp-0x38]
-    mov QWORD PTR [rbx-0x10],rax
-    test eax,eax
+    mov QWORD PTR [rbx-0x10],rdx
+    test edx,edx
     jne cold
     jmp exit
 
@@ -5763,7 +5736,7 @@ new: 9, cold 27
     mov rsi,rax
     mov QWORD PTR [rbx-0x60],rsi
     jmp exit
-hot: 26, cold 14
+hot: 24, cold 14
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
     movups xmm3,XMMWORD PTR [rbx+0xd0]
@@ -5789,10 +5762,8 @@ hot: 26, cold 14
     L3:
     mov eax,0x80000000
     L4:
-    mov QWORD PTR [rbp-0x8],rax
-    mov r12,QWORD PTR [rbp-0x8]
-    mov r12d,r12d
-    mov QWORD PTR [rbx-0x60],r12
+    mov eax,eax
+    mov QWORD PTR [rbx-0x60],rax
     jmp exit
 
 == frintm s0, s1
@@ -6278,7 +6249,7 @@ new: 18, cold 31
     jp cold
     movups XMMWORD PTR [rbx+0xc0],xmm0
     jmp exit
-hot: 38, cold 47
+hot: 37, cold 47
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
     movups xmm3,XMMWORD PTR [rbx+0xc0]
@@ -6305,11 +6276,10 @@ hot: 38, cold 47
     L3:
     mov eax,0x80000000
     L4:
-    mov QWORD PTR [rbp-0x8],rax
-    mov r12,QWORD PTR [rbp-0x8]
-    mov r12d,r12d
-    mov QWORD PTR [rbx-0x20],r12
-    cvtsi2ss xmm0,r12d
+    mov eax,eax
+    mov QWORD PTR [rbx-0x20],rax
+    mov rax,QWORD PTR [rbx-0x20]
+    cvtsi2ss xmm0,eax
     xorps xmm4,xmm4
     movss xmm4,xmm0
     vmovaps xmm1,xmm3
@@ -8397,7 +8367,7 @@ hot: 17, cold 35
 
 == ld2 {v0.4s, v1.4s}, [x1]
 words 4c408820
-new: 61, cold 78
+new: 63, cold 78
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
     movabs rax,HOST
@@ -8412,6 +8382,8 @@ new: 61, cold 78
     movabs rcx,0x3fffffffffe0
     cmp rax,rcx
     ja L2
+    cmp BYTE PTR [r10-0x40000008],0x0
+    je L1
     mov rcx,rax
     add rcx,0x1f
     shr rax,0xc
@@ -8462,7 +8434,7 @@ new: 61, cold 78
     movups XMMWORD PTR [rbx+0xc0],xmm13
     movups XMMWORD PTR [rbx+0xd0],xmm0
     jmp exit
-hot: 57, cold 14
+hot: 59, cold 14
     mov r13,QWORD PTR [rbx-0x58]
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
@@ -8473,6 +8445,8 @@ hot: 57, cold 14
     movabs rcx,0x3fffffffffe0
     cmp rax,rcx
     ja L2
+    cmp BYTE PTR [r10-0x40000008],0x0
+    je L1
     mov rcx,rax
     add rcx,0x1f
     shr rax,0xc
@@ -8526,7 +8500,7 @@ hot: 57, cold 14
 
 == ld3 {v0.8b, v1.8b, v2.8b}, [x1]
 words 0c404020
-new: 113, cold 78
+new: 115, cold 78
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
     movabs rax,HOST
@@ -8541,6 +8515,8 @@ new: 113, cold 78
     movabs rcx,0x3fffffffffe8
     cmp rax,rcx
     ja L2
+    cmp BYTE PTR [r10-0x40000008],0x0
+    je L1
     mov rcx,rax
     add rcx,0x17
     shr rax,0xc
@@ -8643,7 +8619,7 @@ new: 113, cold 78
     pxor xmm15,xmm15
     movsd QWORD PTR [rbx+0xe8],xmm15
     jmp exit
-hot: 109, cold 14
+hot: 111, cold 14
     mov r13,QWORD PTR [rbx-0x58]
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
@@ -8654,6 +8630,8 @@ hot: 109, cold 14
     movabs rcx,0x3fffffffffe8
     cmp rax,rcx
     ja L2
+    cmp BYTE PTR [r10-0x40000008],0x0
+    je L1
     mov rcx,rax
     add rcx,0x17
     shr rax,0xc
@@ -8759,7 +8737,7 @@ hot: 109, cold 14
 
 == ld4 {v0.8b, v1.8b, v2.8b, v3.8b}, [x1]
 words 0c400020
-new: 82, cold 78
+new: 84, cold 78
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
     movabs rax,HOST
@@ -8774,6 +8752,8 @@ new: 82, cold 78
     movabs rcx,0x3fffffffffe0
     cmp rax,rcx
     ja L2
+    cmp BYTE PTR [r10-0x40000008],0x0
+    je L1
     mov rcx,rax
     add rcx,0x1f
     shr rax,0xc
@@ -8845,7 +8825,7 @@ new: 82, cold 78
     pxor xmm15,xmm15
     movsd QWORD PTR [rbx+0xf8],xmm15
     jmp exit
-hot: 78, cold 14
+hot: 80, cold 14
     mov r13,QWORD PTR [rbx-0x58]
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
@@ -8856,6 +8836,8 @@ hot: 78, cold 14
     movabs rcx,0x3fffffffffe0
     cmp rax,rcx
     ja L2
+    cmp BYTE PTR [r10-0x40000008],0x0
+    je L1
     mov rcx,rax
     add rcx,0x1f
     shr rax,0xc
