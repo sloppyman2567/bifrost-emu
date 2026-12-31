@@ -48,7 +48,8 @@ Android CoreMark on the same PC, one thread, against the ARM translator in Waydr
 | FrostJIT, regions on | 21,185 | 65% |
 | Waydroid | 18,521 | 57% |
 
-The two tables use different builds of CoreMark, so don't compare one with the other.
+This is CoreMark built for Android, and the first table is CoreMark built for Linux. Each was made with a different compiler, and that alone changes the
+score. So compare the rows inside a table, not one table with the other.
 
 Three C programs built for Android, in milliseconds (lower is better), from the same day. The native times are from December 14:
 
