@@ -30,8 +30,8 @@ the same evening, the saved 2.4.0 build and 2.7.0 taking turns, quick start on, 
 
 2.7.0 was slower in 12 of the 14 pairs, by 4 to 5% going by the medians. It isn't doing more work: `perf stat` counted 674,483 instructions an iteration
 against 669,968 (+0.7%) with quick start, and 671,566 against 671,958 without. In those eight runs neither build was ahead every time, and one build swung
-from 21,066 to 24,237. With quick start on, 2.7.0 had about twice the branch misses (367 and 470 an iteration, against 208 and 171). The cause wasn't
-traced. Two video encoders were running on other cores when the rounds began.
+from 21,066 to 24,237. With quick start on, 2.7.0 had about twice the branch misses (367 and 470 an iteration, against 208 and 171). The cause is
+[below](#where-the-branch-misses-came-from). Two video encoders were running on other cores when the rounds began.
 
 Then the same with quick start off, 100,000 iterations, seven rounds, no encoders:
 
@@ -43,6 +43,19 @@ Then the same with quick start off, 100,000 iterations, seven rounds, no encoder
 So the 6% that regions gained on December 25, in three rounds, didn't come back in either build. They save 1.6% of the instructions, and single pairs differ by
 up to 14%. 2.7.0 against 2.4.0 is −2.3% without regions and −0.2% with them, within that noise, and the branch misses are equal. The larger gap and the extra
 misses above came only with quick start on.
+
+### Where the branch misses came from
+
+Nearly all extra misses are indirect jumps: from 26 to 328 an iteration in runs of the same 2.7.0 build, which seems to depend on where its code lands in
+memory. One run each with `BIFROST_NO_ASLR=1` gave 186 for 2.7.0 and
+33 for 2.4.0. Instruction sampling (`ibs_op`) puts 184 of 339 sampled misses on
+one jump, the return of `core_state_transition`, split between its two callers (`0x37ec` and `0x385c`); 2.4.0 has no such spot. The hot blocks around it
+end up as Carry code that links directly in both builds, and the block it leads to is the same byte for byte.
+
+A program with one thread returns through a jump to a looked-up address, which the CPU has to predict from the jumps before it. The likely reason is that
+the two callers' loops look alike to the predictor at some addresses; that is inferred, not shown. A program with several threads uses real calls and returns
+instead, and has none of this: with four threads both builds miss 1 to 2 indirect jumps an iteration and under 1 return of 1,350. Android apps and games
+always have several threads.
 
 ## The made-up game
 
