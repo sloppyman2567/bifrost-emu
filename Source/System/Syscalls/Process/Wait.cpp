@@ -39,6 +39,7 @@ static pid_t guest_wait4(Emulator& emu, CPU& cpu, pid_t pid, int* status,
     };
     if (!emu.debugger().wait_polling()) return wait(options);
     for (;;) {
+        const auto point = emu.debugger().wait_point(pid);
         pid_t result = wait(options | WNOHANG);
         if (result > 0) {
             if (WIFEXITED(*status) || WIFSIGNALED(*status)) emu.debugger().reaped(result);
@@ -55,7 +56,7 @@ static pid_t guest_wait4(Emulator& emu, CPU& cpu, pid_t pid, int* status,
         if (interrupted(emu, cpu)) {
             errno = EINTR; return -1;
         }
-        emu.debugger().wait_change();
+        emu.debugger().wait_change(point);
     }
 }
 static int guest_waitid(Emulator& emu, CPU& cpu, idtype_t type, id_t id,
@@ -82,6 +83,7 @@ static int guest_waitid(Emulator& emu, CPU& cpu, idtype_t type, id_t id,
     int selector = type == P_ALL ? -1 : type == P_PID ? static_cast<int>(id) : -static_cast<int>(id);
     if (!emu.debugger().wait_polling()) return wait(options);
     for (;;) {
+        const auto point = emu.debugger().wait_point(selector);
         int result = wait(options | WNOHANG);
         if (result == 0 && info->si_pid) {
             if (!(options & WNOWAIT) && (info->si_code == CLD_EXITED || info->si_code == CLD_KILLED || info->si_code == CLD_DUMPED))
@@ -101,7 +103,7 @@ static int guest_waitid(Emulator& emu, CPU& cpu, idtype_t type, id_t id,
         if (result < 0 && !emu.debugger().has_tracees(selector)) return result;
         if (options & WNOHANG) { memset(info, 0, sizeof(*info)); return 0; }
         if (interrupted(emu, cpu)) { errno = EINTR; return -1; }
-        emu.debugger().wait_change();
+        emu.debugger().wait_change(point);
     }
 }
 int64_t syscall_wait(Emulator& emu, CPU& cpu, uint64_t num) {

@@ -27,7 +27,7 @@
       <li><strong>The AppImage uses the tools it brings.</strong> Installing now works on a PC without <code>readelf</code> or <code>debugfs</code>.</li>
       <li><strong>Copying memory and turning decimal numbers into whole ones is faster.</strong> In our small tests, a loop that copies memory needs 26 to 37% less time a step. We haven’t measured a game yet. The CPU core is now <strong>FrostJIT 1.5.6</strong>.</li>
       <li><strong>The Japanese Umamusume is blocked again.</strong> The game brought its device check back, and the library now says so. The Global version is still listed as playable.</li>
-      <li><strong>Games that debug themselves no longer crash at random.</strong> Some games start a second process that watches them. When it ended, Bifrost could mix up two signals and end the game, as in Umamusume a few seconds after the start.</li>
+      <li><strong>Games that debug themselves no longer crash or freeze at random.</strong> Some games start a second process that watches them. When it ended, Bifrost could mix up two signals and end the game, as in Umamusume a few seconds after the start. While it ran, one of the game’s threads could stay stopped for good.</li>
       <li>A build without SDL2 has OpenGL again.</li>
     </ul>
   </details>

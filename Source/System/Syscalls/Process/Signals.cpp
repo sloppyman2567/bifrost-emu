@@ -2,6 +2,7 @@
 // Handles: sigaltstack(132), rt_sigsuspend(133), rt_sigaction(134),
 // rt_sigprocmask(135), rt_sigpending(136), rt_sigtimedwait(137),
 // rt_sigqueueinfo(138), rt_sigreturn(139), rt_tgsigqueueinfo(240).
+#include "System/Core/BlockingSyscall.hpp"
 #include "System/Core/Emulator.hpp"
 #include "System/Memory/Memory.hpp"
 #include "System/Core/CPU.hpp"
@@ -278,8 +279,6 @@ int64_t syscall_signals(Emulator& emu, CPU& cpu, uint64_t num) {
             cpu.sigmask = guest_mask & ~((1ULL << (BIFROST_SIGKILL - 1)) |
                                           (1ULL << (BIFROST_SIGSTOP - 1)));
             cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EINTR));
-            if (deliver_unblocked_pending(emu, cpu)) return 0;
-            if (emu.handle_eintr(cpu)) return 0;
             sigset_t host_mask;
             sigemptyset(&host_mask);
             // Full 1..64: the guest mask is 64-bit (RT signals live at
@@ -292,12 +291,10 @@ int64_t syscall_signals(Emulator& emu, CPU& cpu, uint64_t num) {
             // with the same number. A collector's all-but-restart mask must
             // not prevent queued restart signals or shutdown from waking us.
             Emulator::unblock_host_wakeup(host_mask);
-            ::sigsuspend(&host_mask);
-            const bool delivered = emu.handle_eintr(cpu);
-            if (!delivered) {
-                cpu.sigmask = saved_sigmask;
-                cpu.sigsuspend_active = false;
-            }
+            // Only a signal with a handler ends the wait, not one that is ignored or that a tracer drops. One that comes between the
+            // check and the wait must end the wait: with plain sigsuspend it was only noticed at the next one.
+            while (!deliver_unblocked_pending(emu, cpu) && !emu.handle_eintr(cpu))
+                blocking_syscall(SYS_rt_sigsuspend, &host_mask, _NSIG / 8);
             return 0;
         }
         case 134: { // rt_sigaction(signo, new_act, old_act, sigsetsize)

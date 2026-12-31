@@ -189,6 +189,7 @@ uint64_t map_sigreturn_trampoline(Memory& mem);
 // the supplied si_code and fault address. The layout matches the AArch64
 // struct siginfo_t (128 bytes): si_signo, si_errno, si_code, then a
 // union containing si_addr/si_pid/si_uid/etc.
+void fill_siginfo(uint8_t (&buf)[128], int signo, int si_code, uint64_t fault_addr, const CPU::PendingSig* queued);
 void build_siginfo(Memory& mem, uint64_t info_addr, int signo,
                    int si_code, uint64_t fault_addr, const CPU::PendingSig* queued = nullptr);
 // Build a guest-side ucontext_t at address `uc_addr`. The layout is
@@ -228,12 +229,12 @@ bool restore_ucontext(Memory& mem, CPU& cpu, uint64_t uc_addr);
 // SI_* / SEGV_* / ILL_* / FPE_* constants above.
 //
 // Returns true if the signal was delivered (handler invoked), false
-// if the default disposition was applied.
+// if the default disposition was applied, or if a tracer dropped the signal (`suppressed`) or changed it to a blocked one.
 // "path+0xfileoffset" of the guest mapping holding `addr` (or [anon lo-hi rwx]), for diagnostics.
 std::string describe_guest_address(Emulator& emu, uint64_t addr);
 
 bool deliver_signal(Emulator& emu, CPU& cpu, SignalTable& sigtab, int signo,
-                    int si_code = SI_USER_EMU, uint64_t fault_addr = 0);
+                    int si_code = SI_USER_EMU, uint64_t fault_addr = 0, bool* suppressed = nullptr);
 // A synchronous trap the thread cannot block or ignore (Linux
 // force_sig_info_to_task): a blocked or ignored `signo` reverts to SIG_DFL
 // and is unblocked before delivery, so it terminates instead of re-trapping.
@@ -250,6 +251,7 @@ void fault_trace_sigreturn(const CPU& restored, const SignalFrame& frame);
 // queueing: a target sitting in a blocking host syscall would not drain
 // the queue. (Linux limits this to non-core-dump signals; Bifrost writes
 // no core, so it applies to all terminating defaults.)
+// Not if `target` is traced: its tracer sees every signal but SIGKILL first.
 bool signal_kills_process(Emulator& emu, const CPU& target, int signo);
 // Deliver the first pending signal that is no longer blocked and has a
 // handler; ignored ones on the way are consumed. Returns 1 when a handler

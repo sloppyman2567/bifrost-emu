@@ -29,6 +29,9 @@ constexpr uint32_t kStopWork = 1, kStepWork = 2;
 constexpr uint64_t kExitKill = 0x00100000, kSysgood = 1;
 struct Task {
     GuestDebugControl control;
+    // Futex words, so that a stop wakes the one thread that waits for it: `bell` is where the task's own thread sleeps, stopped
+    // or waiting for an answer from its tracee, and `events` where a wait for this task does.
+    std::atomic<uint32_t> bell{0}, events{0};
     int pid = 0, tid = 0, host_pid = 0, host_tid = 0, parent = 0, pgid = 0;
     uint32_t uid = 0, gid = 0;
     int dumpable = 1, tracer = 0, tracer_tid = 0, tracer_pid = 0;
@@ -41,6 +44,9 @@ struct Task {
     bool executed = false;
     int requested_signal = SIGSTOP;
     bool seized = false, interrupt = false;
+    bool stop_again = false;       // PTRACE_INTERRUPT of a stopped task: it stops once more when it goes on
+    bool group_stopped = false;    // this stop is the group stop of a SIGSTOP that the tracer passed on: it has no siginfo
+    bool siginfo_set = false;      // PTRACE_SETSIGINFO
     bool pending = false, bypass_signal = false;
     bool child_notification = false;
     int child_pid = 0, child_code = 0, child_status = 0;
@@ -96,14 +102,20 @@ void wake(Shared* shared) {
     shared->epoch.fetch_add(1, std::memory_order_release);
     ::syscall(SYS_futex, &shared->epoch, 1 /* FUTEX_WAKE, process-shared */, INT32_MAX, nullptr, nullptr, 0);
 }
+void ring(std::atomic<uint32_t>& word) {
+    word.fetch_add(1, std::memory_order_acq_rel);
+    ::syscall(SYS_futex, &word, 1 /* FUTEX_WAKE, process-shared */, INT32_MAX, nullptr, nullptr, 0);
+}
 constexpr timespec kPause{0, 10 * 1000 * 1000};
 constexpr int64_t kAnswerTime = 200;  // ms a process has to answer a FileQuestion
 int64_t steady_ms() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
-void pause(Shared* shared, uint32_t epoch) {
-    ::syscall(SYS_futex, &shared->epoch, 0 /* FUTEX_WAIT */, epoch, &kPause, nullptr, 0);
+// False if nothing happened for the length of kPause.
+bool pause(std::atomic<uint32_t>& word, uint32_t seen) {
+    return ::syscall(SYS_futex, &word, 0 /* FUTEX_WAIT */, seen, &kPause, nullptr, 0) == 0 || errno != ETIMEDOUT;
 }
+void pause(Shared* shared, uint32_t epoch) { pause(shared->epoch, epoch); }
 bool dead_process(int pid) {
     // A zombie still answers kill(pid, 0). Check its state as well so a
     // tracee whose tracer was killed can resume before reaping that child.
@@ -128,15 +140,17 @@ void notify_tracer(Shared* shared, const Task& t) {
     tracer.child_code = WIFSTOPPED(t.wait_status) ? CLD_TRAPPED : WIFEXITED(t.wait_status) ? CLD_EXITED : CLD_KILLED;
     tracer.child_status = WIFSTOPPED(t.wait_status) ? t.wait_status >> 8 : WIFEXITED(t.wait_status) ? WEXITSTATUS(t.wait_status) : WTERMSIG(t.wait_status);
 }
-void stop_event(Shared* shared, Task& t, int signo, int code, uint64_t address) {
+// Whether the host kernel reports this task's end to its tracer: only a child process. It doesn't know the guest's worker threads.
+bool host_reports_exit(const Task& t) { return t.parent == t.tracer && t.tid == t.pid; }
+bool is_stop_signal(int signo) { return signo == SIGSTOP || signo == SIGTSTP || signo == SIGTTIN || signo == SIGTTOU; }
+void stop_event(Shared* shared, Task& t, int signo, const uint8_t (&siginfo)[128]) {
     t.state = kStopped;
     t.stop_signal = signo;
     t.wait_status = (signo << 8) | 0x7f;
     t.pending = true;
-    memset(t.siginfo, 0, sizeof(t.siginfo));
-    memcpy(t.siginfo, &signo, 4);
-    memcpy(t.siginfo + 8, &code, 4);
-    memcpy(t.siginfo + 16, &address, 8);
+    memcpy(t.siginfo, siginfo, sizeof(t.siginfo));
+    t.siginfo_set = false;
+    if (t.group_stopped && t.seized) t.wait_status |= 128 << 16;
     if (t.interrupt) {
         t.wait_status |= 128 << 16; // PTRACE_EVENT_STOP
         int event = SIGTRAP | (128 << 8);
@@ -147,7 +161,7 @@ void stop_event(Shared* shared, Task& t, int signo, int code, uint64_t address) 
 }
 // Commands are executed by the stopped guest CPU, so register and mapping
 // changes are serialized with its interpreter/JIT state.
-enum Command { ReadMemory = 1, WriteMemory, ReadRegs, WriteRegs, ReadFP, WriteFP, ReadTLS, WriteTLS };
+enum Command { ReadMemory = 1, WriteMemory, ReadRegs, WriteRegs, ReadFP, WriteFP, ReadTLS, WriteTLS, ReadMask, WriteMask };
 }
 
 struct GuestDebugger::Impl {
@@ -211,6 +225,33 @@ struct GuestDebugger::Impl {
         }
         return found ? found : dead;
     }
+    // The task a tracer means: its own tracee. Another process of the family can have a worker with the same id.
+    Task* tracee(const CPU& cpu, int tid) {
+        for (unsigned i = 0; i < shared->count; ++i) {
+            auto& t = shared->tasks[i];
+            if (t.state && t.state != kExited && t.tid == tid && t.tracer == ::getpid() && t.tracer_slot == cpu.debug_slot) return &t;
+        }
+        return nullptr;
+    }
+    // The task to attach to. Of several workers with this id the one of a process that the caller traces already is meant, or of its
+    // parent or child, never its own.
+    Task* attachable(int tid) {
+        Task* best = nullptr;
+        int best_rank = -1;
+        bool tie = false;
+        for (unsigned i = 0; i < shared->count; ++i) {
+            auto& t = shared->tasks[i];
+            if (!t.state || t.state == kExited || t.tid != tid) continue;
+            if (t.tid == t.pid) return &t;
+            const bool traced = std::any_of(shared->tasks, shared->tasks + shared->count, [&](const Task& other) {
+                return other.host_pid == t.host_pid && other.state && other.state != kExited && other.tracer == ::getpid();
+            });
+            const int rank = t.host_pid == ::getpid() ? 0 : traced ? 4 : t.host_pid == ::getppid() ? 3 : t.parent == ::getpid() ? 2 : 1;
+            tie = rank == best_rank;
+            if (rank >= best_rank) { best = &t; best_rank = rank; }
+        }
+        return tie ? nullptr : best;
+    }
     bool selected(const Task& t, int selector) const {
         if (selector > 0) return t.tid == selector;
         if (selector == -1) return true;
@@ -246,6 +287,7 @@ struct GuestDebugger::Impl {
             ~SignalsBlocked() { pthread_sigmask(SIG_SETMASK, &previous, nullptr); }
         } while_it_starts;
         service = std::make_unique<std::thread>([this] {
+            int64_t looked = 0;
             while (!shutdown.load(std::memory_order_acquire)) {
                 // A process keeps one pid for its lifetime, so read it once per pass instead of
                 // once per task slot: glibc has not cached getpid since 2.25, and three syscalls
@@ -255,6 +297,17 @@ struct GuestDebugger::Impl {
                 const pid_t self = ::getpid();
                 uint32_t epoch = shared->epoch.load(std::memory_order_acquire);
                 std::vector<int> kicks;
+                // Reading /proc for each traced thread at each wake-up made a stop take longer the more of them there are. A tracer that
+                // exits by itself marks its task; only a killed one has to be looked for, once for all its tasks.
+                const int64_t now = steady_ms();
+                const bool look = now - looked >= 10;
+                if (look) looked = now;
+                std::vector<std::pair<int, bool>> found;
+                const auto dead = [&](int pid) {
+                    if (!look) return false;
+                    for (const auto& [known, gone] : found) if (known == pid) return gone;
+                    return found.emplace_back(pid, dead_process(pid)).second;
+                };
                 {
                     Lock lock(shared);
                     for (unsigned i = 0; i < shared->count; ++i) {
@@ -271,7 +324,7 @@ struct GuestDebugger::Impl {
                             }
                         }
                         if (t.host_pid == self && t.tracer && t.state != kExited) {
-                            bool gone = t.tracer_slot < 0 || shared->tasks[t.tracer_slot].state == kExited || dead_process(t.tracer);
+                            bool gone = t.tracer_slot < 0 || shared->tasks[t.tracer_slot].state == kExited || dead(t.tracer);
                             if (gone) {
                                 if ((t.options & kExitKill) && local_cpus[i]) {
                                     if (!local_cpus[i]->push_pending(SIGKILL, 0, 0))
@@ -281,8 +334,15 @@ struct GuestDebugger::Impl {
                                 t.tracer = t.tracer_tid = t.tracer_pid = 0; t.tracer_slot = -1;
                                 t.pending = false; t.command = 0; t.stepping = 0;
                                 t.state = kRunning; t.control.work.store(0, std::memory_order_release);
-                                wake(shared);
+                                ring(t.bell);
                             }
+                        }
+                        // A traced process that was killed couldn't say so itself, and the kernel tells only its parent.
+                        if (t.tracer == self && t.state != kExited && !host_reports_exit(t) && dead(t.host_pid)) {
+                            t.state = kExited; t.wait_status = SIGKILL; t.pending = true; t.command = 0;
+                            notify_tracer(shared, t);
+                            ring(t.events);
+                            wake(shared);
                         }
                         if (t.host_pid == self && t.state == kStopRequested && t.host_tid)
                             kicks.push_back(t.host_tid);
@@ -360,6 +420,13 @@ struct GuestDebugger::Impl {
                 }
                 case ReadTLS: memcpy(t.packet, &cpu.tpidr_el0, t.count); break;
                 case WriteTLS: memcpy(&cpu.tpidr_el0, t.packet, t.count); break;
+                case ReadMask: { const uint64_t mask = cpu.sigmask; memcpy(t.packet, &mask, t.count); break; }
+                case WriteMask: {
+                    uint64_t mask;
+                    memcpy(&mask, t.packet, sizeof(mask));
+                    cpu.sigmask = mask & ~(1ULL << (SIGKILL - 1) | 1ULL << (SIGSTOP - 1));
+                    break;
+                }
                 default: t.result = -EIO; break;
             }
         } catch (const EmuError&) { t.result = -EIO; }
@@ -368,17 +435,23 @@ struct GuestDebugger::Impl {
     }
     // Returns the signal the thread goes on with. `own_signal` is false for a stop that no signal caused (a request or a single step).
     int stopped_loop(CPU& cpu, int signo, int code, uint64_t address, bool own_signal) {
+        uint8_t siginfo[128];
+        // A stop that no signal caused has the thread itself as its sender (Linux ptrace_do_notify).
+        const CPU::PendingSig self{signo, code, 0, emu.vfs().process_ids().pid, emu.vfs().process_uid()};
+        fill_siginfo(siginfo, signo, code, address, own_signal ? cpu.active_siginfo : code ? nullptr : &self);
+        Task* t = nullptr;
         {
             Lock lock(shared);
-            Task* t = own(cpu);
+            t = own(cpu);
             if (!t || !t->tracer) return signo;
-            stop_event(shared, *t, signo, code, address);
+            stop_event(shared, *t, signo, siginfo);
             t->resume_signal = own_signal ? signo : 0;
             cpu.excl_tag_valid = false;
         }
-        wake(shared);
-        for (;;) {
-            uint32_t epoch = shared->epoch.load(std::memory_order_acquire);
+        ring(t->events);
+        wake(shared);  // for a wait that names no task, and the tracer's service thread (SIGCHLD)
+        for (bool quiet = false;;) {
+            const uint32_t seen = t->bell.load(std::memory_order_acquire);
             int tracer = 0;
             {
                 Lock lock(shared);
@@ -389,9 +462,12 @@ struct GuestDebugger::Impl {
                     cpu.jit_dispatch_requested = true;
                     return t.resume_signal;
                 }
-                if (t.command) { command(cpu, t); wake(shared); }
+                if (t.command) {
+                    command(cpu, t);
+                    if (t.tracer_slot >= 0) ring(shared->tasks[t.tracer_slot].bell);
+                }
             }
-            if (dead_process(tracer)) {
+            if (quiet && dead_process(tracer)) {
                 bool kill = false;
                 {
                     Lock lock(shared);
@@ -404,7 +480,7 @@ struct GuestDebugger::Impl {
                 if (kill) emu.signal_exit(cpu, SIGKILL);
                 continue;
             }
-            pause(shared, epoch);
+            quiet = !pause(t->bell, seen);
         }
     }
 };
@@ -525,8 +601,14 @@ bool GuestDebugger::poll(CPU& cpu) {
     if (stop) {
         int injected = d.stopped_loop(cpu, signo, code, signo == SIGTRAP ? cpu.pc : 0, false);
         if (injected && cpu.running) {
-            { Lock lock(d.shared); task->bypass_signal = true; }
+            CPU::PendingSig passed{injected, SI_USER_EMU, 0};
+            { Lock lock(d.shared); task->bypass_signal = true; passed.sender_pid = task->tracer_pid; passed.sender_uid = task->uid; }
+            const CPU::PendingSig* previous = cpu.active_siginfo;
+            cpu.active_siginfo = &passed;
             deliver_signal(d.emu, cpu, d.emu.signals(), injected);
+            cpu.active_siginfo = previous;
+            Lock lock(d.shared);
+            task->bypass_signal = false;  // still set if the thread blocks the signal: it was queued without asking here
         }
     }
     Lock lock(d.shared);
@@ -539,22 +621,46 @@ bool GuestDebugger::poll(CPU& cpu) {
     if (task->state == kRunning) task->control.work.store(0, std::memory_order_release);
     return false;
 }
-bool GuestDebugger::signal(CPU& cpu, int& signo, int& code, uint64_t& address) {
-    if (signo == SIGKILL) return false;
+GuestDebugger::Signal GuestDebugger::signal(CPU& cpu, int signo, int code, uint64_t address, CPU::PendingSig& passed) {
+    if (signo == SIGKILL) return Signal::Unchanged;
     auto& d = *impl_;
+    Task* t = nullptr;
+    int tracer_pid = 0;
     {
         Lock lock(d.shared);
-        auto* t = d.own(cpu);
-        if (!t || !t->tracer) return false;
-        if (t->bypass_signal) { t->bypass_signal = false; return false; }
+        t = d.own(cpu);
+        if (!t || !t->tracer) return Signal::Unchanged;
+        if (t->bypass_signal) { t->bypass_signal = false; return Signal::Unchanged; }
+        tracer_pid = t->tracer_pid;
     }
     const int raised = signo;
     signo = d.stopped_loop(cpu, signo, code, address, true);
+    if (!signo) return Signal::Dropped;
+    const std::optional<SigAction> act = d.emu.signals().lookup(signo);
+    if (is_stop_signal(signo) && (signo == SIGSTOP || !act || act->handler == 0)) {
+        // The group stop that the signal starts, which the tracer sees as a stop of its own and ends like any other. The
+        // process's other threads go on: Linux stops them too.
+        { Lock lock(d.shared); t->group_stopped = true; }
+        d.stopped_loop(cpu, signo, 0, 0, false);
+        Lock lock(d.shared);
+        t->group_stopped = false;
+        return Signal::Dropped;
+    }
+    Lock lock(d.shared);
+    if (t->siginfo_set) {
+        memcpy(&passed.child_status, t->siginfo + 4, 4); memcpy(&passed.si_code, t->siginfo + 8, 4);
+        memcpy(&passed.fault_addr, t->siginfo + 16, 8); memcpy(&passed.sender_pid, t->siginfo + 24, 4);
+        memcpy(&passed.sender_uid, t->siginfo + 28, 4);
+        passed.signo = signo; passed.caller_siginfo = true;
+        t->siginfo_set = false;
+        return Signal::Changed;
+    }
+    if (signo == raised) return Signal::Unchanged;
     // Without this line a crash report blames the program for a signal that its debugger chose.
-    if (signo && signo != raised)
-        fprintf(stderr, "[%s] signal %d at pc=0x%llx became signal %d: the process debugging tid %d changed it\n", CODENAME, raised,
-                static_cast<unsigned long long>(cpu.pc), signo, cpu.tid);
-    return true;
+    fprintf(stderr, "[%s] signal %d at pc=0x%llx became signal %d: the process debugging tid %d changed it\n", CODENAME, raised,
+            static_cast<unsigned long long>(cpu.pc), signo, cpu.tid);
+    passed = CPU::PendingSig{signo, SI_USER_EMU, 0, tracer_pid, t->uid};  // Linux ptrace_signal
+    return Signal::Changed;
 }
 int64_t GuestDebugger::ptrace(CPU& cpu, uint64_t request, int tid, uint64_t addr, uint64_t data) {
     auto& d = *impl_;
@@ -570,11 +676,17 @@ int64_t GuestDebugger::ptrace(CPU& cpu, uint64_t request, int tid, uint64_t addr
             if (!parent || self->tracer || parent->state == kExited) return -EPERM;
             self->tracer = parent->host_pid; self->tracer_pid = parent->pid; self->tracer_tid = parent->tid;
             self->tracer_slot = static_cast<int>(parent - d.shared->tasks);
+            self->stop_again = self->siginfo_set = false;
             return 0;
         }
-        t = d.find(tid);
-        if (!t || t->state == kExited) return -ESRCH;
-        if (request == 16 /* ATTACH */ || request == 0x4206 /* SEIZE */) {
+        const bool attach = request == 16 /* ATTACH */ || request == 0x4206 /* SEIZE */;
+        t = attach ? d.attachable(tid) : d.tracee(cpu, tid);
+        if (!t) {
+            // A zombie can't be attached to.
+            const Task* ended = attach ? d.find(tid) : nullptr;
+            return ended && ended->tid == ended->pid && ::kill(ended->host_pid, 0) == 0 ? -EPERM : -ESRCH;
+        }
+        if (attach) {
             auto* self = d.own(cpu);
             if (t->host_pid == ::getpid() || t->tracer || !t->dumpable || t->uid != self->uid || t->gid != self->gid)
                 return -EPERM;
@@ -583,6 +695,7 @@ int64_t GuestDebugger::ptrace(CPU& cpu, uint64_t request, int tid, uint64_t addr
             t->tracer_slot = cpu.debug_slot;
             t->options = request == 0x4206 ? data : 0;
             t->seized = request == 0x4206;
+            t->stop_again = t->siginfo_set = false;  // from a tracer before
             if (request == 16) {
                 t->requested_signal = SIGSTOP; t->state = kStopRequested;
                 t->control.work.store(kStopWork, std::memory_order_release);
@@ -590,12 +703,17 @@ int64_t GuestDebugger::ptrace(CPU& cpu, uint64_t request, int tid, uint64_t addr
             wake(d.shared);
             return 0;
         }
-        if (t->tracer != ::getpid() || t->tracer_slot != cpu.debug_slot) return -ESRCH;
         if (request == 0x4207 /* INTERRUPT */) {
-            if (!t->seized || t->state != kRunning) return -EIO;
+            if (!t->seized) return -EIO;
+            if (t->state == kStopped) t->stop_again = true;
+            if (t->state != kRunning) return 0;  // asked already
             t->requested_signal = SIGTRAP; t->interrupt = true;
             t->state = kStopRequested; t->control.work.store(kStopWork, std::memory_order_release);
             wake(d.shared); return 0;
+        }
+        if (request == 8 /* KILL */) {  // in any state
+            ::kill(t->host_pid, SIGKILL);
+            return 0;
         }
         if (t->state != kStopped) return -ESRCH;
         if (request == 7 || request == 9 || request == 17 /* CONT, SINGLESTEP, DETACH */) {
@@ -604,14 +722,23 @@ int64_t GuestDebugger::ptrace(CPU& cpu, uint64_t request, int tid, uint64_t addr
             t->stepping = request == 9 ? 1 : 0;
             t->control.work.store(t->stepping ? kStepWork : 0, std::memory_order_release);
             if (request == 17) { t->tracer = t->tracer_tid = t->tracer_pid = 0; t->tracer_slot = -1; }
-            wake(d.shared); return 0;
+            else if (t->stop_again) {
+                t->requested_signal = SIGTRAP; t->interrupt = true; t->stepping = 0;
+                t->state = kStopRequested; t->control.work.store(kStopWork, std::memory_order_release);
+            }
+            t->stop_again = false;
+            ring(t->bell); return 0;
         }
         if (request == 0x4200 /* SETOPTIONS */) {
             if (data & ~(kExitKill | kSysgood)) return -EINVAL;
             t->options = data; return 0;
         }
-        if (request == 0x4202 /* GETSIGINFO */) {
-            try { d.emu.mem().write(data, t->siginfo, sizeof(t->siginfo)); }
+        if (request == 0x4202 /* GETSIGINFO */ || request == 0x4203 /* SETSIGINFO */) {
+            if (t->group_stopped) return -EINVAL;
+            try {
+                if (request == 0x4202) d.emu.mem().write(data, t->siginfo, sizeof(t->siginfo));
+                else { d.emu.mem().read(data, t->siginfo, 48); t->siginfo_set = true; }
+            }
             catch (const EmuError&) { return -EFAULT; }
             return 0;
         }
@@ -633,6 +760,10 @@ int64_t GuestDebugger::ptrace(CPU& cpu, uint64_t request, int tid, uint64_t addr
             else return -EINVAL;
             count = std::min<uint64_t>(length, size);
             if (count % align) return -EINVAL;
+        } else if (request == 0x420a /* GETSIGMASK */ || request == 0x420b /* SETSIGMASK */) {
+            if (addr != 8) return -EINVAL;
+            writing = request == 0x420b;
+            command = writing ? WriteMask : ReadMask; count = 8;
         } else return -EIO;
         std::array<uint8_t, kPacket> packet{};
         if (writing) {
@@ -648,9 +779,10 @@ int64_t GuestDebugger::ptrace(CPU& cpu, uint64_t request, int tid, uint64_t addr
             if (writing) memcpy(t->packet, packet.data(), count);
             sequence = ++t->request;
         }
-        wake(d.shared);
-        for (;;) {
-            uint32_t epoch = d.shared->epoch.load(std::memory_order_acquire);
+        ring(t->bell);
+        auto& bell = d.shared->tasks[cpu.debug_slot].bell;
+        for (bool quiet = false;;) {
+            const uint32_t seen = bell.load(std::memory_order_acquire);
             {
                 Lock lock(d.shared);
                 if (t->reply == sequence) {
@@ -661,8 +793,8 @@ int64_t GuestDebugger::ptrace(CPU& cpu, uint64_t request, int tid, uint64_t addr
                 }
                 if (t->state == kExited || t->tracer != ::getpid() || d.emu.group_exit_requested()) return -ESRCH;
             }
-            if (dead_process(t->host_pid)) return -ESRCH;
-            pause(d.shared, epoch);
+            if (quiet && dead_process(t->host_pid)) return -ESRCH;
+            quiet = !pause(bell, seen);
         }
     } catch (const EmuError&) { return -EFAULT; }
 }
@@ -675,7 +807,9 @@ void GuestDebugger::exited(CPU& cpu, int code, int signo, bool group) {
         if (t.state == kExited) continue;
         t.state = kExited; t.wait_status = signo ? signo & 0x7f : (code & 255) << 8;
         t.pending = t.tracer != 0; t.control.work.store(0); t.command = 0;
-        if (t.pending && t.parent != t.tracer) notify_tracer(d.shared, t);
+        if (t.pending && !host_reports_exit(t)) notify_tracer(d.shared, t);
+        ring(t.events);
+        if (t.tracer_slot >= 0) ring(d.shared->tasks[t.tracer_slot].bell);  // it may wait for an answer
     }
     wake(d.shared);
 }
@@ -695,6 +829,11 @@ void GuestDebugger::set_dumpable(int value) {
     auto& d = *impl_; Lock lock(d.shared);
     for (unsigned i = 0; i < d.shared->count; ++i)
         if (d.shared->tasks[i].host_pid == ::getpid()) d.shared->tasks[i].dumpable = value;
+}
+bool GuestDebugger::traced(const CPU& cpu) const {
+    if (cpu.debug_slot < 0) return false;
+    Lock lock(impl_->shared);
+    return impl_->shared->tasks[cpu.debug_slot].tracer != 0;
 }
 bool GuestDebugger::has_tracees(int selector) const {
     auto& d = *impl_; Lock lock(d.shared);
@@ -799,7 +938,7 @@ bool GuestDebugger::take_wait(int selector, bool stopped, bool exited, bool cons
         if (t.state == kStopped ? !stopped : !exited) continue;
         // Let the host kernel reap real child exits. Non-child tracees have
         // their own parent, so only their tracer's notification is synthetic.
-        if (t.state == kExited && t.parent == ::getpid()) continue;
+        if (t.state == kExited && host_reports_exit(t)) continue;
         tid = t.tid; status = t.wait_status;
         if (consume) {
             t.pending = false;
@@ -820,9 +959,18 @@ void GuestDebugger::reaped(int tid) {
         if (t.host_pid == tid && !t.tracer) t.state = kExited;  // killed: it couldn't say so itself
     }
 }
-void GuestDebugger::wait_change() {
-    Shared* shared = impl_->shared;
-    blocking_syscall(SYS_futex, &shared->epoch, 0 /* FUTEX_WAIT */, shared->epoch.load(std::memory_order_acquire), &kPause, nullptr, 0);
+GuestDebugger::WaitPoint GuestDebugger::wait_point(int selector) const {
+    auto& d = *impl_;
+    std::atomic<uint32_t>* word = &d.shared->epoch;
+    if (selector > 0) {
+        Lock lock(d.shared);
+        for (unsigned i = 0; i < d.shared->count; ++i)
+            if (auto& t = d.shared->tasks[i]; t.tid == selector && t.tracer == ::getpid()) { word = &t.events; break; }
+    }
+    return {word, word->load(std::memory_order_acquire)};
+}
+void GuestDebugger::wait_change(const WaitPoint& point) {
+    blocking_syscall(SYS_futex, point.word, 0 /* FUTEX_WAIT */, point.seen, &kPause, nullptr, 0);
 }
 std::vector<int> GuestDebugger::process_tasks(int pid) const {
     // A killed process leaves its entries, and the host may have given its pid to another program.

@@ -377,10 +377,8 @@ uint64_t map_sigreturn_trampoline(Memory& mem) {
 // AArch64 siginfo_t (128 bytes): si_signo (4) + si_errno (4) + si_code (4)
 // + 4 pad + union (16..) — _kill.{pid,uid}, _sigfault.addr,
 // _sigchld.{pid,uid,status,utime,stime}.
-void build_siginfo(Memory& mem, uint64_t info_addr, int signo,
-                   int si_code, uint64_t fault_addr, const CPU::PendingSig* queued) {
-    if (info_addr == 0) return;
-    uint8_t buf[128] = {0};
+void fill_siginfo(uint8_t (&buf)[128], int signo, int si_code, uint64_t fault_addr, const CPU::PendingSig* queued) {
+    memset(buf, 0, sizeof(buf));
     const int32_t signo32 = signo;
     const int32_t code32  = si_code;
     const int32_t errno32 = 0;
@@ -393,7 +391,6 @@ void build_siginfo(Memory& mem, uint64_t info_addr, int signo,
         memcpy(buf + 16, &queued->fault_addr, 8);
         memcpy(buf + 24, &queued->sender_pid, 4);
         memcpy(buf + 28, &queued->sender_uid, 4);
-        try { mem.write(info_addr, buf, sizeof(buf)); } catch (...) {}
         return;
     }
     if (si_code == SI_USER_EMU || si_code == SI_KERNEL_EMU) {
@@ -422,6 +419,12 @@ void build_siginfo(Memory& mem, uint64_t info_addr, int signo,
         memcpy(buf + 20, &queued->sender_uid, 4);
         if (signo == BIFROST_SIGCHLD) memcpy(buf + 24, &queued->child_status, 4);
     }
+}
+void build_siginfo(Memory& mem, uint64_t info_addr, int signo,
+                   int si_code, uint64_t fault_addr, const CPU::PendingSig* queued) {
+    if (info_addr == 0) return;
+    uint8_t buf[128];
+    fill_siginfo(buf, signo, si_code, fault_addr, queued);
     try { mem.write(info_addr, buf, sizeof(buf)); } catch (...) {}
 }
 // ── ucontext_t construction ────────────────────────────────────────────
@@ -540,7 +543,8 @@ bool signal_kills_process(Emulator& emu, const CPU& target, int signo) {
     if (signo == BIFROST_SIGKILL) return true;
     if (!default_terminates(signo) || SignalTable::is_blocked(target, signo)) return false;
     const std::optional<SigAction> act = emu.signals().lookup(signo);
-    return !act || act->handler == 0;
+    // A tracer sees the signal first, on the thread it was sent to, and may drop it.
+    return (!act || act->handler == 0) && !emu.debugger().traced(target);
 }
 uint64_t& fault_trace_block_pc() {
     thread_local uint64_t block_pc = 0;
@@ -584,7 +588,9 @@ bool force_signal(Emulator& emu, CPU& cpu, SignalTable& sigtab, int signo,
         sigtab.clear_handler(signo);
         if (blocked) cpu.sigmask.fetch_and(~sig_bit(signo));
     }
-    return deliver_signal(emu, cpu, sigtab, signo, si_code, fault_addr);
+    // A fault that the tracer suppressed is dealt with: the instruction runs again.
+    bool suppressed = false;
+    return deliver_signal(emu, cpu, sigtab, signo, si_code, fault_addr, &suppressed) || suppressed;
 }
 
 // "path+0xfileoffset" of the mapping holding `addr`, for fault traces, or "?" when it is unmapped
@@ -607,7 +613,7 @@ std::string describe_guest_address(Emulator& emu, uint64_t addr) {
 }
 
 bool deliver_signal(Emulator& emu, CPU& cpu, SignalTable& sigtab, int signo,
-                    int si_code, uint64_t fault_addr) {
+                    int si_code, uint64_t fault_addr, bool* suppressed) {
     if (dbg().fault_trace && is_fault_signal(signo)) {
         char block[40] = "";
         if (uint64_t block_pc = fault_trace_block_pc())
@@ -692,7 +698,28 @@ bool deliver_signal(Emulator& emu, CPU& cpu, SignalTable& sigtab, int signo,
         }
         return false;
     }
-    if (emu.debugger().signal(cpu, signo, si_code, fault_addr) && signo == 0) return true;
+    // A tracer sees the signal first. It can drop it, which is no delivery: a wait goes on. What it passes on instead comes with its
+    // own siginfo, and waits like any other signal if the thread blocks it.
+    CPU::PendingSig passed;
+    struct RestoreInfo {
+        CPU& cpu;
+        const CPU::PendingSig* previous;
+        ~RestoreInfo() { cpu.active_siginfo = previous; }
+    } restore_info{cpu, cpu.active_siginfo};
+    switch (emu.debugger().signal(cpu, signo, si_code, fault_addr, passed)) {
+        case GuestDebugger::Signal::Unchanged: break;
+        case GuestDebugger::Signal::Dropped:
+            if (suppressed) *suppressed = true;
+            return false;
+        case GuestDebugger::Signal::Changed:
+            signo = passed.signo; si_code = passed.si_code; fault_addr = passed.caller_siginfo ? passed.fault_addr : 0;
+            cpu.active_siginfo = &passed;
+            if (SignalTable::is_blocked(cpu, signo) && !is_uncatchable(signo)) {
+                if (!cpu.push_pending(passed, true)) cpu.sigpending.fetch_or(sig_bit(signo));
+                return false;
+            }
+            break;
+    }
     std::optional<SigAction> act = sigtab.lookup(signo);
     if (trace) {
         fprintf(stderr, "[signal] signo=%d: act=%s", signo,
@@ -1382,7 +1409,9 @@ bool Emulator::send_process_signal(CPU& current, int signo, const CPU::PendingSi
 // The guest never runs again, so the result it would see does not matter.
 bool Emulator::handle_eintr(CPU& cpu) {
     if (!cpu.running) return true;
+    const uint64_t pc = cpu.pc;
     debugger_poll(cpu);
+    if (cpu.pc != pc) return true;  // the tracer passed on a signal that has a handler, or moved the thread
     // A signal whose default action ends the program runs no handler, but it stops the CPU.
     return drain_host_signals(cpu) || drain_pending_signals(cpu) || !cpu.running;
 }

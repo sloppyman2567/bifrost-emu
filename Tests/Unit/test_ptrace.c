@@ -6,6 +6,8 @@
 #include <sys/wait.h>
 #include <sys/uio.h>
 #include <sys/mman.h>
+#include <sys/syscall.h>
+#include <pthread.h>
 #include <signal.h>
 #include <errno.h>
 #include <unistd.h>
@@ -235,11 +237,133 @@ static void exec_stop(void) {
     check(ok, "traced exec stops before running the new image");
     if (!ok) { kill(child, SIGKILL); waitpid(child, NULL, 0); }
 }
+static volatile int* shared;  // between the processes of one case
+enum { WORKER, GO, STEP };
+static void* idle(void* arg) { for (;;) pause(); return arg; }
+static void* worker(void* arg) {
+    __atomic_store_n(&shared[WORKER], (int)syscall(SYS_gettid), __ATOMIC_SEQ_CST);
+    while (!handled) usleep(500);
+    return arg;
+}
+static int until(volatile int* value, int wanted) {
+    for (int i = 0; i < 3000 && *value != wanted; ++i) usleep(1000);
+    return *value == wanted;
+}
+static void reset_case(void) { shared[WORKER] = shared[GO] = shared[STEP] = 0; handled = 0; }
+// A helper process debugs a thread of its parent while a third process has many threads, whose ids can be the same in Bifrost.
+static void worker_ids(void) {
+    reset_case();
+    signal(SIGUSR1, usr1);
+    pid_t other = fork();  // before the worker starts, so that both processes number their threads alike
+    if (!other) {
+        while (!shared[GO]) usleep(500);
+        pthread_t t;
+        for (int i = 0; i < 40; ++i) pthread_create(&t, NULL, idle, NULL);
+        shared[STEP] = 1;
+        for (;;) pause();
+    }
+    pthread_t thread;
+    pthread_create(&thread, NULL, worker, NULL);
+    while (!shared[WORKER]) usleep(500);
+    prctl(PR_SET_PTRACER, -1);
+    pid_t tracer = fork();
+    if (!tracer) {
+        const int tid = shared[WORKER];
+        int status;
+        if (ptrace(PTRACE_SEIZE, tid, 0, 0)) _exit(1);
+        shared[GO] = 1;
+        if (!until(&shared[STEP], 1)) _exit(2);
+        shared[STEP] = 2;
+        if (waitpid(tid, &status, __WALL) != tid || !WIFSTOPPED(status) || WSTOPSIG(status) != SIGUSR1) _exit(3);
+        _exit(ptrace(PTRACE_CONT, tid, 0, (void*)(uintptr_t)SIGUSR1) ? 4 : 0);
+    }
+    int status, ok = until(&shared[STEP], 2);
+    pthread_kill(thread, SIGUSR1);
+    ok = waitpid(tracer, &status, 0) == tracer && WIFEXITED(status) && !WEXITSTATUS(status) && ok;
+    kill(other, SIGKILL); waitpid(other, NULL, 0);
+    pthread_join(thread, NULL);
+    check(ok && handled == 1, "tracer continues its own tracee, not another process's thread");
+}
+static void* end_when_told(void* arg) {
+    shared[WORKER] = (int)syscall(SYS_gettid);
+    while (!shared[GO]) usleep(500);
+    return arg;
+}
+static void* kill_worker(void* arg) {
+    while (!shared[GO]) usleep(500);
+    syscall(SYS_tgkill, getpid(), shared[WORKER], SIGUSR2);
+    return arg;
+}
+// A thread of a child: its deadly signal reaches the tracer, which drops it, and so does its end.
+static void traced_worker(void) {
+    reset_case();
+    pid_t child = fork();
+    if (!child) {
+        pthread_t killer;
+        pthread_create(&killer, NULL, kill_worker, NULL);
+        shared[WORKER] = (int)syscall(SYS_gettid);
+        for (;;) pause();
+    }
+    while (!shared[WORKER]) usleep(500);
+    int status, ok = ptrace(PTRACE_SEIZE, child, 0, 0) == 0;
+    shared[GO] = 1;
+    ok = ok && waitpid(child, &status, 0) == child && WIFSTOPPED(status) && WSTOPSIG(status) == SIGUSR2;
+    ok = ok && ptrace(PTRACE_CONT, child, 0, 0) == 0;
+    check(ok, "tracer sees and drops a deadly signal from another thread");
+    if (!ok) { kill(child, SIGKILL); waitpid(child, NULL, 0); return; }
+    kill(child, SIGKILL);
+    check(waitpid(child, &status, 0) == child && WIFSIGNALED(status), "the child was still running");
+    reset_case();
+    child = fork();
+    if (!child) {
+        pthread_t thread;
+        pthread_create(&thread, NULL, end_when_told, NULL);
+        pthread_join(thread, NULL);
+        while (!shared[STEP]) usleep(500);
+        _exit(38);
+    }
+    while (!shared[WORKER]) usleep(500);
+    const int tid = shared[WORKER];
+    ok = ptrace(PTRACE_SEIZE, tid, 0, 0) == 0;
+    shared[GO] = 1;
+    int ended = 0;
+    for (int i = 0; ok && i < 3000 && !(ended = waitpid(tid, &status, __WALL | WNOHANG)); ++i) usleep(1000);
+    check(ok && ended == tid && WIFEXITED(status) && !WEXITSTATUS(status), "tracer hears that a thread of its child ended");
+    shared[STEP] = 1;
+    waitpid(child, &status, 0);
+}
+static void suspended(void) {
+    pid_t child = fork();
+    if (!child) {
+        signal(SIGUSR1, usr1); signal(SIGUSR2, usr1);
+        if (ptrace(PTRACE_TRACEME, 0, 0, 0)) _exit(95);
+        raise(SIGSTOP);
+        sigset_t none;
+        sigemptyset(&none);
+        sigsuspend(&none);
+        _exit(40 + handled);
+    }
+    int status, ok = waitpid(child, &status, 0) == child && WIFSTOPPED(status);
+    ok = ok && ptrace(PTRACE_CONT, child, 0, 0) == 0;
+    usleep(50000); kill(child, SIGUSR1);
+    ok = ok && waitpid(child, &status, 0) == child && WIFSTOPPED(status) && WSTOPSIG(status) == SIGUSR1;
+    ok = ok && ptrace(PTRACE_CONT, child, 0, 0) == 0;
+    usleep(50000);
+    ok = ok && waitpid(child, &status, WNOHANG) == 0;
+    kill(child, SIGUSR2);
+    ok = ok && waitpid(child, &status, 0) == child && WIFSTOPPED(status) && WSTOPSIG(status) == SIGUSR2;
+    ok = ok && ptrace(PTRACE_CONT, child, 0, (void*)(uintptr_t)SIGUSR2) == 0;
+    ok = ok && waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 41;
+    check(ok, "a dropped signal does not end sigsuspend");
+    if (!ok) { kill(child, SIGKILL); waitpid(child, NULL, 0); }
+}
 int main(int argc, char** argv) {
     if (argc == 2 && !strcmp(argv[1], "--exec-child")) return 37;
     setbuf(stdout, NULL); alarm(20);
     traceme(); attach_parent(); seize(); tracer_death(0); tracer_death(1); for (int i = 0; i < 20; ++i) tracer_death_signal(0);
     tracer_death_signal(1); signal_stops(); exec_stop();
+    shared = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    worker_ids(); traced_worker(); suspended();
     errno = 0;
     check(ptrace(PTRACE_ATTACH, getpid(), 0, 0) == -1 && errno == EPERM, "cannot attach to own thread group");
     if (failures) { printf("%d FAILED\n", failures); return 1; }

@@ -7,8 +7,8 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "System/Core/CPU.hpp"
 namespace arm64emu {
-class CPU;
 class Emulator;
 struct GuestDebugControl { std::atomic<uint32_t> work{0}; };
 class GuestDebugger {
@@ -25,11 +25,14 @@ public:
     void after_fork(CPU& cpu);
     void shutdown();
     bool poll(CPU& cpu);
-    bool signal(CPU& cpu, int& signo, int& code, uint64_t& address);
+    // Shows a signal to the tracer. Changed: `passed` is delivered instead, another signal or the same with another siginfo.
+    enum class Signal { Unchanged, Dropped, Changed };
+    Signal signal(CPU& cpu, int signo, int code, uint64_t address, CPU::PendingSig& passed);
     int64_t ptrace(CPU& cpu, uint64_t request, int tid, uint64_t addr, uint64_t data);
     void exited(CPU& cpu, int code, int signo = 0, bool group = false);
     void exec(CPU& cpu);
     void set_dumpable(int value);
+    bool traced(const CPU& cpu) const;  // a thread of this process
     bool has_tracees(int selector) const;
     // Guest processes of this fork family by pid: those in process group `pgid`, or all of them for -1.
     std::vector<int> group_members(int pgid) const;
@@ -47,8 +50,11 @@ public:
     bool take_wait(int selector, bool stopped, bool exited, bool consume,
                    int& tid, int& status);
     void reaped(int tid);
-    // Until something changed, a signal came (BlockingSyscall.hpp) or 10 ms are over.
-    void wait_change();
+    // Where to wait for a change of the tasks that `selector` names (as in waitpid). Taken before looking at them.
+    struct WaitPoint { std::atomic<uint32_t>* word; uint32_t seen; };
+    WaitPoint wait_point(int selector) const;
+    // Until something changed since then, a signal came (BlockingSyscall.hpp) or 10 ms are over.
+    void wait_change(const WaitPoint& point);
     // The status fields of a guest thread; `pid` names its process, because worker thread ids can repeat between processes.
     bool status(int tid, std::string& text, int pid = 0) const;
     // The live guest threads of process `pid` of this fork family, its leader first; empty if it isn't one.

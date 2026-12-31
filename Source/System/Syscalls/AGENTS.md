@@ -98,6 +98,13 @@
   pid to the host. A parent registers its child during the fork (`fork_return`), before anyone can look for it. The Android
   runtime keeps its fixed answers (setpgid 0, setsid EPERM, group kills are "self"): its supervisor ends an app by its group.
   `test_process_groups` covers it.
+- A worker thread's id is unique in its process only: another process of the fork family can have a thread with the same id. A ptrace request
+  names the caller's own tracee (`Impl::tracee`), and an attach prefers a process the caller traces already, then its parent or child
+  (`Impl::attachable`); `Impl::find` refuses an ambiguous id, which left a stopped thread stopped for good. A stop rings the futex words of
+  the threads that wait for it (`Task::bell`, `Task::events`), and `Shared::epoch` only serves waits that name no task. The host kernel reports
+  only the end of a child process, so the end of a traced thread, or of a process that isn't the tracer's child, comes from the shared table.
+  Not done: PTRACE_SYSCALL, the fork, clone, exec and exit event options (EINVAL), PTRACE_LISTEN, stopping a process's other threads in a
+  group stop. `test_ptrace` also builds natively: check a new expectation on the host first.
 - Scheduling calls, `setpriority` and `ioprio_*` of Linux programs go to the host kernel for the named guest threads
   (`GuestDebugger::host_thread(s)`), never for a host group or user. A CPU mask is remembered per thread but not enforced: the
   guest's CPUs aren't the host's. Android apps are told yes to everything (`android_scheduling`): a phone grants them priorities a
