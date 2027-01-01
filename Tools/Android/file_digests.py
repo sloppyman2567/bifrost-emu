@@ -16,6 +16,7 @@ in an open transaction, since a write lock held for a session makes every other 
 then hash without the cache.
 """
 import atexit
+from contextlib import contextmanager
 import hashlib
 import os
 from pathlib import Path
@@ -128,6 +129,31 @@ def digest(path):
     if stats(before) == stats(after) and settled:
         _cache.store(after, value)
     return value
+
+
+@contextmanager
+def relinking(paths):
+    """Keep what is remembered of `paths` while the block links or unlinks other names of the same files.
+
+    A link moves the file's change time though its content stays, so every root made from a shared image, or deleted, had
+    the whole image hashed again. The digest stays when nothing but the change time differs afterwards: a write would have
+    moved the modification time."""
+    flush()
+    known = []
+    for path in paths:
+        try: before = os.stat(path, follow_symlinks=False)
+        except OSError: continue
+        value = _cache.lookup(before)
+        if value is not None: known.append((path, before, value))
+    try:
+        yield
+    finally:
+        content = lambda info: (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns)
+        for path, before, value in known:
+            try: after = os.stat(path, follow_symlinks=False)
+            except OSError: continue
+            if after.st_ctime_ns != before.st_ctime_ns and content(after) == content(before): _cache.store(after, value)
+        flush()
 
 
 def flush():

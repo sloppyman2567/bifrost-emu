@@ -372,7 +372,7 @@ class CodecLinkerTests(unittest.TestCase):
 
 
 class MediaRootTests(unittest.TestCase):
-    """The realm's 750 MB service root: on disk, not in /tmp, and removed once its broker is gone."""
+    """The realm's service root: on disk, not in /tmp, and removed once its broker is gone."""
     def setUp(self):
         import asgard
         self.asgard = asgard
@@ -402,6 +402,27 @@ class MediaRootTests(unittest.TestCase):
         first, second = (self.asgard.media_root(self.work / name) for name in ("a.sock", "b.sock"))
         self.assertEqual(first.parent, self.work / "cache/bifrost/media-roots")
         self.assertNotEqual(first, second)
+
+    def test_it_links_the_framework_and_changes_nothing_there(self):
+        framework, adapters, path = self.work / "framework", self.work / "adapters", self.work / "a.sock"
+        catalog, library = framework / "vendor/etc/media_codecs.xml", framework / "system/lib64/libfixture.so"
+        for file, text in ((catalog, '<MediaCodecs><MediaCodec name="c2.goldfish.h264.decoder"/></MediaCodecs>'),
+                           (library, "library"), (framework / "data/note", "data"), (adapters / "managed/mapper.bifrost.so", "mapper")):
+            file.parent.mkdir(parents=True, exist_ok=True); file.write_text(text)
+        (adapters / "adapters.json").write_text(json.dumps({"files": {"managed/mapper.bifrost.so": hashlib.sha256(b"mapper").hexdigest()}}))
+        before = {file: (file.read_bytes(), file.stat().st_mode) for file in framework.rglob("*") if file.is_file()}
+        states = iter([{"state": "disabled"}, {"state": "ready", "routing_mask": 4}])
+        with patch.object(self.asgard, "media_status", side_effect=lambda _: next(states)), \
+                patch.object(self.asgard, "control") as control, patch("android_framework.install"):
+            self.asgard.ensure_media(path, "/unused", framework, framework, adapters, 4)
+        root = self.asgard.media_root(path)
+        self.assertIn(str(root).encode(), control.call_args.kwargs["body"])
+        self.assertTrue((root / "system/lib64/libfixture.so").samefile(library))
+        self.assertFalse((root / "data/note").samefile(framework / "data/note"))
+        self.assertIn('enabled="true"', (root / "vendor/etc/media_codecs.xml").read_text())
+        self.asgard.remove_media_root(path)
+        self.assertFalse(root.exists())
+        self.assertEqual({file: (file.read_bytes(), file.stat().st_mode) for file in framework.rglob("*") if file.is_file()}, before)
 
     def test_an_unusable_cache_falls_back_beside_the_socket(self):
         (self.work / "cache").write_text("a file, not a folder")
@@ -5246,15 +5267,11 @@ class DexoptCacheTests(unittest.TestCase):
 
     def test_artifacts_survive_runtime_rebuild_but_not_framework_change(self):
         self.compile()
-        fresh = self.work / "fresh"
-        shutil.copytree(self.root, fresh, ignore=shutil.ignore_patterns("oat"))
-        directory = fresh / self.code.lstrip("/"); directory.chmod(0o555)
+        fresh = self.work / "fresh"           # a root being built holds neither the code nor the app's profile
+        shutil.copytree(self.root, fresh, ignore=shutil.ignore_patterns("app", "misc"))
         identity = dict(self.runtime["identity"], launcher="new launcher", properties={"ro.kernel.qemu": "0"})
         result = self.managed.retain_dexopt(self.work, self.root, fresh, identity, self.metadata, self.code, self.env)
         self.assertIsNotNone(result)
-        self.assertEqual(directory.stat().st_mode & 0o777, 0o555)
-        self.assertEqual(self.managed.dexopt_artifacts(self.root, self.code),
-                         self.managed.dexopt_artifacts(fresh, self.code))
         identity["framework"] = "new ART"
         self.assertIsNone(self.managed.retain_dexopt(self.work, self.root, fresh, identity, self.metadata, self.code, self.env))
 
@@ -5527,7 +5544,78 @@ class SettingsIdentityTests(unittest.TestCase):
             self.assertNotEqual(stamp.read_bytes(), record)    # the last one was carried through
             closed.chmod(0o700)
 
-    def test_a_rebuilt_runtime_carries_the_guests_storage_by_link_not_by_copy(self):
+    def test_a_rebuild_that_fails_halfway_puts_the_old_runtime_back(self):
+        import android_managed as managed
+        with tempfile.TemporaryDirectory(prefix="bifrost-halfway-") as temporary, ExitStack() as patches:
+            work = Path(temporary)
+            app, framework, adapters, dex, metadata, code = managed_runtime_fixture(work)
+            managed_runtime_patches(patches)
+            prepare = lambda: managed.prepare_root(app, metadata, code, None, framework, work / "art", adapters, dex)[0]
+            root, stamp = prepare(), app / "managed/runtime.json"
+            (root / "data/user/0/org.bifrost.fixture/save").write_text("saved game")
+            tree = lambda: {str(path.relative_to(root)): (path.lstat().st_mode, path.lstat().st_ino) for path in root.rglob("*")}
+            dex.write_text("launcher version two")
+            before, record, real, failures = tree(), stamp.read_bytes(), Path.rename, 0
+            while True:                                            # fail at the first rename, then the second, ...
+                renames = [0]
+                def rename(source, target):
+                    renames[0] += 1
+                    if renames[0] == failures + 1: raise OSError(28, "No space left on device")
+                    return real(source, target)
+                with patch.object(Path, "rename", rename):
+                    try: prepare()
+                    except OSError: failures += 1
+                    else: break
+                self.assertEqual((tree(), stamp.read_bytes()), (before, record), f"failed at rename {failures}")
+            self.assertGreater(failures, 5)
+            # A launch killed between the renames leaves no record and its folder: the next one builds again from that.
+            (app / "managed/.prepare-killed/old").mkdir(parents=True)
+            stamp.rename(app / "managed/.prepare-killed/previous.json")
+            shutil.rmtree(root / "data/local")
+            self.assertTrue((prepare() / "data/local/tmp/launcher.dex").is_file())
+            self.assertEqual((root / "data/user/0/org.bifrost.fixture/save").read_text(), "saved game")
+            self.assertEqual([path.name for path in (app / "managed").iterdir() if path.name.startswith((".", "prev"))], [])
+
+    def test_a_new_image_links_what_the_last_one_has_and_a_link_costs_no_second_hash(self):
+        import json
+        import android_managed as managed
+        import file_digests
+        with tempfile.TemporaryDirectory(prefix="bifrost-images-") as temporary, ExitStack() as patches:
+            work = Path(temporary)
+            app, framework, adapters, dex, metadata, code = managed_runtime_fixture(work)
+            managed_runtime_patches(patches)
+            patches.enter_context(patch.dict(os.environ, {"XDG_CACHE_HOME": str(work / "cache")}))
+            patches.enter_context(patch.object(file_digests, "_cache", file_digests._Cache()))
+            patches.enter_context(patch.object(file_digests, "SETTLE_NS", 0))
+            other = work / "other"; other.mkdir()
+            prepare = lambda target: managed.prepare_root(target, metadata, code, None, framework, work / "art", adapters, dex)[0]
+            first = prepare(app)
+            inode = (first / "system/build.prop").stat().st_ino
+            catalog = framework / "vendor/etc/media_codecs.xml"
+            original = catalog.read_bytes()
+            prepare(app)                                           # remembers every digest
+            read = []
+            real = file_digests.hashlib.file_digest
+            def counted(stream, *args): read.append(stream.name); return real(stream, *args)
+            with patch.object(file_digests.hashlib, "file_digest", counted): prepare(other)
+            self.assertFalse([name for name in map(str, read) if "/rootfs/system/" in name], "a link had the image hashed again")
+            zygote = adapters / "managed/zygote"
+            zygote.write_text("a new build")
+            files = json.loads((adapters / "adapters.json").read_text())["files"]
+            files["managed/zygote"] = managed.file_hash(zygote)
+            (adapters / "adapters.json").write_text(json.dumps({"files": files}))
+            first = prepare(app)
+            self.assertEqual((first / "system/bin/bifrost-zygote").read_text(), "a new build")
+            self.assertEqual((first / "system/build.prop").stat().st_ino, inode)
+            self.assertEqual((other / "managed/rootfs/system/bin/bifrost-zygote").read_text(), "managed/zygote")
+            self.assertEqual(catalog.read_bytes(), original)
+            self.assertTrue(os.access(framework / "system/build.prop", os.W_OK))
+            (framework / "system/build.prop").write_text("ro.kernel.qemu=2\n")    # the framework's file changed
+            (framework / "bifrost-framework.json").write_text('{"version": 2}')
+            self.assertEqual((prepare(app) / "system/build.prop").read_text(), "ro.kernel.qemu=2\n")
+            self.assertEqual((other / "managed/rootfs/system/build.prop").read_text(), "ro.kernel.qemu=1\n")
+
+    def test_a_rebuilt_runtime_leaves_the_apps_own_files_where_they_are(self):
         import android_managed as managed
         with tempfile.TemporaryDirectory(prefix="bifrost-retained-") as temporary, ExitStack() as patches:
             work = Path(temporary)
@@ -5556,18 +5644,21 @@ class SettingsIdentityTests(unittest.TestCase):
             self.assertFalse([path for path in hashed if "/storage/" in path or "/data/user/" in path],
                              "the guest's data was hashed")
             for path, was in ((root / relative, before[0]), (root / "data/user/0/org.bifrost.fixture/save", before[1])):
-                self.assertEqual(identity(path), was, f"{path.name} was copied, not carried by link")
-                self.assertEqual(path.stat().st_nlink, 1)           # the old root is gone
-            self.assertEqual((root / relative).read_bytes(), b"downloaded" * 1000)
-            real_link = os.link
-            def refuse_storage(source, target, **options):          # the host will not link here: copy instead
-                if "/storage/" in str(target): raise OSError(18, "Invalid cross-device link")
-                return real_link(source, target, **options)
+                self.assertEqual(identity(path), was, f"{path.name} was copied")
+                self.assertEqual(path.stat().st_nlink, 1)
+            apk = root / code.lstrip("/") / "base.apk"
+            kept = identity(apk)
             dex.write_text("launcher version three")
-            with patch.object(managed.os, "link", side_effect=refuse_storage):
-                root = prepare()
+            real_link = os.link
+            def refuse_data(source, target, **options):            # not even linked
+                self.assertNotIn("/storage/", str(target)); self.assertNotIn("/data/user", str(target))
+                return real_link(source, target, **options)
+            with patch.object(managed.os, "link", side_effect=refuse_data): root = prepare()
             self.assertEqual((root / relative).read_bytes(), b"downloaded" * 1000)
-            self.assertNotEqual(identity(root / relative), before[0])
+            self.assertEqual(identity(apk), kept, "the unchanged package was copied again")
+            apk.chmod(0o600); apk.write_bytes(b"changed")           # not the package that was installed: replaced
+            dex.write_text("launcher version four")
+            self.assertEqual((prepare() / code.lstrip("/") / "base.apk").read_text(), "fixture APK")
 
     def test_app_runtimes_link_one_read_only_image_and_keep_their_own_settings(self):
         import json

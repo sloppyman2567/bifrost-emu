@@ -816,6 +816,39 @@ def make_writable_tree(path):
         if not directory.is_symlink(): directory.chmod(stat.S_IMODE(directory.lstat().st_mode) | 0o700)
 
 
+def newest_image(images):
+    """The rootfs of the image built last, or None."""
+    built = [(path.stat().st_mtime, path.parent / "rootfs") for path in images.glob("[!.]*/image.json")]
+    return max(built)[1] if built else None
+
+
+def copy_framework(framework, root, previous):
+    """The framework as a new image's tree. A partition file that the `previous` image has with the same content is linked
+    from there instead: an update changes a few files of 1 GB, and every image in use takes its own space. Those files have no
+    write permission, so a step of the image's build that changed one in place would fail; it replaces the file."""
+    def take(source, target, *, follow_symlinks=True):
+        relative = Path(source).relative_to(framework)
+        if previous is not None and relative.parts[0] in READONLY_PARTITIONS and not Path(source).is_symlink():
+            try:
+                shared, wanted = (previous / relative).lstat(), os.stat(source)
+                if (stat.S_ISREG(shared.st_mode) and shared.st_size == wanted.st_size
+                        and stat.S_IMODE(shared.st_mode) == stat.S_IMODE(wanted.st_mode) & ~0o222
+                        and file_hash(previous / relative) == file_hash(source)):
+                    os.link(previous / relative, target)
+                    return target
+            except OSError:  # not in that image, or it was pruned meanwhile
+                pass
+        return shutil.copy2(source, target, follow_symlinks=follow_symlinks)
+    with file_digests.relinking(partition_files(previous) if previous is not None else ()):
+        shutil.copytree(framework, root, symlinks=True, copy_function=take)
+
+
+def partition_files(root):
+    """The files of a root's or an image's read-only partitions."""
+    return [Path(directory) / name for partition in READONLY_PARTITIONS
+            for directory, _, files in os.walk(root / partition) for name in files]
+
+
 def runtime_image(state, framework, adapters, media_mask, inputs):
     """The shared runtime image for `inputs` under <state>/.runtime-images, built once: the framework with microG,
     the media configuration and Bifrost's adapters applied, then made read-only (files and directories without write
@@ -832,7 +865,7 @@ def runtime_image(state, framework, adapters, media_mask, inputs):
         staging = Path(tempfile.mkdtemp(prefix=".building-", dir=images))
         try:
             root = staging / "rootfs"
-            shutil.copytree(framework, root, symlinks=True)
+            copy_framework(framework, root, newest_image(images))
             android_microg.install(root)
             # Android 14 moved the system CA store into the Conscrypt APEX, but native TLS
             # stacks (libcurl in game SDKs) still open the legacy /system/etc/security/cacerts.
@@ -858,7 +891,9 @@ def runtime_image(state, framework, adapters, media_mask, inputs):
                 directories[str(directory.relative_to(root))] = stat.S_IMODE(directory.lstat().st_mode)
                 for name in files:
                     path = directory / name
-                    if not path.is_symlink(): path.chmod(stat.S_IMODE(path.lstat().st_mode) & ~0o222)
+                    mode = path.lstat().st_mode
+                    # Not where nothing changes: that alone has a linked file hashed again.
+                    if not stat.S_ISLNK(mode) and mode & 0o222: path.chmod(stat.S_IMODE(mode) & ~0o222)
             (staging / "image.json").write_text(json.dumps(
                 {"schema": IMAGE_SCHEMA, "inputs": inputs, "directories": directories}, sort_keys=True) + "\n")
             for directory, _, _ in os.walk(root, topdown=False, followlinks=False):
@@ -881,11 +916,11 @@ def install_etc(root):
         (etc / "hosts").write_text("127.0.0.1       localhost\n::1             ip6-localhost\n")
 
 
-def link_runtime_image(image, fresh):
+def link_runtime_image(image, fresh, directories=None):
     """Populate a new root from a runtime image: the read-only partitions' files hardlinked to the image's (copied
-    where the filesystem refuses a link), everything else copied and writable by its owner, directories with the
-    image's original modes."""
-    directories = json.loads((image.parent / "image.json").read_text())["directories"]
+    where the filesystem refuses a link), everything else copied and writable by its owner, directories with their
+    original modes, `directories` or those the image recorded."""
+    if directories is None: directories = json.loads((image.parent / "image.json").read_text())["directories"]
     for directory, subdirectories, files in os.walk(image, followlinks=False):
         source = Path(directory)
         relative = source.relative_to(image)
@@ -982,9 +1017,10 @@ DEXOPT_PROPERTIES = {"dalvik.vm.isa.arm64.variant", "dalvik.vm.isa.arm64.feature
 DEXOPT_CONTEXT = "PCL[]"
 
 
-def dexopt_key(identity, root, metadata, code, guest_env):
-    """Compilation dependencies, independently of app-runtime provisioning choices."""
-    profile = root / f"data/misc/profiles/ref/{metadata['package']}/primary.prof"
+def dexopt_key(identity, root, metadata, code, guest_env, data=None):
+    """Compilation dependencies, independently of app-runtime provisioning choices. `data` is the root that holds the app's
+    data when it isn't `root`, for a root being built."""
+    profile = (data or root) / f"data/misc/profiles/ref/{metadata['package']}/primary.prof"
     profiled = profile.is_file() and profile.stat().st_size > 0
     return {"schema": 2, "framework": identity["framework"], "code": code, "context": DEXOPT_CONTEXT,
             "apk": metadata["files"]["base.apk"], "filter": "speed-profile" if profiled else "verify",
@@ -1036,25 +1072,15 @@ def save_dexopt_stamp(managed, key, root, code, failed):
 
 
 def retain_dexopt(managed, old, fresh, identity, metadata, code, guest_env):
-    """Carry verified artifacts through a rebuild that did not change compiler inputs."""
+    """Whether the artifacts beside the app's code, which stay in place, outlive a rebuild: (key, failed) when it changes no
+    compiler input, else None, and the launch compiles again."""
     runtime = managed / "runtime.json"
     if not old.is_dir() or not runtime.is_file() or "base.apk" not in metadata["files"]: return None
     previous = json.loads(runtime.read_text())["identity"]
     old_key = dexopt_key(previous, old, metadata, code, guest_env)
-    key = dexopt_key(identity, fresh, metadata, code, guest_env)
+    key = dexopt_key(identity, fresh, metadata, code, guest_env, data=old)
     saved = read_dexopt_stamp(managed)
     if old_key != key or not valid_dexopt(saved, old_key, old, code, file_hash(runtime)): return None
-    if not saved.get("failed"):
-        directory = fresh / code.lstrip("/")
-        mode = directory.stat().st_mode
-        try:
-            directory.chmod(mode | stat.S_IWUSR)
-            target = directory / "oat/arm64"
-            target.mkdir(parents=True, exist_ok=True)
-            for name in dexopt_artifacts(old, code):
-                shutil.copy2(old / code.lstrip("/") / "oat/arm64" / name, target / name)
-        finally:
-            directory.chmod(mode)
     return key, bool(saved.get("failed"))
 
 
@@ -1156,7 +1182,7 @@ def microg_dexopt(state, root, emu, guest_env, no_jit=False, check=None):
             (target / name).unlink(missing_ok=True)
             (cache / name).chmod(0o444)  # read-only like the partition it is linked into
             try:
-                os.link(cache / name, target / name)  # one copy for every root
+                with file_digests.relinking([cache / name]): os.link(cache / name, target / name)  # one copy for every root
             except OSError:
                 shutil.copyfile(cache / name, target / name)
                 (target / name).chmod(0o444)
@@ -1329,11 +1355,8 @@ def parse_cache_code(dex):
 
 
 def link_or_copy(source, target, *, follow_symlinks=True):
-    """Carry one retained data file into the replacement root: a hard link, else a copy.
-
-    The old root is deleted once the replacement is in place, so a link is a move. It costs no time or disk however much the
-    app keeps there (a game's downloaded resources are tens of GB; copying them took minutes). Files whose directory sits on
-    another filesystem, or that the host will not link, are copied."""
+    """Bring one data file of the installed tree into the app's first root: a hard link, else a copy, where the files are on
+    another filesystem or the host will not link them."""
     try:
         os.link(source, target, follow_symlinks=follow_symlinks)
     except FileExistsError:
@@ -1386,14 +1409,73 @@ def stage_bionic_profile(root, payload):
         raise ValueError("Failed staging inverse-v1 libc")
 
 
+# What the guest and its app keep in a root. A rebuild leaves these where they are and replaces everything around them.
+KEPT_DATA = ("data/user", "data/user_de", "data/misc/profiles", "data/misc/keystore", "storage",
+             "data/system/users/0/bifrost-system-settings.xml", "data/system/users/0/bifrost-accounts.json")
+
+
+def replace_runtime(root, fresh, old, kept, moves):
+    """Move the entries of `fresh` into `root`, and the ones they replace to `old`, leaving the paths in `kept` in place.
+    Only renames, each noted in `moves` for undo_moves. A game's data can be hundreds of thousands of files: it takes part
+    in none of them."""
+    def move(source, target):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        mode = source.lstat().st_mode
+        locked = stat.S_ISDIR(mode) and not mode & stat.S_IWUSR  # a directory gets a new parent only if it is writable
+        if locked: source.chmod(mode | stat.S_IWUSR)
+        try:
+            source.rename(target)
+            moves.append((source, target))
+        finally:
+            if locked: (target if target.exists() else source).chmod(mode)
+    def adopt(relative):
+        """What the image has in a kept directory and the app's own lacks."""
+        new, live = fresh / relative, root / relative
+        if not os.path.lexists(new): return
+        if not os.path.lexists(live): move(new, live)
+        elif new.is_dir() and live.is_dir() and not new.is_symlink() and not live.is_symlink():
+            for name in os.listdir(new): adopt(relative / name)
+    def visit(relative):
+        for name in sorted({*os.listdir(fresh / relative), *os.listdir(root / relative)}):
+            path = relative / name
+            new, live = fresh / path, root / path
+            if str(path) in kept: adopt(path)
+            elif live.is_dir() and any(item.startswith(f"{path}/") for item in kept):
+                if live.is_symlink(): raise ValueError("Refusing redirected managed runtime")
+                new.mkdir(exist_ok=True)
+                visit(path)
+            else:
+                if os.path.lexists(live): move(live, old / path)
+                if os.path.lexists(new): move(new, live)
+    visit(Path())
+
+
+def undo_moves(moves):
+    for source, target in reversed(moves): target.rename(source)
+
+
+def unchanged_code(root, saved, identity, metadata, code):
+    """The inventory of the app's code in `root` when it is still what the last rebuild put there for the same package, else
+    None. The code is then neither copied nor linked again."""
+    import android_art
+    previous, directory = saved.get("identity", {}), root / code.lstrip("/")
+    if "base.apk" not in metadata["files"] or directory.is_symlink() or not directory.is_dir(): return None
+    if any(previous.get(key) != identity[key] for key in ("code", "files")): return None
+    prefix = code.lstrip("/") + "/"
+    recorded = {name: value for name, value in saved["immutable"].items() if name.startswith("data/app/")}
+    found = {prefix + name: value for name, value in
+             android_art.inventory(directory, lambda name: not name.startswith("oat/") and name != "oat").items()}
+    return found if found == recorded else None
+
+
 def prepare_root(app, metadata, code, installed_root, framework, art, adapters, dex, media_mask=15, *, report=None,
                  check=lambda: None):
     """Rebuild only the runtime; retain app data across starts and upgrades.
 
     Caller holds the package lock through preparation AND the live session.
     Never modify the installer's verified code/runtime tree.
-    `check` may raise to give the launch up. It is only called where the current root is still untouched, never between
-    moving it aside and committing its replacement.
+    `check` may raise to give the launch up. It is only called where the current root is still untouched, never while its
+    runtime is being replaced.
     """
     environment = android_framework.install(framework, art)["environment"]
     adapter_manifest = json.loads((adapters / "adapters.json").read_text())
@@ -1461,84 +1543,90 @@ def prepare_root(app, metadata, code, installed_root, framework, art, adapters, 
     if backup.exists() and not root.exists(): backup.rename(root)
     parse_code = parse_cache_code(dex)
     try:
-        saved_parse_code = json.loads(stamp.read_text()).get("parse_cache_code") if stamp.is_file() else None
+        saved = json.loads(stamp.read_text()) if stamp.is_file() else {}
     except ValueError:
-        saved_parse_code = None
-    with tempfile.TemporaryDirectory(prefix=".prepare-", dir=managed) as temporary:
-        fresh = Path(temporary) / "rootfs"
-        def check_rebuild():
-            """The unfinished root holds links to the app's data: take it apart like an old root, which changes no file's mode."""
-            try: check()
-            except BaseException:
-                if fresh.exists(): remove_runtime(fresh)
-                raise
+        saved = {}
+    rebuild = root.is_dir()
+    if rebuild and backup.exists():
+        raise ValueError("Interrupted managed runtime replacement; preserve previous-rootfs before retrying")
+    for leftover in managed.glob(".prepare-*"): remove_runtime(leftover)  # of a launch that was killed
+    temporary = Path(tempfile.mkdtemp(prefix=".prepare-", dir=managed))
+    try:
+        fresh, old = temporary / "rootfs", temporary / "old"
+        check()
         image, image_key = runtime_image(app.parent, framework, adapters, media_mask, {
             "framework": identity["framework"], "microg": identity["microg"],
             "adapters": identity["adapters"], "media_mask": media_mask})
-        check_rebuild()
-        link_runtime_image(image, fresh)
-        check_rebuild()
+        check()
+        image_files = partition_files(image)
+        with file_digests.relinking(image_files): link_runtime_image(image, fresh)
+        check()
         if bionic is not None:
             stage_bionic_profile(fresh, bionic)
         android_settings.install_properties(fresh, property_overrides)
         local = fresh / "data/local/tmp"
         local.mkdir(parents=True, exist_ok=True)
         old_cache = root / PARSE_CACHE
-        if (parse_code is not None and parse_code == saved_parse_code and old_cache.is_dir()
+        if (parse_code is not None and parse_code == saved.get("parse_cache_code") and old_cache.is_dir()
                 and not old_cache.is_symlink() and not root.is_symlink()):
             shutil.copytree(old_cache, fresh / PARSE_CACHE, symlinks=True)
         shutil.copy2(dex, local / "launcher.dex")
         (local / "launcher.dex").chmod(0o444)  # ART rejects writable DEX for ordinary app UIDs.
         install_settings_key(fresh, settings_key)
+        code_files = unchanged_code(root, saved, identity, metadata, code) if rebuild else None
+        if code_files is not None:
+            if (fresh / "data/app").exists(): remove_runtime(fresh / "data/app")
         # A system app's code is already in the provisioned image.
-        if installed_root is not None:
+        elif installed_root is not None:
             shutil.copytree(installed_root / code.lstrip("/"), fresh / code.lstrip("/"))
-        # Guest writes are live in this root, including if the host crashes.
-        # Carry them into a replacement root (linked, not copied) before exchanging runtimes.
-        data_source = root if root.is_dir() else installed_root
-        for relative in ("data/user", "data/user_de", "data/misc/profiles", "data/misc/keystore", "storage"):
-            if data_source is None: break
-            check_rebuild()
-            source = data_source / relative
-            target = fresh / relative
-            if source.is_dir():
-                shutil.copytree(source, target, dirs_exist_ok=True, symlinks=True, copy_function=link_or_copy)
-        for retained in ("data/system/users/0/bifrost-system-settings.xml",
-                         "data/system/users/0/bifrost-accounts.json"):
-            if data_source is not None and (data_source / retained).is_file():
-                shutil.copy2(data_source / retained, fresh / retained)
+        if not rebuild and installed_root is not None:
+            for relative in KEPT_DATA:
+                check()
+                source, target = installed_root / relative, fresh / relative
+                if source.is_dir():
+                    shutil.copytree(source, target, dirs_exist_ok=True, symlinks=True, copy_function=link_or_copy)
         for package in (metadata["package"], *SYSTEM_PACKAGES): ensure_app_data(fresh, package)
-        (fresh / "data/data").symlink_to("user/0")
+        if not (fresh / "data/data").is_symlink(): (fresh / "data/data").symlink_to("user/0")
         (fresh / "data/dalvik-cache/arm64").mkdir(parents=True, exist_ok=True)
         (fresh / "storage/emulated/0").mkdir(parents=True, exist_ok=True)
-        retained_dexopt = retain_dexopt(managed, root, fresh, identity, metadata, code, environment)
+        retained_dexopt = (retain_dexopt(managed, root, fresh, identity, metadata, code, environment)
+                           if code_files is not None else None)
         import android_art
         # Only these are checked before reuse; the guest's data (`storage`, `data/user`) is never hashed.
         def is_immutable(name):
-            check_rebuild()
+            check()
             return ((name.startswith(("system/", "system_ext/", "product/", "vendor/", "apex/", "data/app/", "data/local/tmp/"))
                      or name in ("data/system/users/0/bifrost-ssaid-key", "debug_ramdisk/adb_debug.prop"))
                     and not name.startswith((code.lstrip("/") + "/oat/", PARSE_CACHE + "/")))
-        immutable = android_art.inventory(fresh, is_immutable)
-        check_rebuild()      # the last time: from here the replacement is carried through
-        backup = managed / "previous-rootfs"
-        if backup.exists():
-            raise ValueError("Interrupted managed runtime replacement; preserve previous-rootfs before retrying")
-        if root.exists():
-            root.rename(backup)
-        try:
-            fresh.rename(root)
-        except OSError:
-            if backup.exists(): backup.rename(root)
-            raise
-        pending = managed / ".runtime.json"
+        immutable = {**android_art.inventory(fresh, is_immutable), **(code_files or {})}
+        pending = temporary / "runtime.json"
         pending.write_text(json.dumps({"identity": identity, "immutable": immutable, "parse_cache_code": parse_code,
                                        "image": image_key}, sort_keys=True) + "\n")
-        pending.replace(stamp)
+        check()      # the last time: from here the replacement is carried through
+        moves = []
+        try:
+            if rebuild:
+                # Without its record a root is rebuilt, so a launch that is killed here costs the next one a rebuild. The
+                # app's data stays in the root throughout.
+                if stamp.exists():
+                    stamp.rename(temporary / "previous.json")
+                    moves.append((stamp, temporary / "previous.json"))
+                replace_runtime(root, fresh, old, {*KEPT_DATA, *(("data/app",) if code_files is not None else ())}, moves)
+            else:
+                fresh.rename(root)
+                moves.append((fresh, root))
+            pending.replace(stamp)
+        except BaseException:
+            undo_moves(moves)
+            raise
         if retained_dexopt is not None:
             save_dexopt_stamp(managed, retained_dexopt[0], root, code, retained_dexopt[1])
-        if backup.exists(): remove_runtime(backup)
-        prune_runtime_images(app.parent, image_key)
+        with file_digests.relinking(image_files):  # the replaced root's links, and an image nothing uses now
+            remove_runtime(temporary)
+            prune_runtime_images(app.parent, image_key)
+    finally:
+        # It may hold links to the app's own files: taken apart like an old root, which changes no file's mode.
+        if temporary.exists(): remove_runtime(temporary)
     return root, environment
 
 

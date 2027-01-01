@@ -87,6 +87,19 @@ class FileDigestTests(unittest.TestCase):
             for path in (first, second): file_digests.digest(path)
         self.assertEqual(self.reads, 2)
 
+    def test_a_link_keeps_the_digest_and_a_write_beside_it_does_not(self):
+        linked, written = self.write("linked.so", b"1" * 64), self.write("written.so", b"2" * 64)
+        with mock.patch.object(file_digests, "SETTLE_NS", 0):
+            for path in (linked, written): file_digests.digest(path)
+            time.sleep(0.02)
+            with file_digests.relinking([linked, written, self.base / "missing.so"]):
+                for path in (linked, written): os.link(path, path.with_suffix(".link"))
+                written.write_bytes(b"3" * 64)
+            self.assertEqual(file_digests.digest(linked), hashlib.sha256(b"1" * 64).hexdigest())
+            self.assertEqual(self.reads, 2)
+            self.assertEqual(file_digests.digest(written), hashlib.sha256(b"3" * 64).hexdigest())
+            self.assertEqual(self.reads, 3)
+
     def test_unusable_cache_still_hashes(self):
         (self.base / "cache").write_text("not a directory")
         self.fresh_cache()

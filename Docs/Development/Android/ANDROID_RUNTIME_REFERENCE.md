@@ -952,8 +952,10 @@ unfinished.
 
 ### The realm's service root (2026-11-04)
 
-Each realm's media services run from a private 750 MB copy of the framework. It lives in `~/.cache/bifrost/media-roots/`, not beside
-the socket: only the socket needs a short `/tmp` path, and `/tmp` is often RAM. `realm stop` and a private broker's close remove it,
+Each realm's media services run from a root of their own. It links the files of the framework's read-only partitions (a copy
+where the host refuses a link) and copies the rest; `CodecServices.cpp` starts the services with `BIFROST_ROOT_READONLY`, so they
+can't change a linked file. It lives in `~/.cache/bifrost/media-roots/`, not beside the socket: only the socket needs a short
+`/tmp` path, and `/tmp` is often RAM, where nothing can be linked. Stopping a realm ends the services with SIGKILL, as Android's init does. `realm stop` and a private broker's close remove it,
 and each start sweeps roots whose broker no longer answers, for one that was killed. If the cache cannot be written, it falls back
 beside the socket. Roots left in `/tmp/asgard-<uid>/` by older versions are not swept.
 
@@ -4070,17 +4072,25 @@ so a write, mode, owner, time or attribute change there fails with EROFS as on a
 device, and a guest can never change a file other roots share. Per-app settings
 live outside them (`debug_ramdisk/adb_debug.prop`, `/data`). Measured on Subway
 Surfers (2026-11-11): the image is 904 MB once and the app's own root 677 MB
-instead of a 1.6 GB copy; a rebuild against an existing image took 2.1 s instead
-of 2.9 to 3.8 s, of which 1.7 s is hashing the inventory again (a new link changes
-the shared files' change time, so the digest cache rehashes them once per rebuild
-and once per other app's next launch). Replacement carries `data/user`, `data/user_de`, `data/misc/profiles`,
-`data/misc/keystore` and `storage` into the new root before publishing it, preserving saves across runs and
-runtime upgrades. It hardlinks those files (`link_or_copy`; a copy where the host refuses the link), because the old root is
-deleted right after: copying the 38 GB of downloaded resources of Zenless Zone Zero took 105 s of "Preparing Android runtime"
-after every launcher, adapter or framework change, and linking its 8,076 files takes 0.1 s. Only the runtime's own files are hashed for the
-reuse check (`android_art.inventory` takes a filter), never `storage` or `data/user`: hashing them took 40 s of the rebuild.
-A rebuild of that app measured 2.7 s on a hardlinked copy of its state. The installed package's code
-(`data/app`) is still copied: a link would let the guest write into the verified tree. The installed package's verified
+instead of a 1.6 GB copy. A new image links the files the newest earlier one has with the same content, so an update that
+changes only adapters doesn't write another 1 GB.
+
+A rebuild (an update, or a changed setting) happens in place: `replace_runtime` renames the new runtime's entries into the
+root and the old ones out of it, and leaves `KEPT_DATA` (`data/user`, `data/user_de`, `data/misc/profiles`,
+`data/misc/keystore`, `storage`, and the saved system settings and accounts) where it is, whatever its size. The app's code
+(`data/app`) stays too, with its ART artifacts, while it is still what the last rebuild recorded for the same package; otherwise
+it is copied again, since a link would let the guest write into the verified tree. A rename that fails undoes the ones before
+it. `runtime.json` is moved away first and written last, so a launch killed in between makes the next one rebuild, and the app's
+data never leaves the root. Only the runtime's own files are hashed for the reuse check (`android_art.inventory` takes a
+filter), never the kept data.
+
+A link or a deleted link moves a file's change time, which the digest cache goes by. `file_digests.relinking` keeps the digests
+of files whose content did not change across such a step; without it every rebuild had the whole image hashed again, in this launch
+and in the next one of every app.
+
+Measured on a copy of Smash Hit with 172,200 added data files (2027-01-01, one run each, `prepare_root` alone): an update of
+the launcher 14.3 s before and 0.6 s now, one with a new image 14.8 s and 1.1 s, a start with nothing changed 0.3 s in both.
+The installed package's verified
 root is kept separate.
 Every launch recreates the package's CE/DE data directories
 (`data/user/0/<package>`, `data/user_de/0/<package>`) if absent, as `installd`

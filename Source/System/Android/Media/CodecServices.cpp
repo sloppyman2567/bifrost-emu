@@ -73,7 +73,11 @@ struct CodecServices::Impl {
         std::vector<std::string> environment;
         for (char** entry = environ; *entry; ++entry)
             if (std::strncmp(*entry, "BIFROST_GUEST_ENV=", 18) &&
+                    std::strncmp(*entry, "BIFROST_ROOT_READONLY=", 22) &&
                     std::strncmp(*entry, "BIFROST_JIT_VERIFY=", 19)) environment.emplace_back(*entry);
+        // The root's files below these are links to the installed framework's (asgard.ensure_media; android_managed's
+        // READONLY_PARTITIONS).
+        environment.emplace_back("BIFROST_ROOT_READONLY=/system:/system_ext:/product:/vendor:/apex");
         std::string guest = "BIFROST_GUEST_ENV=ANDROID_ROOT=/system;ANDROID_DATA=/data;"
             "ANDROID_ART_ROOT=/apex/com.android.art;ANDROID_I18N_ROOT=/apex/com.android.i18n;"
             "ANDROID_TZDATA_ROOT=/apex/com.android.tzdata;LD_PRELOAD=/system/lib64/libbifrost-media-log.so";
@@ -146,19 +150,11 @@ struct CodecServices::Impl {
     }
     void cleanup() {
         std::lock_guard<std::mutex> lock(mutex);
-        for (auto& service : services) if (service.pid > 0) ::kill(service.pid, SIGTERM);
-        const auto deadline = Clock::now() + std::chrono::seconds(2);
+        // As init stops a service (Service::StopOrReset in system/core/init/service.cpp): they have nothing to save, and a
+        // launch after an update waits for this. Each is still owned and unreaped, so its PID is not reused.
+        for (auto& service : services) if (service.pid > 0) ::kill(service.pid, SIGKILL);
         for (auto& service : services) if (service.pid > 0) {
-            pid_t result = reap(service.pid, WNOHANG);
-            while (result == 0 && Clock::now() < deadline) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-                result = reap(service.pid, WNOHANG);
-            }
-            // Kill only the still-owned, unreaped child; never a reused PID.
-            if (result == 0) {
-                ::kill(service.pid, SIGKILL);
-                reap(service.pid, 0);
-            }
+            reap(service.pid, 0);
             service.pid = -1;
         }
     }

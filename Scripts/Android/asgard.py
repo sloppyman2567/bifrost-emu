@@ -120,6 +120,7 @@ def configure_media(root, mask):
                 raise ValueError('Unexpected host codec in verified runtime')
             codec.set('enabled', 'true' if mask & (1 << matches[0]) else 'false')
         ET.indent(tree)
+        config.unlink()  # a shared file: replaced, never written into
         tree.write(config, encoding='utf-8', xml_declaration=True)
     properties = root / 'debug_ramdisk/adb_debug.prop'
     properties.parent.mkdir(parents=True, exist_ok=True)
@@ -137,7 +138,7 @@ def configure_media(root, mask):
 
 
 def media_root(path):
-    """Where this broker's service root goes: on disk, because /tmp is often RAM and the root is 750 MB. Only the
+    """Where this broker's service root goes: on disk, where it can link the framework's files (/tmp is often RAM). Only the
     socket has to stay in /tmp."""
     base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "bifrost/media-roots"
     try:
@@ -152,7 +153,22 @@ def remove_media_root(path, root=None):
     root = root or media_root(path)
     marker = root / '.asgard-media-root'
     if not root.is_symlink() and marker.is_file() and marker.read_text() == str(path):
-        shutil.rmtree(root, ignore_errors=True)
+        with framework_digests(ROOT / 'build/android-framework/rootfs'): shutil.rmtree(root, ignore_errors=True)
+
+
+def framework_digests(framework):
+    """Linking a service root to the framework, or deleting it, costs no launch the framework's hashes again."""
+    import android_managed
+    return android_managed.file_digests.relinking(android_managed.partition_files(Path(framework)))
+
+
+def link_service_root(framework, fresh):
+    """The media services' own root: the framework's read-only partitions by link (CodecServices.cpp makes them read-only to
+    the services), the rest copied."""
+    import android_managed
+    directories = {str(Path(directory).relative_to(framework)): stat.S_IMODE(os.lstat(directory).st_mode)
+                   for directory, _, _ in os.walk(framework)}
+    android_managed.link_runtime_image(framework, fresh, directories)
 
 
 def broker_alive(path):
@@ -191,22 +207,24 @@ def ensure_media(path, emu, framework, art, adapters, mask):
                 raise ValueError('Modified media mapper adapter')
             root = media_root(path)
             sweep_media_roots(root)
-            if root.exists() or root.is_symlink():
-                # Only replace our own previous service tree, under the realm lock.
-                marker = root / '.asgard-media-root'
-                if root.is_symlink() or not marker.is_file() or marker.read_text() != str(path):
-                    raise ValueError('Refusing to replace foreign media service root')
-                shutil.rmtree(root)
-            with tempfile.TemporaryDirectory(prefix='.media-', dir=root.parent) as temporary:
-                fresh = Path(temporary) / 'rootfs'
-                shutil.copytree(framework, fresh, symlinks=True)
-                target = fresh / 'vendor/lib64/hw/mapper.bifrost.so'
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(mapper, target)
-                # The broker starts the host store only for a nonzero mask.
-                mask = configure_media(fresh, mask)
-                (fresh / '.asgard-media-root').write_text(str(path))
-                fresh.rename(root)
+            with framework_digests(framework):
+                if root.exists() or root.is_symlink():
+                    # Only replace our own previous service tree, under the realm lock.
+                    marker = root / '.asgard-media-root'
+                    if root.is_symlink() or not marker.is_file() or marker.read_text() != str(path):
+                        raise ValueError('Refusing to replace foreign media service root')
+                    shutil.rmtree(root)
+                with tempfile.TemporaryDirectory(prefix='.media-', dir=root.parent) as temporary:
+                    fresh = Path(temporary) / 'rootfs'
+                    link_service_root(framework, fresh)
+                    target = fresh / 'vendor/lib64/hw/mapper.bifrost.so'
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.unlink(missing_ok=True)
+                    shutil.copy2(mapper, target)
+                    # The broker starts the host store only for a nonzero mask.
+                    mask = configure_media(fresh, mask)
+                    (fresh / '.asgard-media-root').write_text(str(path))
+                    fresh.rename(root)
             control(path, operation=8, body=struct.pack('<I', mask) + str(root).encode())
         deadline = time.monotonic() + 45
         while True:
@@ -217,7 +235,7 @@ def ensure_media(path, emu, framework, art, adapters, mask):
                 return status
             if status['state'] in ('failed', 'stopped') or time.monotonic() >= deadline:
                 raise ValueError(f'Media services did not become ready: {status}; logs: {path}.media-*.log')
-            time.sleep(.1)
+            time.sleep(.02)
 
 
 def broker_status(state):
@@ -350,8 +368,8 @@ REALM_IDLE_SECONDS = 600
 
 def realm_idle_seconds():
     """How long a realm broker waits with no app attached before it ends, with its codec services (ASGARD_REALM_IDLE_SECONDS;
-    0 keeps it until `realm stop`). The next launch then starts a fresh realm, which costs the services' start and a copy of their
-    root, so a few minutes of grace is the price of an idle desktop that holds no emulated runtimes."""
+    0 keeps it until `realm stop`). The next launch then starts a fresh realm, which costs the services' start and a new root
+    for them, so a few minutes of grace is the price of an idle desktop that holds no emulated runtimes."""
     value = os.environ.get("ASGARD_REALM_IDLE_SECONDS")
     if value is None:
         return REALM_IDLE_SECONDS
