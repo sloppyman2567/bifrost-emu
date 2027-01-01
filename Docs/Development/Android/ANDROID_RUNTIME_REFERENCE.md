@@ -1052,7 +1052,7 @@ in total, had no guest SIGSEGV.
 Less likely: the identity SDKs that start just before the first frame (AiriSDK, Adjust, Firebase, Facebook) cannot read the
 96-character fingerprint above, but the launches that work on that image have the same limit. It was not the `finishToken` failure of
 issue #18: that is a Java exception at login, and this log has no login screen, toast or `finishToken` call.
-`BIFROST_CRASH_BT=1` prints the guest pc and lr with the library and offset if it happens again.
+The log's `[crash]` line now always names the library and offset of the guest pc and lr.
 
 ### Saved pictures and downloads (MediaStore, 2026-11-11, downloads 2026-12-21)
 
@@ -2139,8 +2139,8 @@ not establish Trickcal gameplay or resolve SpongeBob's intermittent stall.
 
 The Android profile leaves guest page 0 unmapped, as Linux does
 (`mmap_min_addr`). ART's implicit null checks need that fault: its SIGSEGV
-handler converts it into `NullPointerException`. Bifrost's Linux profiles
-still map a readable zero page for legacy guests. With it mapped, nterp read
+handler converts it into `NullPointerException`. Linux programs have it unmapped
+too, except with the deprecated `--native-ld`. With it mapped, nterp read
 a zero method entry point from a null `ArtMethod*` and jumped to address 0.
 `/proc/self/maps` lists every guest mapping in the kernel's format with its
 real permissions; file-backed pages carry their offset, device, inode and

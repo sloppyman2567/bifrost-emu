@@ -1,6 +1,7 @@
 // test_compat_syscalls.c — regression coverage for the compatibility
 // syscalls added to Source/System/Syscalls/Compatibility.cpp.
 //
+// Also checked: nothing is mapped at address 0, and personality(2) is kept.
 // Three categories are checked:
 //   - permissive no-ops that must report success (NUMA policy)
 //   - privileged calls that are refused as for any ordinary user
@@ -14,11 +15,14 @@
 #include <stdint.h>
 #include <string.h>
 #include <errno.h>
+#include <setjmp.h>
+#include <signal.h>
 #include <unistd.h>
 #include <sys/auxv.h>
 #include <sys/syscall.h>
 #include <sys/time.h>
 #include <sys/timex.h>
+#include <sys/wait.h>
 
 #ifndef SYS_mbind
 #define SYS_mbind 235
@@ -92,11 +96,47 @@ static void test_numa(void) {
     CHECK(policy == 0, "get_mempolicy reports MPOL_DEFAULT");
     CHECK(nodemask[0] == 0 && nodemask[1] == 0, "get_mempolicy zeroes nodemask");
 
-    r = syscall(SYS_migrate_pages, 0, 256, nodemask, nodemask);
-    CHECK(r == 0, "migrate_pages reports 0 unmoved");
+    // These can't be done here, and a success nobody performed would mislead the caller.
+    CHECK(syscall(SYS_migrate_pages, 0, 256, nodemask, nodemask) == -1 && errno == ENOSYS, "migrate_pages -> ENOSYS");
+    CHECK(syscall(SYS_move_pages, 0, 0, (void**)0, (int*)0, (int*)0, 0) == -1 && errno == ENOSYS, "move_pages -> ENOSYS");
+    CHECK(syscall(SYS_remap_file_pages, 0, 0, 0, 0, 0) == -1 && errno == ENOSYS, "remap_file_pages -> ENOSYS");
+}
 
-    r = syscall(SYS_move_pages, 0, 0, (void**)0, (int*)0, (int*)0, 0);
-    CHECK(r == 0, "move_pages reports 0 = all moved");
+static sigjmp_buf fault_return;
+static volatile uintptr_t fault_address;
+static void on_fault(int signal, siginfo_t *info, void *context) {
+    (void)signal; (void)context;
+    fault_address = (uintptr_t)info->si_addr;
+    siglongjmp(fault_return, 1);
+}
+
+// Nothing is mapped at address 0: loads, stores and system calls through a NULL pointer fail.
+static void test_null_page(void) {
+    struct sigaction action = {.sa_sigaction = on_fault, .sa_flags = SA_SIGINFO}, old;
+    sigaction(SIGSEGV, &action, &old);
+    volatile char *volatile null = 0;
+    volatile int faulted = 0;
+    if (!sigsetjmp(fault_return, 1)) (void)null[8]; else faulted = fault_address == 8;
+    CHECK(faulted, "a load near NULL faults at its address");
+    faulted = 0;
+    if (!sigsetjmp(fault_return, 1)) null[4095] = 1; else faulted = fault_address == 4095;
+    CHECK(faulted, "a store near NULL faults at its address");
+    sigaction(SIGSEGV, &old, 0);
+    errno = 0;
+    CHECK(syscall(SYS_write, 1, (void *)0, 4) == -1 && errno == EFAULT, "write from NULL -> EFAULT");
+}
+
+// personality(2) is kept, also by a child.
+static void test_personality(void) {
+    const unsigned long no_randomize = 0x0040000, ask = 0xffffffff;
+    long first = syscall(SYS_personality, ask);
+    CHECK(syscall(SYS_personality, first | no_randomize) == first, "personality returns the old value");
+    CHECK(syscall(SYS_personality, ask) == (first | (long)no_randomize), "personality keeps the new value");
+    pid_t child = fork();
+    if (!child) _exit(syscall(SYS_personality, ask) == (first | (long)no_randomize) ? 0 : 1);
+    int status = -1;
+    CHECK(child > 0 && waitpid(child, &status, 0) == child && status == 0, "a child inherits the personality");
+    syscall(SYS_personality, first);
 }
 
 static void test_permissive(void) {
@@ -192,6 +232,8 @@ static void test_identity(void) {
 
 int main(void) {
     test_numa();
+    test_null_page();
+    test_personality();
     test_permissive();
     test_unsupported();
     test_identity();

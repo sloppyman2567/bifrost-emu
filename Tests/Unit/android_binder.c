@@ -103,7 +103,7 @@ int main(void) {
     received=tx.buffer;n=packet(input,BF_BC_FREE_BUFFER,&received); CHECK(exchange(server,input,n,0,0,&wr)==0);
     tx=(struct bf_binder_transaction){0};n=packet(input,BF_BC_REPLY,&tx);
     CHECK(exchange(server,input,n,out,sizeof(out),&wr)==0 && find(out,wr.read_consumed,BF_BR_FAILED_REPLY,0));
-    tx.offsets_size=8;n=packet(input,BF_BC_TRANSACTION,&tx);
+    uint64_t no_object=0;tx.offsets_size=8;tx.offsets=(uintptr_t)&no_object;n=packet(input,BF_BC_TRANSACTION,&tx);
     CHECK(exchange(client,input,n,out,sizeof(out),&wr)==0 && find(out,wr.read_consumed,BF_BR_FAILED_REPLY,0));
     struct bf_binder_error error; CHECK(ioctl(client,BF_BINDER_GET_EXTENDED_ERROR,&error)==0 && error.param==-EINVAL);
     tx=(struct bf_binder_transaction){0};tx.target=99;n=packet(input,BF_BC_TRANSACTION,&tx);

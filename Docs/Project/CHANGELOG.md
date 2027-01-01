@@ -44,6 +44,8 @@ Many of the Android fixes here come from **frostlinuxdev**, who makes the Nadare
   owner, and the next one in line gets it when the owner is gone.
 - **No more black screen after you come back from the browser.** In Honkai: Star Rail, closing the Facebook sign-in page left the game black: its
   login window was there, but hidden behind an empty picture.
+- **When an app crashes, its log names the library it crashed in,** so a crash report tells us more.
+- **Linux programs that use an empty pointer now get the error a real PC gives.** Bifrost let them read zeros and carry on with wrong data.
 - A build without SDL2 has OpenGL again.
 
 ## [2.7.0] — Faster sound, picture and encryption code, games with data files, and time played (2026-12-30)

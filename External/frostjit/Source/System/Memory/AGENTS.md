@@ -140,8 +140,7 @@ State shared between them goes in `MemoryInternal.hpp`.
   so it skips file pages with one ordered walk of `file_pages_` (an entry per mapped file page: a lookup per page made
   a 512 MiB discard take 10 ms with 1 GiB of files mapped) and leaves pages already missing alone. `test_userfaultfd`
   covers a file page between discarded anonymous ones.
-- Android leaves guest page zero unmapped for implicit null checks. Linux
-  profiles retain their separate zero-page behavior.
+- The core never maps guest page zero: a NULL access must fault. Bifrost maps it only for its deprecated `--native-ld`.
 - Allocation reuses freed holes while respecting live mappings and tracked
   aliases. `brk` rounds to page boundaries and must not collide with mmap storage.
 - Unhinted mappings above `LOW_REGION_SIZE` come from `high_next_`, which only moves

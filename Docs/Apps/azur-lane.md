@@ -36,8 +36,8 @@ These still images do not measure frame pacing or long-session stability.
 - **One crash on a first launch (2026-12-01), most likely fixed in 2.0.0.** The first launch after the install stopped
   just before the first frame, when something read memory at address 0. It hasn't happened again. The likely cause is a
   Bifrost bug that could make memory read as zero while Android's garbage collector was moving it. That bug is fixed, but
-  the log from the crash is too short to prove it was the cause. If the game stops at startup again, start it with
-  `BIFROST_CRASH_BT=1` and report the log. The
+  the log from the crash is too short to prove it was the cause. If the game stops at startup again, report
+  the log: its `[crash]` line now names the library. The
   [runtime reference](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#azur-lanes-first-launch-crash-2026-12-01)
   has the evidence.
 

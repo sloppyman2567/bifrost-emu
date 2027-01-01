@@ -248,10 +248,11 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
         //
         // NUMA policy (234-239): AArch64 uses the generic ABI, so these
         // exist even on single-node machines where they succeed trivially.
-        // mbind/set_mempolicy accept the request, get_mempolicy reports
-        // MPOL_DEFAULT, and the migration calls report that every page was
-        // already fine (0 unmoved).
-        case 234: { ret_host(0); return 0; }  // remap_file_pages (deprecated)
+        // mbind/set_mempolicy accept the request and get_mempolicy reports
+        // MPOL_DEFAULT. Calls whose answer the caller relies on must not claim
+        // success: remap_file_pages would leave the old pages in place, and
+        // move_pages would leave its status array unwritten.
+        case 234: case 238: case 239: { ret_err(ENOSYS); return 0; }  // remap_file_pages, migrate_pages, move_pages
         case 235: { ret_host(0); return 0; }  // mbind: accepted, no-op
         case 237: { ret_host(0); return 0; }  // set_mempolicy: accepted
         case 236: {  // get_mempolicy(policy, nodemask, maxnode, addr, flags)
@@ -268,8 +269,6 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
             }
             ret_host(0); return 0;
         }
-        case 238: { ret_host(0); return 0; }  // migrate_pages: 0 unmoved
-        case 239: { ret_host(0); return 0; }  // move_pages: 0 = all moved
         // Setting the clock (170, 171, 266), swap (225), hanging up terminals (58) and the host's names (161, 162) all need
         // privileges the guest doesn't have.
         case 58: case 161: case 162: case 170: case 225: { ret_err(EPERM); return 0; }
@@ -474,8 +473,7 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
         case 150: { // getresgid(rgid, egid, sgid)
             uint32_t id = num == 148 ? emu.vfs().process_uid() : emu.vfs().process_gid();
             for (uint64_t pointer : {a0, a1, a2}) {
-                // Linux kernel/sys.c writes each pointer with put_user, so a NULL one is EFAULT
-                // (the guest's zero page is mapped here, so the store itself would not fault).
+                // Linux kernel/sys.c writes each pointer with put_user, so a NULL one is EFAULT.
                 if (!pointer) { ret_err(EFAULT); return 0; }
                 try { mem_.store<uint32_t>(pointer, id); }
                 catch (...) { ret_err(EFAULT); return 0; }
@@ -1112,12 +1110,13 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
             ret_host(0); return 0;
         }
         // ── personality (92) ──────────────────────────────────────────
-        // Sets the process execution domain. We accept reads (return
-        // PER_LINUX = 0) and silently ignore writes.
+        // Returns the old value and keeps the new one across fork and exec; 0xffffffff only asks. A program that turns off address
+        // randomization starts itself again until it reads the flag back. The flags themselves change nothing here.
         case 92: { // personality(persona)
-            // If a0 == 0xFFFFFFFF, it's a query (return current).
-            // Otherwise, set current and return old.
-            ret_host(0);  // PER_LINUX
+            const uint32_t persona = static_cast<uint32_t>(a0);
+            if (persona == 0xffffffffu) { ret_host(emu.guest_personality.load()); return 0; }
+            if ((persona & 0xff) == 8) { ret_err(EINVAL); return 0; }  // PER_LINUX32: no 32-bit programs
+            ret_host(emu.guest_personality.exchange(persona));
             return 0;
         }
         // ── getcpu (168) — handled in Scheduling.cpp (runs earlier in

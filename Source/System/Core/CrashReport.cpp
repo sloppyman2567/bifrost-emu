@@ -4,6 +4,7 @@
 #include "System/Memory/Memory.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "System/Syscalls/Syscalls.hpp"
+#include <atomic>
 #include <cstdio>
 #include <string>
 
@@ -12,6 +13,9 @@ namespace arm64emu {
 void report_crash(const CPU& cpu, const Memory& mem, const char* reason,
                   uint64_t fault_addr, const uint32_t* inst,
                   const char* mod_name, uint64_t mod_offset) {
+    // The signal's default action and then the run loop both report the same crash.
+    static std::atomic<bool> reported{false};
+    if (reported.exchange(true)) return;
     // short line: always on, one line per crash. Names the file each address lies in: from the caller when it knows
     // (the emulator's own linker), else from the guest's mappings, which is how an Android app's libraries show up
     // (Bionic's linker maps them itself).

@@ -190,6 +190,7 @@ public:
     void enable_android_services() { vfs_.enable_android_services(); }
     std::atomic<uint32_t> guest_membarrier_registrations{0};
     std::atomic<int> guest_dumpable{1};
+    std::atomic<uint32_t> guest_personality{0};  // personality(2); kept across execve
     std::atomic<bool> guest_thp_disabled{false};
     int  run();
     // Load the embedded AArch64 vDSO into guest memory and return its

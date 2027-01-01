@@ -93,7 +93,6 @@ The user-facing switches are listed above and in [Build, configure and contribut
 | `BIFROST_CRASH_DUMP` | A detailed crash report: registers, which mapping each register points into (file and offset, or anonymous), 16 stack words and a frame-pointer call chain, after the one-line `[crash]` report that is always printed. |
 | `BIFROST_TRACE_CRASH` | The registers at a `BRK #1000` (the emulator's own trap). |
 | `BIFROST_DBG_GUARD` | Backtraces on decode errors. |
-| `BIFROST_CRASH_BT` | A guest backtrace when a signal is delivered. |
 | `BIFROST_ALLBT / BIFROST_ALLBT2 / BIFROST_BTRAW` | Dump every thread's stack; the second walks frames differently; the third prints raw (unsymbolized) frames. |
 | `BIFROST_TRAP_CORRUPT` | Raise a host SIGTRAP at the first corrupt Vulkan command-buffer handle (an odd, byte-shifted value), with the guest pc and lr still in place. |
 | `BIFROST_ANDROID_TIMEOUT_SECS=N` | End an Android app's process after N seconds (tests). |

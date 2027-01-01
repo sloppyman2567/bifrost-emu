@@ -543,7 +543,6 @@ int64_t syscall_execve(Emulator& emu, CPU& cpu) {
         uint64_t tls_scratch = mem_.mmap_alloc(TLS_SCRATCH_SIZE);
         cpu.tpidr_el0 = tls_scratch + TLS_SCRATCH_SIZE / 2;
         cpu.tpidrro_el0 = cpu.tpidr_el0;
-        mem_.map_range(0, 4096);
     }
     // The new image gets its own JIT (see restart_jit_for_exec). A Linux image also starts
     // without data TBI (flush_tagged_addr_state); Bionic's linker64 keeps tagged data pointers,

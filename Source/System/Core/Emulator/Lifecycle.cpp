@@ -238,10 +238,9 @@ int Emulator::run() {
             //   - Encountering an illegal/undefined instruction delivers
             //     SIGILL with si_code=ILL_ILLOPC.
             //
-            // The emulator maps the zero page (mem_.map_range(0, 4096))
-            // so NULL dereferences return 0 instead of faulting. This
-            // means instruction fetch at pc=0 reads 0x00000000, which
-            // is UDF #0 — the decoder throws DecodeError.
+            // With --native-ld the zero page is mapped, so instruction
+            // fetch at pc=0 reads 0x00000000, which is UDF #0 — the
+            // decoder throws DecodeError.
             //
             // Previously, DecodeError propagated to main() and killed
             // the emulator with "bifrost-emu: decode error at pc=0x0".

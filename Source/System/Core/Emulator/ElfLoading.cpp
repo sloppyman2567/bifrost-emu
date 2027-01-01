@@ -236,13 +236,9 @@ void Emulator::load_initial_elf(const std::string& path, std::vector<std::string
     if (android_runtime_ && (!yggdrasil::Yggdrasil::sandbox_inside_root() ||
                             path.empty() || path.front() != '/'))
         throw EmuError("Android runtime bootstrap requires --rootfs and an absolute guest ELF path");
-    // IFUNC resolvers can read Linux auxiliary data at low addresses while
-    // the dynamic linker is running. Keep the emulator's zero page mapped
-    // before loading or relocating any guest objects. The Android profile
-    // leaves it unmapped like Linux (mmap_min_addr): ART's implicit null
-    // checks need the fault to raise NullPointerException, and Bionic's
-    // linker passes resolvers a real argument block.
-    if (!android_runtime_) mem_.map_range(0, Memory::PAGE_SIZE);
+    // Page 0 is unmapped, as on Linux (mmap_min_addr). Only the deprecated built-in linker (--native-ld) needs it: it never
+    // fills in _rtld_global's list of objects, and glibc's __libc_start_main reads the program's entry there (NULL + 0xa0).
+    if (!android_runtime_ && !prefer_guest_linker_) mem_.map_range(0, Memory::PAGE_SIZE);
     elf_path_ = path;
     // Initialize the guest process name (comm) to the ELF basename.
     // This matches the Linux kernel behavior: the initial comm is the
@@ -749,7 +745,7 @@ void Emulator::load_initial_elf(const std::string& path, std::vector<std::string
                 }
                 uint64_t stack_top = scratch_stack + 64 * 1024;
                 // Sentinel return address — when PC == this, the resolver
-                // has RET'd. Use 0x1000 (in the zero page, unmapped for
+                // has RET'd. Use 0x1000 (just above page 0, unmapped for
                 // execution but a recognizable sentinel).
                 constexpr uint64_t SENTINEL_LR = 0x1000;
                 cpu.pc = resolver_addr;
@@ -1226,10 +1222,6 @@ void Emulator::load_initial_elf(const std::string& path, std::vector<std::string
             main_cpu_.tpidrro_el0 = main_cpu_.tpidr_el0;
         }
     }
-    // Map the zero page so NULL dereferences return 0 instead of
-    // crashing. libc code often has NULL checks that only work if
-    // the load itself doesn't fault. Not for Android (see above).
-    if (!android_runtime_) mem_.map_range(0, 4096);
     main_cpu_.pc = entry_;
     main_cpu_.running = true;
     main_cpu_.tid = vfs_.self_pid();  // A process leader's TID equals its PID.
