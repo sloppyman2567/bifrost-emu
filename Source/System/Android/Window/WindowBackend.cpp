@@ -479,7 +479,10 @@ public:
       for (auto &buffer : buffers_)
         if (!buffer.busy) { release(buffer); if (!allocate(buffer, w, h)) return -ENOMEM; target = &buffer; break; }
     if (!target) return -EAGAIN;  // both buffers are still on screen; redraw next frame
-    const PixelBox change = changed ? changed->clipped(w, h) : PixelBox::of(0, 0, w, h);
+    bool same_size;
+    { std::lock_guard lock(g_layer_geometry_mu); same_size = w == held_w_ && h == held_h_; }
+    // All of a frame of another size is new to the desktop, as in X11Pixels.
+    const PixelBox change = changed && same_size ? changed->clipped(w, h) : PixelBox::of(0, 0, w, h);
     PixelBox copy = target->stale;
     copy.unite(change);
     auto *out = static_cast<uint32_t *>(target->data);

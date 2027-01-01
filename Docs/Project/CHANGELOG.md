@@ -11,8 +11,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 ## [2.8.1] — A crash with the statistics over a game (2027-01-01)
 
 - **Games no longer crash when a picture over them changes its size.** On Wayland, the statistics over a game could end it when they grew and
-  shrank again, as they can when you record a benchmark. Zenless Zone Zero crashed after five minutes that way. Every version since 2.0.0
-  had this.
+  shrank again, as they can when you record a benchmark. So could the pointer that a gamepad moves, near the edge of the window. Every
+  version since 2.0.0 had this.
 - **The update window helps if you built Bifrost from source.** It only named the latest release. Now it says which version you have, whether
   a newer one is out, and the commands that update it.
 
@@ -87,7 +87,8 @@ What's new:
 - **Linux programs that use an empty pointer now get the error a real PC gives.** Bifrost let them read zeros and carry on with wrong data.
 - **The statistics over a game write its name right.** Honkai: Star Rail showed up as `Honkai:?Star?Rail`.
 - A build without SDL2 has OpenGL again.
-- **Updating downloads 326 MB of Android files once,** because of the shell commands. Your games aren't downloaded again.
+- **Updating may download 326 MB of Android files once,** because of the shell commands. If the whole Android image that versions before 2.6
+  downloaded is still on your PC, Bifrost uses that instead. Your games aren't downloaded again.
 
 ## [2.7.0] — Faster sound, picture and encryption code, games with data files, and time played (2026-12-30)
 
