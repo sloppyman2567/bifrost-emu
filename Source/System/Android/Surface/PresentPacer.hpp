@@ -33,7 +33,7 @@ public:
 
 private:
     static constexpr size_t kFrames = 32, kHeldFrames = 2 * kFrames;
-    static constexpr int kLostForGood = 5;     // of kHeldFrames: held frames after which the next one came a tick or more late
+    static constexpr int kLostForGood = 5;     // of kHeldFrames: held frames after which the next one came a tick late
     static constexpr int kLongestPause = 8192;
 
     // The point after a tick at which most frames are ready, or -1 while they have no common one.

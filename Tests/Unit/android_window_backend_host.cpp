@@ -373,6 +373,19 @@ int main() {
       }
       CHECK(uneven < 30);
     }
+    // A game that freezes for a while now and then, as in loading, keeps its beat: the freezes aren't the holding's doing.
+    {
+      P pacer;
+      int64_t start = base, shown = 0, uneven = 0;
+      for (int frame = 0; frame < 400; ++frame) {
+        const int64_t ready = start + 9000000 + (frame * 7919 % 300) * 10000, out = std::max(ready, pacer.slot(ready, period, 1));
+        const bool frozen = frame >= 40 && frame < 200 && frame % 8 == 0;
+        if (frame >= 240) uneven += std::abs(out - shown - 2 * period) > 500000;
+        shown = out;
+        start += (frozen ? 12 : 2) * period;
+      }
+      CHECK(uneven < 16);
+    }
     // At 60 FPS the ticks alone decide, and a game that loses a tick whenever it is held is soon left alone.
     {
       P paced;

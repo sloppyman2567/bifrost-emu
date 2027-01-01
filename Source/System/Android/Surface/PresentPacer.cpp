@@ -49,7 +49,10 @@ int64_t PresentPacer::ready_point(int64_t period) const {
     auto sorted = apart;
     const int64_t moved = median(apart.begin() + kFrames / 2, apart.end()) - median(apart.begin(), apart.begin() + kFrames / 2);
     std::sort(sorted.begin(), sorted.end());
-    if (std::abs(moved) > 1200000 || sorted[kFrames * 3 / 4] - sorted[kFrames / 8] > std::min<int64_t>(4000000, period / 4)) return -1;
+    // A beat is kept more easily than it is found: a few odd frames must not turn the holding off and on.
+    const bool found = goal_ >= 0;
+    const int64_t most_moved = found ? 2500000 : 1200000, widest = found ? std::min<int64_t>(7000000, period * 2 / 5) : std::min<int64_t>(4000000, period / 4);
+    if (std::abs(moved) > most_moved || sorted[kFrames * 3 / 4] - sorted[kFrames / 8] > widest) return -1;
     // All but the latest few are ready by then.
     const int64_t point = middle + std::min(sorted[kFrames - 4], sorted[kFrames / 2] + kLongestHoldNs / 2);
     return (point % period + period) % period;
@@ -64,7 +67,8 @@ int64_t PresentPacer::slot(int64_t now, int64_t period, int swap_interval) {
     if (first) return by_ticks();
     const bool full = frames_ >= kFrames;
     const int64_t usual = full ? usual_interval() : 0;
-    lost_[frames_ % kHeldFrames] = held_ && full && interval > usual + period * 3 / 4;
+    // A hold can cost one tick. What takes longer is the game's own, such as loading.
+    lost_[frames_ % kHeldFrames] = held_ && full && interval > usual + period * 3 / 4 && interval < usual + period * 3 / 2;
     intervals_[frames_ % kFrames] = interval;
     phases_[frames_ % kFrames] = now % period;
     ++frames_;
