@@ -19,7 +19,7 @@ struct HostSignal {
 // all atomics. As on Linux, an ordinary signal that already waits is not queued again (signal(7)), and so none is ever dropped.
 class HostSignalQueue {
 public:
-    static constexpr size_t CAPACITY = 64;  // power of two
+    static constexpr size_t CAPACITY = 4096;  // power of two; a signal handler fills it, so it cannot grow
     // False when a real-time signal found no room. Linux has such a limit too (RLIMIT_SIGPENDING), a higher one.
     bool push(const HostSignal& sent) {
         const CPU::PendingSig& signal = sent.signal;

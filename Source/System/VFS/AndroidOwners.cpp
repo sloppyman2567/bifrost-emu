@@ -157,7 +157,7 @@ int Yggdrasil::open_for_guest(int host_dirfd, const std::string& path, int flags
         if (!(flags & O_EXCL)) fd = open_host_at(host_dirfd, path, flags & ~O_CREAT, mode);
         struct stat st;
         if (fd >= 0 && ::fstat(fd, &st) == 0 && S_ISDIR(st.st_mode)) { ::close(fd); errno = EISDIR; return -1; }
-        if (fd < 0 && ((flags & O_EXCL) || errno == ENOENT)) {
+        if (fd < 0) {  // asked again as it is: creating "name/", for one, is EISDIR whatever is there
             if (android_create_error(open_parent(host_dirfd, path)) == EACCES) return refuse();
             fd = open_host_at(host_dirfd, path, flags, mode);
         }

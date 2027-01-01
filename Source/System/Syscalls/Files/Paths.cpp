@@ -98,17 +98,29 @@ static bool slash_names_non_directory(const yggdrasil::Yggdrasil::ParentDir& pd)
     struct stat st;
     return ::fstatat(pd.fd, pd.base.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 && !S_ISDIR(st.st_mode);
 }
-// rename("f/", ...) and rename("f", "g/") need f to be a directory.
-static bool rename_slash_violation(const yggdrasil::Yggdrasil::ParentDir& from,
-                                   const yggdrasil::Yggdrasil::ParentDir& to) {
-    if (!from.trailing_slash && !to.trailing_slash) return false;
-    struct stat st;
-    return ::fstatat(from.fd, from.base.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 && !S_ISDIR(st.st_mode);
+// What a trailing slash makes of a rename, as an errno value, or 0 when the host's own answer is the right one. The host never
+// sees the slash, so everything Linux checks before it is checked here too, in its order (fs/namei.c do_renameat2).
+static int rename_slash_error(const yggdrasil::Yggdrasil::ParentDir& from,
+                              const yggdrasil::Yggdrasil::ParentDir& to, uint32_t flags = 0) {
+    constexpr uint32_t kNoReplace = 1, kExchange = 2;
+    if ((!from.trailing_slash && !to.trailing_slash) || from.base == "." || to.base == ".") return 0;
+    struct stat source, target;
+    if (::fstatat(from.fd, from.base.c_str(), &source, AT_SYMLINK_NOFOLLOW) != 0) return 0;
+    const bool there = ::fstatat(to.fd, to.base.c_str(), &target, AT_SYMLINK_NOFOLLOW) == 0;
+    if (!there && errno != ENOENT) return errno;
+    if (struct stat folder; !there && ::fstat(to.fd, &folder) == 0 && folder.st_nlink == 0) return ENOENT;  // it was removed
+    if (there && (flags & kNoReplace)) return EEXIST;
+    if (flags & kExchange) {
+        if (!there) return ENOENT;
+        if (to.trailing_slash && !S_ISDIR(target.st_mode)) return ENOTDIR;
+    }
+    if (S_ISDIR(source.st_mode)) return 0;
+    return from.trailing_slash || !(flags & kExchange) ? ENOTDIR : 0;
 }
 // Creating "x/" as anything but a directory: what is there already comes first.
 static int slash_create_error(const yggdrasil::Yggdrasil::ParentDir& pd) {
     struct stat st;
-    return ::fstatat(pd.fd, pd.base.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 ? EEXIST : ENOENT;
+    return ::fstatat(pd.fd, pd.base.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 ? EEXIST : errno;
 }
 int64_t syscall_fs_paths(Emulator& emu, CPU& cpu, uint64_t num) {
     uint64_t a0 = cpu.regs[0], a1 = cpu.regs[1], a2 = cpu.regs[2];
@@ -263,7 +275,7 @@ int64_t syscall_fs_paths(Emulator& emu, CPU& cpu, uint64_t num) {
             if (!old_pd.valid()) { ret_errno(); return 0; }
             auto new_pd = yggdrasil::Yggdrasil::open_parent(new_hfd, new_guest);
             if (!new_pd.valid()) { ret_errno(); return 0; }
-            if (rename_slash_violation(old_pd, new_pd)) { ret_err(ENOTDIR); return 0; }
+            if (int e = rename_slash_error(old_pd, new_pd)) { ret_err(e); return 0; }
             if (int e = readonly_rename_error(old_pd, new_pd)) { ret_err(e); return 0; }
             if (rename_denied(old_pd, new_pd)) { ret_err(EACCES); return 0; }
             int r = ::renameat(old_pd.fd, old_pd.base.c_str(),
@@ -295,7 +307,7 @@ int64_t syscall_fs_paths(Emulator& emu, CPU& cpu, uint64_t num) {
             if (!old_pd.valid()) { ret_errno(); return 0; }
             auto new_pd = yggdrasil::Yggdrasil::open_parent(new_hfd, new_guest);
             if (!new_pd.valid()) { ret_errno(); return 0; }
-            if (rename_slash_violation(old_pd, new_pd)) { ret_err(ENOTDIR); return 0; }
+            if (int e = rename_slash_error(old_pd, new_pd, how)) { ret_err(e); return 0; }
             if (int e = readonly_rename_error(old_pd, new_pd)) { ret_err(e); return 0; }
             if (rename_denied(old_pd, new_pd)) { ret_err(EACCES); return 0; }
 #ifdef SYS_renameat2
@@ -334,30 +346,35 @@ int64_t syscall_fs_paths(Emulator& emu, CPU& cpu, uint64_t num) {
             // and the link creation each resolve their parent confined.
             auto old_pd = yggdrasil::Yggdrasil::open_parent(old_hfd, old_guest);
             if (!old_pd.valid()) { ret_errno(); return 0; }
-            // A missing source is reported before anything about the new name.
-            if (struct stat st; ::fstatat(old_pd.fd, old_pd.base.c_str(), &st, AT_SYMLINK_NOFOLLOW) < 0) { ret_errno(); return 0; }
+            // What is wrong with the source is reported before anything about the new name. A slash after it follows a symbolic
+            // link, as the flag does, and asks for a directory.
+            const bool follows = (a4 & AT_SYMLINK_FOLLOW) || old_pd.trailing_slash;
+            const bool confined = follows && yggdrasil::Yggdrasil::path_confined(old_hfd, old_guest);
+            const ScopedHostFd source(confined ? yggdrasil::Yggdrasil::open_confined_path(old_hfd, old_guest, true) : -1);
+            struct stat st;
+            if (confined ? source.fd < 0 || ::fstat(source.fd, &st) < 0
+                         : ::fstatat(old_pd.fd, old_pd.base.c_str(), &st, follows ? 0 : AT_SYMLINK_NOFOLLOW) < 0) {
+                ret_errno(); return 0;
+            }
+            if (old_pd.trailing_slash && !S_ISDIR(st.st_mode)) { ret_err(ENOTDIR); return 0; }
             auto new_pd = yggdrasil::Yggdrasil::open_parent(new_hfd, new_guest);
             if (!new_pd.valid()) { ret_errno(); return 0; }
             if (new_pd.trailing_slash) { ret_err(slash_create_error(new_pd)); return 0; }  // a link is never a directory "x/"
-            if (slash_names_non_directory(old_pd)) { ret_err(ENOTDIR); return 0; }
             if (int e = readonly_create_error(new_pd)) { ret_err(e); return 0; }
             // A new name for a read-only file elsewhere would let it change there: across mounts, EXDEV.
             if (Yggdrasil::readonly_entry(old_pd)) { ret_err(EXDEV); return 0; }
             int r;
-            if ((a4 & AT_SYMLINK_FOLLOW) &&
-                yggdrasil::Yggdrasil::path_confined(old_hfd, old_guest)) {
+            if (confined) {
                 // A followed source symlink must resolve inside the root, or
                 // the new hard link would expose an outside file. Link the
                 // resolved file through its /proc magic link (linkat(2)).
-                ScopedHostFd source(yggdrasil::Yggdrasil::open_confined_path(old_hfd, old_guest, true));
-                if (source.fd >= 0 && Yggdrasil::readonly_fd(source.fd)) { ret_err(EXDEV); return 0; }
-                r = source.fd < 0 ? -1
-                    : ::linkat(AT_FDCWD, yggdrasil::Yggdrasil::proc_fd_path(source.fd).c_str(),
-                               new_pd.fd, new_pd.base.c_str(), AT_SYMLINK_FOLLOW);
+                if (Yggdrasil::readonly_fd(source.fd)) { ret_err(EXDEV); return 0; }
+                r = ::linkat(AT_FDCWD, yggdrasil::Yggdrasil::proc_fd_path(source.fd).c_str(),
+                             new_pd.fd, new_pd.base.c_str(), AT_SYMLINK_FOLLOW);
             } else {
                 r = ::linkat(old_pd.fd, old_pd.base.c_str(),
                              new_pd.fd, new_pd.base.c_str(),
-                             static_cast<int>(a4));
+                             static_cast<int>(a4) | (follows ? AT_SYMLINK_FOLLOW : 0));
             }
             if (r < 0) { ret_errno(); return 0; }
             ret_host(r);
@@ -368,6 +385,7 @@ int64_t syscall_fs_paths(Emulator& emu, CPU& cpu, uint64_t num) {
             // symlinkat() via musl. The target (oldp) is stored verbatim, never resolved, so it needs no remap. The link CREATION
             // (newp) is confined via open_parent; the guest dirfd is resolved through FdTable.
             std::string oldp = Yggdrasil::read_path(mem_, a0);
+            if (oldp.empty()) { ret_err(ENOENT); return 0; }
             std::string new_guest = Yggdrasil::read_path(mem_, a2);
             // Absolute newpath ignores dirfd per POSIX (mirror the FileSystem.cpp
             // convention: EBADF only for relative + bad dirfd).
@@ -597,6 +615,7 @@ int64_t syscall_fs_paths(Emulator& emu, CPU& cpu, uint64_t num) {
         case 17: { // getcwd(buf, size) — AArch64 syscall 17
             // getcwd returns the guest cwd tracked in the VFS (updated by chdir/fchdir). The host cwd is meaningless
             // because BIFROST_ROOT sandboxing decouples them.
+            if (char here[PATH_MAX]; !::getcwd(here, sizeof(here)) && errno == ENOENT) { ret_errno(); return 0; }  // it was removed
             std::string cwd = emu.vfs().get_cwd();
             size_t need = cwd.size() + 1;  // include NUL terminator
             if (a1 < need) { ret_err(ERANGE); return 0; }

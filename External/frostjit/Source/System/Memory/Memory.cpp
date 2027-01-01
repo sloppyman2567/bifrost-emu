@@ -648,6 +648,20 @@ void Memory::check_file_pages(uint64_t addr, size_t size, bool write) const {
     for (uint64_t at = addr; at < end; at = (at | PAGE_MASK) + 1)
         if (!frost_host_probe(direct_window_ + at)) throw lost_page(at, write);
 }
+uint64_t Memory::usable_bytes(uint64_t addr, uint64_t size, uint8_t access) const {
+    if (!size) return 0;
+    try {
+        if (!check_access(addr, size, access)) return size;
+    } catch (const UnmappedMemory&) {}
+    uint64_t good = 0;
+    while (good < size) {
+        const uint64_t step = std::min(size - good, PAGE_SIZE - ((addr + good) & PAGE_MASK));
+        const uint8_t* page = guest_to_host_ptr(addr + good, access, step);
+        if (!page || !frost_host_probe(page)) break;
+        good += step;
+    }
+    return good ? good : size;
+}
 bool Memory::read_mapped_code(uint64_t addr, void* dst, size_t n) const {
     for (uint64_t at = addr; at < addr + n; at = (at | PAGE_MASK) + 1)
         if (!frost_host_probe(direct_window_ + at)) return false;
@@ -1159,7 +1173,7 @@ bool Memory::is_mapped(uint64_t addr, uint64_t size) const {
 void Memory::write(uint64_t addr, const void* src, size_t n) {
     addr = data_address(addr);
     if (n == 0) return;
-    const bool file = check_access(addr, n, GUEST_PROT_WRITE);
+    const bool file = check_ordered_access(addr, n, GUEST_PROT_WRITE);
     if (file && n <= kMaxInstructionAccess) check_file_pages(addr, n, true);
     record_write(addr, src, n);
     uint8_t* dst = direct_window_ + addr;
@@ -1325,10 +1339,20 @@ bool Memory::compare_exchange_16(uint64_t addr, uint64_t expected_lo, uint64_t e
 void Memory::read(uint64_t addr, void* dst, size_t n) const {
     read_access(addr, dst, n, GUEST_PROT_READ);
 }
+// check_access for one access. When its second page has no access and its first one lies past a mapped file's end, the first
+// page's fault counts, as on the JIT's direct path.
+bool Memory::check_ordered_access(uint64_t addr, size_t n, uint8_t access) const {
+    try {
+        return check_access(addr, n, access);
+    } catch (const UnmappedMemory& fault) {
+        if (n <= kMaxInstructionAccess && fault.addr > addr) check_file_pages(addr, fault.addr - addr, access & GUEST_PROT_WRITE);
+        throw;
+    }
+}
 void Memory::read_access(uint64_t addr, void* dst, size_t n, uint8_t access) const {
     if (!(access & GUEST_PROT_EXEC)) addr = data_address(addr);
     if (n == 0) return;
-    if (check_access(addr, n, access)) {
+    if (check_ordered_access(addr, n, access)) {
         if (n > kMaxInstructionAccess) return copy_file_pages(addr, dst, direct_window_ + addr, n, false);
         check_file_pages(addr, n, false);
     }

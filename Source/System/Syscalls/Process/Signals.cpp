@@ -8,6 +8,7 @@
 #include "System/Core/CPU.hpp"
 #include "System/Core/Signals.hpp"
 #include "System/Syscalls/Syscalls.hpp"
+#include "System/Syscalls/Process/WaitMask.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include <errno.h>
 #include <signal.h>
@@ -38,14 +39,6 @@ bool read_caller_siginfo(Memory& mem, uint64_t addr, int sig, uint8_t (&raw)[128
 }
 // Codes the kernel and kill/tgkill fill in: a caller may queue them only to its own thread (EPERM otherwise).
 bool si_code_reserved_to_kernel(int code) { return code >= 0 || code == SI_TKILL_EMU; }
-// A pending signal that may have just become deliverable (rt_sigreturn, rt_sigprocmask, rt_sigsuspend) is
-// delivered now, as Linux does on the way back to user space: first this thread's queue, which keeps the
-// siginfo of a rt_tgsigqueueinfo or a cross-thread tgkill, then its bitmask and the process-wide set.
-bool deliver_unblocked_pending(Emulator& emu, CPU& cpu) {
-    if (cpu.has_pending_signals() && emu.drain_pending_signals(cpu)) return true;
-    return (cpu.sigpending.load() | emu.shared_sigpending()) != 0 &&
-           deliver_pending_signals(emu, cpu, emu.signals()) > 0;
-}
 } // namespace
 int64_t syscall_signals(Emulator& emu, CPU& cpu, uint64_t num) {
     uint64_t a0 = cpu.regs[0], a1 = cpu.regs[1], a2 = cpu.regs[2];
@@ -141,14 +134,7 @@ int64_t syscall_signals(Emulator& emu, CPU& cpu, uint64_t num) {
                 return 0;
             }
             // Another thread drains its own queue (see tgkill).
-            if (signal_kills_process(emu, *target, sig)) {
-                emu.signal_exit(cpu, sig);
-            } else {
-                if (!target->push_pending(info, true)) target->sigpending.fetch_or(bit);
-                emu.refresh_signalfds();
-                if (!(target->sigmask.load() & bit)) emu.kick_cpu_wait(*target);
-            }
-            ret_host(0);
+            if (emu.queue_thread_signal(cpu, *target, info)) ret_host(0); else ret_err(EAGAIN);
             return 0;
         }
         case 137: { // rt_sigtimedwait(set, info, timeout, sigsetsize)
@@ -190,11 +176,13 @@ int64_t syscall_signals(Emulator& emu, CPU& cpu, uint64_t num) {
             // handler that interrupts the wait must save the caller's mask
             // (the rt_sigsuspend mechanism), not this temporary one.
             const uint64_t saved_sigmask = cpu.sigmask;
+            cpu.sigwait_held_mask = wait_set & ~saved_sigmask;
             cpu.sigmask |= wait_set;
             cpu.sigsuspend_saved_mask = saved_sigmask;
             cpu.sigsuspend_active = true;
             auto finish = [&]() {
                 cpu.sigmask = saved_sigmask;
+                cpu.sigwait_held_mask = 0;
                 cpu.sigsuspend_active = false;
             };
             cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EINTR));
@@ -269,15 +257,8 @@ int64_t syscall_signals(Emulator& emu, CPU& cpu, uint64_t num) {
                 try { guest_mask = mem_.load<uint64_t>(a0); }
                 catch (...) { ret_err(EFAULT); return 0; }
             }
-            const uint64_t saved_sigmask = cpu.sigmask;
-            // A caught signal must leave the handler running (and
-            // rt_sigreturn restoring) the PRE-sigsuspend mask, not the
-            // temporary mask passed to this call. deliver_signal reads
-            // these when it builds the frame.
-            cpu.sigsuspend_saved_mask = saved_sigmask;
-            cpu.sigsuspend_active = true;
-            cpu.sigmask = guest_mask & ~((1ULL << (BIFROST_SIGKILL - 1)) |
-                                          (1ULL << (BIFROST_SIGSTOP - 1)));
+            WaitMask wait_mask(cpu);
+            wait_mask.set(guest_mask);
             cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EINTR));
             sigset_t host_mask;
             sigemptyset(&host_mask);

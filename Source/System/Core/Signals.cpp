@@ -847,7 +847,9 @@ bool deliver_signal(Emulator& emu, CPU& cpu, SignalTable& sigtab, int signo,
     cpu.excl_clear();
     // Compute the new mask: current mask | sa_mask | signo (unless
     // SA_NODEFER is set, which allows the handler to be re-entered).
-    uint64_t new_mask = saved_mask | act_mask;
+    // During a wait with a mask, that mask is the current one.
+    uint64_t new_mask = (cpu.sigmask.load() & ~cpu.sigwait_held_mask) | act_mask;
+    cpu.sigwait_held_mask = 0;
     if (!(act_flags & SA_NODEFER_EMU)) {
         new_mask |= sig_bit(signo);
     }
@@ -915,13 +917,15 @@ int deliver_pending_signals(Emulator& emu, CPU& cpu, SignalTable& sigtab) {
         const int signo = __builtin_ctzll(shared) + 1;
         shared &= shared - 1;
         CPU::PendingSig info;
-        if (!emu.take_shared_signal(signo, &info)) continue;  // another thread took it
-        const CPU::PendingSig* previous = cpu.active_siginfo;
-        if (info.caller_siginfo || info.sender_pid || info.si_code == SI_TIMER_EMU) cpu.active_siginfo = &info;
-        const bool delivered = deliver_signal(emu, cpu, sigtab, signo, info.si_code, info.fault_addr);
-        cpu.active_siginfo = previous;
-        if (delivered) return 1;
-        if (!cpu.running) return 0;
+        // Every one of them: several queued ones that are ignored all go at once.
+        while (emu.take_shared_signal(signo, &info)) {
+            const CPU::PendingSig* previous = cpu.active_siginfo;
+            if (info.caller_siginfo || info.sender_pid || info.si_code == SI_TIMER_EMU) cpu.active_siginfo = &info;
+            const bool delivered = deliver_signal(emu, cpu, sigtab, signo, info.si_code, info.fault_addr);
+            cpu.active_siginfo = previous;
+            if (delivered) return 1;
+            if (!cpu.running) return 0;
+        }
     }
     return 0;
 }
@@ -1369,10 +1373,10 @@ bool Emulator::send_process_signal(CPU& current, int signo, const CPU::PendingSi
         }
         if (!target) {
             // Ordinary signals coalesce. Linux realtime signals keep every
-            // queued payload within the emulator's existing queue budget.
+            // queued payload, up to the kernel's own limit.
             const uint64_t bit = sig_bit(signo);
             if (signo >= BIFROST_SIGRTMIN &&
-                shared_linux_realtime_.size() < CPU::PENDING_QUEUE_CAP) {
+                shared_linux_realtime_.size() < CPU::pending_limit()) {
                 shared_linux_realtime_.push_back(*info);
             } else if (!(shared_sigpending_.load(std::memory_order_acquire) & bit)) {
                 shared_siginfo_[signo] = *info;
@@ -1386,15 +1390,21 @@ bool Emulator::send_process_signal(CPU& current, int signo, const CPU::PendingSi
     return false;
 }
 // For another thread of this process, which takes it at its next check: only a CPU's own thread may change its state.
-void Emulator::queue_thread_signal(CPU& current, CPU& target, const CPU::PendingSig& info) {
+bool Emulator::queue_thread_signal(CPU& current, CPU& target, const CPU::PendingSig& info) {
     if (signal_kills_process(*this, target, info.signo)) {
         signal_exit(current, info.signo);
-        return;
+        return true;
     }
-    // Without room the signal is still recorded, but loses its siginfo.
-    if (!target.push_pending(info, true)) target.sigpending.fetch_or(sig_bit(info.signo));
+    const bool queued = target.push_pending(info, true);
+    if (!queued) {
+        // A real-time signal that was queued on purpose is the sender's to try again (Linux __send_signal_locked). Any other is
+        // still recorded, but loses its siginfo.
+        if (info.signo >= BIFROST_SIGRTMIN && info.si_code != SI_USER_EMU) return false;
+        target.sigpending.fetch_or(sig_bit(info.signo));
+    }
     refresh_signalfds();
     if (!SignalTable::is_blocked(target, info.signo)) kick_cpu_wait(target);
+    return true;
 }
 // ── handle_eintr ───────────────────────────────────────────────────────
 // Called by blocking syscall handlers after a host syscall returns -EINTR.

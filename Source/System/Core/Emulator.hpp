@@ -257,7 +257,7 @@ public:
     // carries the siginfo to deliver; the process-wide pending set keeps none.
     bool send_process_signal(CPU& current, int signo, const CPU::PendingSig* info = nullptr);
     // For another thread of this process.
-    void queue_thread_signal(CPU& current, CPU& target, const CPU::PendingSig& info);
+    bool queue_thread_signal(CPU& current, CPU& target, const CPU::PendingSig& info);  // false: no room (EAGAIN)
     // A POSIX timer's expiry, from its service thread. Returns the overrun it left on the queued signal.
     int send_timer_signal(const GuestTimers::Event& event, int id, int overrun);
     GuestTimers& timers() { return timers_; }

@@ -960,6 +960,7 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
     std::unique_lock<std::mutex> sdl_iconv_lock;
     if (auto* mu = graphics ? graphics->sdl_iconv_mutex_for_fork() : nullptr)
         sdl_iconv_lock = std::unique_lock<std::mutex>(*mu, std::defer_lock);
+    std::unique_lock<std::mutex> epoll_lock(fds_.epoll_mutex(), std::defer_lock);
     std::unique_lock<std::mutex> descriptors_lock(fds_.mutex_for_fork(), std::defer_lock);
     std::unique_lock<std::mutex> timers_lock(timers_.mutex_for_fork(), std::defer_lock);
     std::unique_lock<std::mutex> jit_list_lock(jit_.mutex_for_fork(), std::defer_lock);
@@ -987,7 +988,7 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
     const auto release_all = [&] {
         unlock_jits();
         for (auto* lock : {&memory_lock}) if (lock->owns_lock()) lock->unlock();
-        for (auto* lock : {&jit_list_lock, &timers_lock, &descriptors_lock, &sdl_iconv_lock, &sdl_threads_lock, &threads_lock, &comm_lock, &signal_lock, &linux_children_lock})
+        for (auto* lock : {&jit_list_lock, &timers_lock, &descriptors_lock, &epoll_lock, &sdl_iconv_lock, &sdl_threads_lock, &threads_lock, &comm_lock, &signal_lock, &linux_children_lock})
             if (lock->owns_lock()) lock->unlock();
         for (auto& lock : futex_locks) if (lock.owns_lock()) lock.unlock();
     };
@@ -995,7 +996,7 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
         bool held = linux_children_lock.try_lock() && signal_lock.try_lock() && comm_lock.try_lock();
         for (size_t i = 0; held && i < FUTEX_SHARDS; ++i) held = futex_locks[i].try_lock();
         held = held && threads_lock.try_lock() && sdl_threads_lock.try_lock() &&
-               (!sdl_iconv_lock.mutex() || sdl_iconv_lock.try_lock()) && descriptors_lock.try_lock() &&
+               (!sdl_iconv_lock.mutex() || sdl_iconv_lock.try_lock()) && epoll_lock.try_lock() && descriptors_lock.try_lock() &&
                timers_lock.try_lock() && jit_list_lock.try_lock() && memory_lock.try_lock() && lock_jits();
         if (!held) release_all();
         keep_jit = held && !jits_locked.empty();

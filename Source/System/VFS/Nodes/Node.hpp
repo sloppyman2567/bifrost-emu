@@ -37,7 +37,9 @@ class FdTable;
 // ── Node: abstract file handle ────────────────────────────────────────
 class Node : public std::enable_shared_from_this<Node> {
 public:
-    virtual ~Node() = default;
+    virtual ~Node() {
+        for (const EpollWatch& watch : epoll_watches) if (watch.own_host_fd >= 0) ::close(watch.own_host_fd);
+    }
     // Read up to `n` bytes at `off` into `buf`. Returns bytes read, or
     // -errno on failure. If `off` is -1, reads from the current file
     // position (which the Node tracks internally).
@@ -146,6 +148,14 @@ public:
     // fcntl F_SETLEASE state: F_RDLCK (0), F_WRLCK (1) or F_UNLCK (2, none). Recorded and read back, never
     // broken: the emulator cannot see another opener, so no break signal is sent.
     std::atomic<int32_t> lease{2};
+    // The epoll sets this open file is in, by guest descriptor: Linux keys a watch by both, and copies of a descriptor share
+    // this node and its one host descriptor. A second copy in the same set is watched through a host descriptor of its own.
+    struct EpollWatch {
+        std::weak_ptr<Node> epoll;
+        int guest_fd;
+        int own_host_fd;  // -1 while it uses host_fd()
+    };
+    std::vector<EpollWatch> epoll_watches;  // guarded by FdTable::epoll_mutex
 private:
     uint64_t proc_inode_ = 0;
     mode_t proc_mode_ = 0444;

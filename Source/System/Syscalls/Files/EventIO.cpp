@@ -15,12 +15,14 @@
 #include "System/Core/DebugFlags.hpp"
 #include "System/Syscalls/Syscalls.hpp"
 #include "System/Syscalls/Files/FilesInternal.hpp"
+#include "System/Syscalls/Process/WaitMask.hpp"
 #include "System/VFS/VFS.hpp"
 #include "System/VFS/Nodes/HostNode.hpp"
 #include "System/VFS/Nodes/AudioNode.hpp"
 #include "System/VFS/Nodes/SignalFdNode.hpp"
 #include <climits>
 #include <chrono>
+#include <mutex>
 #include <algorithm>
 #include <errno.h>
 #include <fcntl.h>
@@ -36,6 +38,104 @@
 #include <sys/timerfd.h>
 #include <unistd.h>
 namespace arm64emu {
+// epoll_ctl by guest descriptor (see Node::epoll_watches). Like ::epoll_ctl, -1 and errno on failure.
+static int epoll_control(Emulator& emu, int epoll_fd, int operation, int guest_fd, epoll_event* event) {
+    const auto epoll = emu.fds().get(epoll_fd), node = emu.fds().get(guest_fd);
+    const int set = epoll ? epoll->host_fd() : -1, shared = node ? node->host_fd() : -1;
+    if (set < 0 || shared < 0) return ::epoll_ctl(set, operation, shared, event);  // the host names the error
+    std::lock_guard<std::mutex> lock(emu.fds().epoll_mutex());
+    auto& watches = node->epoll_watches;
+    bool shared_used = false;
+    auto found = watches.end();
+    for (auto watch = watches.begin(); watch != watches.end();) {
+        const auto in = watch->epoll.lock();
+        if (!in) {  // that set is gone
+            if (watch->own_host_fd >= 0) ::close(watch->own_host_fd);
+            watch = watches.erase(watch);
+            continue;
+        }
+        if (in == epoll) {
+            if (watch->own_host_fd < 0) shared_used = true;
+            if (watch->guest_fd == guest_fd) found = watch;
+        }
+        ++watch;
+    }
+    if (found != watches.end()) {
+        const int own = found->own_host_fd, result = ::epoll_ctl(set, operation, own < 0 ? shared : own, event);
+        if (operation == EPOLL_CTL_DEL && result == 0) {
+            if (own >= 0) ::close(own);
+            watches.erase(found);
+        }
+        return result;
+    }
+    // Without a watch here the set may still have one that another process made: ask the host.
+    if (operation != EPOLL_CTL_ADD) {
+        if (shared_used) { errno = ENOENT; return -1; }
+        return ::epoll_ctl(set, operation, shared, event);
+    }
+    const int own = shared_used ? ::fcntl(shared, F_DUPFD_CLOEXEC, 0) : -1;
+    if (shared_used && own < 0) return -1;
+    const int result = ::epoll_ctl(set, operation, own < 0 ? shared : own, event);
+    if (result == 0) watches.push_back({epoll, guest_fd, own});
+    else if (own >= 0) { const int error = errno; ::close(own); errno = error; }
+    return result;
+}
+// epoll_pwait and epoll_pwait2: waits, and sets the guest's result.
+void epoll_wait_for_guest(Emulator& emu, CPU& cpu, uint64_t epoll, uint64_t events, uint64_t max_events, int timeout_ms,
+                          uint64_t mask, uint64_t mask_size) {
+    auto& mem_ = emu.mem();
+    int epfd = resolve_sock_fd(emu, epoll);
+    struct epoll_event evs[256];
+    int maxev = static_cast<int>(max_events);
+    if (maxev > 256) maxev = 256;
+    if (maxev < 0) maxev = 0;
+    WaitMask wait_mask(cpu);
+    if (const int error = wait_mask.set_from(mem_, mask, mask_size)) { ret_err(error); return; }
+    bool let_in = wait_mask.lets_in(emu);
+    int n;
+    int remaining = timeout_ms;
+    const bool guest_sigfds = emu.has_linux_signalfds();
+    const auto start = remaining > 0 ? std::chrono::steady_clock::now()
+                                     : std::chrono::steady_clock::time_point{};
+    bool final_probe = remaining == 0;
+    for (;;) {
+        int slice = remaining;
+        if (guest_sigfds) {
+            emu.refresh_signalfds();
+            constexpr int recheck = yggdrasil::SignalFdNode::recheck_ms;
+            slice = remaining < 0 ? recheck : std::min(remaining, recheck);
+        }
+        n = static_cast<int>(blocking_syscall(SYS_epoll_pwait, epfd, evs, maxev, let_in ? 0 : slice, nullptr, 8));
+        if (n == 0 && let_in) {
+            ret_err(EINTR);
+            if (deliver_unblocked_pending(emu, cpu)) return;
+            let_in = false;  // it was ignored
+            continue;
+        }
+        if (n > 0 || (n < 0 && errno != EINTR) || (n == 0 && (!guest_sigfds || final_probe))) break;
+        // An unrelated active host thread can receive the SIGCHLD;
+        // the emulator's guest queue still has to be drained.
+        ret_err(EINTR);
+        if (emu.handle_eintr(cpu)) return;
+        if (remaining > 0) {
+            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - start).count();
+            remaining = static_cast<int>(std::max<int64_t>(0, timeout_ms - elapsed));
+            final_probe = remaining == 0;
+        }
+    }
+    if (n < 0) { ret_errno(); return; }
+    if (n > 0) {
+        for (int i = 0; i < n; i++) {
+            uint64_t p = events + static_cast<uint64_t>(i) * 16;
+            try {
+                mem_.store<uint32_t>(p, evs[i].events);
+                mem_.store<uint64_t>(p + 8, evs[i].data.u64);
+            } catch (...) { ret_err(EFAULT); return; }
+        }
+    }
+    ret_host(n);
+}
 int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
     uint64_t a0 = cpu.regs[0], a1 = cpu.regs[1], a2 = cpu.regs[2];
     uint64_t a3 = cpu.regs[3], a4 = cpu.regs[4], a5 = cpu.regs[5];
@@ -65,8 +165,6 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
             // struct epoll_event: { uint32_t events; epoll_data_t data; }
             // epoll_data_t is a union with uint64_t as the largest member.
             // AArch64 aligns data to 8 bytes (size 16); only x86 packs it.
-            int epfd = resolve_sock_fd(emu, a0);
-            int fd   = resolve_sock_fd(emu, a2);
             struct epoll_event ev{};
             // Linux ignores the event pointer for DEL, including NULL and
             // inaccessible addresses. Android Looper uses NULL on disposal.
@@ -74,72 +172,15 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
                 ev.events = mem_.load<uint32_t>(a3);
                 ev.data.u64 = mem_.load<uint64_t>(a3 + 8);
             }
-            int r = ::epoll_ctl(epfd, static_cast<int>(a1), fd,
-                                a1 == EPOLL_CTL_DEL ? nullptr : &ev);
+            int r = epoll_control(emu, static_cast<int>(a0), static_cast<int>(a1), static_cast<int>(a2),
+                                  a1 == EPOLL_CTL_DEL ? nullptr : &ev);
             if (r < 0) { ret_errno(); return 0; }
             ret_host(0);
             return 0;
         }
-        case 22: { // epoll_pwait(epfd, events, maxevents, timeout, sigmask)
-            // Real AArch64 syscall 22. We forward to epoll_wait and honor
-            // the sigmask by temporarily masking the guest's signals
-            // around the host epoll_wait (so a guest signal arrives only
-            // after epoll_wait returns, matching real kernel semantics).
-            int epfd = resolve_sock_fd(emu, a0);
-            struct epoll_event evs[256];
-            int maxev = static_cast<int>(a2);
-            if (maxev > 256) maxev = 256;
-            if (maxev < 0) maxev = 0;
-            // Save current sigmask, apply guest sigmask if provided.
-            sigset_t guestmask;
-            bool have_mask = false;
-            if (a4) {
-                memset(&guestmask, 0, sizeof(guestmask));
-                try {
-                    mem_.read(a4, &guestmask, sizeof(uint64_t) * 2);
-                    Emulator::unblock_host_wakeup(guestmask);
-                    have_mask = true;
-                } catch (...) { /* ignore — proceed without mask */ }
-            }
-            int n;
-            int remaining = static_cast<int>(a3);
-            const bool guest_sigfds = emu.has_linux_signalfds();
-            const auto start = remaining > 0 ? std::chrono::steady_clock::now()
-                                             : std::chrono::steady_clock::time_point{};
-            bool final_probe = remaining == 0;
-            for (;;) {
-                int slice = remaining;
-                if (guest_sigfds) {
-                    emu.refresh_signalfds();
-                    constexpr int recheck = yggdrasil::SignalFdNode::recheck_ms;
-                    slice = remaining < 0 ? recheck : std::min(remaining, recheck);
-                }
-                n = static_cast<int>(blocking_syscall(SYS_epoll_pwait, epfd, evs, maxev, slice, have_mask ? &guestmask : nullptr, 8));
-                if (n > 0 || (n < 0 && errno != EINTR) || (n == 0 && (!guest_sigfds || final_probe))) break;
-                // An unrelated active host thread can receive the SIGCHLD;
-                // the emulator's guest queue still has to be drained.
-                ret_err(EINTR);
-                if (emu.handle_eintr(cpu)) return 0;
-                if (remaining > 0) {
-                    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::steady_clock::now() - start).count();
-                    remaining = static_cast<int>(std::max<int64_t>(0, static_cast<int>(a3) - elapsed));
-                    final_probe = remaining == 0;
-                }
-            }
-            if (n < 0) { ret_errno(); return 0; }
-            if (n > 0) {
-                for (int i = 0; i < n; i++) {
-                    uint64_t p = a1 + static_cast<uint64_t>(i) * 16;
-                    try {
-                        mem_.store<uint32_t>(p, evs[i].events);
-                        mem_.store<uint64_t>(p + 8, evs[i].data.u64);
-                    } catch (...) { ret_err(EFAULT); return 0; }
-                }
-            }
-            ret_host(n);
+        case 22: // epoll_pwait(epfd, events, maxevents, timeout, sigmask, sigsetsize)
+            epoll_wait_for_guest(emu, cpu, a0, a1, a2, static_cast<int>(a3), a4, a5);
             return 0;
-        }
         case 72: { // pselect6(nfds, rfds, wfds, efds, ts, sig) — aarch64 72
             // Delegate to host select. FD sets are bitmaps (1024 bits = 128 bytes).
             int nfds = static_cast<int>(a0);
@@ -150,6 +191,11 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
                 tv.tv_usec = (suseconds_t)(mem_.load<uint64_t>(a4 + 8) / 1000);
                 tvp = &tv;
             }
+            WaitMask wait_mask(cpu);
+            if (a5) {  // { const sigset_t* mask; size_t size; }
+                if (const int error = wait_mask.set_from(mem_, mem_.load<uint64_t>(a5), mem_.load<uint64_t>(a5 + 8))) { ret_err(error); return 0; }
+            }
+            bool let_in = wait_mask.lets_in(emu);
             const bool signal_wait = a1 && emu.has_linux_signalfds() &&
                                      (!tvp || (tv.tv_sec >= 0 && tv.tv_usec >= 0 && tv.tv_usec < 1'000'000));
             const auto begin = signal_wait ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
@@ -195,6 +241,16 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
                     final_probe = !interval.count();
                     slice.tv_usec = interval.count();
                     emu.refresh_signalfds();
+                }
+                if (let_in) {
+                    struct timeval now{};
+                    r = static_cast<int>(blocking_syscall(SYS_select, max_hfd + 1, a1 ? &rfds : nullptr, a2 ? &wfds : nullptr,
+                                                          a3 ? &efds : nullptr, &now));
+                    if (r != 0) break;
+                    ret_err(EINTR);
+                    if (deliver_unblocked_pending(emu, cpu)) return 0;
+                    let_in = false;  // it was ignored
+                    continue;
                 }
                 r = static_cast<int>(blocking_syscall(SYS_select, max_hfd + 1, a1 ? &rfds : nullptr, a2 ? &wfds : nullptr,
                                                       a3 ? &efds : nullptr, signal_wait ? &slice : tvp));
@@ -271,6 +327,9 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
                 if (sec == 0 && nsec == 0) timeout_ms = 0;
                 else { uint64_t ms = (sec > 2000000ULL) ? 2000000000ULL : sec * 1000; ms += nsec / 1000000; timeout_ms = (ms > 2000000000ULL) ? 2000000000 : static_cast<int>(ms); }
             }
+            WaitMask wait_mask(cpu);
+            if (const int error = wait_mask.set_from(mem_, a3, a4)) { ret_err(error); return 0; }
+            bool let_in = wait_mask.lets_in(emu);
             int r;
             const auto poll_start = std::chrono::steady_clock::now();
             int remaining_ms = timeout_ms;
@@ -291,7 +350,13 @@ int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num) {
                     wait_ms = wait_ms < 0 ? recheck : std::min(wait_ms, recheck);
                     emu.refresh_signalfds();
                 }
-                r = static_cast<int>(blocking_syscall(SYS_poll, pfds.data(), nfds, wait_ms));
+                r = static_cast<int>(blocking_syscall(SYS_poll, pfds.data(), nfds, let_in ? 0 : wait_ms));
+                if (r == 0 && let_in) {
+                    ret_err(EINTR);
+                    if (deliver_unblocked_pending(emu, cpu)) return 0;
+                    let_in = false;  // it was ignored
+                    continue;
+                }
                 if (signal_wait && r == 0 && !final_poll) {
                     ret_err(EINTR);
                     if (emu.handle_eintr(cpu)) return 0;

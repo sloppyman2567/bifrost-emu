@@ -510,9 +510,12 @@ public:
     int protect_device_mappings(uint64_t addr, uint64_t size, uint64_t prot);
     // Held across a host fork() so the child's copy of mu_ is not locked by a thread that does not exist there.
     std::mutex& mutex_for_fork() { return mu_; }
+    // Guards every Node::epoll_watches. Held across a fork like mu_, and never taken while mu_ is held.
+    std::mutex& epoll_mutex() { return epoll_mu_; }
 private:
     // guest fd → shared Node. shared_ptr so dup()/dup2() can alias.
     mutable std::mutex mu_;
+    std::mutex epoll_mu_;
     std::unordered_map<int, std::shared_ptr<Node>> table_;
     std::unordered_set<int> cloexec_;  // descriptors with FD_CLOEXEC; guarded by mu_
     std::atomic<int> fd_limit_{INT_MAX};

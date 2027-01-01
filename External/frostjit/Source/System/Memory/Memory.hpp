@@ -179,6 +179,9 @@ public:
     // Validate a whole thunk output range before a host call has side effects.
     // True when a page of the range is backed by a file (see check_file_pages).
     bool check_access(uint64_t addr, size_t size, uint8_t access) const;
+    // How much of a buffer a system call can use, from its start: Linux copies what fits before a bad page, or the end of a
+    // mapped file, and returns that much. The whole size when even the first byte is bad, so that the copy itself fails.
+    uint64_t usable_bytes(uint64_t addr, uint64_t size, uint8_t access) const;
     // The SIGBUS handler's hook for check_file_pages and copy_file_pages: an access that hit a page past the end of a
     // mapped file resumes at the returned address and reports it. 0 when `rip` is neither's access.
     static uintptr_t host_access_recovery(uintptr_t rip);
@@ -555,6 +558,7 @@ private:
     // mapping. The check comes just before an instruction's access; the copy is one recoverable access, so it also
     // survives a file that shrinks meanwhile, and may have copied a part.
     void check_file_pages(uint64_t addr, size_t size, bool write) const;
+    bool check_ordered_access(uint64_t addr, size_t size, uint8_t access) const;
     void copy_file_pages(uint64_t addr, void* dst, const void* src, size_t n, bool write) const;
     void split_vma_locked(uint64_t at);
     void erase_vma_locked(uint64_t lo, uint64_t hi);

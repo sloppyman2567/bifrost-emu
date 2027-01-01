@@ -14,10 +14,12 @@
 #pragma once
 #include "Bifrost/Types.hpp"
 #include "System/Core/GuestRegs.hpp"
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <sys/resource.h>
 #include <vector>
 namespace arm64emu {
 class Emulator;
@@ -251,13 +253,15 @@ public:
     // process-wide vector was a data race (concurrent emplace_back +
     // reallocation dangled the returned SignalFrame& across vCPUs).
     std::vector<SignalFrame> sig_frames;
-    // sigsuspend(2) temporarily installs a new mask. When a signal is
-    // delivered, Linux restores the PRE-sigsuspend mask before running the
-    // handler, so the handler frame (and rt_sigreturn) must save the
-    // original mask, not the temporary one. These fields bridge the
-    // syscall to deliver_signal.
+    // sigsuspend(2) and the waits with a mask install it for their own time.
+    // A handler that ends the wait runs under that mask, but its frame (and
+    // so rt_sigreturn) holds the one from before the call. These fields
+    // bridge the syscall to deliver_signal.
     uint64_t sigsuspend_saved_mask = 0;
     bool     sigsuspend_active = false;
+    // What sigtimedwait(2) holds back only while it waits: a handler that
+    // ends the wait runs without it.
+    uint64_t sigwait_held_mask = 0;
     // ── Per-CPU pending-signal queue ─────────────────────────────────
     // to call deliver_signal() directly on the target CPU while the
     // target's host thread was concurrently executing on it — a textbook
@@ -269,10 +273,8 @@ public:
     // when rt_sigreturn, rt_sigprocmask or rt_sigsuspend unblocks it. This
     // matches the kernel's per-task task->pending queue semantics.
     //
-    // The queue is small (64 entries) — kernel task->pending is also
-    // bounded (default 32, max _NSIG_WORDS*8). If overflow happens we
-    // coalesce by setting the bit in `sigpending` so the signal is at
-    // least not lost (the bit-based pending delivery path still works).
+    // It grows as needed, up to RLIMIT_SIGPENDING like the kernel's: a sender
+    // that finds it full is told so (EAGAIN), and every queued signal arrives.
     struct PendingSig {
         int      signo;
         int      si_code;
@@ -287,18 +289,23 @@ public:
         // so the queue does not grow). Bytes past 31 (SIGCHLD times, fault extras) are not kept.
         bool     caller_siginfo = false;
     };
-    static constexpr size_t PENDING_QUEUE_CAP = 64;
+    static size_t pending_limit() {
+        rlimit limit{};
+        if (getrlimit(RLIMIT_SIGPENDING, &limit) != 0) return 1024;
+        return static_cast<size_t>(std::min<rlim_t>(limit.rlim_cur, 1u << 20));
+    }
     std::mutex              pending_mu;
-    PendingSig              pending_queue[PENDING_QUEUE_CAP];
+    std::vector<PendingSig> pending_queue;    // a ring; its size is 0 or a power of two
     std::atomic<size_t>     pending_head{0};  // consumer index
     std::atomic<size_t>     pending_tail{0};  // producer index
     // Producer (other thread delivering signal) — returns true if queued,
-    // false if the queue is full (caller should fall back to setting the
-    // bit in sigpending so the signal isn't completely lost).
+    // false if the limit is reached. A caller that cannot report that
+    // sets the bit in sigpending, so that at least one of them arrives.
     bool push_pending(int signo, int si_code, uint64_t fault_addr,
                       int sender_pid = 0, uint32_t sender_uid = 0, int child_status = 0) {
         return push_pending(PendingSig{signo, si_code, fault_addr, sender_pid, sender_uid, child_status});
     }
+    PendingSig& pending_at(size_t index) { return pending_queue[index & (pending_queue.size() - 1)]; }  // with pending_mu
     bool push_pending(const PendingSig& signal, bool coalesce_standard = false) {
         std::lock_guard<std::mutex> lock(pending_mu);
         const size_t t = pending_tail.load(std::memory_order_relaxed);
@@ -306,10 +313,15 @@ public:
         if (coalesce_standard && signal.signo > 0 && signal.signo < 32) {
             if (sigpending.load() & (1ULL << (signal.signo - 1))) return true;
             for (size_t i = h; i != t; ++i)
-                if (pending_queue[i % PENDING_QUEUE_CAP].signo == signal.signo) return true;
+                if (pending_at(i).signo == signal.signo) return true;
         }
-        if (t - h >= PENDING_QUEUE_CAP) return false;
-        pending_queue[t % PENDING_QUEUE_CAP] = signal;
+        if (t - h == pending_queue.size()) {
+            if (t - h >= pending_limit()) return false;
+            std::vector<PendingSig> larger(std::max<size_t>(8, pending_queue.size() * 2));
+            for (size_t i = h; i != t; ++i) larger[i & (larger.size() - 1)] = pending_queue[i & (pending_queue.size() - 1)];
+            pending_queue.swap(larger);
+        }
+        pending_at(t) = signal;
         pending_tail.store(t + 1, std::memory_order_release);
         return true;
     }
@@ -319,7 +331,7 @@ public:
         std::lock_guard<std::mutex> lock(pending_mu);
         const size_t end = pending_tail.load(std::memory_order_relaxed);
         for (size_t i = pending_head.load(std::memory_order_acquire); i != end; ++i) {
-            PendingSig& queued = pending_queue[i % PENDING_QUEUE_CAP];
+            PendingSig& queued = pending_at(i);
             if (queued.timer_id != timer_id) continue;
             const int64_t total = int64_t(queued.timer_overrun) + 1 + missed;
             queued.timer_overrun = total > INT32_MAX ? INT32_MAX : static_cast<int>(total);
@@ -339,15 +351,15 @@ public:
         // The lowest signal number first, and the oldest of that number (Linux next_signal).
         size_t selected = t;
         for (size_t i = h; i != t; ++i) {
-            const int signo = pending_queue[i % PENDING_QUEUE_CAP].signo;
+            const int signo = pending_at(i).signo;
             if (blocked & (1ULL << (signo - 1))) continue;
-            if (selected == t || signo < pending_queue[selected % PENDING_QUEUE_CAP].signo) selected = i;
+            if (selected == t || signo < pending_at(selected).signo) selected = i;
         }
         if (selected == t) return false;
-        out = pending_queue[selected % PENDING_QUEUE_CAP];
+        out = pending_at(selected);
         // Leave blocked entries pending without hiding later unblocked ones.
         for (size_t i = selected; i != h; --i)
-            pending_queue[i % PENDING_QUEUE_CAP] = pending_queue[(i - 1) % PENDING_QUEUE_CAP];
+            pending_at(i) = pending_at(i - 1);
         pending_head.store(h + 1, std::memory_order_release);
         return true;
     }
@@ -357,7 +369,7 @@ public:
         std::lock_guard<std::mutex> lock(pending_mu);
         const size_t end = pending_tail.load(std::memory_order_acquire);
         for (size_t i = pending_head.load(std::memory_order_relaxed); i != end; ++i)
-            bits |= 1ULL << (pending_queue[i % PENDING_QUEUE_CAP].signo - 1);
+            bits |= 1ULL << (pending_at(i).signo - 1);
         return bits;
     }
     bool has_unblocked_pending_signals() {
@@ -365,7 +377,7 @@ public:
         const uint64_t mask = sigmask.load();
         const size_t end = pending_tail.load();
         for (size_t i = pending_head.load(); i != end; ++i)
-            if (!(mask & (1ULL << (pending_queue[i % PENDING_QUEUE_CAP].signo - 1)))) return true;
+            if (!(mask & (1ULL << (pending_at(i).signo - 1)))) return true;
         return (sigpending.load() & ~mask) != 0;
     }
     bool has_pending_signals() const {
@@ -524,6 +536,7 @@ public:
         // A cloned thread does not inherit an in-progress sigsuspend.
         sigsuspend_saved_mask = 0;
         sigsuspend_active = false;
+        sigwait_held_mask = 0;
         // last-svc record: child starts clean (no syscalls yet).
         last_svc_num = 0;
         last_svc_pc = 0;

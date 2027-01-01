@@ -38,6 +38,8 @@ struct ScopedHostFd {
     ScopedHostFd(const ScopedHostFd&) = delete;
     ScopedHostFd& operator=(const ScopedHostFd&) = delete;
 };
+void epoll_wait_for_guest(Emulator& emu, CPU& cpu, uint64_t epoll, uint64_t events, uint64_t max_events, int timeout_ms,
+                          uint64_t mask, uint64_t mask_size);
 // ── Socket-style descriptor helpers (EventIO.cpp, Sockets.cpp) ─────────
 // Returns the host fd backing a guest fd, or -1 if the fd is not open or
 // not backed by a host fd.

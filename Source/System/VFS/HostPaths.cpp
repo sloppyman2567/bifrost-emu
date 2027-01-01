@@ -176,6 +176,28 @@ static int open_in_root(int dirfd, const char* path, const struct open_how& how)
     }
     return fd;
 }
+// A path relative to a directory inside the sandbox. Nearly all stay below it. One that climbs above it with "..", or meets an
+// absolute link, is looked up again from the sandbox's root: with the directory itself as the root, ".." would stop there.
+static int open_below_or_in_root(int host_dirfd, const std::string& relpath, struct open_how how) {
+    how.resolve = RESOLVE_BENEATH;
+    const int fd = open_in_root(host_dirfd, relpath.c_str(), how);
+    if (fd >= 0 || errno != EXDEV) return fd;
+    const std::string canonical = sandbox_root_canonical();
+    const int rootfd = sandbox_root_fd(sandbox_root_str());
+    char where[PATH_MAX];
+    if (host_dirfd == AT_FDCWD) {
+        if (!::getcwd(where, sizeof(where))) return -1;
+    } else {
+        const ssize_t size = ::readlink(Yggdrasil::proc_fd_path(host_dirfd).c_str(), where, sizeof(where) - 1);
+        if (size < 0) return -1;
+        where[size] = 0;
+    }
+    if (rootfd < 0 || canonical.empty() || !Yggdrasil::path_inside_root(where)) { errno = ENOENT; return -1; }
+    std::string path = canonical == "/" ? where : std::string(where).substr(canonical.size());
+    path.erase(0, path.find_first_not_of('/'));
+    how.resolve = RESOLVE_IN_ROOT;
+    return open_in_root(rootfd, (path.empty() ? relpath : path + "/" + relpath).c_str(), how);
+}
 #endif
 // Confined open of an already-remapped absolute host path that is known
 // to sit under `root` (the BIFROST_ROOT value the caller snapshotted).
@@ -410,8 +432,8 @@ int Yggdrasil::open_host_fd(const std::string& guest_path, int flags,
     return fd;
 }
 // Confined open of a path RELATIVE to an already-open host dir fd
-// (explicit-dirfd openat). With a sandbox active the lookup stays under
-// that dir via RESOLVE_IN_ROOT; without one it is plain openat.
+// (explicit-dirfd openat). With a sandbox active the lookup stays inside
+// the sandbox's root (open_below_or_in_root); without one it is plain openat.
 int Yggdrasil::open_host_at(int host_dirfd, const std::string& relpath,
                             int flags, mode_t mode) {
     // Include AT_FDCWD once chdir has moved inside the root. Outside-root
@@ -421,7 +443,7 @@ int Yggdrasil::open_host_at(int host_dirfd, const std::string& relpath,
     if (dirfd_confined(host_dirfd) && have_openat2()) {
 #ifdef SYS_openat2
         struct open_how how = rooted_open_how(flags, mode);
-        int fd = open_in_root(host_dirfd, relpath.c_str(), how);
+        int fd = open_below_or_in_root(host_dirfd, relpath, how);
         if (fd >= 0 || errno != ENOSYS) return fd;
 #endif
     }
@@ -574,6 +596,8 @@ static Yggdrasil::ParentDir open_parent_stripped(int host_dirfd, const std::stri
                 pd.fd = AT_FDCWD;
             } else {
                 if (host_dirfd < 0) { errno = EBADF; return pd; }
+                struct stat st;
+                if (::fstat(host_dirfd, &st) == 0 && !S_ISDIR(st.st_mode)) { errno = ENOTDIR; return pd; }
                 pd.fd = host_dirfd;
             }
             pd.owned = false;
@@ -586,8 +610,7 @@ static Yggdrasil::ParentDir open_parent_stripped(int host_dirfd, const std::stri
 #ifdef SYS_openat2
             struct open_how how {};
             how.flags = O_RDONLY | O_DIRECTORY;
-            how.resolve = RESOLVE_IN_ROOT;
-            pfd = open_in_root(host_dirfd, reldir.c_str(), how);
+            pfd = open_below_or_in_root(host_dirfd, reldir, how);
             if (pfd < 0 && errno != ENOSYS) return pd;  // errno set
 #endif
         }

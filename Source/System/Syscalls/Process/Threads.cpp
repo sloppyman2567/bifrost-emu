@@ -950,7 +950,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
             if (sig == 0) return 0;  // asks whether the thread is there
             const CPU::PendingSig pending{sig, SI_TKILL_EMU, 0, self, emu.vfs().process_uid()};
             if (target) {
-                emu.queue_thread_signal(cpu, *target, pending);
+                if (!emu.queue_thread_signal(cpu, *target, pending)) ret_err(EAGAIN);
                 return 0;
             }
             if (SignalTable::is_blocked(cpu, sig)) {

@@ -22,6 +22,12 @@ bifrost-emu (2.8.0) UNRELEASED; urgency=medium
     support AlarmManager.setAlarmClock.
   * Leave page 0 unmapped for Linux programs, and name the library in every
     crash line.
+  * Honour the signal mask of ppoll, pselect6 and epoll_pwait, and keep queued
+    signals up to the kernel's limit.
+  * Watch copied descriptors with epoll, and copy what fits of a buffer that is
+    partly unmapped.
+  * Let a process join the group of a child that has ended, and resolve ".."
+    from an open folder in apps.
   * Build OpenGL without SDL2.
 
  -- sloppyman2567 <sloppyman2567@users.noreply.github.com>  Thu, 31 Dec 2026 16:32:48 -0500

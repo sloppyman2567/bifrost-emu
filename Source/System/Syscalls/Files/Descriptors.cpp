@@ -82,6 +82,7 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
                 cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EFAULT));
                 return 0;
             }
+            a2 = mem_.usable_bytes(a1, a2, Memory::GUEST_PROT_WRITE);
             std::vector<uint8_t> tmp(std::max<uint64_t>(a2, 1));
             ssize_t r;
             while (true) {
@@ -137,6 +138,7 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
                 cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EFAULT));
                 return 0;
             }
+            a2 = mem_.usable_bytes(a1, a2, Memory::GUEST_PROT_READ);
             std::vector<uint8_t> tmp(a2);
             if (a2 > 0) mem_.read(a1, tmp.data(), a2);
             if (static_cast<int>(a0) == 3) xseq_append('W', tmp.data(), a2);
@@ -407,6 +409,7 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
                 cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EFAULT));
                 return 0;
             }
+            a2 = mem_.usable_bytes(a1, a2, Memory::GUEST_PROT_WRITE);
             std::vector<uint8_t> tmp(a2);
             ssize_t n;
             while (true) {
@@ -520,6 +523,7 @@ int64_t syscall_fs_descriptors(Emulator& emu, CPU& cpu, uint64_t num) {
             if (!node) { cpu.regs[0] = static_cast<uint64_t>(static_cast<int64_t>(-EBADF)); return 0; }
             // The host refuses a descriptor without the access even for no bytes. A node without a host file has nobody to ask.
             if (a2 == 0 && node->host_fd() < 0) { ret_host(0); return 0; }
+            a2 = mem_.usable_bytes(a1, a2, Memory::GUEST_PROT_READ);
             std::vector<uint8_t> buf(a2);
             try { if (a2) mem_.read(a1, buf.data(), a2); } catch (...) {
                 ret_err(EFAULT); return 0;

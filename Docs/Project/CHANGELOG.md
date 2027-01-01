@@ -47,6 +47,10 @@ Many of the Android fixes here come from **frostlinuxdev**, who makes the Nadare
 - **Videos filmed upright on a phone stand upright.** Apps that leave the turning to Android's video decoder showed them lying on their side.
 - **Alarm clock apps can set an alarm.** They got an error before. An alarm rings only while the app runs.
 - **Video plays on windows wider than 4096 pixels,** such as a full screen on a 5K display. It stayed blank there.
+- **Fewer programs that hang for no reason.** A program that waits for a signal now wakes up when it comes, and signals no longer get lost when many
+  arrive at once. Both could leave a program waiting forever.
+- **More programs behave as on Linux:** ones that save to a memory area that is partly missing, watch a copied connection, or start short commands in a
+  chain, as a shell does. In apps, paths that go up with `..` from an open folder work.
 - **When an app crashes, its log names the library it crashed in,** so a crash report tells us more.
 - **Linux programs that use an empty pointer now get the error a real PC gives.** Bifrost let them read zeros and carry on with wrong data.
 - A build without SDL2 has OpenGL again.

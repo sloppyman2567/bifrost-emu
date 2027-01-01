@@ -147,11 +147,11 @@ public:
         if (cpu.altstack.disabled()) return CPU::AltStack::SS_DISABLE_EMU;
         return on_altstack(cpu, sp) ? CPU::AltStack::SS_ONSTACK_EMU : 0;
     }
-    // Clear a handler (SA_RESETHAND one-shot behavior).
+    // SA_RESETHAND: only the handler goes, the flags and the mask stay (Linux get_signal).
     void clear_handler(int signo) {
         if (signo < 1 || signo > MAX_SIGNAL) return;
         std::lock_guard<std::mutex> g(mu_);
-        actions_[signo] = SigAction{};
+        actions_[signo].handler = 0;
     }
     // execve: caught handlers reset to default, this thread's pending
     // frames dropped. SIG_IGN dispositions stay ignored per POSIX (only
@@ -169,6 +169,7 @@ public:
         // A new image cannot be inside a sigsuspend(2) call.
         cpu.sigsuspend_active = false;
         cpu.sigsuspend_saved_mask = 0;
+        cpu.sigwait_held_mask = 0;
     }
 private:
     // Process-wide dispositions, shared by all vCPUs. Guarded by mu_:

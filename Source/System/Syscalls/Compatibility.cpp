@@ -41,6 +41,7 @@
 #include "System/Memory/Memory.hpp"
 #include "System/Core/CPU.hpp"
 #include "System/Syscalls/Syscalls.hpp"
+#include "System/Syscalls/Files/FilesInternal.hpp"
 #include "System/Syscalls/Files/SocketPolicy.hpp"
 #include "System/VFS/Nodes/HostNode.hpp"
 #include "System/VFS/VFS.hpp"
@@ -500,9 +501,12 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
             if (emu.android_runtime() || self == 1) { ret_host(0); return 0; }
             const int target = pid == 0 ? self : pid;
             if (target != self && !emu.is_linux_guest_child(target) && !emu.debugger().is_guest_process(target)) { ret_err(ESRCH); return 0; }
+            if (target != self && ::getsid(target) != ::getsid(0)) { ret_err(EPERM); return 0; }
             if (target != self && emu.debugger().has_executed(target)) { ret_err(EACCES); return 0; }  // too late for a parent
-            // Only a new group or one with a guest process in it: never a group of the host's.
-            if (pgid != 0 && pgid != target && emu.debugger().group_members(pgid).empty()) { ret_err(EPERM); return 0; }
+            // Only a new group or one with a guest process in it: never a group of the host's. Its leader may have ended and not
+            // be waited for yet, as the first program of a shell's pipeline often has.
+            const bool ended_leader = emu.is_linux_guest_child(pgid) && ::getpgid(pgid) == pgid;
+            if (pgid != 0 && pgid != target && !ended_leader && emu.debugger().group_members(pgid).empty()) { ret_err(EPERM); return 0; }
             if (::setpgid(target, pgid) < 0) { ret_errno(); return 0; }
             ret_host(0); return 0;
         }
@@ -746,39 +750,17 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
             return 0;
         }
         // ── epoll_pwait2 (441) ────────────────────────────────────────
-        // Like epoll_pwait but with a timespec timeout. We forward to
-        // epoll_wait (ignoring sigmask; same as case 22).
-        case 441: { // epoll_pwait2(epfd, events, maxev, ts, sigmask)
-            struct epoll_event evs[256];
-            int maxev = static_cast<int>(a2);
-            if (maxev > 256) maxev = 256;
+        // Like epoll_pwait but with a timespec timeout, rounded up to milliseconds.
+        case 441: { // epoll_pwait2(epfd, events, maxev, ts, sigmask, sigsetsize)
             int timeout_ms = -1;
             if (a3) {
-                try {
-                    time_t sec  = static_cast<time_t>(mem_.load<uint64_t>(a3));
-                    long   nsec = static_cast<long>(mem_.load<uint64_t>(a3 + 8));
-                    if (sec == 0 && nsec == 0) {
-                        // Zero timeout → non-blocking poll.
-                        timeout_ms = 0;
-                    } else {
-                        timeout_ms = static_cast<int>(sec * 1000 + nsec / 1000000);
-                    }
-                } catch (...) { /* use -1 */ }
+                int64_t sec, nsec;
+                try { sec = mem_.load<int64_t>(a3); nsec = mem_.load<int64_t>(a3 + 8); }
+                catch (...) { ret_err(EFAULT); return 0; }
+                if (sec < 0 || nsec < 0 || nsec >= 1000000000) { ret_err(EINVAL); return 0; }
+                timeout_ms = sec > 2000000 ? 2000000000 : static_cast<int>(sec * 1000 + (nsec + 999999) / 1000000);
             }
-            auto epoll_node = emu.fds().get(static_cast<int>(a0));
-            int epoll_fd = epoll_node ? epoll_node->host_fd() : -1;
-            int n = static_cast<int>(blocking_syscall(SYS_epoll_pwait, epoll_fd, evs, maxev, timeout_ms, nullptr, 8));
-            if (n < 0) { ret_errno(); return 0; }
-            if (n > 0) {
-                for (int i = 0; i < n; i++) {
-                    uint64_t p = a1 + static_cast<uint64_t>(i) * 16;
-                    try {
-                        mem_.store<uint32_t>(p, evs[i].events);
-                        mem_.store<uint64_t>(p + 8, evs[i].data.u64);
-                    } catch (...) { ret_err(EFAULT); return 0; }
-                }
-            }
-            ret_host(n);
+            epoll_wait_for_guest(emu, cpu, a0, a1, a2, timeout_ms, a4, a5);
             return 0;
         }
         // ── name_to_handle_at (264) / open_by_handle_at (265) ─────────
