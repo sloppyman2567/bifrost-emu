@@ -8,6 +8,13 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
+## [2.8.2] — Programs with several threads no longer get stuck in slow code (2027-01-01)
+
+- **Random slowdowns in programs with several threads are fixed.** Bifrost first translates new code quickly, and again properly once it runs
+  often. With bad timing between two threads the second step never came, and all threads kept running the slow version. In CoreMark with 8
+  threads that hit 17 of 74 runs, and the worst ran at a ninth of its speed. With the fix it's 0 of 72. Games use many threads too, so they
+  could be hit, but we haven't measured one. Every version since 2.0.0 had this. The CPU core is now **FrostJIT 1.5.7**.
+
 ## [2.8.1] — A crash with the statistics over a game (2027-01-01)
 
 - **Games no longer crash when a picture over them changes its size.** On Wayland, the statistics over a game could end it when they grew and

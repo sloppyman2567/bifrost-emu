@@ -284,6 +284,7 @@ namespace arm64emu {
 // 2.8.0 (2026-12-31): Android apps start with what a phone gives them (temporary files, memory limit, data directory, features),
 //   links from the browser reach the app, and an app can keep running in the background; see CHANGELOG.md.
 // 2.8.1 (2027-01-01): a picture over a game that shrinks again no longer writes past its buffer on Wayland.
-constexpr const char* VERSION  = "2.8.1";
+// 2.8.2 (2027-01-01): hot code of programs with several threads no longer gets stuck in its slow first translation.
+constexpr const char* VERSION  = "2.8.2";
 constexpr const char* CODENAME = "bifrost-emu";
 } // namespace arm64emu
