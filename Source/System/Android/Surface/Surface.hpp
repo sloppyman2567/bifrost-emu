@@ -177,8 +177,9 @@ public:
     // A surface's frame in window pixels and the size of the buffer scaled to it (SurfaceHolder.setFixedSize; the
     // frame's size otherwise). width()/height() report that holder size.
     int surface_geometry(uint64_t handle, int32_t x, int32_t y, int32_t w, int32_t h, int32_t buffer_w, int32_t buffer_h);
-    // Stack surface `handle` directly below surface `sibling` (window order).
-    int surface_place_below(uint64_t handle, uint64_t sibling);
+    // Window order: one layer directly below another. Each is a guest window, or a popup's id with kPopupLayer.
+    static constexpr uint64_t kPopupLayer = uint64_t{1} << 63;
+    int place_below(uint64_t layer, uint64_t sibling);
     static bool is_shim(uint64_t handle) {
         return handle >= kHandleBase && handle <= kHandleBase + 0xFFFF;
     }

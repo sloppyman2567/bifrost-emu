@@ -79,7 +79,10 @@ public:
   // (its native layer handle). Layers otherwise stack in creation order.
   virtual uintptr_t layer() const { return 0; }
   virtual int place_below(uintptr_t) { return -ENOTSUP; }
-  // Software-drawn framework windows (dialogs, popup menus) above every
+  // The same for a popup below, by its id: 0 if there is none. place_popup_below puts it under a surface or another popup.
+  virtual uintptr_t popup_layer(uint32_t) const { return 0; }
+  virtual int place_popup_below(uint32_t, uintptr_t) { return -ENOTSUP; }
+  // Software-drawn framework windows (dialogs, popup menus), at first above every
   // surface, in creation order. Pixels are unpremultiplied 0xAARRGGBB words
   // at window-pixel x/y. Popups never take host input: the primary window
   // keeps receiving it and the guest routes events to the focused popup.

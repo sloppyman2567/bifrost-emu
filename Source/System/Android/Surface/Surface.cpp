@@ -303,13 +303,28 @@ int AndroidSurfaceManager::apply_frame_locked(Surface& surface) {
     return result;
 }
 
-int AndroidSurfaceManager::surface_place_below(uint64_t handle, uint64_t sibling) {
+int AndroidSurfaceManager::place_below(uint64_t layer, uint64_t sibling) {
+    if (layer == sibling) return -EINVAL;
+    const uint64_t handle = layer & kPopupLayer ? 0 : surface_handle(layer);
+    const uint64_t above_handle = sibling & kPopupLayer ? 0 : surface_handle(sibling);
     std::lock_guard<std::mutex> lock(surface_mu_);
-    auto found = surfaces_.find(handle), above = surfaces_.find(sibling);
-    if (handle == sibling || found == surfaces_.end() || above == surfaces_.end()
-            || !found->second.backend || !above->second.backend) return -ENODEV;
-    uintptr_t layer = above->second.backend->layer();
-    return layer ? found->second.backend->place_below(layer) : -ENOTSUP;
+    if (!window_open_) return -ENODEV;
+    const auto backend = [&](uint64_t surface) -> AndroidWindowBackend* {
+        const auto found = surfaces_.find(surface);
+        return found == surfaces_.end() ? nullptr : found->second.backend.get();
+    };
+    uintptr_t above = 0;
+    if (sibling & kPopupLayer) {
+        above = window_backend_->popup_layer(static_cast<uint32_t>(sibling));
+    } else {
+        const auto* surface = backend(above_handle);
+        if (!surface) return -ENODEV;
+        above = surface->layer();
+    }
+    if (!above) return -ENOTSUP;
+    if (layer & kPopupLayer) return window_backend_->place_popup_below(static_cast<uint32_t>(layer), above);
+    auto* surface = backend(handle);
+    return surface ? surface->place_below(above) : -ENODEV;
 }
 
 void AndroidSurfaceManager::acquire(uint64_t handle) {

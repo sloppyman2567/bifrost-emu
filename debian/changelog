@@ -17,6 +17,7 @@ bifrost-emu (2.8.0) UNRELEASED; urgency=medium
   * Drop a Binder reference only after the owner confirmed it.
   * Link the older certificate folder, and keep the launcher's library in /system/lib64.
   * Find the readelf and debugfs that the AppImage carries.
+  * Sort the pictures of software windows with the other layers, so that none hides a window above it.
   * Build OpenGL without SDL2.
 
  -- sloppyman2567 <sloppyman2567@users.noreply.github.com>  Thu, 31 Dec 2026 16:32:48 -0500

@@ -363,6 +363,7 @@ public:
   virtual int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb, const PixelBox *changed,
                    int32_t rgba_stride = 0, bool opaque = false) = 0;
   virtual uintptr_t native_layer() const = 0;
+  virtual void below(uintptr_t sibling) = 0;
 };
 // A desynchronized subsurface with shared-memory buffers. Its empty input
 // region leaves pointer focus on the primary surface.
@@ -429,7 +430,7 @@ public:
     scale_.buffer_transform(transform);
   }
   uintptr_t native_layer() const override { return reinterpret_cast<uintptr_t>(surface_); }
-  void below(uintptr_t sibling) {
+  void below(uintptr_t sibling) override {
     if (sibling) { wl_subsurface_place_below(subsurface_, reinterpret_cast<wl_surface*>(sibling)); wl_surface_commit(parent_); }
   }
   // The last geometry again, after the window's fit changed.
@@ -654,6 +655,7 @@ public:
   ~X11Pixels() override { layers_->remove(layer_); }
   bool ready() const { return layer_ != 0; }
   uintptr_t native_layer() const override { return layer_; }
+  void below(uintptr_t sibling) override { if (sibling) layers_->below(layer_, sibling); }
   int show(int32_t x, int32_t y, int32_t w, int32_t h, const uint32_t *argb, const PixelBox *changed,
            int32_t rgba_stride = 0, bool opaque = false) override {
     if (w <= 0 || h <= 0) return -EINVAL;
@@ -1402,6 +1404,18 @@ public:
     (void)id;
 #endif
   }
+#if defined(BIFROST_USE_SDL3)
+  uintptr_t popup_layer(uint32_t id) const override {
+    const auto popup = popups_.find(id);
+    return popup == popups_.end() ? 0 : popup->second->native_layer();
+  }
+  int place_popup_below(uint32_t id, uintptr_t sibling) override {
+    const auto popup = popups_.find(id);
+    if (popup == popups_.end() || !sibling) return -ENODEV;
+    popup->second->below(sibling);
+    return 0;
+  }
+#endif
   int set_text_input(bool active, int32_t x, int32_t y, int32_t w, int32_t h) override {
 #if defined(BIFROST_USE_SDL3)
     if (!window_) return -ENODEV;

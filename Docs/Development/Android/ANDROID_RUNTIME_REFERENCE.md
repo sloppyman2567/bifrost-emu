@@ -211,12 +211,11 @@ the C++-linkage `eglBeginFrame` every frame; the EGL adapter now exports it.
 libEGL.
 
 Windows without a ThreadedRenderer and windows owned by another thread use software
-layers above all surfaces. Such a dialog can cover a later Activity. A toast can have its own renderer. Dialogs and popup menus whose
+layers, sorted with the others by op 19 (a popup's id carries `kPopupLayer`). A toast can have its own renderer. Dialogs and popup menus whose
 ViewRootImpl has a renderer draw on the GPU like Activity windows (2026-10-28: a software canvas throws "Software
 rendering doesn't support hardware bitmaps" for the bitmaps an image loader hands out, which ended YouTube when it opened
 a popup menu). A GPU window with `FLAG_DIM_BEHIND` keeps its dim in a display-sized layer of its own, stacked
-directly below it (the software dim layer always stacks above every GPU layer and dimmed the
-dialog itself). As on Android, the dim appears once the dialog has its first frame and fades in and out (`FrameworkDim`); a
+directly below it. As on Android, the dim appears once the dialog has its first frame and fades in and out (`FrameworkDim`); a
 dialog that changes size keeps its old layer until the new one has a frame. `APP_WINDOW_GPU` carries `dim=alpha` for such a window. Whether WebView
 takes its GPU (draw functor) path in the game is not yet observed.
 AHardwareBuffer import for TextureView/video is described under the EGL adapter.
@@ -2730,9 +2729,8 @@ with `Canvas.punchHole` in drawing order and Views drawn after it stay
 visible above the surface. `update` also takes over the requested sub-layer:
 surfaces stack below their window's layer, `setZOrderMediaOverlay` above the
 others, `setZOrderOnTop` above the window and without a hole, equal ones in the
-order they were made. A software window's picture is above every layer, so there
-a surface on top keeps its hole. The view's alpha is not applied to a surface on
-top. Host resizes relayout every window
+order they were made. A software window's picture takes the place of its layer.
+The view's alpha is not applied to a surface on top. Host resizes relayout every window
 (`ViewRootImpl.forceWmRelayout`). Window close stops all windows, delivering
 `surfaceDestroyed` before `onStop`; a removed window delivers it when the
 window detaches, before SurfaceView releases its Surface. Both happen on the

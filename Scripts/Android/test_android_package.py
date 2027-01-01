@@ -6947,6 +6947,11 @@ class PackageTests(unittest.TestCase):
             # As Unity's player Activity declares it.
             component += (f'<activity android:name="{activity}$Engine" android:exported="false" '
                           'android:hardwareAccelerated="false"/>')
+        if managed == "ManagedPopups" and not split:
+            component += (f'<activity android:name="{activity}$Engine" android:exported="false" '
+                          'android:hardwareAccelerated="false"/>'
+                          f'<activity android:name="{activity}$Sheet" android:exported="false" '
+                          'android:theme="@android:style/Theme.Translucent.NoTitleBar"/>')
         if managed == "ManagedGoogleActivity$ResolutionCaller" and not split:
             fixture = "org.bifrost.fixture.ManagedGoogleActivity$Resolution"
             resolution = "com.google.android.gms.games.internal.v2.resolution.GamesResolutionActivity"
@@ -7967,6 +7972,9 @@ class PackageTests(unittest.TestCase):
         # A drop-down is placed in its dialog's frame, not the display's: directly below its anchor, and there still when
         # the dialog has moved.
         self.assertEqual(re.findall(r"POPUPS_DROPDOWN (.*)", text), ["0,0", "0,0"], text[-30000:])
+        # A game's software window that shows a picture is below the login window over it (Honkai: Star Rail came back
+        # from the browser black), with its own SurfaceView on top between them.
+        self.assertIn("POPUPS_SHEET_ORDER picture,top,window", text, text[-30000:])
 
     def test_managed_surface_view_takes_every_producer_format(self):
         # A SurfaceView's queue is an opaque ImageReader read through the HardwareBuffer, so a producer that changes format

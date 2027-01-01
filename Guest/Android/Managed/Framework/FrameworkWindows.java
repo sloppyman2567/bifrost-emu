@@ -44,6 +44,7 @@ final class FrameworkWindows {
     private static final int ADD_FLAG_IN_TOUCH_MODE = 0x1;   // WindowManagerGlobal
     private static final int ADD_FLAG_APP_VISIBLE = 0x2;
     private static final int DIM = 0x40000000;  // host layer id of a window's dim layer
+    static final long PICTURE = 1L << 63;  // in the stacking order: a software window's picture or dim layer, by its host layer id
     private static final Class<?> CHANNEL = channelType();
     private static final Method DISPATCH_APP_VISIBILITY = windowMethod("dispatchAppVisibility", boolean.class);
 
@@ -88,8 +89,7 @@ final class FrameworkWindows {
         // ThreadedRenderer draws into.
         FrameworkSurfaces.Layer layer;
         Object renderer;
-        // FLAG_DIM_BEHIND for such a window: a layer of its own, stacked below `layer` and the window's SurfaceViews (the
-        // software dim layer always stacks above every surface layer, dimming the window itself).
+        // FLAG_DIM_BEHIND for such a window: a layer of its own, stacked below `layer` and the window's SurfaceViews.
         FrameworkDim dim;
         // Windows created on another thread draw on its Looper (drawForeign):
         // `drawing` hands the posted image between the threads, and
@@ -663,24 +663,29 @@ final class FrameworkWindows {
                 drawSoftware(popup, root, dirty, w, h, fullRedraw || moved);
             if (popup.pending != null) show(popup, stack, index, w, h);
         }
-        // SurfaceFlinger's window order, bottom to top: each window's SurfaceViews below its own layer, then those it asked
-        // to have on top. A window with a taken surface has no layer of its own: that surface is the window. A software
-        // window has none either: its picture is above every layer here. Host layers otherwise stack in creation order.
+        restack(stack);
+        // Once the windows have drawn and every layer is in its place: a shade shows only with its window, and never above it.
+        for (Popup popup : stack) if (popup.dim != null) popup.dim.show();
+    }
+
+    // SurfaceFlinger's window order, bottom to top: each window's shade, its SurfaceViews below its own layer, that layer, then
+    // those it asked to have on top. A software window's layer is its picture, if it has anything to show. A window with a
+    // taken surface has no layer of its own: that surface is the window. Host layers otherwise stack in creation order.
+    private void restack(List<Popup> stack) {
         synchronized (surfaces) {  // a window of another thread may lose its surfaces meanwhile
             List<Long> order = new ArrayList<>();
             for (Popup popup : stack) {
                 if (popup.dim != null) order.add(popup.dim.window());
+                if (!popup.dimShown.isEmpty()) order.add(PICTURE | DIM | popup.id);
                 order.addAll(surfaces.windows(popup, false));
                 if (popup.layer != null) order.add(popup.layer.window);
+                if (popup.onHost) order.add(PICTURE | popup.id);
                 order.addAll(surfaces.windows(popup, true));
             }
-            if (!order.equals(stacked)) {
-                surfaces.restack(order);
-                stacked = order;
-            }
+            if (order.equals(stacked)) return;
+            surfaces.restack(order);
+            stacked = order;
         }
-        // Once the windows have drawn and every layer is in its place: a shade shows only with its window, and never above it.
-        for (Popup popup : stack) if (popup.dim != null) popup.dim.show();
     }
 
     // Fades out the shade of a window that no longer has one.
@@ -869,6 +874,10 @@ final class FrameworkWindows {
             }
             popup.onHost = true;
             restackAbove(stack, index);
+            // The host puts a new picture on top. A game that comes back shows one over its whole window until it draws again,
+            // and the login window above it was behind that (Honkai: Star Rail). Sort at once, before it is seen there.
+            stacked.clear();
+            restack(stack);
         }
         popup.shown.set(popup.frame);
     }
@@ -1053,6 +1062,7 @@ final class FrameworkWindows {
         }
         popup.dimShown.set(display);
         popup.dimAlpha = alpha;
+        if (created) stacked.clear();  // the host put it on top
         return created;
     }
 

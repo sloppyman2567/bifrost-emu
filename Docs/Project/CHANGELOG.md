@@ -42,6 +42,8 @@ Many of the Android fixes here come from **frostlinuxdev**, who makes the Nadare
 - **Programs that share data between processes no longer trip over each other.** Two processes could hold the same lock at the same time, which can
   damage what they share. When a process was closed or crashed while it held a lock, the others waited for it forever. Now each lock has one
   owner, and the next one in line gets it when the owner is gone.
+- **No more black screen after you come back from the browser.** In Honkai: Star Rail, closing the Facebook sign-in page left the game black: its
+  login window was there, but hidden behind an empty picture.
 - A build without SDL2 has OpenGL again.
 
 ## [2.7.0] — Faster sound, picture and encryption code, games with data files, and time played (2026-12-30)

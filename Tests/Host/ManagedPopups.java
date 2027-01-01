@@ -16,7 +16,7 @@ import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Map;
 
-/** The order of a window's SurfaceViews, a tap beside a PopupWindow without focus, and a drop-down inside a dialog. */
+/** The order of windows and their SurfaceViews, a tap beside a PopupWindow without focus, and a drop-down inside a dialog. */
 public final class ManagedPopups extends Activity {
     private final Handler main = new Handler();
     private TextView background;
@@ -35,18 +35,53 @@ public final class ManagedPopups extends Activity {
         surface(content, "video", 340);
         surface(content, "video2", 360);
         setContentView(content);
-        main.postDelayed(this::printOrder, 1500);
+        main.postDelayed(() -> { printOrder("POPUPS_ORDER"); showHint(); }, 1500);
     }
 
-    private TextView label(String text, int color) {
-        TextView view = new TextView(this);
+    // Back from Engine.
+    @Override protected void onRestart() {
+        super.onRestart();
+        finish();
+    }
+
+    /** A game's Activity as Unity declares it, not hardware accelerated, whose window is a solid picture. */
+    public static final class Engine extends Activity {
+        @Override public void onCreate(Bundle state) {
+            super.onCreate(state);
+            FrameLayout content = new FrameLayout(this);
+            content.setBackgroundColor(0xff101010);
+            SurfaceView top = surface(content, "top", 300);
+            top.setZOrderOnTop(true);
+            setContentView(content);
+            new Handler().postDelayed(() -> startActivity(new android.content.Intent(this, Sheet.class)), 600);
+        }
+
+        // The sheet is gone. Nothing covered this Activity, so it only paused.
+        private boolean covered;
+        @Override protected void onPause() { super.onPause(); covered = true; }
+        @Override protected void onResume() { super.onResume(); if (covered) finish(); }
+    }
+
+    /** A login window over the game: translucent and drawn on the GPU. */
+    public static final class Sheet extends Activity {
+        @Override public void onCreate(Bundle state) {
+            super.onCreate(state);
+            setContentView(label(this, "Log in", 0xff457b9d), new FrameLayout.LayoutParams(300, 200));
+            new Handler().postDelayed(() -> { printOrder("POPUPS_SHEET_ORDER"); finish(); }, 1200);
+        }
+    }
+
+    private TextView label(String text, int color) { return label(this, text, color); }
+
+    private static TextView label(Activity activity, String text, int color) {
+        TextView view = new TextView(activity);
         view.setText(text);
         view.setBackgroundColor(color);
         return view;
     }
 
-    private SurfaceView surface(FrameLayout content, String name, int left) {
-        SurfaceView view = new SurfaceView(this);
+    private static SurfaceView surface(FrameLayout content, String name, int left) {
+        SurfaceView view = new SurfaceView(content.getContext());
         view.setTag(name);
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(100, 100);
         params.leftMargin = left;
@@ -62,24 +97,23 @@ public final class ManagedPopups extends Activity {
     }
 
     // The order the launcher last gave the host, bottom to top.
-    private void printOrder() {
+    private static void printOrder(String marker) {
         try {
             Object windows = read(null, ClassLoader.getSystemClassLoader().loadClass("ManagedLauncher"), "windows");
             Object surfaces = read(windows, windows.getClass(), "surfaces");
             Map<?, ?> entries = (Map<?, ?>) read(surfaces, surfaces.getClass(), "entries");
             StringBuilder order = new StringBuilder();
             for (Object layer : (List<?>) read(windows, windows.getClass(), "stacked")) {
-                String name = "window";
+                String name = (Long) layer < 0 ? "picture" : "window";
                 for (Map.Entry<?, ?> entry : entries.entrySet())
                     if (read(entry.getValue(), entry.getValue().getClass(), "window").equals(layer))
                         name = (String) ((View) entry.getKey()).getTag();
                 order.append(order.length() > 0 ? "," : "").append(name);
             }
-            System.out.println("POPUPS_ORDER " + order);
+            System.out.println(marker + " " + order);
         } catch (ReflectiveOperationException error) {
             throw new IllegalStateException(error);
         }
-        showHint();
     }
 
     private void showHint() {
@@ -114,7 +148,11 @@ public final class ManagedPopups extends Activity {
             dialog.getWindow().setAttributes(moved);
         }, 1500);
         main.postDelayed(() -> printDropDown(anchor, list), 2200);
-        main.postDelayed(() -> { popup.dismiss(); dialog.dismiss(); finish(); }, 2500);
+        main.postDelayed(() -> {
+            popup.dismiss();
+            dialog.dismiss();
+            startActivity(new android.content.Intent(this, Engine.class));
+        }, 2500);
     }
 
     // How far the list is from the bottom left corner of its anchor.

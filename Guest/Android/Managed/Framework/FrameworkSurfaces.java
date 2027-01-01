@@ -85,8 +85,7 @@ final class FrameworkSurfaces {
         Object key() { return view != null ? view : holder; }
     }
 
-    // WindowManagerPolicyConstants.APPLICATION_MEDIA_SUBLAYER and APPLICATION_MEDIA_OVERLAY_SUBLAYER
-    private static final int MEDIA = -2, MEDIA_OVERLAY = -1;
+    private static final int MEDIA = -2;  // WindowManagerPolicyConstants.APPLICATION_MEDIA_SUBLAYER
     private static final int DRAWN = -1;  // no pixels: the frame was drawn on the layer
     private static final Field CALLBACKS = field("mCallbacks");
     private static final Field REQUESTED_FORMAT = field("mRequestedFormat");
@@ -195,10 +194,13 @@ final class FrameworkSurfaces {
         return false;
     }
 
-    // Stack host surfaces bottom to top in `order`.
+    // Stack host layers bottom to top in `order` (surfaces, and pictures as FrameworkWindows.PICTURE).
     synchronized void restack(List<Long> order) {
         for (int i = order.size() - 2; i >= 0; i--) {
-            int result = placeBelow(order.get(i), order.get(i + 1));
+            long layer = order.get(i), sibling = order.get(i + 1);
+            int result = placeBelow(layer, sibling);
+            // A window plugin without this leaves pictures (negative: FrameworkWindows.PICTURE) on top.
+            if (result == ENOTSUP && (layer < 0 || sibling < 0)) continue;
             if (result != 0) throw new IllegalStateException("surface order: " + result);
         }
     }
@@ -265,9 +267,7 @@ final class FrameworkSurfaces {
                     (ViewTreeObserver.OnPreDrawListener) DRAW_LISTENER.get(view));
             HAVE_FRAME.setBoolean(view, false);
             // SurfaceView.updateSurface takes the requested sub-layer over; draw() then punches no hole for a surface on top.
-            // A software window's picture is above every layer, so there the surface needs its hole.
             int subLayer = REQUESTED_SUB_LAYER.getInt(view);
-            if (subLayer >= 0 && !view.isHardwareAccelerated()) subLayer = MEDIA_OVERLAY;
             if (SUB_LAYER.getInt(view) != subLayer) {
                 SUB_LAYER.setInt(view, subLayer);
                 view.invalidate();
@@ -464,6 +464,7 @@ final class FrameworkSurfaces {
         return geometry(entry.window, entry.x + entry.clipLeft, entry.y + entry.clipTop, w, h);
     }
 
+    private static final int ENOTSUP = -95;
     private static final int EAGAIN = -11;  // both of the layer's buffers are held by the compositor
     private static final int PLACE_RETRIES = 8, PLACE_RETRY_MS = 16;
     private static final int SHOW_RETRY_MS = 8;  // doubled up to 256 ms: a hidden window's buffers can stay held

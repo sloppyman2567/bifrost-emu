@@ -436,9 +436,8 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                 else ret_host(manager.rumble_gamepad(static_cast<int32_t>(cpu.regs[1]), static_cast<uint8_t>(packed >> 8),
                                                      static_cast<uint8_t>(packed), static_cast<uint32_t>(packed >> 16)));
             }
-            else if (cpu.regs[0] == 19) { // Managed window order: surface x1 directly below surface x2.
-                ret_host(manager.surface_place_below(manager.surface_handle(cpu.regs[1]),
-                                                     manager.surface_handle(cpu.regs[2])));
+            else if (cpu.regs[0] == 19) { // Managed window order: layer x1 directly below layer x2 (AndroidSurfaceManager::kPopupLayer).
+                ret_host(manager.place_below(cpu.regs[1], cpu.regs[2]));
             }
             else if (cpu.regs[0] == 20) { // Managed text input: active, x, y, width, height.
                 try {
