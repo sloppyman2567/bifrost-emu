@@ -848,6 +848,7 @@ INTEGRATION_TESTS=(
     "gles_extensions|Tests/Apps/test_gles_extensions.elf||60|ALL PASS"
     # Random OpenGL ES and Vulkan calls draw and answer the same as on the driver without Bifrost. Needs OpenGL ES 3.2 and its headers,
     # or Vulkan 1.3; exit 77 = skip.
+    "buffer_contents|Scripts/Testing/test_buffer_contents.sh||60|buffer_contents: ALL PASS|HOST_JIT"
     "gles_fuzz|Scripts/Testing/graphics_fuzz.py --api gles||120|gles_fuzz: .* ALL PASS|HOST_JIT"
     "vulkan_fuzz|Scripts/Testing/graphics_fuzz.py --api vulkan||180|vulkan_fuzz: .* ALL PASS|HOST_JIT"
     # A function the driver lacks: NULL for a Linux program, still there for an Android app.

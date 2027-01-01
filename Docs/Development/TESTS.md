@@ -211,6 +211,7 @@ Calls that Bifrost is known to answer differently are left out, with a comment i
 
 ### Random OpenGL ES and Vulkan calls (2027-01-01)
 
+`buffer_contents` checks what the OpenGL thunk remembers of a mapped buffer against a plain row of flags.
 `Scripts/Testing/graphics_fuzz.py` (`run_tests.sh` entries `gles_fuzz` and `vulkan_fuzz`) makes random calls twice on your graphics card: directly, and
 through Bifrost. Every picture, buffer, answer and error has to be the same. The programs are in `Tests/Stress/Graphics/`:
 

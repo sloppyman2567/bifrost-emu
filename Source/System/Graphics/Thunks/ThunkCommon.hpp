@@ -22,6 +22,7 @@
 // it tries GraphicThunk first, then AudioThunk, then DisplayThunk.
 // (Each thunk has its own range of symbol ids: ID_BASE_* in GraphicThunk.hpp.)
 #pragma once
+#include "System/Graphics/Thunks/GraphicThunk/BufferContents.hpp"
 #include "SymbolIds.hpp"
 #include "System/Core/CPU.hpp"
 #include "System/Memory/Memory.hpp"
@@ -94,6 +95,7 @@ struct SymbolEntry {
     // computed at registration so a call compares integers, not strings. Left at the defaults by the other thunks.
     Sym         sym = Sym::None;
     uint8_t     pixel_xfer = 0;
+    BufferEffect buffer_effect = BufferEffect::None;
 };
 // Write a 16-byte trampoline at the given guest address for the given
 // sym_id. Used by all three thunks.

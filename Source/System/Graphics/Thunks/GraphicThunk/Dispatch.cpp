@@ -193,6 +193,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     static thread_local uint32_t orphaned_target = 0;
     const uint32_t orphaned = std::exchange(
         orphaned_target, entry.sym == Sym::glBufferData && !cpu.regs[2] ? static_cast<uint32_t>(cpu.regs[0]) : 0);
+    if (entry.buffer_effect != BufferEffect::None) impl_->note_buffer_effect(entry.buffer_effect, &cpu.regs[0]);
     // A host fault below (a driver or libc reading an untranslated guest pointer) names this call.
     host_call::Scope thunk_scope(entry.spec ? entry.spec->name : entry.name.c_str());
     BIFROST_ZONE_DYNAMIC(entry.spec ? entry.spec->name : entry.name.c_str());  // BIFROST_PROF=tracy: one zone per call, by symbol
@@ -388,7 +389,8 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     // freed by glDeleteBuffers), which the guest JIT reads and writes
     // inline. The bounce starts with the buffer's contents, in a map for
     // writing only as well: what the guest does not write has to stay, and
-    // the whole bounce goes back. Not under GL_MAP_INVALIDATE_* or right
+    // the whole bounce goes back. What the region still has from an earlier
+    // map is not read again (BufferContents.hpp). Not under GL_MAP_INVALIDATE_* or right
     // after glBufferData(NULL), where there are none, and not with
     // GL_MAP_FLUSH_EXPLICIT_BIT, where only the flushed ranges go back (a
     // flushed byte the guest did not write is then an old one).
@@ -487,11 +489,33 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
             // above keeps a second map of this buffer out until this one ends.
             uint64_t bounce = 0;
             GraphicThunkImpl::BounceRegion outgrown{};
+            const bool has_contents = orphaned != target && !(access & (kGLMapInvalidateRangeBit | kGLMapInvalidateBufferBit));
+            const bool reads_contents = has_contents && ((access & kGLMapReadBit) || !(access & kGLMapFlushExplicitBit));
+            // A region holds a buffer up to this size at the buffer's own offsets, so that maps of other ranges don't overwrite it.
+            constexpr uint64_t most_placed = uint64_t{64} << 20;
+            uint64_t at = 0;  // where in the region this map lies
+            std::vector<std::pair<uint64_t, uint64_t>> missing;
             {
                 std::lock_guard<std::mutex> g(impl_->mu);
+                const auto known = group.contents.find(buffer);
+                BufferContents* contents = known != group.contents.end() ? &known->second : nullptr;
+                if (group.followed && buffer != GLStateTracker::kDeletedName && !(access & kGLMapPersistentBit) &&
+                    offset + length <= most_placed && !(contents && contents->gpu_writes)) {
+                    if (reads_contents) {
+                        if (!contents) contents = &group.contents[buffer];
+                        contents->placed = true;
+                        contents->current.gaps(offset, offset + length, [&](uint64_t from, uint64_t to) { missing.emplace_back(from, to); });
+                    }
+                    if (contents && contents->placed) at = offset;
+                } else if (reads_contents) {
+                    missing.emplace_back(offset, offset + length);
+                }
+                if (contents && at != offset) contents->current.clear();
+                // The bounce and the buffer differ until the unmap. Nothing looks at the range before, but after these it stays so.
+                if (contents && (access & (kGLMapFlushExplicitBit | kGLMapPersistentBit))) contents->current.remove(offset, offset + length);
                 auto it = group.bounces.find(buffer);
                 if (it != group.bounces.end()) {
-                    if (it->second.capacity >= length) {
+                    if (it->second.capacity >= at + length) {
                         bounce = it->second.addr;
                     } else {
                         outgrown = it->second;
@@ -499,16 +523,23 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                     }
                 }
             }
-            if (outgrown.addr) impl_->mem->untrack_allocation(outgrown.addr, outgrown.capacity);
             if (!bounce) {
                 const uint64_t capacity =
-                    (std::max(length, 2 * outgrown.capacity) + Memory::PAGE_MASK) & ~Memory::PAGE_MASK;
+                    (std::max(at + length, 2 * outgrown.capacity) + Memory::PAGE_MASK) & ~Memory::PAGE_MASK;
                 bounce = impl_->mem->mmap_alloc(capacity);
+                // What the region held of other ranges is still current.
+                if (bounce && outgrown.addr && at == offset) {
+                    uint8_t* const to = impl_->mem->guest_to_host_ptr(bounce);
+                    const uint8_t* const from = impl_->mem->guest_to_host_ptr(outgrown.addr);
+                    if (to && from) memcpy(to, from, outgrown.capacity);
+                }
                 if (bounce) {
                     std::lock_guard<std::mutex> g(impl_->mu);
                     group.bounces[buffer] = GraphicThunkImpl::BounceRegion{bounce, capacity};
                 }
             }
+            if (outgrown.addr) impl_->mem->untrack_allocation(outgrown.addr, outgrown.capacity);
+            if (bounce) bounce += at;
             uint8_t* bounce_ptr = bounce ? impl_->mem->guest_to_host_ptr(bounce) : nullptr;
             if (!bounce_ptr) {
                 if (dbgf.thunk_trace)
@@ -517,14 +548,14 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                             static_cast<unsigned long long>(length));
                 reinterpret_cast<UnmapFn>(impl_->gl_unmap_buffer_fn_)(target);
                 drop_placeholder_();
+                std::lock_guard<std::mutex> g(impl_->mu);
+                if (const auto it = group.contents.find(buffer); it != group.contents.end()) it->second.current.clear();
                 return 0;
             }
             // The mapping may be the card's memory, where ordinary loads take 2 ms for 64 KB and streaming ones 0.15 ms.
-            const bool has_contents = orphaned != target && !(access & (kGLMapInvalidateRangeBit | kGLMapInvalidateBufferBit));
-            if (has_contents && ((access & kGLMapReadBit) || !(access & kGLMapFlushExplicitBit))) {
-                _mm_mfence();  // streaming loads may not use a line fetched before the GPU wrote it
-                vk_mapped::copy_from_mapping(bounce_ptr, host, length);
-            }
+            if (!missing.empty()) _mm_mfence();  // streaming loads may not use a line fetched before the GPU wrote it
+            for (const auto& [from, to] : missing)
+                vk_mapped::copy_from_mapping(bounce_ptr + (from - offset), host + (from - offset), to - from);
             {
                 std::lock_guard<std::mutex> g(impl_->mu);
                 group.mappings[buffer] =
@@ -570,6 +601,17 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
             // The bounce stays in the buffer's region for its next map.
             using UnmapFn = uint8_t (*)(uint32_t);
             cpu.regs[0] = reinterpret_cast<UnmapFn>(impl_->gl_unmap_buffer_fn_)(target);
+            if (found) {
+                std::lock_guard<std::mutex> g(impl_->mu);
+                if (const auto it = group.contents.find(buffer); it != group.contents.end()) {
+                    auto& contents = it->second;
+                    if (!static_cast<uint8_t>(cpu.regs[0])) contents.current.clear();  // the contents were lost
+                    else if (!contents.gpu_writes && (contents.placed || m.offset == 0) &&
+                             !(m.access & (kGLMapFlushExplicitBit | kGLMapPersistentBit)) &&
+                             ((m.access & kGLMapWriteBit) || !(m.access & (kGLMapInvalidateRangeBit | kGLMapInvalidateBufferBit))))
+                        contents.current.add(m.offset, m.offset + m.size);
+                }
+            }
             if (dbgf.thunk_trace)
                 fprintf(stderr, "[thunk] glUnmapBuffer: buffer=%u target=0x%x %s -> %llu\n",
                         buffer, target, found ? "ok" : "(not mapped)",
@@ -1704,7 +1746,10 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
             m.host = static_cast<uint8_t*>(reinterpret_cast<MapFn>(impl.gl_map_buffer_range_fn_)(
                 target, static_cast<intptr_t>(m.offset), static_cast<intptr_t>(m.size),
                 m.access & ~(kGLMapInvalidateRangeBit | kGLMapInvalidateBufferBit)));
-            if (!m.host) mappings.erase(it);
+            if (!m.host) {
+                mappings.erase(it);
+                if (const auto known = impl.buffers().contents.find(buffer); known != impl.buffers().contents.end()) known->second.current.clear();
+            }
         }
     } remap{*impl_};
     if (entry.sym == Sym::glBufferSubData && impl_->tracker()) {
@@ -2076,6 +2121,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                     const bool in_flight = mapping != group.mappings.end() &&
                                            mapping->second.bounce == 0;
                     if (mapping != group.mappings.end()) group.mappings.erase(mapping);
+                    group.contents.erase(names[i]);
                     auto it = group.bounces.find(names[i]);
                     if (it != group.bounces.end() && !in_flight) {
                         freed.push_back(it->second);

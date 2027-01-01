@@ -133,9 +133,21 @@ static void buffer_new(int b, size_t size) {
     o->size = size;
     o->map = NULL;
 }
+static GLuint witness;  // a copy that the GPU makes: Bifrost may answer a map from what it remembers of the buffer itself
 static void buffer_hash(int b) {
     struct buffer *o = &buffers[b];
     if (o->map || !o->size) return;
+    if (!witness) {
+        GL(GenBuffers)(1, &witness);
+        GL(BindBufferBase)(GL_SHADER_STORAGE_BUFFER, 0, witness);  // where the GPU can write it: never remembered
+    }
+    GL(BindBuffer)(GL_COPY_READ_BUFFER, o->name);
+    GL(BindBuffer)(GL_COPY_WRITE_BUFFER, witness);
+    GL(BufferData)(GL_COPY_WRITE_BUFFER, (GLsizeiptr)o->size, NULL, GL_STREAM_READ);
+    GL(CopyBufferSubData)(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, 0, (GLsizeiptr)o->size);
+    const void *copied = GL(MapBufferRange)(GL_COPY_WRITE_BUFFER, 0, (GLsizeiptr)o->size, GL_MAP_READ_BIT);
+    if (copied) say_hash("copied", copied, o->size);
+    GL(UnmapBuffer)(GL_COPY_WRITE_BUFFER);
     GL(BindBuffer)(GL_COPY_READ_BUFFER, o->name);
     const void *data = GL(MapBufferRange)(GL_COPY_READ_BUFFER, 0, (GLsizeiptr)o->size, GL_MAP_READ_BIT);
     if (data) say_hash("buffer", data, o->size);
@@ -175,7 +187,7 @@ static void step_buffer_copy(void) {
     buffer_hash(b);
 }
 static void step_buffer_map(void) {
-    const int b = below(BUFFERS);
+    const int b = one_in(8) ? STORAGE : below(BUFFERS);
     struct buffer *o = &buffers[b];
     if (o->map || one_in(12)) {  // what the driver has to refuse: mapped already, nothing bound, no bytes, reading what is thrown away
         const int wrong = o->map ? 0 : from(1, 3);
@@ -189,7 +201,8 @@ static void step_buffer_map(void) {
     o->access = (GLbitfield)PICK(GL_MAP_READ_BIT, GL_MAP_WRITE_BIT, GL_MAP_WRITE_BIT, GL_MAP_READ_BIT | GL_MAP_WRITE_BIT, GL_MAP_WRITE_BIT | GL_MAP_FLUSH_EXPLICIT_BIT,
                                  GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT, GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
     if (o->access & GL_MAP_INVALIDATE_BUFFER_BIT) { o->map_at = 0; o->map_size = o->size; }
-    const GLenum target = (GLenum)PICK(GL_COPY_WRITE_BUFFER, GL_ARRAY_BUFFER, GL_PIXEL_PACK_BUFFER);
+    // Some buffers never see a target through which the GPU writes: Bifrost remembers the contents of those.
+    const GLenum target = (GLenum)PICK(GL_COPY_WRITE_BUFFER, GL_ARRAY_BUFFER, b % 2 ? GL_PIXEL_PACK_BUFFER : GL_UNIFORM_BUFFER);
     GL(BindBuffer)(target, o->name);
     o->map = GL(MapBufferRange)(target, (GLintptr)o->map_at, (GLsizeiptr)o->map_size, o->access);
     say("map b%d %zu+%zu access=%x %s", b, o->map_at, o->map_size, o->access, o->map ? "yes" : "NULL");
@@ -212,10 +225,10 @@ static void step_buffer_map(void) {
     GL(BindBuffer)(GL_COPY_WRITE_BUFFER, o->name);
     say("unmap=%d", GL(UnmapBuffer)(GL_COPY_WRITE_BUFFER));
     o->map = NULL;
-    buffer_hash(b);
+    if (!one_in(3)) buffer_hash(b);  // else the next step finds it as the unmap left it
 }
 static void step_buffer_unmap(void) {
-    for (int b = 0; b < BUFFERS; ++b) {
+    for (int b = 0; b < ALL_BUFFERS; ++b) {
         struct buffer *o = &buffers[b];
         if (!o->map) continue;
         if (o->access & GL_MAP_READ_BIT) say_hash("read", o->map, o->map_size);
@@ -739,6 +752,7 @@ static void step_capture(void) {
     buffer_hash(CAPTURE);
 }
 static void step_compute(void) {
+    if (buffers[STORAGE].map) { say("the storage is mapped"); return; }
     GL(BindBufferBase)(GL_SHADER_STORAGE_BUFFER, 1, buffers[STORAGE].name);
     GL(UseProgram)(compute);
     GL(Uniform1ui)(GL(GetUniformLocation)(compute, "add"), (GLuint)next());

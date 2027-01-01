@@ -30,6 +30,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 namespace arm64emu {
 namespace {
 // The calling thread's current EGL context tracker (owner disambiguates
@@ -52,6 +53,53 @@ GraphicThunkImpl::BufferGroup::~BufferGroup() {
 GraphicThunkImpl::BufferGroup& GraphicThunkImpl::buffers() {
     const auto& current = current_context_tracker;
     return current.owner == this && current.context ? *current.context->buffers : default_buffers_;
+}
+void GraphicThunkImpl::note_buffer_effect(BufferEffect effect, const uint64_t* args) {
+    const auto target = static_cast<uint32_t>(args[0]);
+    if (effect == BufferEffect::Bind && gpu_only_reads(target)) return;
+    if (effect == BufferEffect::Context) {
+        std::lock_guard<std::mutex> g(mu);
+        default_buffers_.followed = !std::exchange(default_buffers_.has_context, true);
+        if (!default_buffers_.followed) default_buffers_.contents.clear();
+        return;
+    }
+    GLStateTracker* const state = tracker();
+    auto& group = buffers();
+    if (!state) return;
+    std::lock_guard<std::mutex> g(mu);
+    if (!group.followed) return;
+    if (effect == BufferEffect::Unknown) {
+        group.followed = false;
+        group.contents.clear();
+        return;
+    }
+    const auto known = [&](uint32_t buffer) -> BufferContents* {
+        const auto it = group.contents.find(buffer);
+        return it != group.contents.end() ? &it->second : nullptr;
+    };
+    switch (effect) {
+    case BufferEffect::Bind:
+    case BufferEffect::Attach: {
+        if (effect == BufferEffect::Attach && target == 0x8A11) break;  // GL_UNIFORM_BUFFER
+        const auto buffer = static_cast<uint32_t>(args[effect == BufferEffect::Bind ? 1 : 2]);
+        if (!buffer) break;
+        auto& contents = group.contents[buffer];
+        contents.gpu_writes = true;
+        contents.current.clear();
+        break;
+    }
+    case BufferEffect::SubData:
+        if (auto* contents = known(state->buffer_binding(target))) contents->current.remove(args[1], args[1] + args[2]);
+        break;
+    case BufferEffect::Copy:
+        if (auto* contents = known(state->buffer_binding(static_cast<uint32_t>(args[1]))))
+            contents->current.remove(args[3], args[3] + args[4]);
+        break;
+    case BufferEffect::Data:
+        if (auto* contents = known(state->buffer_binding(target))) contents->current.clear();
+        break;
+    default: break;
+    }
 }
 bool GraphicThunkImpl::gles1_current() const {
     const auto& current = current_context_tracker;
@@ -204,6 +252,7 @@ void GraphicThunk::register_function_(const std::string& lib,
                            GLStateTracker::tracks_state(id)});
     lt->entries.back().sym = id;
     lt->entries.back().pixel_xfer = pixel_transfer_flags(sym);
+    lt->entries.back().buffer_effect = buffer_effect(sym);
     impl_->id_to_idx_.push_back({
         static_cast<uint32_t>(std::distance(impl_->libs_.data(), lt)),
         static_cast<uint32_t>(lt->entries.size() - 1)

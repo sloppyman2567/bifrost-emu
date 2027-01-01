@@ -151,6 +151,8 @@ struct GraphicThunkImpl {
     struct BufferGroup;
     std::unordered_map<uint64_t, std::shared_ptr<Context>> context_trackers_;
     BufferGroup& buffers();
+    // Called before the command, with its integer arguments (BufferContents.hpp).
+    void note_buffer_effect(BufferEffect effect, const uint64_t* args);
     void create_context(uint64_t context, uint64_t share, bool gles1);
     // Whether this thread's current context, or `context`, is a desktop one an app got for ES 1 (Gles1Contexts.hpp).
     bool gles1_current() const;
@@ -304,8 +306,8 @@ struct GraphicThunkImpl {
     // glMapBuffer/glMapBufferRange/glUnmapBuffer bounce support. The guest
     // cannot dereference a host mapping, so dispatch() maps the host buffer
     // as asked and hands the guest a guest-window bounce of the same range,
-    // from the share group's bounce region. The bounce is seeded from the host mapping
-    // and copied into it on flush, unmap and, for
+    // from the share group's bounce region. The bounce is seeded from the host mapping,
+    // as far as the region doesn't hold the contents already (BufferContents.hpp), and copied into it on flush, unmap and, for
     // persistent mappings, before buffer-consuming calls. Copying through
     // the host mapping works for immutable storage, which rejects
     // glBufferSubData, and does not depend on the current binding.
@@ -343,6 +345,9 @@ struct GraphicThunkImpl {
     struct BufferGroup {
         std::unordered_map<uint32_t, BufferMapping> mappings;
         std::unordered_map<uint32_t, BounceRegion> bounces;
+        std::unordered_map<uint32_t, BufferContents> contents;
+        bool followed = true;      // false: `contents` is not kept any more
+        bool has_context = false;  // of default_buffers_: a context outside EGL was made
         std::atomic<bool> has_coherent{false};
         std::weak_ptr<Memory*> memory;
         ~BufferGroup();

@@ -101,6 +101,10 @@
 - A buffer map's bounce starts with the buffer's contents, in a map for writing only as well, since all of it goes back at unmap. Read a host
   mapping through `vk_mapped::copy_from_mapping` after an `_mm_mfence`: it may be the card's memory (64 KB in 2 ms with `memcpy`, 0.15 ms so).
   Not with `GL_MAP_FLUSH_EXPLICIT_BIT`, where only flushed ranges go back: a byte that is flushed but was never written is then an old one.
+  What the region still holds from an earlier map is not read again (`BufferContents.hpp`): a map at an offset then lies at that offset in
+  the region. Every command that changes a buffer's contents, or binds or attaches one where the GPU can write it, needs its
+  `BufferEffect` by name, `Unknown` if in doubt; a table row for such a command without one gives a game old bytes. A buffer once bound where
+  the GPU writes is always read back. The tracker of buffers outside EGL stops at a second context. `gles_fuzz` catches each rule left out.
 - After a change to a GL or Vulkan path run `Scripts/Testing/graphics_fuzz.py --api gles` or `vulkan` with new seeds (`--seed N --minutes M`),
   not only the suite's. What it may not do because the specification leaves it open, or because Mesa gets it wrong, stands at the step in
   `Tests/Stress/Graphics/`. A new step in `vulkan.c` must be clean under the Khronos validation layer.
