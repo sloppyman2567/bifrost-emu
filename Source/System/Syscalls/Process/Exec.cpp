@@ -326,6 +326,7 @@ int64_t syscall_execve(Emulator& emu, CPU& cpu) {
     // valid guest state. Fresh cursors: the old heap is gone, so
     // new mmaps start from a fresh-process layout.
     emu.kill_other_threads(cpu, false);
+    emu.exit_robust_list(cpu);  // futex_exec_release
     if (emu.dyn_linker_) emu.graphics_.thunk()->clear_sdl_iconv();
     // Device guards describe the old address space. Broker Binder
     // nodes reject RPC from a fork child (owner PID), so clearing its

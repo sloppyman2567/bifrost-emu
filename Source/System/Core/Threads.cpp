@@ -9,14 +9,14 @@
 // returns 0 into the syscall handler (parent wait4s via host wait4).
 //
 // This file is a friend of Emulator (System/Core/Emulator.hpp) so it can
-// access private state: threads_, threads_mu_, next_tid_, alive_threads_.
+// access private state: threads_, threads_mu_, alive_threads_.
 #include "System/Core/Emulator.hpp"
 #include "System/VFS/Nodes/SignalFdNode.hpp"
 #include "FrostJIT/Runtime/Host/HostHooks.hpp"
 #include "System/Core/TracyProfile.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "System/Memory/Memory.hpp"
-#include "System/Core/Signals.hpp"   // exit_robust_list helper
+#include "System/Core/Signals.hpp"
 #include "System/Core/ExclusiveMonitor.hpp"
 #include "System/Loader/DynamicLinker.hpp"  // allocate_thread_tls (SDL threads)
 #include "System/Loader/GuestLibcSymbol.hpp"
@@ -30,18 +30,23 @@
 #include <array>
 #include <execinfo.h>
 #include <chrono>
+#include <climits>
+#include <atomic>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
 #include <system_error>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
 #include <pthread.h>
 #include <signal.h>
 #include <string>
 #include <sys/prctl.h>
 #include <sys/resource.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 #include <thread>
 #include <vector>
@@ -86,8 +91,6 @@ void Emulator::invalidate_jit_all() {
     jit_.for_each_live([&](FrostJIT* shared) { frost_invalidate_all(*shared); });
     for (auto& gt : per_thread) frost_invalidate_all(*gt->jit);
 }
-// The robust-list exit walk is inlined in thread_entry below; the
-// syscall-side version in Threads.cpp is authoritative — keep in sync.
 void thread_entry(Emulator* emu, Emulator::GuestThread* gt) {
     // The child's CPU state was set up by spawn_thread() before the
     // host thread was created. We just run it to completion.
@@ -228,45 +231,8 @@ void thread_entry(Emulator* emu, Emulator::GuestThread* gt) {
         fprintf(stderr, "[%s] thread %d: exception: %s\n",
                 CODENAME, cpu.tid, e.what());
     }
-    // ── Robust futex cleanup ──
-    // Walk this thread's robust futex list and mark each held futex as
-    // FUTEX_OWNER_DIED, then wake waiters. This lets pthread_mutex with
-    // PTHREAD_MUTEX_ROBUST work correctly when a thread dies holding
-    // the lock. Best-effort: if a pointer read fails, we stop walking.
+    emu->exit_robust_list(cpu);
     emu->debugger().exited(cpu, cpu.exit_code);
-    if (cpu.robust_list_head != 0) {
-        Memory& mem = emu->mem();
-        uint64_t head = cpu.robust_list_head;
-        int64_t futex_offset;
-        uint64_t node;
-        try {
-            node = mem.load<uint64_t>(head + 0);
-            futex_offset = static_cast<int64_t>(mem.load<uint64_t>(head + 8));
-        } catch (...) {
-            node = 0;
-        }
-        constexpr int ROBUST_LIMIT = 32768;
-        for (int i = 0; i < ROBUST_LIMIT && node != 0 && node != head; i++) {
-            uint64_t futex_addr = node + futex_offset;
-            uint32_t val;
-            try {
-                val = mem.load<uint32_t>(futex_addr);
-            } catch (...) { break; }
-            uint32_t tid_field = val & 0x3FFFFFFF;
-            if (tid_field == static_cast<uint32_t>(cpu.tid)) {
-                uint32_t new_val = (val & ~0x3FFFFFFF) | 0x40000000;
-                try { mem.store<uint32_t>(futex_addr, new_val); }
-                catch (...) { break; }
-                auto* slot = emu->get_futex(futex_addr);
-                {
-                    std::lock_guard<std::mutex> lk(slot->mu);
-                    slot->wake_all();
-                }
-            }
-            try { node = mem.load<uint64_t>(node); }
-            catch (...) { break; }
-        }
-    }
     // CLONE_CHILD_CLEARTID / set_tid_address: zero the word at
     // clear_child_tid and perform a futex wake on it. This is how
     // pthread_join unblocks, AND — critically for musl — how an
@@ -297,11 +263,7 @@ void thread_entry(Emulator* emu, Emulator::GuestThread* gt) {
         // std::terminate (and skip decrement_alive_threads).
         try {
             emu->mem().store<uint32_t>(cpu.clear_child_tid, 0);
-            auto* slot = emu->get_futex(cpu.clear_child_tid);
-            {
-                std::lock_guard<std::mutex> lk(slot->mu);
-                slot->wake_all();
-            }
+            emu->wake_futex(cpu.clear_child_tid, INT_MAX);  // it may be shared with another process
         } catch (...) {
             // Guest tore down the ctid page before exit — nothing to wake.
         }
@@ -330,6 +292,47 @@ void thread_entry(Emulator* emu, Emulator::GuestThread* gt) {
     // Final action: mark reapable, then return. Must be the LAST statement
     // (reap_finished_threads may join and drop the last shared_ptr).
     gt->finished.store(true, std::memory_order_release);
+}
+// A host thread that waits until its guest thread is set up. A guest thread's id is the kernel's id of its host thread, as unique as
+// Linux makes it: locks in shared memory name their owner by it, and signals and scheduling calls name threads of other processes.
+// Every process used to count its workers from 2, and two of them could hold one lock. Unless run() is called, the thread ends
+// without running the guest.
+class ParkedThread {
+public:
+    template <typename Entry> ParkedThread(std::thread& thread, Entry entry) : thread_(thread) {
+        thread_ = std::thread([state = state_, entry] {
+            state->tid.store(static_cast<int>(::syscall(SYS_gettid)), std::memory_order_release);
+            state->tid.notify_one();
+            state->go.wait(0, std::memory_order_acquire);
+            if (state->go.load(std::memory_order_acquire) == RUN) entry();
+        });
+        state_->tid.wait(0, std::memory_order_acquire);
+    }
+    ~ParkedThread() {
+        if (started_) return;
+        release(CANCEL);
+        thread_.join();
+    }
+    ParkedThread(const ParkedThread&) = delete;
+    ParkedThread& operator=(const ParkedThread&) = delete;
+    int tid() const { return state_->tid.load(std::memory_order_acquire); }
+    void run() { started_ = true; release(RUN); }
+
+private:
+    enum { RUN = 1, CANCEL = 2 };
+    struct State { std::atomic<int> tid{0}, go{0}; };
+    void release(int how) {
+        state_->go.store(how, std::memory_order_release);
+        state_->go.notify_one();
+    }
+    std::shared_ptr<State> state_ = std::make_shared<State>();
+    std::thread& thread_;
+    bool started_ = false;
+};
+int Emulator::new_callback_tid() {
+    // Above every id the kernel gives (PID_MAX_LIMIT is 1 << 22) and within FUTEX_TID_MASK, with the process in the low bits.
+    constexpr int kPidBits = 22, kNumbers = 255;
+    return (callback_tids_.fetch_add(1) % kNumbers + 1) << kPidBits | static_cast<int>(::getpid());
 }
 int Emulator::spawn_thread(CPU& parent_cpu, uint64_t flags, uint64_t stack_top,
                            uint64_t entry_pc, uint64_t arg, uint64_t tls, uint64_t ptid_ptr) {
@@ -406,12 +409,11 @@ int Emulator::spawn_thread(CPU& parent_cpu, uint64_t flags, uint64_t stack_top,
     if (flags & BIFROST_CLONE_CHILD_CLEARTID) {
         gt->cpu.clear_child_tid = ctid_ptr;
     }
-    int child_tid = next_tid_.fetch_add(1);
-    // A shared-Binder process uses its host PID for the leader. In a PID
-    // namespace that can be a small number in our synthetic worker range.
-    // Never give a worker the leader's identity (TLS, futex and Binder users
-    // must be able to distinguish them).
-    if (child_tid == main_cpu_.tid) child_tid = next_tid_.fetch_add(1);
+    GuestThread* gtp = gt.get();
+    std::optional<ParkedThread> parked;
+    try { parked.emplace(gt->host_thread, [this, gtp] { thread_entry(this, gtp); }); }
+    catch (const std::system_error&) { return -1; }
+    const int child_tid = parked->tid();
     gt->cpu.tid = child_tid;
     gt->tid = child_tid;
     inherit_task_comm(parent_cpu.tid, child_tid);
@@ -459,22 +461,11 @@ int Emulator::spawn_thread(CPU& parent_cpu, uint64_t flags, uint64_t stack_top,
     // first spawn.
     if (jit_) frost_enter_multithreaded(*jit_.get());
     mark_guest_multithreaded_();
-    GuestThread* gtp = gt.get();
-    // Start the host thread and install its handle BEFORE publishing the
-    // GuestThread to threads_. std::thread's constructor starts the thread
-    // immediately, so the guest can run to completion and set `finished`
-    // before the handle assignment; publishing first let a concurrent
-    // reap_finished_threads()/kill_other_threads() observe (and join) a
-    // half-assigned std::thread — host-heap corruption. Installing the
-    // handle first means any published GuestThread is fully initialised.
+    // Publish the GuestThread to threads_ only once its host thread's handle is in place and the guest may run: a concurrent
+    // reap_finished_threads()/kill_other_threads() must never see (and join) a half-assigned std::thread.
     if (!debugger_->register_task(gtp->cpu, &parent_cpu)) return -1;
     alive_threads_.fetch_add(1);
-    try { gtp->host_thread = std::thread(thread_entry, this, gtp); }
-    catch (const std::system_error&) {
-        debugger_->exited(gtp->cpu, 1);
-        alive_threads_.fetch_sub(1);
-        return -1;
-    }
+    parked->run();
     {
         std::lock_guard<std::mutex> g(threads_mu_);
         threads_.push_back(std::move(gt));
@@ -547,6 +538,7 @@ void Emulator::group_exit(CPU& caller, int code, int signo) {
     bool expected = false;
     if (!group_exit_.compare_exchange_strong(expected, true, std::memory_order_acq_rel))
         return;  // another thread already ended the process
+    exit_robust_list(caller);
     debugger_->exited(caller, code, signo, true);
     g_guest_exit_signal.store(signo, std::memory_order_release);
     group_exit_code_.store(code, std::memory_order_release);
@@ -588,6 +580,7 @@ void Emulator::signal_exit(CPU& caller, int signo) {
     if (sys_dbg().process_trace || dbg().fault_trace)
         fprintf(stderr, "[guest-exit] tid=%d SIGKILL\n", caller.tid);
     g_guest_exit_signal.store(BIFROST_SIGKILL, std::memory_order_release);
+    exit_robust_list(caller);
     debugger_->exited(caller, 128 + BIFROST_SIGKILL, BIFROST_SIGKILL, true);
     std::fflush(nullptr);
     std::quick_exit(128 + BIFROST_SIGKILL);
@@ -1125,6 +1118,7 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
         int child_tid = static_cast<int>(getpid());
         parent_cpu.tid = child_tid;
         parent_cpu.is_fork_process = true;  // getpid() returns the host PID
+        parent_cpu.robust_list_head = parent_cpu.robust_list_len = 0;  // the parent's locks (copy_process)
         // fork(2): the child starts with no pending signals.
         parent_cpu.sigpending.store(0);
         parent_cpu.pending_head.store(parent_cpu.pending_tail.load());
@@ -1313,7 +1307,7 @@ uint64_t Emulator::call_on_scratch_cpu_(uint64_t fn, uint64_t tls, const int64_t
     scratch.copy_arch_state_from(main_cpu_);
     scratch.tpidr_el0 = tls;
     scratch.tpidrro_el0 = tls;
-    scratch.tid = next_tid_.fetch_add(1);
+    scratch.tid = new_callback_tid();
     scratch.is_fork_process = false;
     return call_guest_function(scratch, fn, args, n_args, nullptr, 0);
 }
@@ -1394,8 +1388,9 @@ uint64_t Emulator::spawn_sdl_thread(uint64_t fn, uint64_t data) {
     st->cpu.regs[30] = 0x1000;            // sentinel LR: RET here = thread done
     st->cpu.running = true;
     st->cpu.set_nzcv(0);
-    st->cpu.tid = next_tid_.fetch_add(1);
-    if (st->cpu.tid == main_cpu_.tid) st->cpu.tid = next_tid_.fetch_add(1);
+    SdlThread* stp = st.get();
+    ParkedThread parked(st->host_thread, [this, stp] { sdl_thread_entry(this, stp); });
+    st->cpu.tid = parked.tid();
     st->tid = static_cast<uint64_t>(st->cpu.tid);
     inherit_task_comm(vfs_.self_pid(), st->cpu.tid);
     // The whole mapping, guards included: this is what gets unmapped.
@@ -1412,11 +1407,7 @@ uint64_t Emulator::spawn_sdl_thread(uint64_t fn, uint64_t data) {
     if (jit_) frost_enter_multithreaded(*jit_.get());
     alive_threads_.fetch_add(1);
     mark_guest_multithreaded_();
-    SdlThread* stp = st.get();
-    // Start the host thread and install its handle BEFORE publishing to the
-    // map: std::thread's ctor starts the thread immediately, so a wait/
-    // detach/stop could otherwise observe a half-assigned std::thread.
-    stp->host_thread = std::thread(sdl_thread_entry, this, stp);
+    parked.run();
     {
         std::lock_guard<std::mutex> g(sdl_threads_mu_);
         sdl_threads_[handle] = std::move(st);

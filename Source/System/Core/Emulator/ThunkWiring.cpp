@@ -59,7 +59,7 @@ void Emulator::wire_thunk_glfw_cb_runner_() {
             cpu->tpidr_el0 = tls;
             cpu->tpidrro_el0 = tls;
         }
-        cpu->tid = next_tid_.fetch_add(1);
+        cpu->tid = new_callback_tid();
         if (jit_) frost_enter_multithreaded(*jit_.get());
         mark_guest_multithreaded_();
         return cpu;
@@ -237,7 +237,7 @@ void Emulator::wire_thunk_audio_runner_(bool linux_elf) {
                      if (!tls) return {};
                      cpu->tpidr_el0 = tls;
                      cpu->tpidrro_el0 = tls;
-                     cpu->tid = next_tid_.fetch_add(1);
+                     cpu->tid = new_callback_tid();
                      cpu->is_fork_process = false;
                      if (jit_) frost_enter_multithreaded(*jit_.get());
                      // This is the emulator's equivalent of creating a

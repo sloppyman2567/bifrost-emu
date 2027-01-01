@@ -10,6 +10,7 @@ bifrost-emu (2.8.0) UNRELEASED; urgency=medium
   * Tell a game that uses Play Games when its Google sign-in is cancelled.
   * Give a traced thread its own signal when the tracer exits.
   * Continue the tracer's own thread when another process has one with the same id, and report the end of traced threads.
+  * Give guest threads the kernel's thread ids, and release robust locks when their owner ends in any way.
   * Show Android apps Android's file owners, and keep them from listing or changing the folders with every app's data.
   * Give service processes the app's screen size, density and night mode.
   * Load the start Activity's class after the Application ran.

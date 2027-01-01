@@ -587,6 +587,8 @@ UNIT_TESTS=(
     "test_android_owners_no_jit|Scripts/Testing/test_android_owners.sh|--no-jit|20|test_android_owners: ALL PASS|HOST_JIT"
     # SIOCGIFCONF lists the network interfaces (ifconfig).
     "test_interface_list|Tests/Unit/test_interface_list.elf||10|test_interface_list: ALL PASS"
+    # Locks shared between processes, owners that end while they hold one, and thread ids and signals across processes.
+    "test_shared_locks|Tests/Unit/test_shared_locks.elf||60|ALL PASS"
     # Guest ptrace ownership, blocked-parent attach, regsets and stepping.
     "test_ptrace|Tests/Unit/test_ptrace.elf||30|ALL PASS"
     # exit_group / fatal default signals from any thread end the process;

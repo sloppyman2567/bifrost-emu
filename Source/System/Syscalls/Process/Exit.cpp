@@ -25,10 +25,12 @@ int64_t syscall_exit(Emulator& emu, CPU& cpu, uint64_t num) {
             // (Zenless Zone Zero's WebView load, 2026-11-06). Let the kernel
             // reclaim the child, as exit_group does.
             if (emu.host_fork_child() && emu.has_only_calling_thread()) {
+                emu.exit_robust_list(cpu);
                 emu.debugger().exited(cpu, static_cast<int>(a0), 0, true);
                 PersistentCache::flush_all();  // _exit skips the atexit flush
                 ::_exit(static_cast<int>(a0));
             }
+            emu.exit_robust_list(cpu);
             emu.debugger().exited(cpu, static_cast<int>(a0));
             // exit(2) ends only the calling thread. As in the kernel's mm_release, thread_entry then clears
             // clear_child_tid and wakes it, and that is the one word a joiner may wait on. Write nothing to the TLS
@@ -45,6 +47,7 @@ int64_t syscall_exit(Emulator& emu, CPU& cpu, uint64_t num) {
             // requests over the parent's display connection. Let the kernel
             // reclaim the child directly, as guest _exit requires.
             if (emu.host_fork_child()) {
+                emu.exit_robust_list(cpu);
                 emu.debugger().exited(cpu, static_cast<int>(a0), 0, true);
                 PersistentCache::flush_all();  // _exit skips the atexit flush
                 ::_exit(static_cast<int>(a0));

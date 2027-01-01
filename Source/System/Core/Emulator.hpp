@@ -255,6 +255,8 @@ public:
     // when a handler frame was set up on `current`. `info` (rt_sigqueueinfo)
     // carries the siginfo to deliver; the process-wide pending set keeps none.
     bool send_process_signal(CPU& current, int signo, const CPU::PendingSig* info = nullptr);
+    // For another thread of this process.
+    void queue_thread_signal(CPU& current, CPU& target, const CPU::PendingSig& info);
     // A POSIX timer's expiry, from its service thread. Returns the overrun it left on the queued signal.
     int send_timer_signal(const GuestTimers::Event& event, int id, int overrun);
     GuestTimers& timers() { return timers_; }
@@ -535,6 +537,15 @@ public:
     // kill_other_threads()/reap cannot free it while the caller uses it.
     // For the main thread the pointer aliases main_cpu_ (no-op deleter).
     std::shared_ptr<CPU> find_cpu_by_tid(int tid);
+    // An id for a CPU that runs guest callbacks on a host library's thread. Guest threads have the kernel's (spawn_thread).
+    int new_callback_tid();
+    // Wake waiters of the futex word at `addr`, in this process or, if the word is shared, in any.
+    long wake_futex(uint64_t addr, int count);
+    // Robust locks (RobustList.cpp). A thread that ends gives its own back. For a waiter: whether `value` names an owner that
+    // may be gone, and marking the lock FUTEX_OWNER_DIED if it is.
+    void exit_robust_list(CPU& cpu);
+    bool has_robust_owner(uint32_t value) const;
+    bool take_over_dead_owner(uint64_t addr, uint32_t value);
     // Interrupt a target's host I/O and its published futex wait after
     // queuing an unblocked guest signal. Delivery remains on the target CPU.
     void kick_cpu_wait(CPU& target);
@@ -656,7 +667,7 @@ private:
     std::vector<std::shared_ptr<GuestThread>> threads_;
     GuestTimers timers_{*this};
     std::mutex threads_mu_;
-    std::atomic<int> next_tid_{2};
+    std::atomic<unsigned> callback_tids_{0};  // see new_callback_tid
     std::atomic<int> alive_threads_{0};
     // Timed waits of a lone guest thread parked on a private word's host futex; a wake must reach them there.
     std::atomic<int> private_host_waiters_{0};
@@ -807,7 +818,7 @@ private:
     static Emulator* g_active_emu_;  // for host signal handler (single active emu)
     static void host_signal_handler(int signo);
     static void host_linux_signal_handler(int signo, siginfo_t* info, void* context);
-    void queue_host_signal(const CPU::PendingSig& signal);
+    void queue_host_signal(const CPU::PendingSig& signal, int thread = 0);  // `thread`: see HostSignal
     // Only actual Linux guest forks belong to this map. true preserves a zombie that
     // was already waitable before changing the current guest SIGCHLD action.
     std::mutex linux_children_mu_;

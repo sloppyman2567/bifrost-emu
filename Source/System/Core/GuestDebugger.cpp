@@ -42,6 +42,7 @@ struct Task {
     int stop_signal = 0, resume_signal = 0, wait_status = 0;
     uint64_t affinity = 0;
     bool executed = false;
+    bool robust = false;           // has a robust list that it has not walked (RobustList.cpp)
     int requested_signal = SIGSTOP;
     bool seized = false, interrupt = false;
     bool stop_again = false;       // PTRACE_INTERRUPT of a stopped task: it stops once more when it goes on
@@ -77,6 +78,10 @@ struct Shared {
     std::atomic<bool> affinity_used{false};
     Task tasks[kTasks];
     FileQuestion question;
+    // The latest threads that ended without walking their robust list and whose entry in `tasks` is used again.
+    struct DeadOwner { int tid, host_pid; };
+    std::array<DeadOwner, 256> dead_owners{};
+    unsigned dead_owner_count = 0;
 };
 struct Lock {
     pthread_mutex_t* mutex;
@@ -204,6 +209,7 @@ struct GuestDebugger::Impl {
         if (index == kTasks) return -1;
         if (index == shared->count) ++shared->count;
         auto& t = shared->tasks[index];
+        if (t.robust) shared->dead_owners[shared->dead_owner_count++ % shared->dead_owners.size()] = {t.tid, t.host_pid};
         // A finished CPU can still hold its fast-poll pointer until destruction.
         // Keep that atomic alive while reinitializing the mutex-protected payload.
         Task fresh;
@@ -211,46 +217,16 @@ struct GuestDebugger::Impl {
         memcpy(&t.pid, &fresh.pid, sizeof(Task) - offsetof(Task, pid));
         return static_cast<int>(index);
     }
+    // A task by its id, which is the kernel's for a worker too (spawn_thread). One that ended only if there is no other.
     Task* find(int tid) {
-        Task* found = nullptr; Task* dead = nullptr;
+        Task* dead = nullptr;
         for (unsigned i = 0; i < shared->count; ++i) {
             auto& t = shared->tasks[i];
             if (!t.state || t.tid != tid) continue;
-            if (t.state == kExited) { dead = &t; continue; }
-            // Process leaders are globally unique. Existing synthetic worker
-            // IDs can overlap after fork; refuse an ambiguous worker ID.
-            if (t.tid == t.pid) return &t;
-            if (found) return nullptr;
-            found = &t;
+            if (t.state != kExited) return &t;
+            dead = &t;
         }
-        return found ? found : dead;
-    }
-    // The task a tracer means: its own tracee. Another process of the family can have a worker with the same id.
-    Task* tracee(const CPU& cpu, int tid) {
-        for (unsigned i = 0; i < shared->count; ++i) {
-            auto& t = shared->tasks[i];
-            if (t.state && t.state != kExited && t.tid == tid && t.tracer == ::getpid() && t.tracer_slot == cpu.debug_slot) return &t;
-        }
-        return nullptr;
-    }
-    // The task to attach to. Of several workers with this id the one of a process that the caller traces already is meant, or of its
-    // parent or child, never its own.
-    Task* attachable(int tid) {
-        Task* best = nullptr;
-        int best_rank = -1;
-        bool tie = false;
-        for (unsigned i = 0; i < shared->count; ++i) {
-            auto& t = shared->tasks[i];
-            if (!t.state || t.state == kExited || t.tid != tid) continue;
-            if (t.tid == t.pid) return &t;
-            const bool traced = std::any_of(shared->tasks, shared->tasks + shared->count, [&](const Task& other) {
-                return other.host_pid == t.host_pid && other.state && other.state != kExited && other.tracer == ::getpid();
-            });
-            const int rank = t.host_pid == ::getpid() ? 0 : traced ? 4 : t.host_pid == ::getppid() ? 3 : t.parent == ::getpid() ? 2 : 1;
-            tie = rank == best_rank;
-            if (rank >= best_rank) { best = &t; best_rank = rank; }
-        }
-        return tie ? nullptr : best;
+        return dead;
     }
     bool selected(const Task& t, int selector) const {
         if (selector > 0) return t.tid == selector;
@@ -680,12 +656,11 @@ int64_t GuestDebugger::ptrace(CPU& cpu, uint64_t request, int tid, uint64_t addr
             return 0;
         }
         const bool attach = request == 16 /* ATTACH */ || request == 0x4206 /* SEIZE */;
-        t = attach ? d.attachable(tid) : d.tracee(cpu, tid);
-        if (!t) {
-            // A zombie can't be attached to.
-            const Task* ended = attach ? d.find(tid) : nullptr;
-            return ended && ended->tid == ended->pid && ::kill(ended->host_pid, 0) == 0 ? -EPERM : -ESRCH;
-        }
+        t = d.find(tid);
+        if (!t) return -ESRCH;
+        // A zombie can't be attached to.
+        if (t->state == kExited) return attach && t->tid == t->pid && ::kill(t->host_pid, 0) == 0 ? -EPERM : -ESRCH;
+        if (!attach && (t->tracer != ::getpid() || t->tracer_slot != cpu.debug_slot)) return -ESRCH;
         if (attach) {
             auto* self = d.own(cpu);
             if (t->host_pid == ::getpid() || t->tracer || !t->dumpable || t->uid != self->uid || t->gid != self->gid)
@@ -875,7 +850,7 @@ int GuestDebugger::host_thread(int tid) const {
             auto& d = *impl_; Lock lock(d.shared);
             for (unsigned i = 0; i < d.shared->count; ++i) {
                 const auto& t = d.shared->tasks[i];
-                if (t.tid != tid || t.state == kExited || (t.host_pid != ::getpid() && t.pid != tid)) continue;
+                if (t.tid != tid || t.state == kExited) continue;
                 if (t.host_tid) return t.host_tid;
                 starting = true;
             }
@@ -902,7 +877,7 @@ uint64_t GuestDebugger::affinity(const CPU& caller, int tid) const {
     Lock lock(d.shared);
     for (unsigned i = 0; i < d.shared->count; ++i) {
         const auto& t = d.shared->tasks[i];
-        if (t.state != kExited && t.tid == (tid ? tid : caller.tid) && (t.host_pid == ::getpid() || t.pid == t.tid)) return t.affinity;
+        if (t.state != kExited && t.tid == (tid ? tid : caller.tid)) return t.affinity;
     }
     return 0;
 }
@@ -910,7 +885,7 @@ bool GuestDebugger::set_affinity(const CPU& caller, int tid, uint64_t mask) {
     auto& d = *impl_; Lock lock(d.shared);
     for (unsigned i = 0; i < d.shared->count; ++i) {
         auto& t = d.shared->tasks[i];
-        if (t.state == kExited || t.tid != (tid ? tid : caller.tid) || (t.host_pid != ::getpid() && t.pid != t.tid)) continue;
+        if (t.state == kExited || t.tid != (tid ? tid : caller.tid)) continue;
         t.affinity = mask;
         d.shared->affinity_used.store(true);
         return true;
@@ -958,6 +933,29 @@ void GuestDebugger::reaped(int tid) {
         }
         if (t.host_pid == tid && !t.tracer) t.state = kExited;  // killed: it couldn't say so itself
     }
+}
+void GuestDebugger::set_robust(const CPU& cpu, bool robust) {
+    if (cpu.debug_slot < 0) return;
+    Lock lock(impl_->shared);
+    impl_->shared->tasks[cpu.debug_slot].robust = robust;
+}
+GuestDebugger::Owner GuestDebugger::robust_owner(int tid) const {
+    const Shared& shared = *impl_->shared;
+    int process = 0;
+    {
+        Lock lock(impl_->shared);
+        for (unsigned i = 0; i < shared.count; ++i) {
+            const auto& t = shared.tasks[i];
+            if (!t.state || t.tid != tid || !t.robust) continue;
+            process = t.host_pid;
+            if (t.state != kExited) break;
+        }
+        for (const auto& owner : shared.dead_owners)
+            if (!process && owner.tid == tid) process = owner.host_pid;
+    }
+    if (!process) return Owner::Unknown;
+    // A process that is ending can still have threads that run, and they may hold the lock until it is gone.
+    return dead_process(process) ? Owner::Dead : Owner::Alive;
 }
 GuestDebugger::WaitPoint GuestDebugger::wait_point(int selector) const {
     auto& d = *impl_;

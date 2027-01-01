@@ -10,25 +10,33 @@
 
 namespace arm64emu {
 
+struct HostSignal {
+    CPU::PendingSig signal{};
+    int thread = 0;  // tgkill(2) from another process: the thread it was sent to. 0: for the process
+};
+
 // Every host thread can be in a handler at once, and every guest thread takes signals. Handlers may not lock or allocate, so it is
 // all atomics. As on Linux, an ordinary signal that already waits is not queued again (signal(7)), and so none is ever dropped.
 class HostSignalQueue {
 public:
     static constexpr size_t CAPACITY = 64;  // power of two
     // False when a real-time signal found no room. Linux has such a limit too (RLIMIT_SIGPENDING), a higher one.
-    bool push(const CPU::PendingSig& signal) {
+    bool push(const HostSignal& sent) {
+        const CPU::PendingSig& signal = sent.signal;
         // The children of a host library end with SIGCHLD as well, and the reader tells them apart by pid: keep each one.
         // With no room left, the guest finds one waiting anyway.
-        if (signal.signo == CHILD) { (void)children_.push(signal); return true; }
-        if (signal.signo >= FIRST_REALTIME) return realtime_.push(signal);
+        if (signal.signo == CHILD) { (void)children_.push(sent); return true; }
+        // One for a thread doesn't stand in for the same signal to another thread, so each gets a place, if there is one.
+        if (signal.signo >= FIRST_REALTIME) return realtime_.push(sent);
+        if (sent.thread && realtime_.push(sent)) return true;
         const uint32_t bit = 1u << signal.signo;
         if (taken_.fetch_or(bit, std::memory_order_acquire) & bit) return true;
-        ordinary_[signal.signo] = signal;
+        ordinary_[signal.signo] = sent;
         ready_.fetch_or(bit, std::memory_order_release);
         return true;
     }
     // Takes one signal, the ordinary ones first and by number, as Linux does. False when none waits.
-    bool pop(CPU::PendingSig& out) {
+    bool pop(HostSignal& out) {
         while (const uint32_t ready = ready_.load(std::memory_order_acquire)) {
             const uint32_t bit = ready & -ready;
             if (!(ready_.fetch_and(~bit, std::memory_order_acq_rel) & bit)) continue;  // another thread took it
@@ -59,7 +67,7 @@ private:
             head_.store(0, std::memory_order_relaxed);
             tail_.store(0, std::memory_order_relaxed);
         }
-        bool push(const CPU::PendingSig& signal) {
+        bool push(const HostSignal& signal) {
             size_t pos = tail_.load(std::memory_order_relaxed);
             for (;;) {
                 Cell& cell = cells_[pos & (CAPACITY - 1)];
@@ -72,7 +80,7 @@ private:
                 return true;
             }
         }
-        bool pop(CPU::PendingSig& out) {
+        bool pop(HostSignal& out) {
             size_t pos = head_.load(std::memory_order_relaxed);
             for (;;) {
                 Cell& cell = cells_[pos & (CAPACITY - 1)];
@@ -87,12 +95,12 @@ private:
         }
 
     private:
-        struct Cell { std::atomic<size_t> seq{0}; CPU::PendingSig signal{}; };
+        struct Cell { std::atomic<size_t> seq{0}; HostSignal signal{}; };
         std::array<Cell, CAPACITY> cells_;
         std::atomic<size_t> head_{0}, tail_{0};
     };
     std::atomic<uint32_t> taken_{0}, ready_{0};  // bit N is signal N: its place is in use, and may be read
-    std::array<CPU::PendingSig, FIRST_REALTIME> ordinary_{};
+    std::array<HostSignal, FIRST_REALTIME> ordinary_{};
     Ring children_, realtime_;
 };
 

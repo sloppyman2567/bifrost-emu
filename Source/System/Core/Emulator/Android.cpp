@@ -76,7 +76,7 @@ void Emulator::load_android_activity(const std::string& path,
         brk_start_ = brk_;
     }
     mem_.map_range(0, 4096);
-    main_cpu_.tid = vfs_.self_pid(); next_tid_ = 2;
+    main_cpu_.tid = vfs_.self_pid();
     main_cpu_.set_tid_address_ptr = 0;
     main_cpu_.pc = 0;
     main_cpu_.running = false;

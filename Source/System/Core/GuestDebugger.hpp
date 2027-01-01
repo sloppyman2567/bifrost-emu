@@ -33,6 +33,10 @@ public:
     void exec(CPU& cpu);
     void set_dumpable(int value);
     bool traced(const CPU& cpu) const;  // a thread of this process
+    // Robust locks (RobustList.cpp): whether the thread has a list to walk when it ends, and what became of a lock's owner.
+    void set_robust(const CPU& cpu, bool robust);
+    enum class Owner { Unknown, Alive, Dead };  // Unknown: not a thread of the fork family with such a list
+    Owner robust_owner(int tid) const;
     bool has_tracees(int selector) const;
     // Guest processes of this fork family by pid: those in process group `pgid`, or all of them for -1.
     std::vector<int> group_members(int pgid) const;

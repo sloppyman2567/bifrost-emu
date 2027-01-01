@@ -1053,7 +1053,8 @@ void Emulator::host_linux_signal_handler(int signo, siginfo_t* info, void* conte
     }
     if (signo == BIFROST_SIGCHLD)
         g_active_emu_->linux_child_exit_pending_.store(true, std::memory_order_release);
-    g_active_emu_->queue_host_signal(signal);
+    // For one thread, which the kernel has run this handler on. Its id is the guest's too.
+    g_active_emu_->queue_host_signal(signal, signal.si_code == SI_TKILL ? static_cast<int>(::syscall(SYS_gettid)) : 0);
     // Linux may pick any thread that doesn't block the signal. If it isn't one of the guest's, wake the main one: it may be
     // waiting in the kernel. A forked child's only guest thread is the process's first.
     if (!interrupt_blocking_syscall(context)) {
@@ -1064,8 +1065,8 @@ void Emulator::host_linux_signal_handler(int signo, siginfo_t* info, void* conte
     }
     errno = saved_errno;
 }
-void Emulator::queue_host_signal(const CPU::PendingSig& signal) {
-    if (!host_signal_queue_.push(signal)) {
+void Emulator::queue_host_signal(const CPU::PendingSig& signal, int thread) {
+    if (!host_signal_queue_.push({signal, thread})) {
         if (signal_trace_enabled()) {  // write() is async-signal-safe
             const char msg[] = "[signal] no room for a real-time host signal: dropped\n";
             write(2, msg, sizeof(msg) - 1);
@@ -1291,8 +1292,9 @@ bool Emulator::drain_host_signals(CPU& cpu) {
         std::lock_guard<std::mutex> lk(linux_children_mu_);
         if (linux_autoreaps_children()) sweep_linux_children_locked(true);
     }
-    CPU::PendingSig signal{};
-    while (host_signal_queue_.pop(signal)) {
+    HostSignal sent{};
+    while (host_signal_queue_.pop(sent)) {
+        const CPU::PendingSig& signal = sent.signal;
         const int sig = signal.signo;
         if (trace) {
             // fprintf is safe here — we're in the run loop, not a signal handler.
@@ -1321,6 +1323,16 @@ bool Emulator::drain_host_signals(CPU& cpu) {
         // is silently dropped and the shell stays blocked on read().
         if (sig == BIFROST_SIGINT && act && act->handler == 1) {
             cpu.sigint_ignored = true;
+        }
+        if (sent.thread && sent.thread != cpu.tid) {
+            if (const auto target = find_cpu_by_tid(sent.thread)) {
+                queue_thread_signal(cpu, *target, signal);
+                continue;
+            }
+        } else if (sent.thread && SignalTable::is_blocked(cpu, sig)) {
+            if (!cpu.push_pending(signal, true)) cpu.sigpending.fetch_or(sig_bit(sig));
+            refresh_signalfds();
+            continue;
         }
         // A host kill is process-directed: the draining thread may block
         // it while another thread, or a sigwait, should receive it.
@@ -1374,16 +1386,20 @@ bool Emulator::send_process_signal(CPU& current, int signo, const CPU::PendingSi
             shared_sigpending_.fetch_or(bit, std::memory_order_acq_rel);
         }
     }
-    if (!target) { refresh_signalfds(); return false; }
-    if (signal_kills_process(*this, *target, signo)) {
-        signal_exit(current, signo);
-        return false;
-    }
-    if (!target->push_pending(*info, true))
-        target->sigpending.fetch_or(sig_bit(signo));
-    refresh_signalfds();
-    kick_cpu_wait(*target);
+    if (target) queue_thread_signal(current, *target, *info);
+    else refresh_signalfds();
     return false;
+}
+// For another thread of this process, which takes it at its next check: only a CPU's own thread may change its state.
+void Emulator::queue_thread_signal(CPU& current, CPU& target, const CPU::PendingSig& info) {
+    if (signal_kills_process(*this, target, info.signo)) {
+        signal_exit(current, info.signo);
+        return;
+    }
+    // Without room the signal is still recorded, but loses its siginfo.
+    if (!target.push_pending(info, true)) target.sigpending.fetch_or(sig_bit(info.signo));
+    refresh_signalfds();
+    if (!SignalTable::is_blocked(target, info.signo)) kick_cpu_wait(target);
 }
 // ── handle_eintr ───────────────────────────────────────────────────────
 // Called by blocking syscall handlers after a host syscall returns -EINTR.

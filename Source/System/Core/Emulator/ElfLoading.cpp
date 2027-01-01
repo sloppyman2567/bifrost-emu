@@ -1233,7 +1233,6 @@ void Emulator::load_initial_elf(const std::string& path, std::vector<std::string
     main_cpu_.pc = entry_;
     main_cpu_.running = true;
     main_cpu_.tid = vfs_.self_pid();  // A process leader's TID equals its PID.
-    next_tid_ = 2;
     main_cpu_.set_tid_address_ptr = 0;
 }
 }  // namespace arm64emu

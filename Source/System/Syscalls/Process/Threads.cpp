@@ -132,15 +132,6 @@ static std::string bt_sym(Emulator& emu, uint64_t addr) {
              (unsigned long long)(addr - obj->base_addr));
     return std::string(buf);
 }
-// Helper: walk a thread's robust futex list and mark each held futex as
-// FUTEX_OWNER_DIED, then wake waiters. Called on thread exit. Mirrors
-// the kernel's exit_robust_list() (kernel/futex.c). Best-effort: if a
-// pointer read fails (unmapped), we stop walking.
-//
-// NOTE: This logic is inlined in thread_entry() (Source/System/Core/Threads.cpp)
-// to avoid cross-TU coupling. The set_robust_list/get_robust_list syscalls
-// below just store/retrieve the head pointer; the actual list walk happens
-// at thread exit.
 int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
     uint64_t a0 = cpu.regs[0], a1 = cpu.regs[1], a2 = cpu.regs[2];
     uint64_t a3 = cpu.regs[3], a4 = cpu.regs[4], a5 = cpu.regs[5];
@@ -353,7 +344,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
             uint64_t timeout_ptr = a3;
             uint64_t uaddr2 = a4;
             uint32_t val3 = static_cast<uint32_t>(a5);
-            // Mask out private flag — we treat all futexes as private.
+            // Mask out the private flag: whether a word is shared is a matter of its page (shared_futex_word).
             // Also mask out FUTEX_CLOCK_REALTIME (0x100) which selects
             // CLOCK_REALTIME for FUTEX_WAIT_BITSET. Without masking it,
             // FUTEX_WAIT_BITSET | FUTEX_CLOCK_REALTIME (= 0x109) falls
@@ -362,6 +353,15 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
             op &= ~0x80;  // FUTEX_PRIVATE_FLAG
             op &= ~0x100; // FUTEX_CLOCK_REALTIME
             bool clock_realtime = (static_cast<uint32_t>(a1) & 0x100) != 0;
+            // In the order of the kernel's checks: the timeout, the bit set, the address.
+            if ((op == 0 || op == 9) && timeout_ptr) {
+                int64_t sec, nsec;
+                try { sec = mem_.load<int64_t>(timeout_ptr); nsec = mem_.load<int64_t>(timeout_ptr + 8); }
+                catch (const EmuError&) { ret_err(EFAULT); return 0; }
+                if (sec < 0 || nsec < 0 || nsec >= 1000000000) { ret_err(EINVAL); return 0; }
+            }
+            if ((op == 9 || op == 10) && !val3) { ret_err(EINVAL); return 0; }
+            if (op <= 10 && uaddr % sizeof(uint32_t)) { ret_err(EINVAL); return 0; }
             switch (op) {
                 case 0:  // FUTEX_WAIT
                 case 9:  // FUTEX_WAIT_BITSET
@@ -421,23 +421,52 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                             : FUTEX_WAIT);
                         const auto start = std::chrono::steady_clock::now();
                         const struct timespec whole = timeout_ts;
+                        // An owner that is killed can't give its lock back or wake anyone: look for it now and then.
+                        constexpr auto kOwnerCheck = std::chrono::milliseconds(50);
+                        const bool watch_owner = !private_flag && emu.has_robust_owner(val);
                         int error;
                         for (;;) {
+                            if (watch_owner && emu.take_over_dead_owner(uaddr, val)) { error = EAGAIN; break; }  // the word changed
                             if (cpu.has_unblocked_pending_signals()) {
                                 ret_err(EINTR);
                                 if (interrupted_wait()) return 0;
                             }
                             if (private_flag) emu.private_host_waiters_.fetch_add(1);
-                            const long r = blocking_syscall(SYS_futex, host_word, host_op, val, timeout_host,
-                                                            nullptr, val3 ? val3 : ~0u);
+                            const uint32_t bits = op == 9 ? val3 : ~0u;
+                            long r;
+                            bool looking = false;
+                            if (watch_owner) {
+                                // Up to the next look, or to the end of the guest's own timeout if that comes first.
+                                auto left = std::chrono::nanoseconds(kOwnerCheck);
+                                if (timeout_host) {
+                                    struct timespec now{};
+                                    if (absolute) ::clock_gettime(clock_realtime ? CLOCK_REALTIME : CLOCK_MONOTONIC, &now);
+                                    // More than a day is as good as no end here, and does not overflow below.
+                                    const auto rest = std::chrono::seconds(std::min<int64_t>(timeout_ts.tv_sec - now.tv_sec, 86400)) +
+                                                      std::chrono::nanoseconds(timeout_ts.tv_nsec - now.tv_nsec);
+                                    const auto waited = absolute ? std::chrono::nanoseconds(0) : std::chrono::steady_clock::now() - start;
+                                    left = std::min<std::chrono::nanoseconds>(left, rest - waited);
+                                }
+                                looking = left == kOwnerCheck;
+                                const auto until = std::max<int64_t>(0, left.count()) + [] {
+                                    struct timespec now;
+                                    ::clock_gettime(CLOCK_MONOTONIC, &now);
+                                    return now.tv_sec * int64_t{1000000000} + now.tv_nsec;
+                                }();
+                                const struct timespec next{static_cast<time_t>(until / 1000000000), static_cast<long>(until % 1000000000)};
+                                r = blocking_syscall(SYS_futex, host_word, FUTEX_WAIT_BITSET, val, &next, nullptr, bits);
+                            } else {
+                                r = blocking_syscall(SYS_futex, host_word, host_op, val, timeout_host, nullptr, bits);
+                            }
                             error = r < 0 ? errno : 0;
+                            if (looking && error == ETIMEDOUT) continue;
                             if (private_flag) emu.private_host_waiters_.fetch_sub(1);
                             if (error != EINTR) break;
                             // A forwarded host signal is still in the host queue, a kicked one on this CPU.
                             ret_err(EINTR);
                             if (interrupted_wait()) return 0;
                             // Nothing for the guest: wait for the rest of the time. A 0 would tell it that it was woken.
-                            if (timeout_host && !absolute) {
+                            if (timeout_host && !absolute && !watch_owner) {
                                 const auto left = std::chrono::seconds(whole.tv_sec) + std::chrono::nanoseconds(whole.tv_nsec) -
                                                   (std::chrono::steady_clock::now() - start);
                                 const auto ns = std::max<int64_t>(0, std::chrono::duration_cast<std::chrono::nanoseconds>(left).count());
@@ -586,9 +615,6 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                             }
                         }
                     }
-                    // FUTEX_WAIT_BITSET with bitset=0 is invalid per the
-                    // kernel, but we treat it as a normal WAIT for
-                    // robustness (the guest shouldn't pass 0).
                     if (timeout_ptr == 0) {
                         return finish_wait(wait_until(std::nullopt));
                     } else {
@@ -625,15 +651,8 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                                 // monotonic clock, then wait_for.
                                 struct timespec now_ts;
                                 ::clock_gettime(CLOCK_MONOTONIC, &now_ts);
-                                // tv_sec is signed: negative = past deadline.
                                 // Cap huge sec before *1e9 (2^63/1e9).
-                                int64_t s_sec = static_cast<int64_t>(sec);
-                                if (s_sec < 0) {
-                                    slot->waiters--;
-                                    ret_wait(ETIMEDOUT);
-                                    return 0;
-                                }
-                                if ((uint64_t)s_sec >= 9223372036ULL) {
+                                if (sec >= 9223372036ULL) {
                                     return finish_wait(wait_until(std::nullopt));
                                 }
                                 int64_t now_ns = (int64_t)now_ts.tv_sec * 1000000000LL + now_ts.tv_nsec;
@@ -674,12 +693,14 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                     // lock-free read can see 0 just before the
                     // increment lands, skip the notify, and leave the
                     // waiter sleeping forever. Correctness over ~50ns.
+                    // Only a call for a shared word looks at the page (get_futex_key).
+                    if (!(a1 & 0x80) && !mem_.is_mapped(Memory::untagged_address(uaddr), sizeof(uint32_t))) { ret_err(EFAULT); return 0; }
                     if (volatile uint32_t* shared = shared_futex_word(uaddr)) {
                         const int count = static_cast<int>(val);
                         if (count <= 0) { ret_host(0); return 0; }
                         const long r = ::syscall(SYS_futex, shared,
                                                  op == 10 ? FUTEX_WAKE_BITSET : FUTEX_WAKE, count,
-                                                 nullptr, nullptr, val3 ? val3 : ~0u);
+                                                 nullptr, nullptr, val3);
                         if (r < 0) ret_err(errno); else ret_host(static_cast<uint64_t>(r));
                         return 0;
                     }
@@ -697,7 +718,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                                 (unsigned long long)cpu.regs[30]);
                     }
                     const long host_woken = wake_private_host_waiters(
-                        uaddr, op == 10 ? FUTEX_WAKE_BITSET_PRIVATE : FUTEX_WAKE_PRIVATE, to_wake, val3 ? val3 : ~0u);
+                        uaddr, op == 10 ? FUTEX_WAKE_BITSET_PRIVATE : FUTEX_WAKE_PRIVATE, to_wake, val3);
                     // There are waiters — notify (lock already held).
                     if (slot->waiters == 0) {
                         ret_host(host_woken);
@@ -879,152 +900,68 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
             return 0;
         }
         case 99: { // set_robust_list(head, len)
-            // Record the head of this thread's robust futex list. On
-            // thread exit, we walk the list and mark each held futex as
-            // FUTEX_OWNER_DIED (see exit_robust_list above).
+            // The head of this thread's list of robust locks (RobustList.cpp).
+            if (a1 != 24 /* sizeof(struct robust_list_head) */) { ret_err(EINVAL); return 0; }
             cpu.robust_list_head = a0;
             cpu.robust_list_len  = a1;
-            // Validate len — must be sizeof(struct robust_list_head) = 24.
-            // Some kernels are stricter; we accept any value for forward
-            // compat.
+            emu.debugger().set_robust(cpu, a0 != 0);
             ret_host(0);
             return 0;
         }
         case 100: { // get_robust_list(pid, head_ptr, len_ptr)
-            // Return the robust list head for `pid` (0 = current thread).
-            // We only support querying the current thread (pid 0 or the
-            // caller's TID); other threads' lists are not exposed.
-            int pid = static_cast<int>(a0);
-            if (pid != 0 && pid != cpu.tid) {
-                ret_err(EPERM);  // can't query other threads' robust lists
-                return 0;
-            }
+            // Any thread of this process. Linux also tells a tracer about other processes.
+            const int tid = static_cast<int>(a0);
+            const auto other = tid && tid != cpu.tid ? emu.find_cpu_by_tid(tid) : nullptr;
+            if (tid && tid != cpu.tid && !other) { ret_err(::kill(tid, 0) < 0 && errno == ESRCH ? ESRCH : EPERM); return 0; }
+            const CPU& of = other ? *other : cpu;
             if (a1 != 0) {
-                try { mem_.store<uint64_t>(a1, cpu.robust_list_head); }
+                try { mem_.store<uint64_t>(a1, of.robust_list_head); }
                 catch (...) { ret_err(EFAULT); return 0; }
             }
             if (a2 != 0) {
-                try { mem_.store<uint64_t>(a2, cpu.robust_list_len); }
+                try { mem_.store<uint64_t>(a2, 24); }
                 catch (...) { ret_err(EFAULT); return 0; }
             }
             ret_host(0);
             return 0;
         }
-        case 131: { // tgkill(tgid, tid, sig) — send signal to specific thread
-            // Deliver the signal to the target thread. If the target is
-            // the current thread, deliver directly. If it's another
-            // thread, we queue the signal for delivery at the target's
-            // next syscall boundary or signal-drain point.
-            int tgid = static_cast<int>(a0);
-            int tid  = static_cast<int>(a1);
-            int sig  = static_cast<int>(a2);
-            // Threads are found by tid alone: `tgid` is only checked for being one.
-            if (tgid <= 0 || tid <= 0) { ret_err(EINVAL); return 0; }
-            if (sig == 0) {
-                // Signal 0 asks whether the thread is there.
-                if (tid != cpu.tid && !emu.find_cpu_by_tid(tid) && ::kill(tid, 0) < 0 && errno == ESRCH) { ret_err(ESRCH); return 0; }
-                ret_host(0);
-                return 0;
-            }
-            if (sig < 1 || sig > MAX_SIGNAL) {
-                ret_err(EINVAL);
-                return 0;
-            }
-            if (tid == cpu.tid) {
-                // Self-delivery. A handler frame is built on this CPU right away, saving x0 as
-                // the syscall's return value and loading x0 = signo: write the return value
-                // first and leave x0 alone afterwards (writing it after left x0 = 0 for the
-                // handler and restored the first argument as the result).
-                ret_host(0);
-                const CPU::PendingSig pending{sig, SI_TKILL_EMU, 0,
-                    emu.vfs().process_ids().pid, emu.vfs().process_uid()};
-                if (SignalTable::is_blocked(cpu, sig)) {
-                    if (!cpu.push_pending(pending, true)) cpu.sigpending.fetch_or(1ULL << (sig - 1));
-                } else {
-                    const CPU::PendingSig* previous = cpu.active_siginfo;
-                    cpu.active_siginfo = &pending;
-                    deliver_signal(emu, cpu, signals_, sig, SI_TKILL_EMU, 0);
-                    cpu.active_siginfo = previous;
-                }
-                emu.refresh_signalfds();
-                return 0;
-            } else {
-                // Cross-thread delivery: push onto the target CPU's
-                // pending queue. The target's run loop drains it at the
-                // next 4K-instruction boundary (drain_pending_signals).
-                //
-                // directly on the target CPU while the target's host
-                // thread was concurrently executing on it — a textbook
-                // data race (regs/pc/sp/sigmask/sigpending mutated under
-                // the target's feet). Now we queue and let the target
-                // drain itself, matching the kernel's per-task
-                // task->pending queue semantics.
-                auto target = emu.find_cpu_by_tid(tid);
-                if (target && signal_kills_process(emu, *target, sig)) {
-                    emu.signal_exit(cpu, sig);
-                } else if (target) {
-                    const CPU::PendingSig pending{sig, SI_TKILL_EMU, 0,
-                        emu.vfs().process_ids().pid, emu.vfs().process_uid()};
-                    if (!target->push_pending(pending, true)) {
-                        // Queue full — fall back to setting the bit in
-                        // sigpending so the signal isn't lost. The
-                        // bit-based delivery path in deliver_pending_signals
-                        // will pick it up. (This matches kernel behavior
-                        // when task->pending is full — the signal is
-                        // recorded in sigpending but loses siginfo.)
-                        target->sigpending.fetch_or(1ULL << (sig - 1));
-                    }
-                    emu.refresh_signalfds();
-                    if (!(target->sigmask.load() & (1ULL << (sig - 1))))
-                        emu.kick_cpu_wait(*target);
-                } else {
-                    // Target thread doesn't exist — ESRCH.
-                    ret_err(ESRCH);
-                    return 0;
-                }
-            }
-            ret_host(0);
-            return 0;
-        }
+        case 131:   // tgkill(tgid, tid, sig)
         case 130: { // tkill(tid, sig)
-            int tid = static_cast<int>(a0);
-            int sig = static_cast<int>(a1);
-            if (sig == 0) { ret_host(0); return 0; }
-            if (sig < 1 || sig > MAX_SIGNAL) { ret_err(EINVAL); return 0; }
-            if (tid == cpu.tid || tid == 0) {
-                ret_host(0);  // before delivery, as in tgkill: the handler frame saves x0
-                const CPU::PendingSig pending{sig, SI_TKILL_EMU, 0,
-                    emu.vfs().process_ids().pid, emu.vfs().process_uid()};
-                if (SignalTable::is_blocked(cpu, sig)) {
-                    if (!cpu.push_pending(pending, true)) cpu.sigpending.fetch_or(1ULL << (sig - 1));
-                } else {
-                    const CPU::PendingSig* previous = cpu.active_siginfo;
-                    cpu.active_siginfo = &pending;
-                    deliver_signal(emu, cpu, signals_, sig, SI_TKILL_EMU, 0);
-                    cpu.active_siginfo = previous;
-                }
-                emu.refresh_signalfds();
+            const bool any_process = num == 130;
+            const int self = emu.vfs().process_ids().pid;
+            const int tid = static_cast<int>(any_process ? a0 : a1);
+            const int sig = static_cast<int>(any_process ? a1 : a2);
+            const int tgid = any_process ? 0 : static_cast<int>(a0);
+            if (tid <= 0 || (!any_process && tgid <= 0) || sig < 0 || sig > MAX_SIGNAL) { ret_err(EINVAL); return 0; }
+            const bool own_process = any_process || tgid == self || tgid == static_cast<int>(::getpid());
+            const bool caller = own_process && tid == cpu.tid;
+            const auto target = own_process && !caller ? emu.find_cpu_by_tid(tid) : nullptr;
+            if (!caller && !target) {
+                if (own_process && !any_process) { ret_err(ESRCH); return 0; }
+                // A thread of another process: the ids are the kernel's, and it sends the signal there (host_linux_signal_handler).
+                if (tid == 1 || tgid == 1) { ret_err(EPERM); return 0; }  // the host's init, as kill()
+                const long r = any_process ? ::syscall(SYS_tkill, tid, sig) : ::syscall(SYS_tgkill, tgid, tid, sig);
+                if (r < 0) ret_errno(); else ret_host(0);
                 return 0;
-            } else {
-                // Cross-thread: queue on target (see tgkill above).
-                auto target = emu.find_cpu_by_tid(tid);
-                if (target && signal_kills_process(emu, *target, sig)) {
-                    emu.signal_exit(cpu, sig);
-                } else if (target) {
-                    const CPU::PendingSig pending{sig, SI_TKILL_EMU, 0,
-                        emu.vfs().process_ids().pid, emu.vfs().process_uid()};
-                    if (!target->push_pending(pending, true)) {
-                        target->sigpending.fetch_or(1ULL << (sig - 1));
-                    }
-                    emu.refresh_signalfds();
-                    if (!(target->sigmask.load() & (1ULL << (sig - 1))))
-                        emu.kick_cpu_wait(*target);
-                } else {
-                    ret_err(ESRCH);
-                    return 0;
-                }
             }
+            // The handler frame of a signal to the caller is built on this CPU right away: it saves x0 as this call's result and
+            // sets x0 to the signal. Write the result first and leave x0 alone afterwards.
             ret_host(0);
+            if (sig == 0) return 0;  // asks whether the thread is there
+            const CPU::PendingSig pending{sig, SI_TKILL_EMU, 0, self, emu.vfs().process_uid()};
+            if (target) {
+                emu.queue_thread_signal(cpu, *target, pending);
+                return 0;
+            }
+            if (SignalTable::is_blocked(cpu, sig)) {
+                if (!cpu.push_pending(pending, true)) cpu.sigpending.fetch_or(1ULL << (sig - 1));
+            } else {
+                const CPU::PendingSig* previous = cpu.active_siginfo;
+                cpu.active_siginfo = &pending;
+                deliver_signal(emu, cpu, signals_, sig, SI_TKILL_EMU, 0);
+                cpu.active_siginfo = previous;
+            }
+            emu.refresh_signalfds();
             return 0;
         }
         case 129: { // kill(pid, sig)

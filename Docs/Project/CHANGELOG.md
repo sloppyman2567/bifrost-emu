@@ -39,6 +39,9 @@ Many of the Android fixes here come from **frostlinuxdev**, who makes the Nadare
 - **Games that debug themselves no longer crash or freeze at random.** Some games start a second process that watches them. When it ended, Bifrost could mix
   up two signals and end the game, as in Umamusume a few seconds after the start. While it ran, one of the game's threads could stay stopped for good,
   and each pause of the game's threads took much longer than it should.
+- **Programs that share data between processes no longer trip over each other.** Two processes could hold the same lock at the same time, which can
+  damage what they share. When a process was closed or crashed while it held a lock, the others waited for it forever. Now each lock has one
+  owner, and the next one in line gets it when the owner is gone.
 - A build without SDL2 has OpenGL again.
 
 ## [2.7.0] — Faster sound, picture and encryption code, games with data files, and time played (2026-12-30)

@@ -98,13 +98,21 @@
   pid to the host. A parent registers its child during the fork (`fork_return`), before anyone can look for it. The Android
   runtime keeps its fixed answers (setpgid 0, setsid EPERM, group kills are "self"): its supervisor ends an app by its group.
   `test_process_groups` covers it.
-- A worker thread's id is unique in its process only: another process of the fork family can have a thread with the same id. A ptrace request
-  names the caller's own tracee (`Impl::tracee`), and an attach prefers a process the caller traces already, then its parent or child
-  (`Impl::attachable`); `Impl::find` refuses an ambiguous id, which left a stopped thread stopped for good. A stop rings the futex words of
-  the threads that wait for it (`Task::bell`, `Task::events`), and `Shared::epoch` only serves waits that name no task. The host kernel reports
-  only the end of a child process, so the end of a traced thread, or of a process that isn't the tracer's child, comes from the shared table.
-  Not done: PTRACE_SYSCALL, the fork, clone, exec and exit event options (EINVAL), PTRACE_LISTEN, stopping a process's other threads in a
-  group stop. `test_ptrace` also builds natively: check a new expectation on the host first.
+- A guest thread's id is the kernel's id of its host thread (`ParkedThread` in `Core/Threads.cpp` starts the host thread first and holds it until
+  the guest thread is set up). Never number threads per process: a lock in shared memory names its owner by this id, and tgkill, tkill,
+  ptrace and the scheduling calls name threads of other processes by it. A CPU that runs callbacks on a host library's thread gets
+  an id above the kernel's range (`new_callback_tid`). A signal that another process sends to one thread keeps its target through
+  `HostSignalQueue` (`HostSignal::thread`).
+- Robust locks are in `Core/RobustList.cpp`. A thread that ends by exit, a fatal signal, exec or its caller's exit_group walks its own list. A
+  process that is killed, or ends while other threads hold locks, can't: a waiter on a shared word that names a thread of the fork family with
+  a robust list (`GuestDebugger::robust_owner`) looks every 50 ms whether that process is gone, and marks the lock FUTEX_OWNER_DIED itself.
+  Until somebody waits, `trylock` on such a lock still says EBUSY; Linux says EOWNERDEAD at once. An owner outside the fork family isn't
+  recognised. Not done: priority-inheritance futexes (ENOSYS), get_robust_list of another process (EPERM). `test_shared_locks` covers it and
+  also builds natively: check a new expectation on the host first.
+- A ptrace stop rings the futex words of the threads that wait for it (`Task::bell`, `Task::events`), and `Shared::epoch` only serves waits
+  that name no task. The host kernel reports only the end of a child process, so the end of a traced thread, or of a process that isn't the
+  tracer's child, comes from the shared table. Not done: PTRACE_SYSCALL, the fork, clone, exec and exit event options (EINVAL),
+  PTRACE_LISTEN, stopping a process's other threads in a group stop. `test_ptrace` also builds natively.
 - Scheduling calls, `setpriority` and `ioprio_*` of Linux programs go to the host kernel for the named guest threads
   (`GuestDebugger::host_thread(s)`), never for a host group or user. A CPU mask is remembered per thread but not enforced: the
   guest's CPUs aren't the host's. Android apps are told yes to everything (`android_scheduling`): a phone grants them priorities a
