@@ -1,7 +1,45 @@
-// dispatch() stage 3: typed legacy GL, float/double returns and the AAPCS64
-// floating-point argument paths (double-only, float-only, mixed int+float).
+// dispatch() stage 3: typed legacy GL and calls with floating-point arguments or results.
 #include "System/Graphics/Thunks/GraphicThunk/GraphicThunkInternal.hpp"
 namespace arm64emu {
+namespace {
+// AAPCS64 and the SysV x86-64 ABI both number integer and SIMD argument registers separately, so where the floats stand among the
+// integers does not matter, and one prototype fits every call. A SIMD register is passed on with all its 64 bits: the callee reads a float
+// or a double out of it. What has no register goes on the stack in the order of the parameters, in 8-byte slots on both sides.
+struct FloatCall {
+    static constexpr int kInts = 6, kFloats = 8, kStack = 8;  // glcoverage.py makes no row that needs more stack
+    uint64_t ints[kInts] = {};
+    double floats[kFloats] = {};
+    uint64_t stack[kStack] = {};
+
+    // `integers`: the integer and pointer arguments if they were translated already, else they are the guest's own.
+    FloatCall(const char* shape, const CPU& cpu, Memory* mem, const uint64_t* integers) {
+        int n_int = 0, n_float = 0, n_stack = 0, guest_stack = 0;
+        for (const char* kind = shape; *kind; ++kind) {
+            const bool simd = *kind == 'f' || *kind == 'd';
+            const int index = simd ? n_float++ : n_int++;
+            uint64_t value = 0;
+            if (!simd && integers) value = integers[index];
+            else if (index < 8) value = simd ? cpu.v[index].lo : cpu.regs[index];
+            else if (mem) mem->read(cpu.sp + 8ull * static_cast<uint64_t>(guest_stack++), &value, sizeof(value));
+            if (simd && index < kFloats) std::memcpy(&floats[index], &value, sizeof(value));
+            else if (!simd && index < kInts) ints[index] = value;
+            else if (n_stack < kStack) stack[n_stack++] = value;
+        }
+    }
+    template <typename Result>
+    Result call(void* fn) const {
+        using Fn = Result (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, double, double, double, double, double, double, double,
+                              double, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+        return reinterpret_cast<Fn>(fn)(ints[0], ints[1], ints[2], ints[3], ints[4], ints[5], floats[0], floats[1], floats[2], floats[3], floats[4],
+                                        floats[5], floats[6], floats[7], stack[0], stack[1], stack[2], stack[3], stack[4], stack[5], stack[6], stack[7]);
+    }
+};
+}  // namespace
+
+uint64_t GraphicThunk::call_with_floats_(CPU& cpu, const SymbolEntry& entry, const uint64_t* integers) {
+    return FloatCall(entry.spec->args, cpu, impl_->mem, integers).call<uint64_t>(entry.host_fn);
+}
+
 std::optional<int64_t> GraphicThunk::dispatch_float_abi_(CPU& cpu, const SymbolEntry& entry) {
     if (entry.spec && entry.spec->policy == thunk::Policy::GL_TYPED) {
         dispatch_legacy_gl(*impl_->mem, cpu, *entry.spec, entry.host_fn);
@@ -10,28 +48,11 @@ std::optional<int64_t> GraphicThunk::dispatch_float_abi_(CPU& cpu, const SymbolE
 
     // Return type is independent of argument type: the math APIs return
     // in v0, whereas GL setters with the same arguments return void.
-    if (entry.spec && (entry.spec->ret == thunk::RetKind::FLOAT ||
-                       entry.spec->ret == thunk::RetKind::DOUBLE)) {
-        const char* shape = entry.spec->args;
-        uint64_t bits = 0;
-        if (entry.spec->ret == thunk::RetKind::FLOAT) {
-            float a, b, result;
-            std::memcpy(&a, &cpu.v[0].lo, 4);
-            std::memcpy(&b, &cpu.v[1].lo, 4);
-            if (!strcmp(shape, "f")) result = reinterpret_cast<float (*)(float)>(entry.host_fn)(a);
-            else if (!strcmp(shape, "ff")) result = reinterpret_cast<float (*)(float, float)>(entry.host_fn)(a, b);
-            else return -ENOSYS;
-            std::memcpy(&bits, &result, 4);
-        } else {
-            double a, b, result;
-            std::memcpy(&a, &cpu.v[0].lo, 8);
-            std::memcpy(&b, &cpu.v[1].lo, 8);
-            if (!strcmp(shape, "d")) result = reinterpret_cast<double (*)(double)>(entry.host_fn)(a);
-            else if (!strcmp(shape, "dd")) result = reinterpret_cast<double (*)(double, double)>(entry.host_fn)(a, b);
-            else return -ENOSYS;
-            std::memcpy(&bits, &result, 8);
-        }
-        cpu.v[0].lo = bits;
+    if (entry.spec && (entry.spec->ret == thunk::RetKind::FLOAT || entry.spec->ret == thunk::RetKind::DOUBLE)) {
+        const double result = FloatCall(entry.spec->args, cpu, impl_->mem, nullptr).call<double>(entry.host_fn);
+        uint64_t bits;
+        std::memcpy(&bits, &result, sizeof(bits));
+        cpu.v[0].lo = entry.spec->ret == thunk::RetKind::FLOAT ? static_cast<uint32_t>(bits) : bits;
         cpu.v[0].hi = 0;
         return 0;
     }
@@ -68,226 +89,36 @@ std::optional<int64_t> GraphicThunk::dispatch_float_abi_(CPU& cpu, const SymbolE
         return 0;
     }
 
-    // ── Double-only AAPCS64 path (glOrtho, glClearDepth, …) ─────────
-    // Guest AArch64 passes GLdouble args in d0..d{n-1} (low 64 bits of
-    // v0..). Host SysV AMD64 expects them in XMM0.. — the C++ cast below
-    // places them there automatically.
-    if (entry.flags & THUNK_DOUBLE) {
-        // Mixed int + double first: the pure-double arm below would drop
-        // the integer args (e.g. glfwSetCursorPos's window handle).
-        if (entry.flags & THUNK_MIXED_FP) {
-            uint64_t iv = cpu.regs[0];
-            double dv[2] = {0, 0};
-            for (uint8_t i = 0; i < entry.n_float && i < 2; i++) {
-                std::memcpy(&dv[i], &cpu.v[i].lo, sizeof(double));
+    if (entry.sym == Sym::glBitmap) {  // width, height, four floats, and a picture whose size follows from the first two
+        const uint64_t width = static_cast<uint32_t>(cpu.regs[0]), height = static_cast<uint32_t>(cpu.regs[1]);
+        const uint64_t row = (width + 7) / 8, stride = (row + 3) & ~uint64_t{3}, size = height ? (height - 1) * stride + row : 0;
+        uint64_t args[3] = {width, height, 0};
+        std::vector<uint8_t> bounce;
+        if (impl_->mem && cpu.regs[2]) {
+            if (uint8_t* host = impl_->mem->guest_to_host_ptr(cpu.regs[2])) {
+                args[2] = reinterpret_cast<uint64_t>(host);
+            } else if (size > 0 && size < (1ull << 20)) {
+                try {
+                    bounce.resize(size);
+                    impl_->mem->read(cpu.regs[2], bounce.data(), size);
+                    args[2] = reinterpret_cast<uint64_t>(bounce.data());
+                } catch (...) {}
             }
-            if (sys_dbg().thunk_trace) {
-                fprintf(stderr, "[thunk] dispatch: %s (mixed int+double) "
-                        "i0=0x%llx d0=%g d1=%g\n",
-                        entry.name.c_str(),
-                        static_cast<unsigned long long>(iv), dv[0], dv[1]);
-            }
-            if (entry.n_stack == 1 && entry.n_float == 2) {
-                using Fn = void (*)(void*, double, double);
-                reinterpret_cast<Fn>(entry.host_fn)(
-                    reinterpret_cast<void*>(iv), dv[0], dv[1]);
-            } else if (sys_dbg().thunk_trace) {
-                fprintf(stderr, "[thunk] mixed int+double shape unsupported for %s\n",
-                        entry.name.c_str());
-            }
-            cpu.regs[0] = 0;
-            return 0;
         }
-        double dv[8] = {0};
-        for (uint8_t i = 0; i < entry.n_float && i < 8; i++) {
-            std::memcpy(&dv[i], &cpu.v[i].lo, sizeof(double));
-        }
-        if (sys_dbg().thunk_trace) {
-            fprintf(stderr, "[thunk] dispatch: %s (double×%u) d0=%g d1=%g d2=%g d3=%g\n",
-                    entry.name.c_str(), entry.n_float,
-                    dv[0], dv[1], dv[2], dv[3]);
-        }
-        switch (entry.n_float) {
-        case 1: {
-            using Fn = void (*)(double);
-            reinterpret_cast<Fn>(entry.host_fn)(dv[0]);
-            break;
-        }
-        case 2: {
-            using Fn = void (*)(double, double);
-            reinterpret_cast<Fn>(entry.host_fn)(dv[0], dv[1]);
-            break;
-        }
-        case 3: {
-            using Fn = void (*)(double, double, double);
-            reinterpret_cast<Fn>(entry.host_fn)(dv[0], dv[1], dv[2]);
-            break;
-        }
-        case 4: {
-            using Fn = void (*)(double, double, double, double);
-            reinterpret_cast<Fn>(entry.host_fn)(dv[0], dv[1], dv[2], dv[3]);
-            break;
-        }
-        case 5: {
-            using Fn = void (*)(double, double, double, double, double);
-            reinterpret_cast<Fn>(entry.host_fn)(dv[0], dv[1], dv[2], dv[3], dv[4]);
-            break;
-        }
-        case 6: {
-            using Fn = void (*)(double, double, double, double, double, double);
-            reinterpret_cast<Fn>(entry.host_fn)(dv[0], dv[1], dv[2], dv[3], dv[4], dv[5]);
-            break;
-        }
-        default: {
-            using Fn = void (*)(double, double, double, double, double, double,
-                                double, double);
-            reinterpret_cast<Fn>(entry.host_fn)(dv[0], dv[1], dv[2], dv[3],
-                                                dv[4], dv[5], dv[6], dv[7]);
-            break;
-        }
-        }
+        call_with_floats_(cpu, entry, args);
         cpu.regs[0] = 0;
-        // No GLStateTracker handler consumes double-typed state setters
-        // (glOrtho/glClearDepth are not tracked), so skip it here.
         return 0;
     }
 
-    // ── Float-only AAPCS64 path (glClearColor, glVertex3f, …) ────────
-    if (entry.n_float > 0 && !(entry.flags & THUNK_MIXED_FP)
-        && !(entry.flags & THUNK_GET_PROC)) {
-        float fv[8] = {0};
-        for (uint8_t i = 0; i < entry.n_float && i < 8; i++) {
-            std::memcpy(&fv[i], &cpu.v[i].lo, sizeof(float));
-        }
-        uint64_t local_args[12] = {0};
-        for (int i = 0; i < 8; i++) local_args[i] = cpu.regs[i];
+    // Floats and no pointer to translate. With a pointer the generic path goes on and makes the call.
+    if (entry.n_float > 0 && !entry.pointer_args && entry.spec) {
         if (sys_dbg().thunk_trace) {
-            fprintf(stderr, "[thunk] dispatch: %s (fp×%u) f0=%g f1=%g f2=%g f3=%g\n",
-                    entry.name.c_str(), entry.n_float,
-                    fv[0], fv[1], fv[2], fv[3]);
+            float floats[4];
+            for (int i = 0; i < 4; i++) std::memcpy(&floats[i], &cpu.v[i].lo, sizeof(float));
+            fprintf(stderr, "[thunk] dispatch: %s (%s) x0=0x%llx s0=%g s1=%g s2=%g s3=%g\n", entry.name.c_str(), entry.spec->args,
+                    static_cast<unsigned long long>(cpu.regs[0]), floats[0], floats[1], floats[2], floats[3]);
         }
-        switch (entry.n_float) {
-        case 1: {
-            using Fn = void (*)(float);
-            reinterpret_cast<Fn>(entry.host_fn)(fv[0]);
-            break;
-        }
-        case 2: {
-            using Fn = void (*)(float, float);
-            reinterpret_cast<Fn>(entry.host_fn)(fv[0], fv[1]);
-            break;
-        }
-        case 3: {
-            using Fn = void (*)(float, float, float);
-            reinterpret_cast<Fn>(entry.host_fn)(fv[0], fv[1], fv[2]);
-            break;
-        }
-        default: {
-            using Fn = void (*)(float, float, float, float);
-            reinterpret_cast<Fn>(entry.host_fn)(fv[0], fv[1], fv[2], fv[3]);
-            break;
-        }
-        }
-        cpu.regs[0] = 0;
-        if (impl_->tracker() && entry.tracks_state) {
-            impl_->tracker()->track_state_change(entry.sym, local_args, fv, entry.n_float);
-        }
-        return 0;
-    }
-
-    // ── Mixed int + float (glUniform*f, glTexParameterf, …) ─────────
-    // n_stack holds the integer arity (x0..); n_float holds float arity
-    // (v0..). Used only when THUNK_MIXED_FP is set.
-    if (entry.flags & THUNK_MIXED_FP) {
-        uint64_t iv[4] = {0};
-        float fv[4] = {0};
-        uint8_t ni = entry.n_stack;
-        if (ni > 4) ni = 4;
-        for (uint8_t i = 0; i < ni; i++) iv[i] = cpu.regs[i];
-        for (uint8_t i = 0; i < entry.n_float && i < 4; i++) {
-            std::memcpy(&fv[i], &cpu.v[i].lo, sizeof(float));
-        }
-        if (sys_dbg().thunk_trace) {
-            fprintf(stderr, "[thunk] dispatch: %s (mixed int×%u fp×%u) "
-                    "i0=%lld f0=%g\n",
-                    entry.name.c_str(), ni, entry.n_float,
-                    static_cast<long long>(iv[0]), fv[0]);
-        }
-        // glSampleCoverage(GLfloat value, GLboolean invert) is the one
-        // registered mixed GL setter whose float precedes its integer in
-        // the AArch64 prototype. The generic mixed path handles integer
-        // arguments first, so preserve this function's actual ABI order.
-        if (entry.sym == Sym::glSampleCoverage && ni == 1 &&
-            entry.n_float == 1) {
-            using Fn = void (*)(float, uint8_t);
-            reinterpret_cast<Fn>(entry.host_fn)(
-                fv[0], static_cast<uint8_t>(iv[0]));
-        } else if (ni == 1 && entry.n_float == 1) {
-            using Fn = void (*)(int32_t, float);
-            reinterpret_cast<Fn>(entry.host_fn)(
-                static_cast<int32_t>(iv[0]), fv[0]);
-        } else if (ni == 1 && entry.n_float == 2) {
-            using Fn = void (*)(int32_t, float, float);
-            reinterpret_cast<Fn>(entry.host_fn)(
-                static_cast<int32_t>(iv[0]), fv[0], fv[1]);
-        } else if (ni == 1 && entry.n_float == 3) {
-            using Fn = void (*)(int32_t, float, float, float);
-            reinterpret_cast<Fn>(entry.host_fn)(
-                static_cast<int32_t>(iv[0]), fv[0], fv[1], fv[2]);
-        } else if (ni == 1 && entry.n_float >= 4) {
-            using Fn = void (*)(int32_t, float, float, float, float);
-            reinterpret_cast<Fn>(entry.host_fn)(
-                static_cast<int32_t>(iv[0]), fv[0], fv[1], fv[2], fv[3]);
-        } else if (ni == 2 && entry.n_float == 1) {
-            using Fn = void (*)(uint32_t, uint32_t, float);
-            reinterpret_cast<Fn>(entry.host_fn)(
-                static_cast<uint32_t>(iv[0]),
-                static_cast<uint32_t>(iv[1]), fv[0]);
-        } else if (ni == 2 && entry.n_float == 4) {
-            // glBitmap(width, height, xorig, yorig, xmove, ymove, bits):
-            // two count ints in x0/x1, four floats in v0..v3, and the
-            // bitmap pointer in x2 (aapcs64: next free GPR after x0/x1 —
-            // floats travel in SIMD regs, not GPRs). The old arm asked
-            // for ni==3, which the iiffffz spec never produces, so every
-            // glBitmap fell into the unsupported no-op below.
-            uint64_t bw = iv[0], bh = iv[1];
-            uint64_t brow = (bw + 7) / 8;
-            uint64_t bstride = (brow + 3) & ~(uint64_t)3;
-            uint64_t bsz = bh ? (bh - 1) * bstride + brow : 0;
-            uint64_t bits_guest = cpu.regs[2];
-            const void* bits = nullptr;
-            std::vector<uint8_t> bbounce;
-            if (impl_->mem) {
-                uint8_t* hp = impl_->mem->guest_to_host_ptr(bits_guest);
-                if (hp) {
-                    bits = hp;
-                } else if (bsz > 0 && bsz < (1ull << 20)) {
-                    try {
-                        bbounce.resize(static_cast<size_t>(bsz));
-                        impl_->mem->read(bits_guest, bbounce.data(),
-                                         static_cast<size_t>(bsz));
-                        bits = bbounce.data();
-                    } catch (...) { bits = nullptr; }
-                }
-            }
-            using Fn = void (*)(uint32_t, uint32_t, float, float, float,
-                                float, const void*);
-            reinterpret_cast<Fn>(entry.host_fn)(
-                static_cast<uint32_t>(iv[0]), static_cast<uint32_t>(iv[1]),
-                fv[0], fv[1], fv[2], fv[3], bits);
-        } else {
-            // Unsupported mixed shape — no-op rather than corrupt.
-            if (sys_dbg().thunk_trace) {
-                fprintf(stderr, "[thunk] mixed FP shape unsupported for %s\n",
-                        entry.name.c_str());
-            }
-        }
-        cpu.regs[0] = 0;
-        if (impl_->tracker() && entry.tracks_state) {
-            uint64_t mixed_args[12] = {0};
-            mixed_args[0] = iv[0];
-            impl_->tracker()->track_state_change(entry.sym, mixed_args, fv, entry.n_float);
-        }
+        cpu.regs[0] = call_with_floats_(cpu, entry, nullptr);
         return 0;
     }
 

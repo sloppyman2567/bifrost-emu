@@ -846,6 +846,8 @@ INTEGRATION_TESTS=(
     # hidden, common extensions' entry points resolve and alias rows run.
     # Needs host EGL + GLES 3; exit 77 = skip.
     "gles_extensions|Tests/Apps/test_gles_extensions.elf||60|ALL PASS"
+    # Random OpenGL ES calls draw and answer the same as on the driver without Bifrost. Needs OpenGL ES 3.2 and its headers; exit 77 = skip.
+    "gles_fuzz|Scripts/Testing/gles_fuzz.py||120|gles_fuzz: .* ALL PASS|HOST_JIT"
     # A function the driver lacks: NULL for a Linux program, still there for an Android app.
     "gl_proc_address|Scripts/Testing/test_gl_proc_address.sh||60|gl proc address: ALL PASS|HOST_JIT"
     # VAO + EBO + multidraw + indirect draws with readback pins
@@ -949,13 +951,9 @@ INTEGRATION_TESTS=(
     # Acceleration structures, ray queries, a descriptor buffer and a ray tracing pipeline, checked by where the rays
     # hit. Headless; 77 = no VK_KHR_ray_query.
     "vulkan_raytracing|Tests/Apps/test_vulkan_raytracing.elf||30|RAY TRACING TEST PASSED"
-    # GL state tracker regression: verifies GLStateTracker
-    # mirrors guest GL state and answers queries (glIsEnabled,
-    # glGetIntegerv, glGetFloatv, glGetBooleanv) consistently. Headless —
-    # no DISPLAY needed (state setters are thunked to host libGL, queries
-    # are answered from the tracker). Catches the guest-vs-host pointer
-    # crash and the typed-query-dispatch bug that previously made this
-    # test SIGSEGV with 57 failures.
+    # GL state: the driver's own answers, floats beside integers, buffers mapped for writing only, pack settings,
+    # names used again in a shared context, a vertex array's index buffer. Each was found by gles_fuzz. Needs host
+    # EGL + GLES 3.1; exit 77 = skip.
     "gl_state|Tests/Apps/test_gl_state.elf||15|ALL PASS"
     # NEW (Turn 74): comprehensive game demo — bouncing ball with
     # framebuffer, input, audio, and game loop.

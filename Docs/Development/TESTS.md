@@ -209,6 +209,24 @@ disk read-only except for the test's own folder. Without it, or without the cros
 It covers the Linux side of an Android app. Its screens and windows have a test of their own (next section).
 Calls that Bifrost is known to answer differently are left out, with a comment in the program.
 
+### Random OpenGL ES calls (2027-01-01)
+
+`Scripts/Testing/gles_fuzz.py` (`run_tests.sh` entry `gles_fuzz`) runs random OpenGL ES 3.2 calls twice on your graphics card: directly, and through
+Bifrost. Every picture, buffer, answer and error has to be the same. The calls are draws, buffers, maps, textures, shaders, uniforms, queries and two
+contexts that share their objects (`Tests/Stress/Graphics/gles.c`).
+
+```sh
+python3 Scripts/Testing/gles_fuzz.py                           # the seeds of the test suite, a few seconds
+python3 Scripts/Testing/gles_fuzz.py --seed 5000 --minutes 10  # go on with new seeds for ten minutes
+python3 Scripts/Testing/gles_fuzz.py --seed 7 --seeds 1        # one again
+```
+
+It opens no window, but keeps the graphics card busy, so don't run it beside a game. A failure is cut down to the steps that cause it, and ends with
+the command that shows it. Some drivers answer a sequence in two ways or crash on it without Bifrost: those seeds are listed and don't count.
+It needs OpenGL ES 3.2, its headers and the cross compiler, and exits with 77 without them. It covers neither Vulkan nor what a window shows.
+
+2.8.2 differed in all 40 sequences of the suite. `gl_state` holds each of the bugs found as a direct test.
+
 ### Screens and windows of an Android app (2026-12-31)
 
 `Scripts/Android/android_stress.py` does the same for the Java side of Asgard. It builds a small app (`Tests/Stress/Android`), which opens and closes screens,

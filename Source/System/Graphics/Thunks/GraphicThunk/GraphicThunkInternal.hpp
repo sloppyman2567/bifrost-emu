@@ -43,10 +43,8 @@
 namespace arm64emu {
 static constexpr uint8_t THUNK_RET_STRING    = 1u << 0;
 static constexpr uint8_t THUNK_SHADER_SOURCE = 1u << 1;
-static constexpr uint8_t THUNK_MIXED_FP      = 1u << 2;
 static constexpr uint8_t THUNK_GET_PROC      = 1u << 3;
 static constexpr uint8_t THUNK_TF_VARYINGS   = 1u << 4;
-static constexpr uint8_t THUNK_DOUBLE        = 1u << 5;
 static constexpr uint8_t THUNK_STRING_ARRAY  = 1u << 6;
 static constexpr uint8_t THUNK_NOT_ON_HOST   = 1u << 7;  // a GL, GLES or EGL function the host's driver does not have
 struct GraphicThunkImpl {
@@ -141,8 +139,7 @@ struct GraphicThunkImpl {
     // ShaderIndexConversion's rewrite. Guarded by state_mu; an entry leaves at the compile, and the
     // map is cleared if shaders are sourced and never compiled.
     std::map<std::pair<uint64_t, uint32_t>, std::string> es_shader_sources;
-    // GL state tracker for consistent query results, for GL made current
-    // outside EGL (SDL/GLFW windows).
+    // The tracker for GL made current outside EGL (SDL/GLFW windows).
     std::unique_ptr<GLStateTracker> gl_state_tracker_;
     // Binding state belongs to a context. An Android process renders with
     // several EGL contexts on different threads at once (the app, HWUI's
@@ -159,6 +156,16 @@ struct GraphicThunkImpl {
     bool gles1_current() const;
     bool is_gles1(uint64_t context);
     GLStateTracker* tracker() const;
+    // The trackers of every context that shares objects with the calling thread's: fn(tracker, whether it is that context's own).
+    template <typename Fn>
+    void for_sharing_trackers(Fn&& fn) {
+        GLStateTracker* own = tracker();
+        if (own) fn(*own, true);
+        const BufferGroup* group = &buffers();
+        std::lock_guard<std::mutex> g(context_trackers_mu_);
+        for (auto& [_, context] : context_trackers_)
+            if (context && context->buffers.get() == group && &context->tracker != own) fn(context->tracker, false);
+    }
     void make_current(uint64_t context);
     void destroy_context(uint64_t context);
     // SDL_Texture* → {w, h} so SDL_UpdateTexture's guest
@@ -298,7 +305,7 @@ struct GraphicThunkImpl {
     // cannot dereference a host mapping, so dispatch() maps the host buffer
     // as asked and hands the guest a guest-window bounce of the same range,
     // from the share group's bounce region. The bounce is seeded from the host mapping
-    // (GL_MAP_READ_BIT) and copied into it on flush, unmap and, for
+    // and copied into it on flush, unmap and, for
     // persistent mappings, before buffer-consuming calls. Copying through
     // the host mapping works for immutable storage, which rejects
     // glBufferSubData, and does not depend on the current binding.

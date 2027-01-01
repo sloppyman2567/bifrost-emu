@@ -12,6 +12,11 @@ For each GL/GLES-family row we compare:
                versa. Mismatches are exactly the class of bug that bit us
                on the Vulkan side (shifted pointer masks sending raw guest
                addresses into host memcpy).
+  2a. FLOATS — a GLfloat/GLdouble passed by value must be 'f'/'d' in the hand
+               ARGS and nothing else may be: floats travel in other registers.
+               The generator wrote 'i' for them until 2027-01, so glBlendColor,
+               glVertexAttrib4f, glProgramUniform4f and about 140 more rows gave the
+               driver whatever its float registers held.
   2b. NESTED — a pointer-to-pointer parameter (`const GLchar *const*names`)
                is not translated by the generic 'p' rule, which only turns the
                array's own address into a host pointer: every entry stays a
@@ -206,11 +211,16 @@ def main():
                     f"({len(cmd)} params)")
                 continue
 
-            # 2/3. pointer-position agreement over overlapping range
+            # 2/2a/3. agreement position by position; an elided argument is an 'i'
             for i, xp in enumerate(cmd):
-                if i >= len(hand_args):
-                    break
-                h = hand_args[i]
+                h = hand_args[i] if i < len(hand_args) else 'i'
+                want = 'i' if xp['ptr'] else {'GLfloat': 'f', 'GLclampf': 'f', 'GLdouble': 'd', 'GLclampd': 'd'}.get(xp['type'], 'i')
+                if (h if h in 'fd' else 'i') != want:
+                    errors.append(
+                        f"{spec_path}:{lineno}: {name}: FLOATS — param {i} "
+                        f"({xp['name']}, {xp['type']}) is '{want}' in gl.xml but '{h}' in "
+                        f"hand ARGS — the host reads it from a register nobody set")
+                    continue
                 hand_ptr = h in 'pz'
                 if xp['ptr'] and not hand_ptr:
                     errors.append(

@@ -12,8 +12,9 @@
 #include <cstring>
 #include <string>
 #include <unordered_map>
+#include <utility>
 namespace arm64emu {
-// Keep tracked state setters together (glEnable through glDepthRangef).
+// Keep what GLStateTracker follows together (glActiveTexture through glPixelStorei).
 #define BIFROST_GRAPHIC_SYMS(X) \
  X(eglCreateImageKHR) X(eglCreateImage) X(eglDestroyImageKHR) X(eglDestroyImage) X(glTexSubImage2D) \
  X(glCompressedTexImage2D) X(glCompressedTexImage3D) X(glCompressedTexSubImage2D) X(glCompressedTexSubImage3D) \
@@ -36,15 +37,9 @@ namespace arm64emu {
  X(SDL_iconv_open) X(SDL_iconv) X(SDL_iconv_close) \
  X(SDL_RWsize) X(SDL_RWseek) X(SDL_RWtell) X(SDL_RWread) X(SDL_RWwrite) X(SDL_RWclose) \
  X(SDL_ReadLE16) X(SDL_ReadLE32) X(SDL_ReadBE32) \
- X(glEnable) X(glDisable) X(glClearColor) X(glColor3f) \
- X(glColor4f) X(glLineWidth) X(glPointSize) X(glViewport) \
- X(glActiveTexture) X(glBlendFunc) X(glBlendFuncSeparate) X(glBlendEquation) \
- X(glBlendEquationSeparate) X(glDepthFunc) X(glDepthMask) X(glCullFace) \
- X(glFrontFace) X(glPolygonMode) X(glScissor) X(glStencilFunc) \
- X(glStencilOp) X(glStencilMask) X(glStencilFuncSeparate) X(glStencilOpSeparate) \
- X(glStencilMaskSeparate) X(glUseProgram) X(glBindBuffer) X(glBindBufferBase) \
- X(glBindBufferRange) X(glBindTexture) X(glBindFramebuffer) X(glBindRenderbuffer) \
- X(glBindVertexArray) X(glPixelStorei) X(glHint) X(glDepthRangef)
+ X(glBufferData) X(glBufferStorage) X(glBufferSubData) \
+ X(glActiveTexture) X(glUseProgram) X(glBindBuffer) X(glBindBufferBase) X(glBindBufferRange) X(glBindTexture) \
+ X(glBindVertexArray) X(glPixelStorei)
 enum class Sym : uint8_t {
     None = 0,
 #define X(name) name,
@@ -60,6 +55,14 @@ inline Sym sym_from_name(const std::string& name) {
 #define X(name) t.emplace(#name, static_cast<Sym>(next++));
         BIFROST_GRAPHIC_SYMS(X)
 #undef X
+        // The same commands under the names of the extensions they come from: what follows the one follows the other.
+        for (const auto& [alias, core] : {std::pair{"glBindVertexArrayOES", Sym::glBindVertexArray}, {"glBindVertexArrayAPPLE", Sym::glBindVertexArray},
+                                          {"glDeleteVertexArraysOES", Sym::glDeleteVertexArrays}, {"glDeleteVertexArraysAPPLE", Sym::glDeleteVertexArrays},
+                                          {"glBindTextureEXT", Sym::glBindTexture}, {"glDeleteTexturesEXT", Sym::glDeleteTextures},
+                                          {"glBindBufferBaseEXT", Sym::glBindBufferBase}, {"glBindBufferBaseNV", Sym::glBindBufferBase},
+                                          {"glBindBufferRangeEXT", Sym::glBindBufferRange}, {"glBindBufferRangeNV", Sym::glBindBufferRange},
+                                          {"glBufferStorageEXT", Sym::glBufferStorage}})
+            t.emplace(alias, core);
         return t;
     }();
     const auto it = table.find(name);

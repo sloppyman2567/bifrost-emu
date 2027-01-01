@@ -92,6 +92,17 @@
   use it, never a shared tracker. Buffer mappings and their reusable guest
   allocations follow the EGL share group selected at `eglCreateContext`.
   `gles_contexts` checks independent and shared mappings.
+- `GLStateTracker` keeps only what decides how a call crosses: bindings, the vertex array's element buffer and the pixel store
+  settings. The driver answers every `glGet`; never mirror a setting to answer it (the mirror had other defaults, other rounding and
+  values the driver had refused). A delete goes to every tracker of the share group (`for_sharing_trackers`): in another context the old
+  object stays bound and its name can come back, so the binding becomes `kDeletedName`. `gl_state` covers it.
+- Floats travel in other registers than integers, so a row's ARGS needs an `f` or `d` for each one; `glxmlcheck.py` compares them with
+  `gl.xml`. `FloatABI.cpp` makes every such call through one prototype, whatever the order of the arguments.
+- A buffer map's bounce starts with the buffer's contents, in a map for writing only as well, since all of it goes back at unmap. Read a host
+  mapping through `vk_mapped::copy_from_mapping` after an `_mm_mfence`: it may be the card's memory (64 KB in 2 ms with `memcpy`, 0.15 ms so).
+  Not with `GL_MAP_FLUSH_EXPLICIT_BIT`, where only flushed ranges go back: a byte that is flushed but was never written is then an old one.
+- After a change to a GL path run `Scripts/Testing/gles_fuzz.py` with new seeds (`--seed N --minutes M`), not only the suite's. What it may
+  not do because the specification leaves it open, or because Mesa gets it wrong, stands at the step in `Tests/Stress/Graphics/gles.c`.
 - Android `EGL_NATIVE_BUFFER_ANDROID` images (`AndroidBufferImages`) are
   tagged guest handles over a read-only host mapping of the gralloc memfd.
   Each GL context gets its own host texture and EGL image. Refresh with
@@ -323,5 +334,4 @@
 - [TextureCodec](TextureCodec/AGENTS.md): ASTC LDR decoder, BC7 encoder, the ASTC-to-BC7 strip transcoder and the ETC1/ETC2 decoder.
 - Android's OpenGL ES 1 is a desktop compatibility context (`GraphicThunk/Gles1Contexts`) under the guest's own `libGLESv1_CM`
   (`Guest/Android/Adapters/gles1_fixed_function.c`). A desktop command that library starts to use goes into `kShared` or `kWrapped`: the
-  adapter builder reads both lists, and `dispatch` keeps their commands out of every other context. The state tracker answers
-  `glIsEnabled` itself, so never restore an enable with `glPopAttrib`. `test_managed_window_geometry` covers it with pixels.
+  adapter builder reads both lists, and `dispatch` keeps their commands out of every other context. `test_managed_window_geometry` covers it with pixels.

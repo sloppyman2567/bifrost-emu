@@ -9,6 +9,7 @@
 #include "System/Core/TracyProfile.hpp"
 #include "System/Graphics/Thunks/GraphicThunk/ExtensionFilter.hpp"
 #include "System/Graphics/Thunks/GraphicThunk/ShaderIndexConversion.hpp"
+#include "System/Graphics/Thunks/VulkanMappedSync.hpp"
 namespace arm64emu {
 // glCompileShader on an ES 3.x source the driver rejected: compile once more with the uint array
 // indices wrapped in int() (Mesa refuses `uint * 1 + 0`, mobile drivers accept it). If that still
@@ -188,6 +189,10 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     }
     auto [lib_idx, ent_idx] = impl_->id_to_idx_[local_id];
     const auto& entry = impl_->libs_[lib_idx].entries[ent_idx];
+    // The target whose buffer the call before this one, on this thread, gave new storage without contents (glBufferData with NULL).
+    static thread_local uint32_t orphaned_target = 0;
+    const uint32_t orphaned = std::exchange(
+        orphaned_target, entry.sym == Sym::glBufferData && !cpu.regs[2] ? static_cast<uint32_t>(cpu.regs[0]) : 0);
     // A host fault below (a driver or libc reading an untranslated guest pointer) names this call.
     host_call::Scope thunk_scope(entry.spec ? entry.spec->name : entry.name.c_str());
     BIFROST_ZONE_DYNAMIC(entry.spec ? entry.spec->name : entry.name.c_str());  // BIFROST_PROF=tracy: one zone per call, by symbol
@@ -203,8 +208,8 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     }
 
     // Core binding calls have only one or two unsigned arguments, no
-    // pointers, callbacks or return value. Leave aliases and diagnostic
-    // host-call tracing on the general path.
+    // pointers, callbacks or return value. Leave diagnostic host-call
+    // tracing on the general path.
     if (entry.spec && entry.spec->policy == thunk::Policy::ELIDE_BIND && entry.host_fn &&
         (entry.sym == Sym::glBindBuffer || entry.sym == Sym::glBindTexture ||
          entry.sym == Sym::glUseProgram || entry.sym == Sym::glBindVertexArray ||
@@ -223,9 +228,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
             elided = (target == GL::TEXTURE_2D || target == 0x8513 /* GL_TEXTURE_CUBE_MAP */) &&
                      trk->texture_binding(target) == static_cast<uint32_t>(cpu.regs[1]);
         } else if (entry.sym == Sym::glBindVertexArray) {
-            bool known = false;
-            uint32_t bound = trk->vao_binding(known);
-            elided = (known && bound == static_cast<uint32_t>(cpu.regs[0]));
+            elided = trk->vao_binding() == static_cast<uint32_t>(cpu.regs[0]);
         } else if (entry.sym == Sym::glBindBuffer) {
             // ARRAY_BUFFER is global state; ELEMENT_ARRAY_BUFFER is VAO
             // state (per-VAO capture — a VAO switch restores it with no
@@ -256,7 +259,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 reinterpret_cast<Two>(entry.host_fn)(cpu.regs[0], cpu.regs[1]);
             else
                 reinterpret_cast<One>(entry.host_fn)(cpu.regs[0]);
-            trk->track_state_change(entry.sym, &cpu.regs[0], nullptr, 0);
+            trk->track_state_change(entry.sym, &cpu.regs[0]);
             if (dbgf.frame_trace) frame_last_call() = entry.name;
             cpu.regs[0] = 0;
             return 0;
@@ -383,15 +386,20 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     // the host buffer is mapped as requested and the guest gets a bounce in
     // the guest window, from the buffer's bounce region (kept across maps,
     // freed by glDeleteBuffers), which the guest JIT reads and writes
-    // inline. The bounce is seeded from the host mapping when
-    // GL_MAP_READ_BIT is set (contents undefined otherwise / under
-    // GL_MAP_INVALIDATE_*). Guest writes reach the host mapping on
-    // glFlushMappedBufferRange, on unmap, and for persistent mappings
-    // before buffer-consuming calls; unmap then unmaps the host buffer.
+    // inline. The bounce starts with the buffer's contents, in a map for
+    // writing only as well: what the guest does not write has to stay, and
+    // the whole bounce goes back. Not under GL_MAP_INVALIDATE_* or right
+    // after glBufferData(NULL), where there are none, and not with
+    // GL_MAP_FLUSH_EXPLICIT_BIT, where only the flushed ranges go back (a
+    // flushed byte the guest did not write is then an old one).
+    // Guest writes reach the host mapping on glFlushMappedBufferRange, on
+    // unmap, and for persistent mappings before buffer-consuming calls;
+    // unmap then unmaps the host buffer.
     constexpr uint32_t kGLMapReadBit = 0x0001;
     constexpr uint32_t kGLMapWriteBit = 0x0002;
     constexpr uint32_t kGLMapInvalidateRangeBit = 0x0004;
     constexpr uint32_t kGLMapInvalidateBufferBit = 0x0008;
+    constexpr uint32_t kGLMapFlushExplicitBit = 0x0010;
     constexpr uint32_t kGLMapPersistentBit = 0x0040;
     constexpr uint32_t kGLMapCoherentBit = 0x0080;
     constexpr uint32_t kGLBufferSize = 0x8764;
@@ -425,24 +433,23 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                             entry.name.c_str());
                 return 0;
             }
+            using MapFn = void* (*)(uint32_t, intptr_t, intptr_t, uint32_t);
+            const auto host_map = reinterpret_cast<MapFn>(impl_->gl_map_buffer_range_fn_);
             uint32_t buffer = impl_->tracker()->buffer_binding(target);
-            if (buffer == 0) {
-                if (dbgf.thunk_trace)
-                    fprintf(stderr, "[thunk] %s: no buffer bound to target 0x%x\n",
-                            entry.name.c_str(), target);
-                return 0;  // GL: map of an unbound buffer → NULL
-            }
             {
                 // Reserve the buffer key with a PLACEHOLDER (bounce=0) under the lock: this is what makes the double-map check
                 // atomic. (Re-checking here and inserting much later, after mmap_alloc + host GL queries, would let two threads both
                 // pass the check and both allocate a bounce, and the second insert would silently orphan the first.) Holders see
                 // bounce=0 and skip writeback/untrack until the real mapping lands.
-                std::lock_guard<std::mutex> g(impl_->mu);
-                if (group.mappings.count(buffer)) {
+                std::unique_lock<std::mutex> g(impl_->mu);
+                if (buffer == 0 || group.mappings.count(buffer)) {
+                    g.unlock();
                     if (dbgf.thunk_trace)
-                        fprintf(stderr, "[thunk] %s: buffer %u already mapped\n",
-                                entry.name.c_str(), buffer);
-                    return 0;  // GL: mapping an already-mapped buffer → NULL
+                        fprintf(stderr, "[thunk] %s: target 0x%x, buffer %u: nothing bound or already mapped\n",
+                                entry.name.c_str(), target, buffer);
+                    // The host refuses the map too, and has the error for glGetError.
+                    host_map(target, static_cast<intptr_t>(offset), is_range ? static_cast<intptr_t>(length) : 1, access);
+                    return 0;
                 }
                 group.mappings[buffer] =
                     GraphicThunkImpl::BufferMapping{0, 0, 0, target, access};
@@ -465,19 +472,11 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 if (it != group.mappings.end() && it->second.bounce == 0)
                     group.mappings.erase(it);
             };
-            if (length == 0) {
-                if (dbgf.thunk_trace)
-                    fprintf(stderr, "[thunk] %s: buffer %u has zero size\n",
-                            entry.name.c_str(), buffer);
-                drop_placeholder_();
-                return 0;
-            }
             // The host validates the access bits against the buffer's storage
             // (persistent maps need immutable storage, ...). A refused map
             // returns NULL and leaves the host's error for glGetError.
-            using MapFn = void* (*)(uint32_t, intptr_t, intptr_t, uint32_t);
-            auto* host = static_cast<uint8_t*>(reinterpret_cast<MapFn>(impl_->gl_map_buffer_range_fn_)(
-                target, static_cast<intptr_t>(offset), static_cast<intptr_t>(length), access));
+            auto* host = static_cast<uint8_t*>(
+                host_map(target, static_cast<intptr_t>(offset), static_cast<intptr_t>(length), access));
             if (!host) {
                 drop_placeholder_();
                 return 0;
@@ -520,10 +519,12 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 drop_placeholder_();
                 return 0;
             }
-            // Seed the bounce from the host mapping if the guest may read it.
-            if ((access & kGLMapReadBit) &&
-                !(access & (kGLMapInvalidateRangeBit | kGLMapInvalidateBufferBit)))
-                memcpy(bounce_ptr, host, length);
+            // The mapping may be the card's memory, where ordinary loads take 2 ms for 64 KB and streaming ones 0.15 ms.
+            const bool has_contents = orphaned != target && !(access & (kGLMapInvalidateRangeBit | kGLMapInvalidateBufferBit));
+            if (has_contents && ((access & kGLMapReadBit) || !(access & kGLMapFlushExplicitBit))) {
+                _mm_mfence();  // streaming loads may not use a line fetched before the GPU wrote it
+                vk_mapped::copy_from_mapping(bounce_ptr, host, length);
+            }
             {
                 std::lock_guard<std::mutex> g(impl_->mu);
                 group.mappings[buffer] =
@@ -563,7 +564,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                     found = true;
                 }
             }
-            if (found && (m.access & kGLMapWriteBit))
+            if (found && (m.access & kGLMapWriteBit) && !(m.access & kGLMapFlushExplicitBit))
                 if (const uint8_t* bounce = impl_->mem->guest_to_host_ptr(m.bounce))
                     memcpy(m.host, bounce, m.size);
             // The bounce stays in the buffer's region for its next map.
@@ -748,19 +749,10 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
         if (entry.sym == Sym::SDL_GetWindowGammaRamp && idx >= 1)
             kBounce = 256 * sizeof(uint16_t);
 #endif
-        // Padded row extent the host driver accesses on pixel-transfer
-        // bounces (rows strided to tracked UNPACK/PACK alignment).
+        // What the host driver accesses on a pixel transfer: rows, images and skips as glPixelStorei set them.
         uint64_t pad_extent = 0;
-        auto pixel_extent_ = [&](bool upload, uint64_t h,
-                                 uint64_t row_bytes) -> uint64_t {
-            int align = 4;
-            if (impl_->tracker()) {
-                align = upload
-                    ? impl_->tracker()->pixel_store_unpack_alignment()
-                    : impl_->tracker()->pixel_store_pack_alignment();
-            }
-            uint64_t stride = (row_bytes + align - 1) & ~(uint64_t)(align - 1);
-            return h ? (h - 1) * stride + row_bytes : 0;
+        auto pixel_extent_ = [&](bool upload, uint64_t w, uint64_t h, uint64_t images, uint64_t pixel_bytes) {
+            return impl_->tracker() ? impl_->tracker()->picture_bytes(upload, w, h, images, pixel_bytes) : 0;
         };
         // Bytes per pixel for a GL format/type pair. Packed pixel types
         // have fixed sizes independent of format component count.
@@ -833,8 +825,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 uint64_t sz = w * h * bps;
                 if (sz > 0 && sz < (64ull << 20)) {
                     kBounce = static_cast<size_t>(sz);
-                    pad_extent = pixel_extent_(true, h,
-                                               w * bps);
+                    pad_extent = pixel_extent_(true, w, h, 0, bps);
                 }
             }
             break;
@@ -849,8 +840,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 uint64_t sz = w * h * bps;
                 if (sz > 0 && sz < (64ull << 20)) {
                     kBounce = static_cast<size_t>(sz);
-                    pad_extent = pixel_extent_(true, h,
-                                               w * bps);
+                    pad_extent = pixel_extent_(true, w, h, 0, bps);
                 }
             }
             break;
@@ -866,7 +856,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 uint64_t sz = w * h * d * bps;
                 if (sz > 0 && sz < (64ull << 20)) {
                     kBounce = static_cast<size_t>(sz);
-                    pad_extent = pixel_extent_(true, h * d, w * bps);
+                    pad_extent = pixel_extent_(true, w, h, d, bps);
                 }
             }
             break;
@@ -878,23 +868,11 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 uint64_t sz = w * h * pixel_bps_(args[2], args[3]);
                 if (sz > 0 && sz < (64ull << 20)) {
                     kBounce = static_cast<size_t>(sz);
-                    pad_extent = pixel_extent_(true, h,
-                                               w * pixel_bps_(args[2], args[3]));
+                    pad_extent = pixel_extent_(true, w, h, 0, pixel_bps_(args[2], args[3]));
                 }
             }
             break;
-        case thunk::SizeKind::BITMAP:
-            // glBitmap(w, h, xorig, yorig, xmove, ymove, bits): bits is
-            // arg6; rows are (w+7)/8 bytes.
-            if (idx == 6) {
-                uint64_t w = args[0], h = args[1];
-                uint64_t row = (w + 7) / 8;
-                uint64_t sz = h * row;
-                if (sz > 0 && sz < (64ull << 20)) {
-                    kBounce = static_cast<size_t>(sz);
-                    pad_extent = pixel_extent_(true, h, row);
-                }
-            }
+        case thunk::SizeKind::BITMAP:  // FloatABI.cpp makes this call
             break;
         case thunk::SizeKind::TEXIMAGE1D:
             // glTexImage1D(target, level, internalformat, width, border,
@@ -904,8 +882,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 uint64_t sz = w * pixel_bps_(args[5], args[6]);
                 if (sz > 0 && sz < (64ull << 20)) {
                     kBounce = static_cast<size_t>(sz);
-                    pad_extent = pixel_extent_(true, 1,
-                                               w * pixel_bps_(args[5], args[6]));
+                    pad_extent = pixel_extent_(true, w, 1, 0, pixel_bps_(args[5], args[6]));
                 }
             }
             break;
@@ -917,8 +894,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 uint64_t sz = w * pixel_bps_(args[4], args[5]);
                 if (sz > 0 && sz < (64ull << 20)) {
                     kBounce = static_cast<size_t>(sz);
-                    pad_extent = pixel_extent_(true, 1,
-                                               w * pixel_bps_(args[4], args[5]));
+                    pad_extent = pixel_extent_(true, w, 1, 0, pixel_bps_(args[4], args[5]));
                 }
             }
             break;
@@ -931,7 +907,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 uint64_t sz = w * h * d * bps;
                 if (sz > 0 && sz < (64ull << 20)) {
                     kBounce = static_cast<size_t>(sz);
-                    pad_extent = pixel_extent_(true, h * d, w * bps);
+                    pad_extent = pixel_extent_(true, w, h, d, bps);
                 }
             }
             break;
@@ -965,8 +941,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 uint64_t sz = w * h * bps;
                 if (sz > 0 && sz < (64ull << 20)) {
                     kBounce = static_cast<size_t>(sz);
-                    pad_extent = pixel_extent_(false, h,
-                                               w * bps);
+                    pad_extent = pixel_extent_(false, w, h, 0, bps);
                 }
             }
             break;
@@ -1058,35 +1033,21 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     }
     // ── DELETE_TRACK: mirror deletes into the state tracker ──────
     // Deleting a bound object unbinds it; without mirroring, name reuse
-    // would observe a stale "already bound" and elide a real bind.
+    // would observe a stale "already bound" and elide a real bind. A
+    // program in use stays in use (and keeps its name) until another one is.
     // Rare calls (resource teardown, not per-frame). Falls through.
     if (entry.spec && entry.spec->policy == thunk::Policy::DELETE_TRACK &&
-        impl_->tracker() && impl_->mem) {
-        auto* trk = impl_->tracker();
-        if (entry.sym == Sym::glDeleteTextures) {
-            uint64_t n = args[0] & 0xFFFFFFFFu;
-            if (n > 0 && n <= 4096 && args[1]) {
-                std::vector<uint32_t> ids(static_cast<size_t>(n));
-                try {
-                    impl_->mem->read(args[1], ids.data(), n * 4);
-                    trk->unbind_textures(ids.data(), static_cast<size_t>(n));
-                } catch (...) { trk->clear_texture_bindings(); }
-            } else if (n > 0) {
-                trk->clear_texture_bindings();
-            }
-        } else if (entry.sym == Sym::glDeleteProgram) {
-            trk->unbind_program(static_cast<uint32_t>(args[0]));
-        } else if (entry.sym == Sym::glDeleteVertexArrays) {
-            uint64_t n = args[0] & 0xFFFFFFFFu;
-            if (n > 0 && n <= 4096 && args[1]) {
-                std::vector<uint32_t> ids(static_cast<size_t>(n));
-                try {
-                    impl_->mem->read(args[1], ids.data(), n * 4);
-                    trk->unbind_vaos(ids.data(), static_cast<size_t>(n));
-                } catch (...) { trk->mark_vao_unknown(); }
-            } else if (n > 0) {
-                trk->mark_vao_unknown();
-            }
+        entry.sym != Sym::glDeleteProgram && impl_->tracker() && impl_->mem) {
+        const auto n = static_cast<int32_t>(args[0]);
+        if (n > 0 && n <= (1 << 20) && args[1]) {
+            std::vector<uint32_t> names(static_cast<size_t>(n));
+            try {
+                impl_->mem->read(args[1], names.data(), names.size() * 4);
+                if (entry.sym == Sym::glDeleteTextures)
+                    impl_->for_sharing_trackers([&](GLStateTracker& tracker, bool here) { tracker.unbind_textures(names.data(), names.size(), here); });
+                else
+                    impl_->tracker()->unbind_vaos(names.data(), names.size());
+            } catch (...) {}  // an unreadable list deletes nothing
         }
         // Fall through to the generic path for the real call.
     }
@@ -1338,8 +1299,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 bool is_elem = entry.sym == Sym::glDrawElementsIndirect;
                 int pi = is_elem ? 2 : 1;
                 size_t sz = is_elem ? 20 : 16;
-                if (impl_->tracker()->
-                        draw_indirect_buffer_binding() != 0 ||
+                if (impl_->tracker()->buffer_binding(GL::DRAW_INDIRECT_BUFFER) != 0 ||
                     args[pi] == 0)
                     break;  // bound offset or NULL: pass through raw
                 uint8_t* hp = impl_->mem ?
@@ -1563,18 +1523,6 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 entry.pointer_args, entry.n_stack);
     }
 
-    // GL state query interception — after pointer translation
-    // so that pointer args in queries (glGetIntegerv, etc.) point to host
-    // memory. Only intercept functions tagged QUERY in the spec.
-    bool is_gl_query = (entry.spec &&
-                        entry.spec->policy == thunk::Policy::QUERY);
-    bool handled_by_tracker = false;
-    if (is_gl_query && impl_->tracker()) {
-        // Pass the post-translation `args` so the tracker writes query
-        // results into the host buffer (direct-window alias or bounce)
-        // that dispatch() will write back to guest memory.
-        handled_by_tracker = impl_->tracker()->try_handle_query(entry.name, args, cpu);
-    }
     // ── Writeback with LIVE-RANGE CLAMP (heap-shredder fix) ───────────
     // Each bounced pointer arg is written back only up to the end of the
     // enclosing tracked guest allocation, and never at all when no live
@@ -1618,17 +1566,6 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
             } catch (...) { /* best-effort: host call already happened */ }
         }
     };
-
-    if (handled_by_tracker) {
-        // Skip host call, but still write back any bounced pointer args
-        // so the guest sees the query result.
-        safe_writeback_all();
-        if (dbgf.thunk_trace) {
-            fprintf(stderr, "[thunk] dispatch: %s handled by GL state tracker\n",
-                    entry.name.c_str());
-        }
-        return 0;
-    }
 
     // SurfaceView's OPAQUE flag is independent of its EGLConfig alpha bits.
     // Android's compositor ignores buffer alpha on that layer; a Wayland
@@ -1738,6 +1675,55 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
             if (!live) group.has_coherent.store(false, std::memory_order_release);
         }
     }
+    // New storage ends the buffer's mapping without glUnmapBuffer, and the bounce stays for the next one. Mesa 26.3 would write what was
+    // mapped for reading and writing over the new contents, so the host's mapping ends before the call.
+    if ((entry.sym == Sym::glBufferData || entry.sym == Sym::glBufferStorage) && impl_->tracker()) {
+        auto& mappings = impl_->buffers().mappings;
+        std::lock_guard<std::mutex> g(impl_->mu);
+        const auto target = static_cast<uint32_t>(args[0]);
+        const auto it = mappings.empty() ? mappings.end() : mappings.find(impl_->tracker()->buffer_binding(target));
+        if (it != mappings.end() && it->second.host) {
+            reinterpret_cast<uint8_t (*)(uint32_t)>(impl_->gl_unmap_buffer_fn_)(target);
+            mappings.erase(it);
+        }
+    }
+    // glBufferSubData on a part of a buffer while another part is mapped is allowed. Mesa (26.3, u_threaded_context) then frees the memory
+    // behind the mapping of a small buffer, and the copy at unmap would go there (a native program's writes are lost there). So the host's
+    // mapping ends before the call and starts again after it.
+    struct Remap {
+        GraphicThunkImpl& impl;
+        uint32_t target = 0, buffer = 0;
+        ~Remap() {
+            if (!buffer) return;
+            std::lock_guard<std::mutex> g(impl.mu);
+            auto& mappings = impl.buffers().mappings;
+            const auto it = mappings.find(buffer);
+            if (it == mappings.end()) return;
+            auto& m = it->second;
+            using MapFn = void* (*)(uint32_t, intptr_t, intptr_t, uint32_t);
+            m.host = static_cast<uint8_t*>(reinterpret_cast<MapFn>(impl.gl_map_buffer_range_fn_)(
+                target, static_cast<intptr_t>(m.offset), static_cast<intptr_t>(m.size),
+                m.access & ~(kGLMapInvalidateRangeBit | kGLMapInvalidateBufferBit)));
+            if (!m.host) mappings.erase(it);
+        }
+    } remap{*impl_};
+    if (entry.sym == Sym::glBufferSubData && impl_->tracker()) {
+        const auto target = static_cast<uint32_t>(args[0]);
+        const uint64_t at = args[1], size = args[2];
+        auto& mappings = impl_->buffers().mappings;
+        std::lock_guard<std::mutex> g(impl_->mu);
+        const auto it = mappings.empty() ? mappings.end() : mappings.find(impl_->tracker()->buffer_binding(target));
+        // The driver refuses a range that is mapped. A persistent mapping has storage of its own kind and stays.
+        if (it != mappings.end() && it->second.host && !(it->second.access & kGLMapPersistentBit) &&
+            (at >= it->second.offset + it->second.size || at + size <= it->second.offset)) {
+            auto& m = it->second;
+            const uint8_t* bounce = impl_->mem->guest_to_host_ptr(m.bounce);
+            if (bounce && (m.access & kGLMapWriteBit) && !(m.access & kGLMapFlushExplicitBit)) memcpy(m.host, bounce, m.size);
+            reinterpret_cast<uint8_t (*)(uint32_t)>(impl_->gl_unmap_buffer_fn_)(target);
+            remap.target = target;
+            remap.buffer = it->first;
+        }
+    }
     if (entry.sym == Sym::glTexImage2D && dbgf.thunk_trace) {
         static int full_tex_trace_n = 0;
         if (full_tex_trace_n++ < 80)
@@ -1807,6 +1793,8 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                 : nullptr;
             ret = reinterpret_cast<uint64_t>(s);
         }
+    } else if (entry.n_float) {
+        ret = call_with_floats_(cpu, entry, args);
     } else if (entry.n_stack >= 7) {
         using Fn15 = uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t,
                                    uint64_t, uint64_t, uint64_t, uint64_t,
@@ -1880,7 +1868,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
 
     // The extension count must match the filtered glGetStringi list. args[1]
     // is the host-side result buffer; the writeback below copies it out.
-    if (is_gl_query && args[0] == GL::NUM_EXTENSIONS && args[1]) {
+    if (entry.spec && entry.spec->policy == thunk::Policy::QUERY && args[0] == GL::NUM_EXTENSIONS && args[1]) {
         int32_t count;
         if (gl_extensions::filtered_count(&count))
             *reinterpret_cast<int32_t*>(args[1]) = count;
@@ -2101,8 +2089,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
             // unbinds it (else a later re-generated name would observe a
             // stale "already bound" and get elided). args[1] is host-
             // readable here (bounce or window alias).
-            if (impl_->tracker())
-                impl_->tracker()->unbind_buffers(names, n);
+            impl_->for_sharing_trackers([&](GLStateTracker& tracker, bool here) { tracker.unbind_buffers(names, n, here); });
         }
     }
 
@@ -2186,7 +2173,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
         }
     }
     if (entry.tracks_state && impl_->tracker()) {
-        impl_->tracker()->track_state_change(entry.sym, args, nullptr, 0);
+        impl_->tracker()->track_state_change(entry.sym, args);
     }
     // Per-frame timing: one line per present/swap when BIFROST_FRAME_TRACE=1, so a stutter shows up
     // as one long dt instead of being averaged into an fps figure, plus a summary every 100 frames.

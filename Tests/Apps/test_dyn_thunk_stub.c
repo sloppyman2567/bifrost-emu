@@ -2,8 +2,8 @@
  *
  * With --guest-ld, dlopen("libGL.so.1") goes through the rootfs's own ld.so,
  * which finds no such file; the emulator answers with an in-memory stub whose
- * functions branch to the GL thunk trampolines. Headless: state setters are
- * thunked and queries answered from the GL state tracker (see test_gl_state).
+ * functions branch to the GL thunk trampolines. Headless: without a context
+ * the host's GL does nothing and answers 0.
  *
  * Build: aarch64-linux-gnu-gcc -O2 -o test_dyn_thunk_stub.elf test_dyn_thunk_stub.c -ldl
  *   (must be built with the glibc toolchain, dynamically linked)
@@ -14,7 +14,6 @@
 #include <stdio.h>
 
 #define GL_BLEND 0x0BE2
-#define GL_DEPTH_TEST 0x0B71
 
 static int failures;
 #define CHECK(cond, what) do { \
@@ -28,16 +27,14 @@ int main(void) {
         return 77;
     }
     void (*glEnable_)(unsigned) = (void (*)(unsigned))dlsym(gl, "glEnable");
-    void (*glDisable_)(unsigned) = (void (*)(unsigned))dlsym(gl, "glDisable");
-    unsigned char (*glIsEnabled_)(unsigned) = (unsigned char (*)(unsigned))dlsym(gl, "glIsEnabled");
-    CHECK(glEnable_ && glDisable_ && glIsEnabled_, "dlsym of GL entry points");
-    if (glEnable_ && glDisable_ && glIsEnabled_) {
+    unsigned (*glIsEnabled_)(unsigned) = (unsigned (*)(unsigned))dlsym(gl, "glIsEnabled");
+    unsigned (*glGetError_)(void) = (unsigned (*)(void))dlsym(gl, "glGetError");
+    CHECK(glEnable_ && glIsEnabled_ && glGetError_, "dlsym of GL entry points");
+    if (glEnable_ && glIsEnabled_ && glGetError_) {
         glEnable_(GL_BLEND);
-        CHECK(glIsEnabled_(GL_BLEND) == 1, "glIsEnabled after glEnable");
-        glDisable_(GL_BLEND);
-        CHECK(glIsEnabled_(GL_BLEND) == 0, "glIsEnabled after glDisable");
-        glEnable_(GL_DEPTH_TEST);
-        CHECK(glIsEnabled_(GL_DEPTH_TEST) == 1, "second state bit");
+        /* A branch that went nowhere would leave the argument as the answer. */
+        CHECK((glIsEnabled_(GL_BLEND) & 0xff) == 0, "glIsEnabled without a context");
+        CHECK(glGetError_() == 0, "glGetError without a context");
     }
     CHECK(dlsym(gl, "glNotARealFunction") == NULL, "unknown symbol stays unresolved");
     /* Only thunked libraries are synthesized. */

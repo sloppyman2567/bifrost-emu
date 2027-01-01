@@ -438,9 +438,10 @@ extension promises without checking. `make generated-check` fails when a table a
 ### OpenGL
 
 `GraphicThunk` remembers a little state for each OpenGL context, in `GLStateTracker`. It needs that to know what an argument means: the same
-parameter is a pointer or an offset, depending on whether a buffer is bound. It also lets it skip a bind that changes nothing.
+parameter is a pointer or an offset, depending on whether a buffer is bound. It also lets it skip a bind that changes nothing. Questions about
+the state (`glGet`) always go to the driver.
 
-A mapped buffer is a copy in guest memory. Bifrost copies what the guest wrote to the driver when the buffer is flushed or unmapped. For a
+A mapped buffer is a copy in guest memory. It starts with what the buffer holds, unless the program throws that away. Bifrost copies what the guest wrote to the driver when the buffer is flushed or unmapped. For a
 buffer that stays mapped, it does that before a draw.
 
 ### Vulkan
@@ -639,7 +640,7 @@ decoder or syscall dispatch table can reasonably remain large.
 | `Assets/Branding/` | The project icon (`bifrost-emu-icon.svg`; the library has its own, `Scripts/Android/asgard-icon.svg`) and the 1280×640 GitHub social preview card |
 | `Tools/Site/` | The project site (home, install, games, screenshots, changelog and JIT pages, with a collapsible sidebar): `build-site.py` builds it from `Docs/Players/COMPATIBILITY.md`, `Docs/Development/PERFORMANCE.md`, `Docs/Players/SCREENSHOTS.md`, `compatibility.json` and the version into `layout.html` (sidebar) with `home.html`, `install.html`, `games.html`, `screenshots.html`, `changelog.html` and `jit.html` (`.github/workflows/pages.yml` deploys it) |
 | `Tests/Unit/`, `Tests/Apps/`, `Tests/Asm/` | Guest fixtures, application probes and assembly tests |
-| `Tests/Stress/` | Random call patterns that Linux and Bifrost must answer alike (`linux_stress.py`), and in `Android/` random steps of an app's screens (`android_stress.py`) |
+| `Tests/Stress/` | Random call patterns that Linux and Bifrost must answer alike (`linux_stress.py`), in `Android/` random steps of an app's screens (`android_stress.py`), and in `Graphics/` random OpenGL ES calls (`gles_fuzz.py`) |
 | `Tests/Host/` | Native host checks and Java framework probe sources |
 | `External/frostjit/` | The CPU core (FrostJIT, interpreter, guest memory, `frost::CPU`) with its own build file, docs, guest fixtures and `frost-run` runner; see its `AGENTS.md` |
 | `ThirdParty/` | Vendored headers, registries and dependencies |

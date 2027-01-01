@@ -46,17 +46,13 @@
 //   - Pointer args outside the 4 GiB direct window bounce through a
 //     host buffer (writeback). Nested structs of pointers may still
 //     need per-symbol handlers (see glShaderSource).
-//   - GL state tracking: GLStateTracker is a
-//     software-side mirror of guest GL state (capabilities, blend,
-//     depth, stencil, viewport, texture bindings, program, pixel
-//     store, hints) so state queries (glIsEnabled, glGetIntegerv,
-//     glGetFloatv, glGetBooleanv) return the values the guest set,
-//     regardless of host context state. Untracked pnames fall through
-//     to the host. See Source/System/Graphics/Thunks/GLState.hpp.
+//   - GL state tracking: GLStateTracker remembers the bindings and the
+//     pixel store settings of each context, which decide how a call
+//     crosses. Every glGet is answered by the host. See
+//     Source/System/Graphics/Thunks/GLState.hpp.
 //   - No shader ISA translation (GLSL text is identical AArch64↔x86-64).
-//   - Variadic functions are not supported (fixed ≤9 integer args).
-//   - FP args: mark n_float at registration (glClearColor, glVertex3f).
-//   - Mixed int+float: THUNK_MIXED_FP (glUniform*f).
+//   - Variadic functions are not supported.
+//   - Float and double args, alone or among integers: the row's ARGS says which (FloatABI.cpp).
 //   - GetProcAddress returns guest trampolines for registered symbols.
 //   - Pointer bounce default is 64 KiB (sized from glBufferData when possible).
 #pragma once
@@ -251,6 +247,8 @@ private:
     std::optional<uint64_t> call_guest_rwops_(CPU& cpu, const SymbolEntry& entry);
     std::optional<int64_t> dispatch_guest_callbacks_(CPU& cpu, const SymbolEntry& entry);
     std::optional<int64_t> dispatch_float_abi_(CPU& cpu, const SymbolEntry& entry);
+    // The host call of a row with float arguments; `integers` replaces the guest's integer and pointer arguments.
+    uint64_t call_with_floats_(CPU& cpu, const SymbolEntry& entry, const uint64_t* integers);
     // Per-library registration helpers (GraphicThunk/GraphicThunk.cpp).
     // added pointer_args bitmask (bit N = arg N
     // is a pointer needing guest→host translation).

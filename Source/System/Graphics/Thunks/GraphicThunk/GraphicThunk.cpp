@@ -553,47 +553,17 @@ void GraphicThunk::register_known_symbols_() {
             host_fn = reinterpret_cast<void*>(1);
         }
 
-        // Derive the legacy ABI-shape fields from the ARGS column so the
-        // dispatcher's float/mixed/generic paths keep working unchanged.
+        // The call's shape from the ARGS column. Integers and pointers have registers of their own, so a pointer's bit in `pointer_args`
+        // is its place among those; what has no register is on the guest stack.
         uint16_t pointer_args = 0;
-        uint8_t n_float = 0, n_double = 0, n_int = 0, n_args = 0;
-        for (const char* a = spec.args; *a; ++a, ++n_args) {
-            switch (*a) {
-            case 'p': case 'z':
-                pointer_args |= static_cast<uint16_t>(1u << n_args);
-                break;
-            case 'f': n_float++; break;
-            case 'd': n_double++; break;
-            default:  n_int++; break;
-            }
+        uint8_t n_float = 0, n_int = 0;
+        for (const char* a = spec.args; *a; ++a) {
+            if (*a == 'f' || *a == 'd') { n_float++; continue; }
+            if (*a == 'p' || *a == 'z') pointer_args |= static_cast<uint16_t>(1u << n_int);
+            n_int++;
         }
-        uint8_t n_stack = 0;
+        const uint8_t n_stack = static_cast<uint8_t>((n_int > 8 ? n_int - 8 : 0) + (n_float > 8 ? n_float - 8 : 0));
         uint8_t flags = 0;
-        if (n_double > 0 && n_int == 0) {
-            // Double-only AAPCS64 ABI: args in d0..d{n-1}. n_float carries
-            // the double count; THUNK_DOUBLE tells dispatch to read them as
-            // 8-byte doubles (from cpu.v_lo) rather than 4-byte floats.
-            flags |= THUNK_DOUBLE;
-            n_float = n_double;
-        } else if (n_double > 0) {
-            // Mixed int + double (glfwSetCursorPos: window in x0, two
-            // doubles in d0/d1). THUNK_DOUBLE marks the FP regs as 8-byte;
-            // THUNK_MIXED_FP routes to the mixed arm with n_stack = int
-            // arity and n_float = double count. The pure-double arm above
-            // must NOT catch this (it would drop the window handle).
-            flags |= THUNK_MIXED_FP | THUNK_DOUBLE;
-            n_stack = n_int;
-            n_float = n_double;
-        } else if (n_float > 0 && n_int > 0) {
-            // Mixed int+float ABI: n_stack holds the integer arity (x0..).
-            flags |= THUNK_MIXED_FP;
-            n_stack = n_int;
-        } else if (n_float > 0) {
-            n_stack = 0;
-        } else if (n_args > 8) {
-            // Args 8+ live on the guest stack at SP (AAPCS64).
-            n_stack = static_cast<uint8_t>(n_args - 8);
-        }
         if (spec.ret == thunk::RetKind::STRING)       flags |= THUNK_RET_STRING;
         if (spec.policy == thunk::Policy::SHADER_SOURCE) flags |= THUNK_SHADER_SOURCE;
         if (spec.policy == thunk::Policy::TF_VARYINGS) flags |= THUNK_TF_VARYINGS;

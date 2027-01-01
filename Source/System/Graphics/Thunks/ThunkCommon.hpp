@@ -68,26 +68,22 @@ struct SymbolEntry {
     void*       host_fn;    // host function pointer (or null if stub)
     uint64_t    guest_addr; // trampoline address in guest memory
     uint32_t    symbol_id;  // small int (0..MAX_SYMBOLS-1)
-    // Bit N set ⇒ arg N is a guest pointer needing translation.
-    // Covers args 0..11 (8 GPRs + up to 4 stack slots).
+    // Bit N set ⇒ integer argument N is a guest pointer needing translation (floats have registers of their own and do
+    // not count). Covers args 0..11 (8 GPRs + up to 4 stack slots).
     uint16_t    pointer_args = 0;
-    // Extra args beyond x0..x7, read from the guest stack at SP.
+    // Args that found no register (beyond x0..x7 and v0..v7), read from the guest stack at SP.
     uint8_t     n_stack = 0;
-    // If >0, the first n_float args are IEEE-754 binary32 values in
-    // v0..v{n-1} (AAPCS64 FP ABI), not in x0..x7.
+    // How many args are floats or doubles, in v0.. (AAPCS64 FP ABI); spec->args says where they stand.
     uint8_t     n_float = 0;
     // flags: bit0 = host returns const char* → copy into guest string cache
     //        bit1 = glShaderSource nested-pointer marshalling
-    //        bit2 = mixed int+float ABI (n_stack = #ints in x0.., n_float in v0..)
     //        bit3 = GetProcAddress: resolve guest name → trampoline addr
     uint8_t     flags = 0;
     // Row in the generated symbol table (ThunkTable.hpp). NULL for
     // legacy/manual registrations; dispatch() switches on its
     // policy/size/ret columns instead of comparing symbol names.
     const thunk::Spec* spec = nullptr;
-    // Precomputed at registration: is this name in the GLStateTracker
-    // tracked-state set? dispatch() tests this bool instead of hashing
-    // the name string on every one of the ~1.5M thunk calls/s.
+    // Precomputed at registration: does GLStateTracker follow this call?
     bool        tracks_state = false;
     // Vulkan only: the command's generated description (its VkCmd and argument plan), whether a hand arm serves it
     // instead of the plan, and which texture hook (VulkanTextures::Hook) it takes, 0 for none.
