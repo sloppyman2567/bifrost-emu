@@ -594,7 +594,19 @@ std::unique_ptr<Node> Yggdrasil::resolve_procfs(const std::string& path,
             return nullptr;
         }
         const int tid = std::stoi(digits);
-        return serve_lazy([this, tid]() -> std::string {
+        // As with /proc/self/status, a descriptor inherited over a fork keeps the process that opened it. The family's table
+        // has each thread's own name, state and tracer.
+        const int opened_pid = self_pid_;
+        return serve_lazy([this, opened_pid, tid]() -> std::string {
+            std::string fields;
+            const bool known = family_status_provider_ && family_status_provider_(opened_pid, tid, fields);
+            if (opened_pid != self_pid_) return known ? proc_status_text(fields) : std::string();
+            if (known) {
+                // The table keeps the parent a process started with; proc_status_text has the one it has now.
+                const size_t at = fields.find("PPid:\t");
+                if (at != std::string::npos) fields.erase(at, fields.find('\n', at) - at + 1);
+                return proc_status_text(fields);
+            }
             std::string name;
             if (!task_comm_get_ || !task_comm_get_(tid, name)) name = comm_provider_ ? comm_provider_() : "bifrost-emu";
             return proc_status_text("Name:\t" + name + "\nPid:\t" + std::to_string(tid));

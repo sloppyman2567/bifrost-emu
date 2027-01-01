@@ -76,6 +76,32 @@ static int read_task(int pid, int tid, const char *file, char *text, size_t size
     return (int)n;
 }
 
+// A number in a status text, or -1.
+static int status_number(const char *text, const char *field) {
+    char key[32];
+    snprintf(key, sizeof key, "\n%s:\t", field);
+    const char *at = strstr(text, key);
+    return at ? atoi(at + strlen(key)) : -1;
+}
+
+// What a forked child reads from a status file this process opened: whether it still names `pid` and its thread `tid`.
+static int inherited_status_names(const char *path, int pid, int tid) {
+    char text[8192];
+    int fd = open(path, O_RDONLY), code = -1;
+    if (fd < 0) return 0;
+    pid_t reader = fork();
+    if (reader == 0) {
+        // Seeking back to the start makes the text again, on Linux too.
+        lseek(fd, 0, SEEK_SET);
+        ssize_t n = read(fd, text, sizeof text - 1);
+        text[n > 0 ? n : 0] = 0;
+        _exit(status_number(text, "Tgid") == pid && status_number(text, "Pid") == tid ? 0 : 1);
+    }
+    close(fd);
+    waitpid(reader, &code, 0);
+    return WIFEXITED(code) && WEXITSTATUS(code) == 0;
+}
+
 // The number of fields in a stat line, and the ones the test compares.
 static int parse_stat(const char *text, int *pid, char *state, int *ppid, int *pgid, int *sid, int *threads) {
     const char *at = strrchr(text, ')');
@@ -153,19 +179,52 @@ int main(int argc, char **argv) {
     CHECK(read_task(getpid(), 999999999, "status", text, sizeof text) == -ENOENT, "an unknown own thread is ENOENT");
 
     // A status file opened before a fork still describes the process that opened it.
-    int status_fd = open("/proc/self/status", O_RDONLY);
-    pid_t parent = getpid(), reader = fork();
-    if (reader == 0) {
-        // Seeking back to the start makes the text again, on Linux too.
-        lseek(status_fd, 0, SEEK_SET);
-        ssize_t n = read(status_fd, text, sizeof text - 1);
-        text[n > 0 ? n : 0] = 0;
-        snprintf(want, sizeof want, "\nPid:\t%d\n", parent);
-        _exit(strstr(text, want) ? 0 : 1);
+    CHECK(inherited_status_names("/proc/self/status", getpid(), getpid()), "an inherited status file keeps its process");
+    snprintf(path, sizeof path, "/proc/self/task/%d/status", getpid());
+    CHECK(inherited_status_names(path, getpid(), getpid()), "the first thread's inherited status file keeps its process");
+    snprintf(path, sizeof path, "/proc/self/task/%d/status", own);
+    CHECK(inherited_status_names(path, getpid(), own), "a worker's inherited status file keeps its thread");
+
+    // A child that traces only the worker shows up in the worker's status, and not in the first thread's.
+    int attached[2], done[2], code = -1;
+    char byte = 0;
+    CHECK(pipe(attached) == 0 && pipe(done) == 0, "pipes for the tracing child");
+    pid_t attacher = fork();
+    if (attacher == 0) {
+        close(done[1]);
+        if (read(done[0], &byte, 1) != 1) _exit(1);  // the parent has allowed this child to trace it
+        if (ptrace(PTRACE_ATTACH, own, NULL, NULL)) _exit(2);
+        waitpid(own, NULL, __WALL);
+        if (write(attached[1], "a", 1) != 1) _exit(3);
+        if (read(done[0], &byte, 1) != 1) _exit(4);
+        _exit(ptrace(PTRACE_DETACH, own, NULL, NULL) ? 5 : 0);
     }
-    int code = -1;
-    waitpid(reader, &code, 0);
-    CHECK(WIFEXITED(code) && WEXITSTATUS(code) == 0, "an inherited status file keeps its process");
+    close(attached[1]);
+    close(done[0]);
+    prctl(PR_SET_PTRACER, attacher, 0, 0, 0);
+    CHECK(write(done[1], "g", 1) == 1 && read(attached[0], &byte, 1) == 1, "the child attached to the worker");
+    CHECK(read_task(getpid(), own, "status", text, sizeof text) > 0 && status_number(text, "TracerPid") == attacher, "a traced worker's status names its tracer");
+    CHECK(read_task(getpid(), getpid(), "status", text, sizeof text) > 0 && status_number(text, "TracerPid") == 0, "the first thread is not traced");
+    CHECK(write(done[1], "d", 1) == 1, "the child may detach");
+    waitpid(attacher, &code, 0);
+    CHECK(WIFEXITED(code) && WEXITSTATUS(code) == 0, "the tracing child ended well");
+
+    // A process whose parent has ended: its threads' status has the new parent, as getppid does.
+    int orphan[2], same = 0;
+    CHECK(pipe(orphan) == 0, "a pipe for the orphan");
+    pid_t middle = fork();
+    if (middle == 0) {
+        pid_t old = getpid();
+        if (fork() == 0) {
+            for (int i = 0; i < 2000 && getppid() == old; i++) usleep(1000);
+            int good = getppid() != old && read_task(getpid(), getpid(), "status", text, sizeof text) > 0 && status_number(text, "PPid") == getppid();
+            _exit(write(orphan[1], &good, sizeof good) != sizeof good);
+        }
+        _exit(0);
+    }
+    close(orphan[1]);
+    waitpid(middle, NULL, 0);
+    CHECK(read(orphan[0], &same, sizeof same) == sizeof same && same == 1, "an orphan's thread status has its new parent");
 
     pthread_t tracing;
     traced = child;
