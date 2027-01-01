@@ -3542,7 +3542,8 @@ echo "$2" | tr -d , > {limit}; echo "saved"; echo "Note: something overrides thi
         self.window.command = lambda args, done=None, env=None, progress=None: asked.append((args, done))
         self.window.apps = [self.app(1, state="running", session_id="a" * 32)]; self.window.render()
         card = self.window.cards["org.fixture.g1"]
-        def updates(parent, root, blocker, installing):
+        def updates(parent, root, blocker, installing, installed):
+            self.assertTrue(installed)
             self.window.refresh(); self.assertEqual(asked[0][0], ["list", "--json"])
             asked[0][1](0, json.dumps([self.app(1, state="stopped", session_id="a" * 32)]))
             self.assertEqual(card.action.text(), "Open")

@@ -1,6 +1,8 @@
 bifrost-emu (2.8.1) UNRELEASED; urgency=medium
 
   * Don't write past the buffer of a Wayland layer that shrinks again.
+  * Say the installed version and the update commands in a source install's
+    update window.
 
  -- sloppyman2567 <sloppyman2567@users.noreply.github.com>  Fri, 01 Jan 2027 00:15:00 -0500
 

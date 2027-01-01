@@ -2983,7 +2983,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 return
             self.checking_updates = True
             try:
-                updated = android_updates.dialog(self, ROOT, self.update_blocker, self.set_installer_open)
+                updated = android_updates.dialog(self, ROOT, self.update_blocker, self.set_installer_open,
+                                                 installed=self.installed or self.emulator_version().split()[-1])
             finally:
                 self.checking_updates = self.installer_open = False
             if updated:

@@ -89,6 +89,18 @@ class UpdateTests(unittest.TestCase):
         self.assertIsNone(current.asset)
         self.assertIsNone(update.select_release(self.base, [release("1.4.0")]).asset)
 
+    def test_a_source_install_hears_its_version_and_how_to_update(self):
+        source = update.Install("source", self.prefix, revision="aabbccdd")
+        behind = update.select_release(source, [release()], installed="2.0.0")
+        self.assertEqual((behind.note, behind.latest, behind.asset), ("2.1.0 is available. You have 2.0.0.", False, None))
+        self.assertIn("git pull\n    sh install.sh", source.directions)
+        same = update.select_release(source, [release()], installed="2.1.0")
+        self.assertEqual((same.note, same.latest), ("2.1.0 is up to date.", True))
+        ahead = update.select_release(source, [release()], installed="2.2.0")
+        self.assertEqual((ahead.note, ahead.latest), ("You have 2.2.0; no newer release was found.", True))
+        unknown = update.select_release(source, [release()], installed="version")
+        self.assertEqual((unknown.note, unknown.latest), ("Latest published stable release: 2.1.0.", False))
+
     def test_bad_or_absent_artifact_does_not_fall_back_to_another_version(self):
         cases = (dict(name="setup.AppImage"), dict(digest=None), dict(digest="sha256:abc"),
                  dict(size=0), dict(browser_download_url="https://example.org/Bifrost-Installer.AppImage"),

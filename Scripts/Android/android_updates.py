@@ -79,9 +79,9 @@ class Install:
             return ("This copy belongs to a system prefix. Update Bifrost and Asgard through your package manager. "
                     "For the Debian packages, run asgard-setup after updating both.")
         if self.kind == "source":
-            return ("This copy came from source. In your checkout, check for local edits and update from the official "
-                    "repository, then rebuild. Use the same install method and prefix as before. "
-                    "Asgard won't pull or modify your checkout.")
+            return ("This copy was built from source, so Asgard can't update it with the AppImage. Open a terminal in the folder you "
+                    "built it in and run:\n\n    git pull\n    sh install.sh\n\nThen choose 2, which builds the new version with "
+                    "Android. If you installed it another way, use that again.")
         if self.kind == "appimage":
             return "Use only an installer from the official release, at the same prefix."
         return ("Asgard couldn't verify how this copy was installed. Use your original install method. "
@@ -155,6 +155,7 @@ class Status:
     url: str
     asset: Asset | None = None
     note: str = ""
+    latest: bool = False     # nothing newer is out
 
 
 def installer_asset(release, tag, version, machine):
@@ -173,7 +174,8 @@ def installer_asset(release, tag, version, machine):
     return Asset(url, name, size, digest.split(":", 1)[1])
 
 
-def select_release(install, releases, machine=None):
+def select_release(install, releases, machine=None, installed=None):
+    """The newest release for an install. `installed` is the version of one whose own record doesn't name it."""
     if not isinstance(releases, list) or len(releases) > 100:
         raise UpdateError("GitHub returned an invalid release list.")
     current = version_key(install.version)
@@ -200,11 +202,14 @@ def select_release(install, releases, machine=None):
     release, tag, version = candidates[newest]
     url = f"{RELEASES}/tag/{tag}"
     if install.kind != "appimage":
-        return Status(install, version, url, note=f"Latest published stable release: {version}.")
+        current = version_key(installed)
+        if current is None: return Status(install, version, url, note=f"Latest published stable release: {version}.")
+        if newest > current: return Status(install, version, url, note=f"{version} is available. You have {installed}.")
+    own = install.version or installed
     if newest == current:
-        return Status(install, version, url, note=f"{install.version} is up to date.")
+        return Status(install, version, url, note=f"{own} is up to date.", latest=True)
     if newest < current:
-        return Status(install, version, url, note=f"You have {install.version}; no newer release was found.")
+        return Status(install, version, url, note=f"You have {own}; no newer release was found.", latest=True)
     asset = installer_asset(release, tag, version, machine or platform.machine())
     note = (f"{version} is available. You have {install.version}."
             if asset else f"{version} is available, but it doesn't have a verifiable installer for this machine.")
@@ -239,7 +244,7 @@ def open_url(url):
     return build_opener(ReleaseRedirect()).open(Request(url, headers=headers), timeout=15)
 
 
-def check(root, fetch=open_url, cancel=None):
+def check(root, fetch=open_url, cancel=None, installed=None):
     install = inspect_install(root)
     try:
         deadline = time.monotonic() + 20
@@ -254,7 +259,7 @@ def check(root, fetch=open_url, cancel=None):
                 data.extend(chunk)
                 if len(data) > MAX_RELEASES or time.monotonic() > deadline:
                     raise UpdateError("The release check exceeded its size or time limit.")
-        return select_release(install, json.loads(data))
+        return select_release(install, json.loads(data), installed=installed)
     except (ValueError, OSError, HTTPException, UpdateError) as error:
         if isinstance(error, UpdateError):
             detail = str(error)
@@ -394,7 +399,7 @@ def installer_result(status, path, root, code):
         detail = ""
     hint = (" This system may need FUSE support to open an AppImage." if "fuse" in detail.lower() else "")
     return False, f"The installer exited with code {code}.{hint} See Update instructions or the release page to try manually."
-def dialog(parent, root, blocker, installing=lambda is_open: None):
+def dialog(parent, root, blocker, installing=lambda is_open: None, installed=None):
     """The launcher starts one bounded worker per choice; workers never touch Qt or open the installer. `installing` hears
     True once an installer is open, and False when it has closed without an update: only between the two can it replace files."""
     from android_gamepad import focus_ring
@@ -517,7 +522,7 @@ def dialog(parent, root, blocker, installing=lambda is_open: None):
             prefix = f"\nInstallation: {current.install.prefix}." if current.install.prefix else ""
             if current.install.kind == "source" and current.install.revision:
                 prefix += f" Build: {current.install.revision}."
-            directions = "" if current.asset else "\n\n" + current.install.directions
+            directions = "" if current.asset or current.latest else "\n\n" + current.install.directions
             message.setText(current.note + prefix + directions)
             download_button.setVisible(current.asset is not None)
         else:
@@ -551,7 +556,7 @@ def dialog(parent, root, blocker, installing=lambda is_open: None):
     download_button.clicked.connect(start_download); run.clicked.connect(start_installer); close.clicked.connect(window.reject)
     timer = QTimer(window); timer.timeout.connect(tick); timer.start(80)
     message.setText("Checking GitHub for a published release…")
-    work("check", lambda: check(root, cancel=cancel))
+    work("check", lambda: check(root, cancel=cancel, installed=installed))
     window.exec()
     timer.stop(); cancel.set()
     if task is not None and task[0] == "download":

@@ -13,6 +13,8 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - **Games no longer crash when a picture over them changes its size.** On Wayland, the statistics over a game could end it when they grew and
   shrank again, as they can when you record a benchmark. Zenless Zone Zero crashed after five minutes that way. Every version since 2.0.0
   had this.
+- **The update window helps if you built Bifrost from source.** It only named the latest release. Now it says which version you have, whether
+  a newer one is out, and the commands that update it.
 
 ## [2.8.0] — Signing in through the browser, games that keep running, and apps that start as on a phone (2026-12-31)
 
