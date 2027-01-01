@@ -35,7 +35,7 @@ std::string thread_name(int tid) {
   std::getline(file, name);
   return name;
 }
-std::string quoted(const std::string &text) {
+std::string json_quoted(const std::string &text) {
   std::string out = "\"";
   for (const char c : text) {
     const auto byte = static_cast<unsigned char>(c);
@@ -129,8 +129,8 @@ BenchmarkResult Benchmark::finish() {
 }
 
 std::string benchmark_json(const BenchmarkResult &r, const std::string &launch) {
-  std::string out = "{\n  \"format\": 2,\n  \"bifrost\": " + quoted(VERSION);
-  const auto text = [&](const char *key, const std::string &value) { out += std::string(",\n  \"") + key + "\": " + quoted(value); };
+  std::string out = "{\n  \"format\": 2,\n  \"bifrost\": " + json_quoted(VERSION);
+  const auto text = [&](const char *key, const std::string &value) { out += std::string(",\n  \"") + key + "\": " + json_quoted(value); };
   const auto figure = [&](const char *key, const std::string &value) { out += std::string(",\n  \"") + key + "\": " + value; };
   const auto known = [&](const char *key, double value, int digits) { figure(key, value < 0 ? "null" : number(value, digits)); };
   text("started", r.started); text("app", r.app); text("backend", r.backend);

@@ -360,7 +360,7 @@ void run_collector(Recorder& r) {
     }
 }
 
-std::string quoted(const std::string& text) {
+std::string json_quoted(const std::string& text) {
     std::string out = "\"";
     for (const char c : text) {
         if (c == '"' || c == '\\') out += '\\';
@@ -485,7 +485,7 @@ std::string report() {
     bool first = true;
     for (const auto& [key, sum] : sums) {
         if (weight(sum) < 10000) break;  // under 0.01 ms a frame
-        out += std::string(first ? "" : ",") + "\n      {\"thread\": " + quoted(key.first) + ", \"what\": " + quoted(key.second) +
+        out += std::string(first ? "" : ",") + "\n      {\"thread\": " + json_quoted(key.first) + ", \"what\": " + json_quoted(key.second) +
                ", \"normal_ms\": " + ms(sum.normal, r.normal_frames) + ", \"slow_ms\": " + ms(sum.slow, r.slow_frames) + "}";
         first = false;
     }
@@ -497,19 +497,19 @@ std::string report() {
         bool first_part = true;
         for (auto part = slow.parts.rbegin(); part != slow.parts.rend(); ++part) {  // in the order they happened
             if (part->second.ns < 100000) continue;
-            out += std::string(first_part ? "" : ", ") + "[" + quoted(part->first) + ", " + quoted(part->second.what) + ", " + ms(part->second.ns) + "]";
+            out += std::string(first_part ? "" : ", ") + "[" + json_quoted(part->first) + ", " + json_quoted(part->second.what) + ", " + ms(part->second.ns) + "]";
             first_part = false;
         }
         out += "]";
         const std::vector<CpuProfile::Row> ran = r.cpu.in_frame(slow.from);
         constexpr size_t kInFrame = 8;
         for (size_t i = 0; i < ran.size() && i < kInFrame; ++i)
-            out += std::string(i ? ", [" : ", \"code\": [[") + quoted(r.names[ran[i].tid]) + ", " + quoted(ran[i].where) + ", " + quoted(ran[i].function) +
+            out += std::string(i ? ", [" : ", \"code\": [[") + json_quoted(r.names[ran[i].tid]) + ", " + json_quoted(ran[i].where) + ", " + json_quoted(ran[i].function) +
                    ", " + std::to_string(ran[i].samples) + "]";
         out += ran.empty() ? "}" : "]}";
     }
     out += "]";
-    if (!r.cpu.unavailable().empty()) out += ",\n    \"cpu\": {\"unavailable\": " + quoted(r.cpu.unavailable()) + "}";
+    if (!r.cpu.unavailable().empty()) out += ",\n    \"cpu\": {\"unavailable\": " + json_quoted(r.cpu.unavailable()) + "}";
     else if (!r.code.empty()) {
         constexpr size_t kRows = 200;
         uint64_t samples = 0, slow = 0;
@@ -520,14 +520,14 @@ std::string report() {
         for (const CpuProfile::Row& row : r.code) { libraries[row.where].normal += row.samples; libraries[row.where].slow += row.slow; }
         bool first_library = true;
         for (const auto& [where, sum] : libraries) {
-            out += std::string(first_library ? "[" : ", [") + quoted(where) + ", " + std::to_string(sum.normal) + ", " + std::to_string(sum.slow) + "]";
+            out += std::string(first_library ? "[" : ", [") + json_quoted(where) + ", " + std::to_string(sum.normal) + ", " + std::to_string(sum.slow) + "]";
             first_library = false;
         }
         out += "], \"code\": [";
         for (size_t i = 0; i < r.code.size() && i < kRows; ++i) {
             const CpuProfile::Row& row = r.code[i];
-            out += std::string(i ? "," : "") + "\n      {\"thread\": " + quoted(r.names[row.tid]) + ", \"where\": " + quoted(row.where) +
-                   ", \"function\": " + quoted(row.function) + ", \"guest\": " + (row.guest ? "true" : "false") + ", \"samples\": " +
+            out += std::string(i ? "," : "") + "\n      {\"thread\": " + json_quoted(r.names[row.tid]) + ", \"where\": " + json_quoted(row.where) +
+                   ", \"function\": " + json_quoted(row.function) + ", \"guest\": " + (row.guest ? "true" : "false") + ", \"samples\": " +
                    std::to_string(row.samples) + ", \"slow\": " + std::to_string(row.slow) + "}";
         }
         out += "]}";
