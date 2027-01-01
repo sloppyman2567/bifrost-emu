@@ -101,6 +101,12 @@ def main():
                 if result.returncode or 'PROCESS_THREAD_LIFETIME_OK' not in result.stdout:
                     raise RuntimeError(result.stdout)
                 print(f'Asgard: 1100 sequential Binder workers {mode} passed', flush=True)
+                result = subprocess.run(base + ([] if mode == 'jit' else ['--no-jit']) +
+                    ['/data/local/tmp/android_binder_process', 'interrupted'], env=env, text=True,
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20)
+                if result.returncode or 'PROCESS_INTERRUPTED_READ_OK' not in result.stdout:
+                    raise RuntimeError(result.stdout)
+                print(f'Asgard: a Binder read interrupted by a signal {mode} passed', flush=True)
             for server_mode, client_mode, death in [('jit', 'jit', False), ('interp', 'jit', False),
                                                     ('jit', 'interp', False), ('interp', 'interp', False),
                                                     ('jit', 'jit', True), ('jit', 'jit', 'notify'), ('interp', 'interp', 'notify'),

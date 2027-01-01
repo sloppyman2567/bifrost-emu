@@ -162,6 +162,7 @@ class RemoteBinder final : public Node {
         if (fd < 0) return -errno;
         Header header; header.operation = operation; header.key = key_;
         int error = 0;
+        bool interrupted = false;
         if (!send_packet(fd, header, body, files)) error = -EPIPE;
         while (!error) {
             pollfd p{fd, POLLIN, 0}; int ready = ::poll(&p, 1, 20);
@@ -170,12 +171,17 @@ class RemoteBinder final : public Node {
                 if (!receive_packet(fd, reply)) error = -EPIPE;
                 break;
             }
-            if (cpu && (cpu->has_pending_signals() || !cpu->running)) { error = -EINTR; break; }
+            if (!cpu) continue;
+            if (!cpu->running) { error = -EINTR; break; }
+            // A signal ends the wait, not the call: the broker sees this side close (hung_up) and answers with what it has done.
+            // libbinder asks again after EINTR with what write_consumed leaves, so without that answer it sent its commands
+            // twice, and work that was on its way to this thread was lost.
+            if (!interrupted && cpu->has_pending_signals()) { interrupted = true; ::shutdown(fd, SHUT_WR); }
         }
         if (!error && (reply.header.operation != operation || reply.header.key != key_)) error = -EPROTO;
         if (!error) {
             std::lock_guard<std::mutex> lock(pool_mutex_);
-            if (idle_connections_.size() < 8) { idle_connections_.push_back(fd); fd = -1; }
+            if (!interrupted && idle_connections_.size() < 8) { idle_connections_.push_back(fd); fd = -1; }
         }
         if (fd >= 0) ::close(fd);
         return error;

@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -70,8 +71,42 @@ static int binder_thread_lifetime(void) {
     puts("PROCESS_THREAD_LIFETIME_OK");
     return 0;
 }
+struct interrupted_read { int fd, first, again; atomic_int tid; uint64_t consumed; };
+// Joins the thread pool and waits for work, and asks again after a signal with what is left, as libbinder does.
+static void* interrupted_reader(void* context) {
+    struct interrupted_read* state = context;
+    uint8_t input[8], output[512];
+    struct bf_binder_write_read wr = {command(input, BF_BC_ENTER_LOOPER, 0), 0, (uintptr_t)input, sizeof(output), 0, (uintptr_t)output};
+    atomic_store(&state->tid, (int)syscall(SYS_gettid));
+    state->first = ioctl(state->fd, BF_BINDER_WRITE_READ, &wr) < 0 ? errno : 0;
+    state->consumed = wr.write_consumed;
+    state->again = ioctl(state->fd, BF_BINDER_WRITE_READ, &wr) < 0 ? errno : 0;
+    return 0;
+}
+static int binder_interrupted_read(void) {
+    // Binder answers EINTR whatever SA_RESTART says (binder_wait_for_work). Not sigaction: this is built with musl's headers and
+    // runs on bionic, whose struct is another.
+    CHECK(signal(SIGUSR1, receive_signal) != SIG_ERR);
+    struct interrupted_read state = {.fd = open("/dev/hwbinder", O_RDWR | O_CLOEXEC)};
+    CHECK(state.fd >= 0);
+    CHECK(mmap(0, 65536, PROT_READ, MAP_PRIVATE, state.fd, 0) != MAP_FAILED);
+    pthread_t thread;
+    CHECK(!pthread_create(&thread, 0, interrupted_reader, &state));
+    while (!atomic_load(&state.tid)) usleep(1000);
+    for (int i = 0; i < 2; ++i) {  // the second signal ends the second wait
+        usleep(200000);
+        CHECK(!syscall(SYS_tgkill, getpid(), atomic_load(&state.tid), SIGUSR1));
+    }
+    CHECK(!pthread_join(thread, 0));
+    if (state.first != EINTR || state.consumed != 4 || state.again != EINTR)
+        fprintf(stderr, "interrupted read: errno %d, %d of 4 bytes consumed, then errno %d\n", state.first, (int)state.consumed, state.again);
+    CHECK(state.first == EINTR && state.consumed == 4 && state.again == EINTR);
+    puts("PROCESS_INTERRUPTED_READ_OK");
+    return 0;
+}
 int main(int argc,char** argv) {
     if (argc > 1 && !strcmp(argv[1], "lifetime")) return binder_thread_lifetime();
+    if (argc > 1 && !strcmp(argv[1], "interrupted")) return binder_interrupted_read();
     CHECK(getpid()==syscall(SYS_gettid));
     leader=getpid();CHECK(signal(SIGUSR1,receive_signal)!=SIG_ERR);
     pthread_t thread;void* worker_result;

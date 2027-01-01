@@ -288,6 +288,10 @@ The `lifetime` case in `android_binder_process.c` keeps one endpoint open while
 `test_asgard.py` runs it under both engines. This checks slot reuse, not 1,100
 simultaneous workers or threads that disappear without the ioctl.
 
+The `interrupted` case signals a thread that joined the pool and waits. The call has to end with `EINTR` and `write_consumed` at the
+commands it did, since libbinder asks again with the rest. So a client that gets a signal closes its sending side only and still
+takes the broker's answer; until 2026-12-31 it hung up, and the thread joined the pool twice (`EINVAL`, which ends the app).
+
 The objects fixture publishes and releases 1,100 objects one at a time, more than
 either table holds. `test_asgard.py` also exercises 1,000 ioctls on one persistent stream, all four
 JIT/interpreter combinations of independent server/client processes with nested
