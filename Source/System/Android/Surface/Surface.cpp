@@ -369,7 +369,7 @@ int64_t AndroidSurfaceManager::present_deadline(uint64_t egl_surface, int swap_i
     if (egl == egl_surfaces_.end()) return 0;
     auto found = surfaces_.find(egl->second);
     if (!window_open_ && (found == surfaces_.end() || !found->second.offscreen)) return 0;
-    const int64_t slot = present_slot(now, vsync_period_ns(), swap_interval, egl_present_slots_[egl_surface]);
+    const int64_t slot = egl_pacers_[egl_surface].slot(now, vsync_period_ns(), swap_interval);
     return slot > now ? slot : 0;
 }
 bool AndroidSurfaceManager::paces_without_host(uint64_t egl_surface) {
@@ -386,7 +386,7 @@ int64_t AndroidSurfaceManager::vulkan_deadline(uint64_t handle) {
     auto found = surfaces_.find(handle);
     if (!window_open_ || found == surfaces_.end() || found->second.swap_interval <= 0) return 0;
     Surface& surface = found->second;
-    const int64_t slot = present_slot(now, vsync_period_ns(), surface.swap_interval, surface.present_slot);
+    const int64_t slot = surface.pacer.slot(now, vsync_period_ns(), surface.swap_interval);
     return slot > now ? slot : 0;
 }
 int AndroidSurfaceManager::present_vulkan(uint64_t handle, const VulkanFrameDevice& device, const VulkanFrame& frame) {
@@ -430,17 +430,6 @@ void AndroidSurfaceManager::close_vulkan_locked(Surface& surface) {
     if (surface.vulkan) surface.vulkan->close();
     surface.vulkan.reset();
 }
-int64_t AndroidSurfaceManager::present_slot(int64_t now, int64_t period, int swap_interval, int64_t& last) {
-    const int64_t from = now - kPresentSlackNs;
-    if (last) {
-        const int64_t due = last + static_cast<int64_t>(swap_interval) * period;
-        if (due >= from) return last = due;
-        last = (now + period - 1) / period * period;  // late: shown at the next boundary, sent now
-        return now;
-    }
-    // The first frame takes the first boundary at or after now - slack.
-    return last = (from + period - 1) / period * period;
-}
 void AndroidSurfaceManager::destroy_egl_surface(uint64_t egl_surface) {
     uint64_t handle;
     {
@@ -449,7 +438,7 @@ void AndroidSurfaceManager::destroy_egl_surface(uint64_t egl_surface) {
         if (it == egl_surfaces_.end()) return;
         handle = it->second;
         egl_surfaces_.erase(it);
-        egl_present_slots_.erase(egl_surface);
+        egl_pacers_.erase(egl_surface);
     }
     release(handle);
 }

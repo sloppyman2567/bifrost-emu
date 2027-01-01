@@ -4,7 +4,7 @@
 // so no pixel passes through the CPU.
 //
 // The images are shown as soon as they are handed over (MAILBOX, else IMMEDIATE): the caller holds a frame until its
-// display-clock boundary (AndroidSurfaceManager::present_slot), as it does for OpenGL ES.
+// display-clock boundary (PresentPacer), as it does for OpenGL ES.
 #include "System/Android/Window/WindowBackend.hpp"
 #include <cstddef>
 #include <cstdint>

@@ -31,6 +31,7 @@
 #ifndef FROST_ANDROID_SURFACE_HPP_
 #define FROST_ANDROID_SURFACE_HPP_
 
+#include "System/Android/Surface/PresentPacer.hpp"
 #include "System/Android/Window/WindowBackend.hpp"
 #include <atomic>
 #include <condition_variable>
@@ -93,8 +94,6 @@ public:
     // them share one grid of boundaries.
     static constexpr int64_t kDefaultVsyncPeriodNs = (1000000000LL + 30) / 60;  // display_refresh::period_ns at 60 Hz
     int64_t vsync_period_ns() const { return vsync_period_ns_.load(std::memory_order_relaxed); }
-    // A frame this close after its boundary still takes it (present_slot).
-    static constexpr int64_t kPresentSlackNs = 1000000;
 
     // Borrow-CPU guest function runner (installed by the Emulator after
     // thunk init). Runs fn on `cpu` with x0..x7 = iargs and returns x0.
@@ -190,20 +189,11 @@ public:
     void destroy_egl_surface(uint64_t egl_surface);
     bool present_egl_surface(uint64_t egl_surface, uint64_t egl_display = 0);
     // When this EGL surface's frame may reach the host (CLOCK_MONOTONIC ns),
-    // or 0 for now (present_slot; swap interval 0 is unpaced).
+    // or 0 for now (PresentPacer; swap interval 0 is unpaced).
     int64_t present_deadline(uint64_t egl_surface, int swap_interval);
     // Whether the host's own swap interval must be 0 for this EGL surface: present_deadline paces it, and the host's wait could
     // hold the app's render thread for as long as the window is hidden (AndroidWindowBackend::swap_waits_for_desktop).
     bool paces_without_host(uint64_t egl_surface);
-    // The pacing rule behind present_deadline, given the time and the boundary
-    // `last` the surface's previous frame took (0 for none; updated). A frame
-    // in time for its boundary (last + swap_interval periods, kPresentSlackNs
-    // late at most) waits for it, as SurfaceFlinger shows a buffer at a vsync
-    // and an app swapping faster than the display is held to its rate. A frame
-    // that missed it goes out at once and takes the next boundary: queueBuffer
-    // never blocks a frame that is behind, and a game that paces itself with a
-    // sleep would otherwise lose up to a period on every late frame.
-    static int64_t present_slot(int64_t now, int64_t period, int swap_interval, int64_t& last);
     // The same for a frame of a Vulkan app on a surface: its window's own swap interval (native_window_perform).
     int64_t vulkan_deadline(uint64_t handle);
     // Shows a Vulkan app's finished image on the surface's layer through a host swapchain, without the CPU touching a
@@ -576,7 +566,7 @@ public:
         bool opaque = false;
         bool offscreen = false;  // create_offscreen_surface: presents without a host window of this process
         int swap_interval = 1;     // of a Vulkan app's swapchain: 0 for MAILBOX, else 1 (Android's libvulkan)
-        int64_t present_slot = 0;  // vsync boundary of its last Vulkan present
+        PresentPacer pacer;  // of its Vulkan presents
         std::shared_ptr<VulkanWindow> vulkan;  // closed before the backend; a present in progress holds it too
         std::unique_ptr<AndroidWindowBackend> backend;
     };
@@ -585,7 +575,7 @@ public:
     mutable std::mutex surface_mu_;
     std::map<uint64_t, Surface> surfaces_;
     std::map<uint64_t, uint64_t> egl_surfaces_;
-    std::map<uint64_t, int64_t> egl_present_slots_;  // EGL surface -> vsync boundary of its last present
+    std::map<uint64_t, PresentPacer> egl_pacers_;  // by EGL surface
     std::map<uint64_t, uint64_t> native_windows_;
     uint64_t surface_handle_ = 0;
     uint64_t next_surface_ = 0;

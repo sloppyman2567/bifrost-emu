@@ -469,7 +469,8 @@ A few commands can't follow a plan and have code of their own in `Vulkan.cpp`: f
   (`AndroidFrame.cpp`, `Android/Window/VulkanWindow.cpp`). The pixels never pass through the CPU.
 - **OpenGL ES:** the game normally draws straight into the host window's surface, so a swap shows the frame.
 
-Both wait for the game's next display tick before the frame goes out (`AndroidSurfaceManager::present_slot`). A frame that's late goes out at once.
+Both wait for the game's next display tick before the frame goes out (`PresentPacer`). A frame that's late goes out at once. A game
+that runs slower than the clock but on its ticks, such as one at 30 FPS, is always late: its frames are held a few milliseconds so that they go out evenly.
 
 ### memcpy, zlib and other native library functions
 

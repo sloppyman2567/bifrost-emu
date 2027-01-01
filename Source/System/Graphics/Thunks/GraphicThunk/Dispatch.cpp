@@ -1681,7 +1681,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
 
     // An Android window's frame reaches the host at its display-clock boundary,
     // as SurfaceFlinger shows it, so frame times stay on the grid however early
-    // in the period the app finished; a late frame goes at once (present_slot).
+    // in the period the app finished; a late frame goes at once or keeps the game's beat (PresentPacer).
     // eglSwapInterval applies to the surface bound on the calling thread (EGL's
     // default is 1).
     auto present_now_us = []() -> int64_t {

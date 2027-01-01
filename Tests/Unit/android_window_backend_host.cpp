@@ -337,23 +337,56 @@ int main() {
     CHECK(manager.present_deadline(900, 2) == second + 2 * period);
     // A frame in time for its boundary waits for it; one that missed it by more than the slack goes at once and
     // takes the next boundary, and the frame after that is paced again.
-    using M = frost::AndroidSurfaceManager;
+    using P = frost::PresentPacer;
     const int64_t base = 1000 * period;
     int64_t last = 0;
-    CHECK(M::present_slot(base + 2000000, period, 1, last) == base + period && last == base + period);
-    CHECK(M::present_slot(base + period + 3000000, period, 1, last) == base + 2 * period);
-    CHECK(M::present_slot(base + 3 * period + M::kPresentSlackNs, period, 1, last) == base + 3 * period);
-    const int64_t late = base + 4 * period + M::kPresentSlackNs + 1;
-    CHECK(M::present_slot(late, period, 1, last) == late && last == base + 5 * period);
-    CHECK(M::present_slot(late + 1000, period, 2, last) == base + 7 * period);
+    CHECK(P::tick_slot(base + 2000000, period, 1, last) == base + period && last == base + period);
+    CHECK(P::tick_slot(base + period + 3000000, period, 1, last) == base + 2 * period);
+    CHECK(P::tick_slot(base + 3 * period + P::kSlackNs, period, 1, last) == base + 3 * period);
+    const int64_t late = base + 4 * period + P::kSlackNs + 1;
+    CHECK(P::tick_slot(late, period, 1, last) == late && last == base + 5 * period);
+    CHECK(P::tick_slot(late + 1000, period, 2, last) == base + 7 * period);
     // A game that sleeps until 1/30 s after each frame began (Battle Cats) is never held at 60 Hz: holding it to
     // the next boundary whenever it ran a little past one turned a 30 FPS game into a mix of 33 and 50 ms frames.
     int64_t now = base + 100 * period + 300000;
     last = 0;
-    (void)M::present_slot(now, period, 1, last);
+    (void)P::tick_slot(now, period, 1, last);
     for (int frame = 0; frame < 120; ++frame) {
       now += 33333333 + 400000;
-      CHECK(M::present_slot(now, period, 1, last) <= now);  // never waits
+      CHECK(P::tick_slot(now, period, 1, last) <= now);  // never waits
+    }
+    // Two games at 30 FPS whose work varies by up to 3 ms a frame. One starts its frames on our ticks: they go out evenly.
+    // The other sleeps to 1/30 s after its last frame went out: it moves against the ticks, which alone decide.
+    for (const bool sleeps : {false, true}) {
+      P pacer;
+      int64_t start = base, shown = 0, uneven = 0, tick = 0;
+      for (int frame = 0; frame < 400; ++frame) {
+        const int64_t ready = start + 9000000 + (frame * 7919 % 300) * 10000;
+        const int64_t slot = pacer.slot(ready, period, 1), out = std::max(ready, slot);
+        if (sleeps) CHECK(slot == P::tick_slot(ready, period, 1, tick));
+        else if (frame >= 100) {
+          CHECK(out - ready <= P::kLongestHoldNs);
+          uneven += std::abs(out - shown - 2 * period) > 500000;
+        }
+        shown = out;
+        start = sleeps ? out - 9000000 + 33333333 + 400000 - 1500000 : start + 2 * period;
+      }
+      CHECK(uneven < 30);
+    }
+    // At 60 FPS the ticks alone decide, and a game that loses a tick whenever it is held is soon left alone.
+    {
+      P paced;
+      int64_t tick = 0, now60 = base + 5000000;
+      for (int frame = 0; frame < 200; ++frame, now60 += period)
+        CHECK(paced.slot(now60, period, 1) == P::tick_slot(now60, period, 1, tick));
+      P tight;
+      int64_t ready = base + 15000000, held = 0;
+      for (int frame = 0; frame < 300; ++frame) {
+        const int64_t out = std::max(ready, tight.slot(ready, period, 1));
+        held += out > ready;
+        ready += (out > ready ? 3 : 2) * period + (frame % 2 ? 900000 : -900000);
+      }
+      CHECK(held > 0 && held < 30);
     }
   }
   manager.pump_host_events(nullptr);

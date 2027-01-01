@@ -41,11 +41,14 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   and Java reads it with window op 30 right after `openWindow`, before any app code. Every `openWindow` call must
   be followed by `setDisplayPeriod(displayPeriod())`, and reported refresh rates come from the period, never a
   literal. `eglSwapBuffers` on an Android window's EGL surface (and a Vulkan present, `vulkan_deadline`) waits
-  for `present_deadline` (`present_slot`: one frame per boundary, every *n* for `eglSwapInterval(n)`, unpaced
+  for `present_deadline` (`PresentPacer::tick_slot`: one frame per boundary, every *n* for `eglSwapInterval(n)`, unpaced
   for 0), as SurfaceFlinger shows a buffer at the next vsync: on-time frames stay on the grid, at up to a frame
-  more latency than presenting at once. A frame that missed its boundary by more than `kPresentSlackNs` goes at
+  more latency than presenting at once. A frame that missed its boundary by more than `kSlackNs` goes at
   once and takes the next one; never hold it a period, since queueBuffer does not block and timer-paced games
   (Battle Cats sleeps to 1/30 s after each frame starts) lose that time on every late frame.
+  `PresentPacer::slot` holds late frames only for a game that draws every second boundary or less often and whose frames are ready at a steady point between
+  two boundaries: at most `kLongestHoldNs`, to a point behind most of them. It must give up by itself for a game that moves against the clock or
+  misses boundaries when held, and its goal moves 0.1 ms a frame at most. It works on the boundaries of `vsync_period_ns()`, so the game has to run on the same clock.
   On Wayland the host's own swap interval stays 0 (`paces_without_host`): with one, a swap to a hidden window never returns.
   `test-android-window-backend` covers the deadlines and `android_looper` the shared period.
 - Framework service stubs are strict: add the exact observed method contract,
