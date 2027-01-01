@@ -57,6 +57,7 @@ void FrostJIT::reset_after_fork_child() {
     new (&pool_free_) std::condition_variable();
     new (&pool_done_) std::condition_variable();
     new (&lease_mutex_) std::mutex();
+    new (&compilers_release_mu_) std::shared_mutex();
     // The idle parent worker and its condition-variable waiter did not survive fork. Any
     // outstanding low-water flag will start a child worker at the next translation.
     new (&recycler_mutex_) std::mutex();

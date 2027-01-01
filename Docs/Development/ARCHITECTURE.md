@@ -306,6 +306,7 @@ and tables.
 | `lease_mutex_` | Which pieces of the code cache are in use |
 | `compile_mutex_` | Translation itself, where only one thread may translate at a time |
 | `compile_invalidations_mu_` | Each compiler's list of guest code that changed while it was working |
+| `compilers_release_mu_` | The list of compilers, while an old code cache is thrown away. Shared to walk the list |
 | `recycler_mutex_` | The worker that clears out old code |
 
 A fork copies only the thread that called it, so a lock another thread holds would stay locked in the child forever.

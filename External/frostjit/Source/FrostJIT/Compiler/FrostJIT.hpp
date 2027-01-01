@@ -654,7 +654,8 @@ private:
     std::mutex pool_mutex_;                   // the members below; never held while compiling or waiting for a lock
     std::condition_variable pool_free_, pool_done_;
     std::unique_ptr<FrostJIT> compilers_[kMaxCompilers];
-    std::atomic<size_t> compilers_count_{0};  // compilers_ only grows
+    std::atomic<size_t> compilers_count_{0};  // compilers_ only grows, until release_resources
+    std::shared_mutex compilers_release_mu_;  // held to walk compilers_ without blocks_mutex_; the last lock but each compiler's own
     std::vector<FrostJIT*> free_compilers_;
     static thread_local const FrostJIT* tls_last_compiler_;  // only compared: the one this thread used last has its state in this CPU's cache
     std::vector<uint64_t> compiling_pcs_;     // what the busy ones are translating

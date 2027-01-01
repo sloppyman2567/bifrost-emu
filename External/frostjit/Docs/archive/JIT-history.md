@@ -2,6 +2,15 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## A released code cache lost its compilers under a walker (2027-01-01)
+
+`test_prctl` crashed once in 1,900 runs on two busy cores: `log_invalidation_for_compiles` read a null entry of `compilers_`. A guest thread that changes a mapping tells
+every live instance, also a retired one, and walks its compilers before it takes the table lock. The reaper counts a thread inside a system call as past the old code, so it
+can run `release_resources`, which deletes the compilers, in the middle of that walk. Both now hold `compilers_release_mu_`. Everything else of an instance is read under
+the table lock. Since several threads translate at once (a0e4ecad, November 25).
+
+With a 3 ms pause between reading the count and the walk, 133 of 400 runs crashed before and none after. There is no permanent test for it: it needs that pause.
+
 ## A late count kept a block in its first translation (2027-01-01)
 
 CoreMark with 8 threads sometimes ran 1.3 to 9 times slower, with the same number of instructions. `ibs_op` samples of a run at 20,370 iterations a second had

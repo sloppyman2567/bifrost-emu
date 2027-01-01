@@ -987,6 +987,8 @@ void FrostJIT::log_invalidation_for_compiles(uint64_t lo, uint64_t hi) {
         else compiler.compile_invalidations_.emplace_back(lo, hi);
     };
     note(*this);
+    // A thread that changes a mapping comes here without the table lock, also for a retired instance that the reaper is releasing.
+    std::shared_lock<std::shared_mutex> keep(compilers_release_mu_);
     const size_t count = compilers_count_.load(std::memory_order_acquire);
     for (size_t i = 0; i < count; ++i) note(*compilers_[i]);
 }

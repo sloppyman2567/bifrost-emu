@@ -228,8 +228,11 @@ void FrostJIT::release_resources() {
     destroy_fault_recovery();
     fault_sites_ = nullptr;
     fault_chunks_ = nullptr;
-    compilers_count_.store(0, std::memory_order_release);
-    for (auto& compiler : compilers_) compiler.reset();
+    {
+        std::lock_guard<std::shared_mutex> walkers(compilers_release_mu_);  // log_invalidation_for_compiles
+        compilers_count_.store(0, std::memory_order_release);
+        for (auto& compiler : compilers_) compiler.reset();
+    }
     free_compilers_.clear();
     if (code_buf_) {
         munmap(code_buf_, code_mapping_bytes());
