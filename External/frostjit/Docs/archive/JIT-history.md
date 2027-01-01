@@ -27,8 +27,10 @@ glibc's `malloc(64)` and `free` in a loop, static, one thread, medians of 15 rou
 | Regions, after | 8.70 ns | 156 | 44.7 | 47.2 |
 | Native | 4.10 ns | 72 | 9.4 | 17.9 |
 
-Most of the other stores look like guest registers, which a return has to leave in memory; they were not counted one by one. Android's own allocator and Waydroid
-were not measured again.
+Most of the other stores look like guest registers, which a return has to leave in memory; they were not counted one by one.
+
+Android's allocator, Scudo, in the `malloc` part of the Waydroid race's menu program, medians of 13 rounds in turns: 14.90 to 14.10 ms (5% less; single runs overlap),
+and with regions 12.58 and 12.77, no gain. Waydroid was not run again. It calls a native x86 allocator there, where Bifrost translates Scudo.
 
 `jit_nzcv_fault` has cases for both sides of the branch. It fails with a zero sum taken for equal operands, with the sign of a mask ignored, and with the sides swapped.
 
