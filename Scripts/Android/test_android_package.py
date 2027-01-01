@@ -7700,6 +7700,19 @@ class PackageTests(unittest.TestCase):
         # A game keeps the desktop's screen on, but not while it waits in the background.
         self.assertEqual(re.findall(r"APP_AWAKE (\w+)", text), ["game", "no", "game", "no", "game"])
 
+    def test_managed_first_questions_about_play_services_from_several_threads(self):
+        """A first start: the package's archive isn't parsed yet. Two of the threads used to wait for each other for good."""
+        state = self.work / "package-locks-state"
+        bundle = self.work / "package-locks.apkm"
+        with zipfile.ZipFile(bundle, "w") as archive:
+            archive.write(self.apk("package-locks", managed="ManagedPackageLocks"), "base.apk")
+            archive.write(self.split, "split.apk")
+        self.install(bundle, state)
+        status = package.launch("org.bifrost.fixture", state, ARGS.emu.resolve(), timeout=90)
+        text = (state / "org.bifrost.fixture/managed/last-run.log").read_text()
+        self.assertEqual(status, 0, text[-20000:])
+        self.assertIn("PACKAGE_LOCKS_OK", text, text[-20000:])
+
     def test_managed_link_reaches_the_running_app(self):
         """A link the desktop hands back: to the matching Activity, with the window in front; one nothing matches is dropped."""
         import threading

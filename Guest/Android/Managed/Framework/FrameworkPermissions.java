@@ -84,7 +84,7 @@ final class FrameworkPermissions {
     }
 
     private final FrameworkPackages packages;
-    // Registered attribution sources by token (AttributionSourceRegistry).
+    // Registered attribution sources by token (AttributionSourceRegistry); under its own lock.
     private final Map<IBinder, AttributionSource> attributions = new HashMap<>();
 
     FrameworkPermissions(FrameworkPackages packages) { this.packages = packages; }
@@ -125,7 +125,9 @@ final class FrameworkPermissions {
         return method.invoke(source);
     }
 
-    private synchronized Object manager(String method, Object[] a) throws Exception {
+    // Takes no lock: FrameworkPackages asks for the split permissions while it parses an archive under its own, and the other
+    // calls here ask FrameworkPackages. With one here, two threads of an app's first start waited for each other for good.
+    private Object manager(String method, Object[] a) throws Exception {
         Manager contract;
         try { contract = Manager.valueOf(method); }
         catch (IllegalArgumentException unknown) { throw new UnsupportedOperationException("permissionmgr." + method); }
@@ -172,16 +174,21 @@ final class FrameworkPermissions {
                 if (next != null && next.getNext() != null && !registered(next))
                     throw new SecurityException("Cannot register forged attribution source:" + source);
                 IBinder token = (IBinder) hidden(source, "getToken");
-                if (attributions.size() >= 4096 && !attributions.containsKey(token))
-                    throw new IllegalStateException("Attribution source limit");
-                attributions.put(token, (AttributionSource) hidden(source, "withDefaultToken"));
+                AttributionSource kept = (AttributionSource) hidden(source, "withDefaultToken");
+                synchronized (attributions) {
+                    if (attributions.size() >= 4096 && !attributions.containsKey(token))
+                        throw new IllegalStateException("Attribution source limit");
+                    attributions.put(token, kept);
+                }
                 return token;
             }
             case isRegisteredAttributionSource: return registered(source(a[0]));
             case getRegisteredAttributionSourceCount: {
                 enforce("android.permission.UPDATE_APP_OPS_STATS");
                 int count = 0;
-                for (AttributionSource source : attributions.values()) if (source.getUid() == (Integer) a[0]) count++;
+                synchronized (attributions) {
+                    for (AttributionSource source : attributions.values()) if (source.getUid() == (Integer) a[0]) count++;
+                }
                 return count;
             }
             case addOnPermissionsChangeListener:
@@ -193,7 +200,9 @@ final class FrameworkPermissions {
     }
 
     private boolean registered(AttributionSource source) throws Exception {
-        AttributionSource cached = attributions.get((IBinder) hidden(source, "getToken"));
+        IBinder token = (IBinder) hidden(source, "getToken");
+        AttributionSource cached;
+        synchronized (attributions) { cached = attributions.get(token); }
         return cached != null && (Boolean) AttributionSource.class.getMethod("equalsExceptToken", AttributionSource.class)
                 .invoke(cached, source);
     }

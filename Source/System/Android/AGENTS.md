@@ -76,6 +76,9 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   a microG service bind, a GServices query and the chimera lookup. microG's
   `AdRequestService` stub is never bound (`FrameworkServiceRuntime`), so
   Google Mobile Ads uses its local request path; see the runtime guide.
+  `FrameworkPackages` parses them under its lock, and the parser asks `permissionmgr`: a service asked during a parse must not hold a
+  lock of its own while it asks `FrameworkPackages`. `FrameworkPermissions.manager` takes none (it deadlocked first starts until
+  2026-12-31; `test_managed_first_questions_about_play_services_from_several_threads`).
 - Provisioning currency: `Scripts/Android/android_provisioning.py` is the one list of what a checkout needs, and a
   finished step counts as missing when its result no longer matches its sources (`launcher_current` in `android_managed.py`
   hashes every Java source and stub, `current`/`input_digest` in `build-android-adapters.py` digest every file the build reads,

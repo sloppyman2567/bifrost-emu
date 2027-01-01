@@ -71,6 +71,10 @@ What's new:
 - **Apps get answers from their other screens at the right moment,** and closing several screens at once no longer upsets them.
 - **Find out why a game stutters.** Press **Shift+F9**, play, press **F9**: **Benchmarks** in the game's settings names what held up the slow
   frames. `asgard benchmark` also shows which code took the time. **F9** alone is still a plain benchmark.
+- **Apps no longer get stuck before their window shows anything.** It happened now and then on the first start after an install or update, mostly in
+  games with Google's or Firebase's code, such as Honkai: Star Rail. Starting them again helped.
+- **Apps talk to Android's services more reliably.** When something interrupted a request at a bad moment, Bifrost could send it twice or lose the
+  answer.
 - **When an app crashes, its log names the library it crashed in,** so a crash report tells us more.
 - **Linux programs that use an empty pointer now get the error a real PC gives.** Bifrost let them read zeros and carry on with wrong data.
 - A build without SDL2 has OpenGL again.

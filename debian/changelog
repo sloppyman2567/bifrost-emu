@@ -33,6 +33,9 @@ bifrost-emu (2.8.0) UNRELEASED; urgency=medium
   * Deliver Activity results on resume, and stack windows by their Activity's
     place in the task.
   * Keep the window and orientation of an Activity below a see-through one.
+  * Fix a deadlock between package and permission queries in an app's first
+    start.
+  * Answer an interrupted Binder call with what it has done.
   * Record a profile with Shift and F9: what held up slow frames, and which
     code ran.
   * Build OpenGL without SDL2.
