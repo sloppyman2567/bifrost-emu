@@ -72,7 +72,7 @@ PadCursorMode current_pad_cursor_mode() {
   X(DestroyWindow) X(GetWindowProperties) X(HideWindow) X(ShowWindow) X(RaiseWindow) X(RestoreWindow) \
   X(GetPointerProperty) X(GetNumberProperty) X(SetWindowSize) X(MaximizeWindow) \
   X(GetWindowSize) X(GetWindowSizeInPixels) X(SyncWindow) X(GetWindowID) X(PollEvent) \
-  X(GetWindowTitle) X(SetWindowTitle) X(GetWindowPosition) X(GetWindowFlags) \
+  X(GetWindowTitle) X(SetWindowTitle) X(GetWindowPosition) X(GetWindowFlags) X(GetCurrentVideoDriver) \
   X(CreateSurfaceFrom) X(SetWindowIcon) X(DestroySurface) \
   X(GetDisplayForWindow) X(GetDisplayBounds) X(GetCurrentDisplayMode) X(GetTicksNS) X(GetSystemTheme) \
   X(StartTextInput) X(StopTextInput) X(SetTextInputArea) X(PeepEvents) \
@@ -798,6 +798,52 @@ private:
   bool opaque_ = false;
   std::vector<uint32_t> pixels_;
 };
+// The layers of SDL's offscreen driver, which has no window to put them in: an app runs as in a window, and nothing is shown.
+// EGL draws into a window that is never shown, where this computer has a display server to make one.
+uintptr_t next_unseen_layer() {
+  static std::atomic<uintptr_t> last{0};
+  return ++last;
+}
+class UnseenPixels final : public PixelLayer {
+public:
+  int show(int32_t, int32_t, int32_t w, int32_t h, const uint32_t *argb, const PixelBox *, int32_t, bool) override {
+    return w > 0 && h > 0 && argb ? 0 : -EINVAL;
+  }
+  uintptr_t native_layer() const override { return layer_; }
+  void below(uintptr_t) override {}
+private:
+  const uintptr_t layer_ = next_unseen_layer();
+};
+class UnseenSurfaceBackend final : public AndroidWindowBackend {
+public:
+  UnseenSurfaceBackend(int32_t width, int32_t height) : width_(width), height_(height) {}
+  const char *name() const noexcept override { return "unseen-surface"; }
+  uintptr_t layer() const override { return layer_; }
+  int place_below(uintptr_t sibling) override { return sibling ? 0 : -EINVAL; }
+  int open(const char *, int32_t, int32_t) override { return 0; }
+  void close() noexcept override { window_.reset(); }
+  int resize(int32_t width, int32_t height, bool) override {
+    if (width <= 0 || height <= 0) return -EINVAL;
+    width_ = width; height_ = height;
+    return window_ ? window_->resize(width, height, false) : 0;
+  }
+  AndroidWindowBinding binding() override {
+    if (!window_) window_ = make_offscreen_window(offscreen_display(), width_, height_);
+    return window_ ? window_->binding() : AndroidWindowBinding{};
+  }
+  AndroidVulkanTarget vulkan_target() override { return {.system = AndroidVulkanTarget::System::Headless}; }
+  bool swap_waits_for_desktop() override { return true; }
+  int poll(AndroidWindowEvent &event) override { event = {}; return 0; }
+  int present_pixels(int32_t, int32_t, int32_t w, int32_t h, const uint32_t *) override { return w > 0 && h > 0 ? 0 : -EINVAL; }
+  int present_rgba(int32_t, int32_t, int32_t w, int32_t h, const uint32_t *, int32_t, bool) override { return w > 0 && h > 0 ? 0 : -EINVAL; }
+  int surface_geometry(const AndroidLayerGeometry &layer) override {
+    return layer.buffer_w > 0 && layer.buffer_h > 0 ? resize(layer.buffer_w, layer.buffer_h, false) : 0;
+  }
+private:
+  const uintptr_t layer_ = next_unseen_layer();
+  int32_t width_, height_;
+  std::unique_ptr<AndroidWindowBackend> window_;
+};
 #endif
 #if defined(BIFROST_USE_SDL3)
 // The SDL system cursor nearest each BIFROST_WINDOW_CURSOR_* shape (HIDDEN has none).
@@ -1326,6 +1372,7 @@ public:
     if (window_) {
       const auto props = sdl_.GetWindowProperties(window_);
       if (void *x11 = sdl_.GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr)) return x11;
+      if (unseen()) return offscreen_display().handle;
     }
 #endif
     return binding().display;
@@ -1345,6 +1392,8 @@ public:
     } else if (x11_layers()) {
       auto layer = std::make_unique<X11SurfaceBackend>(x11_, width, height, this->display(), below);
       if (layer->layer()) return layer;
+    } else if (unseen()) {
+      return std::make_unique<UnseenSurfaceBackend>(width, height);
     }
 #endif
     return {};
@@ -1355,6 +1404,7 @@ public:
     auto props = sdl_.GetWindowProperties(window_);
     if (void *wayland = sdl_.GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr))
       return make_offscreen_window({NativeDisplay::Kind::Wayland, wayland}, width, height);
+    if (unseen()) return make_offscreen_window(offscreen_display(), width, height);
     return make_offscreen_window({NativeDisplay::Kind::X11,
                                   sdl_.GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr)}, width, height);
 #else
@@ -1388,6 +1438,8 @@ public:
       } else if (x11_layers()) {
         auto popup = std::make_unique<X11Pixels>(x11_);
         if (popup->ready()) layer = std::move(popup);
+      } else if (unseen()) {
+        layer = std::make_unique<UnseenPixels>();
       }
       if (!layer) { popups_.erase(id); return -ENOTSUP; }
     }
@@ -2230,6 +2282,8 @@ private:
     x11_content_ = 0;
     binding_ = {};
   }
+  // SDL's offscreen driver (SDL_VIDEODRIVER=offscreen): a window that nobody sees.
+  bool unseen() { return std::strcmp(sdl_.GetCurrentVideoDriver(), "offscreen") == 0; }
   // The layers of a window on X11, made with the first one; false on Wayland and where X lacks what they need.
   bool x11_layers() {
     if (x11_) return true;

@@ -206,8 +206,24 @@ python3 Scripts/Testing/linux_stress.py --keep FOLDER                      # lea
 
 A failure is cut down to the few calls that cause it, and ends with the command that shows it. Linux and Bifrost run in `bwrap` (bubblewrap) with the
 disk read-only except for the test's own folder. Without it, or without the cross compiler, the script says so and exits with 77.
-It covers the Linux side of an Android app, not Java, windows, graphics or sound: those have small programs of their own in `Tests/Host/Managed*.java`.
+It covers the Linux side of an Android app. Its screens and windows have a test of their own (next section).
 Calls that Bifrost is known to answer differently are left out, with a comment in the program.
+
+### Screens and windows of an Android app (2026-12-31)
+
+`Scripts/Android/android_stress.py` does the same for the Java side of Asgard. It builds a small app (`Tests/Stress/Android`), which opens and closes screens,
+dialogs and popups, turns and hides its window, taps, goes Back, sends results between its screens and uses a service, often several at once.
+After each step it has to show what Android shows: the right screens awake, every window there and in the right order, the focus and the tap in the
+right one, no result lost. The rules are in `Model.java` and come from Android 15's source. A real phone has not been asked yet.
+
+```sh
+python3 Scripts/Android/android_stress.py                          # 8 sequences of 50 steps
+python3 Scripts/Android/android_stress.py --seed 1000 --seeds 40   # other ones, to look for new bugs
+python3 Scripts/Android/android_stress.py --seed 1234 --seeds 1 --show   # one, in a window you can watch
+```
+
+It runs without a window on your desktop, and cuts a failure down to the steps it needs. It needs what `make android-provision` installs, a display
+server for the graphics card, and about 1.5 GB of disk space while it runs. It doesn't look at the picture itself, and leaves out the keyboard, video and sound.
 
 ### Calls that games make every frame (2026-12-23)
 

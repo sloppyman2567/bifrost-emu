@@ -211,6 +211,17 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   `onConfigurationChanged`; a stopped Activity waits for its restart. A relaunch replaces `Record.activity` and keeps the
   token, results and caller, so never hold an `Activity` across a resize (`activities.root()`, `ManagedLauncher.activityReplaced`).
   `Tests/Host/ManagedRelaunch.java` covers both outcomes.
+- `FrameworkActivities` keeps Android 15's order, checked against `ActivityThread`, `ActivityRecord` and `TaskFragment`: a stop is followed
+  by `onSaveInstanceState`; a result waits in `Record.results` until its Activity is resumed; only the topmost Activity that is not
+  finishing is resumed; a see-through Activity that asks for no orientation leaves it to the one below. Windows stack by their
+  Activity's place in the task (`FrameworkWindows.activityOrder`, called by `reordered()` after every change of `stack`), not by age, and a
+  window takes its own popups with it. `SurfaceHolder.lockCanvas` works only between `FrameworkSurfaces.letDraw(view, true)` and `false`.
+- `Scripts/Android/android_stress.py` runs random steps of an app's screens and windows (`Tests/Stress/Android`) and compares them with its
+  `Model` of these rules. Run it with other seeds (`--seed N --seeds 40`) after a change to Activities, windows, surfaces or input, and
+  add a step there for a new kind of bug before starting a game for it. Known and left out: an Activity to reuse is looked for a
+  moment after `startActivity` returns, so one that finishes in the same tick is not reused as on Android.
+- `SDL_VIDEODRIVER=offscreen` runs a managed app without a window on the desktop (`UnseenSurfaceBackend`, `UnseenPixels`): layers are accepted
+  and not shown. GPU windows still need a display server for EGL. It proves nothing about what a compositor shows.
 - The Resolution setting (`BIFROST_ANDROID_RESOLUTION`, `Window/PanelResolution.hpp`) is a fixed panel scaled to a short side:
   `ManagedLauncher` takes the `fixWindow` path, and the backend scales the panel in `set_fixed_size` and again when
   `set_orientation` turns it, so the panel keeps its resolution when an app rotates. `AndroidSurfaceManager::set_fixed_window`
@@ -437,8 +448,7 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   `Tools/Android/generate-key-layout.py`; regenerate `FrameworkKeyLayout.java`,
   never edit it, or text fields stop honoring Backspace. Run
   `ActivityProbe$InputMethodProbe` (opens no window) and `test_managed_text_input`
-  (needs a real Wayland or X11 window: SDL's offscreen driver cannot host the app's
-  window or popup layers).
+  (in a real Wayland or X11 window).
 - Pointer icons: host pointer events are touchscreen events, which `ViewRootImpl` resolves no icon for, so after each
   hover `FrameworkWindows` asks the hovered window's view tree on that window's thread (`View.onResolvePointerIcon`, as
   `ViewRootImpl.updatePointerIcon` does; the Activity's decor for a hover no window takes) and `FrameworkCursors`

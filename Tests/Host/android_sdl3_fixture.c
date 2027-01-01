@@ -76,6 +76,7 @@ bool SDL_SetClipboardData(SDL_ClipboardDataCallback data, SDL_ClipboardCleanupCa
 }
 void SDL_free(void *memory) { free(memory); }
 /* BIFROST_TEST_SDL_THEME is the desktop's colour scheme: dark, unknown, or (unset) light. */
+const char *SDL_GetCurrentVideoDriver(void) { return "wayland"; }
 SDL_SystemTheme SDL_GetSystemTheme(void) {
     const char *theme = getenv("BIFROST_TEST_SDL_THEME");
     if (theme && !strcmp(theme, "dark")) return SDL_SYSTEM_THEME_DARK;
