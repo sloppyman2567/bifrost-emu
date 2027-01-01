@@ -8,6 +8,12 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
+## [2.8.1] — A crash with the statistics over a game (2027-01-01)
+
+- **Games no longer crash when a picture over them changes its size.** On Wayland, the statistics over a game could end it when they grew and
+  shrank again, as they can when you record a benchmark. Zenless Zone Zero crashed after five minutes that way. Every version since 2.0.0
+  had this.
+
 ## [2.8.0] — Signing in through the browser, games that keep running, and apps that start as on a phone (2026-12-31)
 
 Thank you to **frostlinuxdev**, who makes the Nadare launcher and sent us fixes
