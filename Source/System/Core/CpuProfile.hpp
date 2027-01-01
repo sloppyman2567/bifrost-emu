@@ -38,6 +38,8 @@ public:
     void settle(uint64_t until, const std::vector<std::pair<uint64_t, uint64_t>>& slow);
     // Names what was counted, most samples first, and stops sampling.
     std::vector<Row> end();
+    // After end(): what ran in the slow frame that began at `from`, if it was among the longest.
+    std::vector<Row> in_frame(uint64_t from) const;
     const std::string& unavailable() const { return unavailable_; }  // why there are no samples; empty when there are
     uint64_t lost() const { return sampler_.lost(); }
 
@@ -45,7 +47,10 @@ private:
     struct Count { uint64_t samples = 0, slow = 0; };
     CpuSampler sampler_;
     std::vector<CpuSample> waiting_;
-    std::map<std::pair<int, uint64_t>, Count> counts_;  // by thread and address
+    using Counts = std::map<std::pair<int, uint64_t>, Count>;  // by thread and address
+    struct Frame { uint64_t from, length; Counts counts; std::vector<Row> rows; };
+    Counts counts_;
+    std::vector<Frame> frames_;  // the longest slow ones, the longest first
     std::string unavailable_;
 };
 

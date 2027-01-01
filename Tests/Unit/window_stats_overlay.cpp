@@ -279,6 +279,7 @@ int main() {
   assert(detail::short_gpu_name("NVIDIA GeForce RTX 3060/PCIe/SSE2") == "NVIDIA GeForce RTX 3060");
   assert(detail::short_gpu_name("llvmpipe (LLVM 20.1.2, 256 bits)") == "llvmpipe");
   // Case kept; accents dropped; dashes and quotes as ASCII; the degree sign, middle dot and ellipsis drawn.
+  assert(detail::overlay_text("Honkai:\xC2\xA0Star\xC2\xA0Rail\xE2\x80\x8B \xE2\x80\x89\xE3\x80\x80.") == "Honkai: Star Rail   .");
   assert(detail::overlay_text("Pok\xC3\xA9mon \xC2\xB0 \xE2\x82\xAC x\x01") == "Pokemon \xC2\xB0 ? x ");
   assert(detail::overlay_text("A \xE2\x80\x94 \xE2\x80\x9C" "b\xE2\x80\x9D \xC2\xB7 \xE2\x80\xA6 \xE3\x82\xA6") ==
          "A - \"b\" \xC2\xB7 \xE2\x80\xA6 ?");

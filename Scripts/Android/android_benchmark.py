@@ -124,6 +124,8 @@ def waits(r, most=12):
     for frame in r["held_up"].get("slowest", [])[:3]:
         steps = [p for p in sorted(frame["parts"], key=lambda p: -p[2])[:4] if p[2] >= 1]
         lines.append(f"At {length(frame['at_ms'] / 1000)}, {frame['ms']:.0f} ms: " + ", ".join(f"{t} {what} {ms:.0f}" for t, what, ms in steps))
+        # A sample is about a millisecond of processor time.
+        lines += [f"    about {n} ms in {t}: {where} {function[:90]}".rstrip() for t, where, function, n in frame.get("code", [])[:4] if n >= 5]
     return lines
 
 
@@ -152,6 +154,9 @@ def processor(r, most=15):
     for thread, where, function, a, b in rows:
         for group, key in ((libraries, where), (functions, f"{thread}: {where}" + (f" {function[:80]}" if function else ""))):
             old = group.get(key, (0, 0)); group[key] = (old[0] + a, old[1] + b)
+    cpu = r["held_up"]["cpu"]
+    if "libraries" in cpu:     # the first profiles lack it, and their rows are only the 200 busiest
+        libraries = {where: (100 * a / cpu["samples"], 100 * b / cpu["slow_samples"] if cpu["slow_samples"] else 0.0) for where, a, b in cpu["libraries"]}
     return table("Processor time by library", [(k, *v) for k, v in libraries.items()]) + table("Busiest functions", [(k, *v) for k, v in functions.items()])
 
 

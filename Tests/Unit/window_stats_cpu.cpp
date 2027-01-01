@@ -39,6 +39,13 @@ static bool names() {
     if (row.function == "physics(int)") physics_seen = row.samples > 75 && row.slow <= 2;
     if (row.function == "logic(int)") logic_seen = row.samples > 75 && row.slow + 2 >= row.samples;
   }
+  // What ran in that one frame: logic, and next to nothing of what ran before it.
+  uint64_t logic_then = 0, others = 0;
+  for (const auto &row : profile.in_frame(from)) (row.function == "logic(int)" ? logic_then : others) += row.samples;
+  if (logic_then < 75 || others > logic_then / 5 || !profile.in_frame(to).empty()) {
+    printf("in the slow frame: logic %d, others %d\n", int(logic_then), int(others));
+    return false;
+  }
   return physics_seen && logic_seen && FunctionNames("/dev/null").at(0).empty() && FunctionNames("/nowhere").at(64).empty();
 }
 int main() {

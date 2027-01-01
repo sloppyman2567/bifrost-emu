@@ -405,8 +405,14 @@ std::string overlay_text(const std::string &text) {
       result += kPunctuation[next(i + 1) - 0x90];  // dashes and curly quotes (U+2010..U+201F)
       i += 2;
     } else {
-      result += '?';  // one mark for a whole multi-byte sequence
-      while (i < text.size() && (static_cast<unsigned char>(text[i]) & 0xC0) == 0x80) ++i;
+      size_t end = i;
+      while (end < text.size() && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) ++end;
+      const std::string one = text.substr(i - 1, end - i + 1);
+      i = end;
+      // Spaces that don't break or have a width of their own (Star Rail's name has the first), then marks nobody sees.
+      if (one == "\xC2\xA0" || one == "\xE2\x80\xAF" || one == "\xE3\x80\x80" || (one >= "\xE2\x80\x80" && one <= "\xE2\x80\x8A")) result += ' ';
+      else if (one == "\xC2\xAD" || one == "\xEF\xBB\xBF" || (one >= "\xE2\x80\x8B" && one <= "\xE2\x80\x8F")) continue;
+      else result += '?';  // one mark for a whole multi-byte sequence
     }
   }
   return result;

@@ -47,7 +47,8 @@ slow frames have more of.
 - **waiting in NAME**, **waiting, not seen for whom**: nobody in the app was seen ending the wait. Messages from Android's services, network
   data and wakes from another process look like this, and the trail ends there.
 
-The file has up to 20 of the slowest frames with their steps in order, under `held_up`. `events_lost` above 0 means that some threads had
+The file has up to 20 of the slowest frames with their steps in order, under `held_up`. Under each of the worst three, `asgard benchmark`
+lists the code that ran in it, by about a millisecond of processor time a sample. `events_lost` above 0 means that some threads had
 too many waits to keep up with, so parts of the trail may be missing. Waits under 0.02 ms count as running. A profile costs about 45 ns for
 each system or graphics call, and the samples below; without one it costs nothing you can measure.
 

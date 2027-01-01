@@ -74,7 +74,7 @@ struct Ring {
 
 struct Frame { int tid; uint64_t from, to; };
 struct Sum { uint64_t normal = 0, slow = 0; };
-struct Slow { uint64_t at, length; std::vector<std::pair<std::string, Part>> parts; };
+struct Slow { uint64_t from, at, length; std::vector<std::pair<std::string, Part>> parts; };
 
 struct Recorder {
     std::mutex rings_mutex;  // the lists of rings
@@ -339,7 +339,7 @@ void explain_frames(Recorder& r, bool all) {
             (slow ? sum.slow : sum.normal) += part.ns;
         }
         if (!slow || (r.slowest.size() == kSlowestKept && r.slowest.back().length >= length)) continue;
-        Slow entry{f.to > r.begun ? f.to - r.begun : 0, length, {}};
+        Slow entry{f.from, f.to > r.begun ? f.to - r.begun : 0, length, {}};
         for (Part& part : parts) entry.parts.emplace_back(thread_name(r, part.tid), std::move(part));
         r.slowest.insert(std::find_if(r.slowest.begin(), r.slowest.end(), [&](const Slow& s) { return s.length < length; }), std::move(entry));
         if (r.slowest.size() > kSlowestKept) r.slowest.pop_back();
@@ -500,7 +500,13 @@ std::string report() {
             out += std::string(first_part ? "" : ", ") + "[" + quoted(part->first) + ", " + quoted(part->second.what) + ", " + ms(part->second.ns) + "]";
             first_part = false;
         }
-        out += "]}";
+        out += "]";
+        const std::vector<CpuProfile::Row> ran = r.cpu.in_frame(slow.from);
+        constexpr size_t kInFrame = 8;
+        for (size_t i = 0; i < ran.size() && i < kInFrame; ++i)
+            out += std::string(i ? ", [" : ", \"code\": [[") + quoted(r.names[ran[i].tid]) + ", " + quoted(ran[i].where) + ", " + quoted(ran[i].function) +
+                   ", " + std::to_string(ran[i].samples) + "]";
+        out += ran.empty() ? "}" : "]}";
     }
     out += "]";
     if (!r.cpu.unavailable().empty()) out += ",\n    \"cpu\": {\"unavailable\": " + quoted(r.cpu.unavailable()) + "}";
@@ -509,7 +515,15 @@ std::string report() {
         uint64_t samples = 0, slow = 0;
         for (const CpuProfile::Row& row : r.code) { samples += row.samples; slow += row.slow; }
         out += ",\n    \"cpu\": {\"rate\": " + std::to_string(CpuSampler::kRate) + ", \"samples\": " + std::to_string(samples) +
-               ", \"slow_samples\": " + std::to_string(slow) + ", \"lost\": " + std::to_string(r.cpu.lost()) + ", \"code\": [";
+               ", \"slow_samples\": " + std::to_string(slow) + ", \"lost\": " + std::to_string(r.cpu.lost()) + ", \"libraries\": [";
+        std::map<std::string, Sum> libraries;  // over every row: the list of functions below is cut
+        for (const CpuProfile::Row& row : r.code) { libraries[row.where].normal += row.samples; libraries[row.where].slow += row.slow; }
+        bool first_library = true;
+        for (const auto& [where, sum] : libraries) {
+            out += std::string(first_library ? "[" : ", [") + quoted(where) + ", " + std::to_string(sum.normal) + ", " + std::to_string(sum.slow) + "]";
+            first_library = false;
+        }
+        out += "], \"code\": [";
         for (size_t i = 0; i < r.code.size() && i < kRows; ++i) {
             const CpuProfile::Row& row = r.code[i];
             out += std::string(i ? "," : "") + "\n      {\"thread\": " + quoted(r.names[row.tid]) + ", \"where\": " + quoted(row.where) +
