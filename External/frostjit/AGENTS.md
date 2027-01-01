@@ -26,8 +26,8 @@ is written relative to this folder.
   so the paths they write into generated files stay the same in every checkout.
 - The core includes only its own headers: `make core-include-check` compiles every source with only `Include/`,
   `Source/` and the generated switch list on the path. It reaches its host through `Runtime/Host/ExecutionContext.hpp` and
-  three link-time hooks in `Runtime/Host/HostHooks.hpp` (`report_crash`, `fault_trace_block_pc`,
-  `wait_prof_note_translation`), which a host defines and `Source/FrostCPU/` defines for the standalone library; a new
+  four link-time hooks in `Runtime/Host/HostHooks.hpp` (`report_crash`, `fault_trace_block_pc`,
+  `wait_prof_times_translations`, `wait_prof_note_translation`), which a host defines and `Source/FrostCPU/` defines for the standalone library; a new
   hook needs both. Core messages print `[frostjit]`.
 - Diagnostic switches the core reads go in `Source/System/Core/CoreDebugFlags.hpp` (`dbg()`), not repeated `getenv`
   calls. The JIT disk cache is keyed by the quoted `BIFROST_*` names there, in `FROST_SWITCH_HEADERS` (Bifrost adds

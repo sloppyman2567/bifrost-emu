@@ -1,5 +1,6 @@
 #include "System/Graphics/Display/WindowStats.hpp"
 #include "System/Graphics/Display/Benchmark.hpp"
+#include "System/Core/FrameTrace.hpp"
 #include "Bifrost/Version.hpp"
 #include "System/Graphics/Display/GraphicsCard.hpp"
 #include "System/Graphics/Display/HostSensors.hpp"
@@ -662,6 +663,7 @@ static void save_recordings() {
   state_lock.unlock();
   for (Benchmark &benchmark : running) {
     BenchmarkResult result = benchmark.finish();
+    result.held_up = frame_trace::report();
     if (!result.file.empty()) save_benchmark(result, {}, sys_dbg().benchmark_launch);
   }
 }
@@ -669,7 +671,11 @@ static void save_recordings() {
 static void finish_benchmark(State &state, uint64_t now) {
   std::lock_guard<std::mutex> lock(saving);  // an older copy must not replace this one
   state.result = state.benchmark->finish();
-  if (state.benchmark->recording()) --recordings;
+  if (state.benchmark->recording()) {
+    if (recordings == 1) frame_trace::end();
+    state.result.held_up = frame_trace::report();
+    --recordings;
+  }
   state.benchmark.reset();
   BenchmarkResult &r = state.result;
   if (r.frame_ms.empty()) { state.result_until = 0; return; }
@@ -780,7 +786,7 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
   // It begins once the session's memory has been read in full, so that reading is not in it; two seconds is long enough to wait.
   if (state.benchmark && (state.benchmark->recording() || session_ram || now - state.armed_ns >= 2000000000ULL)) {
     state.benchmark->sample(stats);
-    if (!state.benchmark->recording()) { state.benchmark->begin(now_ns(), sys_dbg().benchmark_dir); ++recordings; }
+    if (!state.benchmark->recording()) { state.benchmark->begin(now_ns(), sys_dbg().benchmark_dir); if (!recordings++) frame_trace::begin(); }
   }
   if (state.native && (sys_dbg().window_stats_overlay || state.showing_benchmark())) {
     std::vector<OverlayRow> rows;

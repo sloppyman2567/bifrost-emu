@@ -13,6 +13,7 @@
 #include "FrostJIT/Runtime/CodeCache/Generations.hpp"
 #include "FrostJIT/Runtime/Profiling/RuntimeSampler.hpp"
 #include "System/Syscalls/Syscalls.hpp"
+#include "System/Core/FrameTrace.hpp"
 #include "System/Core/WaitProfile.hpp"
 #include "System/Core/Signals.hpp"
 #include "System/Loader/DynamicLinker.hpp"
@@ -463,6 +464,7 @@ void Emulator::thunk_syscall(CPU& cpu, uint32_t sym_id) {
     note_syscall(GraphicThunk::SYSCALL_NUMBER);
     // BIFROST_PROF: time in this call; a0 of a stall line is the thunk's symbol id
     WaitTimer wait_timer(cpu.tid, GraphicThunk::SYSCALL_NUMBER, cpu.regs[9], 0, cpu.regs[30]);
+    frame_trace::Call frame_call(GraphicThunk::SYSCALL_NUMBER, &cpu.regs[0]);
     // last-call record for crash reports (this path bypasses Emulator::syscall).
     cpu.last_svc_num = GraphicThunk::SYSCALL_NUMBER;
     cpu.last_svc_pc = cpu.pc;

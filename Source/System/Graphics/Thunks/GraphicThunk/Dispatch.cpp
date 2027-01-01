@@ -5,6 +5,7 @@
 #include "System/Graphics/Thunks/GraphicThunk/GraphicThunkInternal.hpp"
 #include "FrostJIT/Runtime/Host/HostCallRecord.hpp"
 #include "System/Graphics/Display/LinuxDesktopEvent.hpp"
+#include "System/Core/FrameTrace.hpp"
 #include "System/Core/TracyProfile.hpp"
 #include "System/Graphics/Thunks/GraphicThunk/ExtensionFilter.hpp"
 #include "System/Graphics/Thunks/GraphicThunk/ShaderIndexConversion.hpp"
@@ -190,6 +191,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     // A host fault below (a driver or libc reading an untranslated guest pointer) names this call.
     host_call::Scope thunk_scope(entry.spec ? entry.spec->name : entry.name.c_str());
     BIFROST_ZONE_DYNAMIC(entry.spec ? entry.spec->name : entry.name.c_str());  // BIFROST_PROF=tracy: one zone per call, by symbol
+    frame_trace::name_call(entry.spec ? entry.spec->name : entry.name.c_str());
     if (dbgf.frame_trace) ++frame_calls()[entry.name];
     // libGLESv1_CM's commands work in an ES 1 app's context only. Another may have no entry point for them.
     if (entry.spec && entry.spec->lib == thunk::LibFamily::GL &&

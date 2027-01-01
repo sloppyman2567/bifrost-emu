@@ -459,7 +459,7 @@ also copies it to `./libfrostjit.a`. Link it with `-pthread -ldl`. The API test 
 
 The library includes no host header: `make core-include-check` compiles its sources with only this folder's `Include/`
 and `Source/` on the include path. It reaches its host through `ExecutionContext` and
-three link-time hooks in `Runtime/Host/HostHooks.hpp`, which `Source/FrostCPU/` defines for the standalone build. Its switches
+four link-time hooks in `Runtime/Host/HostHooks.hpp`, which `Source/FrostCPU/` defines for the standalone build. Its switches
 are in `Source/System/Core/CoreDebugFlags.hpp`.
 
 `frost-run` (`Tests/FrostRun/`, `make frost-run`) runs a static AArch64 Linux program on the library alone, using only the

@@ -25,6 +25,7 @@ struct BenchmarkResult {
   uint64_t ram = 0;
   int64_t vram = -1;  // the emulator's, the most seen
   std::vector<float> frame_ms;
+  std::string held_up;  // what the frames were held up by, a JSON object (Core/FrameTrace.hpp); may be empty
 };
 // Fills in the figures that follow from `frame_ms`.
 void summarize(BenchmarkResult &result);

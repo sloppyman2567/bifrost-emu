@@ -1,6 +1,7 @@
 // Benchmark.cpp — a recording of a game's frame times, started and stopped in its window (WindowStats.cpp).
 #include "System/Graphics/Display/Benchmark.hpp"
 #include "Bifrost/Version.hpp"
+#include "System/Core/FrameTrace.hpp"
 #include "System/Graphics/Display/StatsOverlay.hpp"
 #include <algorithm>
 #include <cmath>
@@ -88,7 +89,10 @@ void Benchmark::begin(uint64_t now, const std::string &folder) {
 void Benchmark::frame(uint64_t now) {
   if (!recording()) return;
   // The first frame, and one after the window was hidden, only starts the clock. A long gap in a visible window is a freeze and counts.
-  if (last_ns_ && !hidden_) result_.frame_ms.push_back(static_cast<float>((now - last_ns_) / 1e6));
+  if (last_ns_ && !hidden_) {
+    result_.frame_ms.push_back(static_cast<float>((now - last_ns_) / 1e6));
+    frame_trace::frame(last_ns_, now);
+  }
   last_ns_ = now;
   hidden_ = false;
 }
@@ -142,6 +146,7 @@ std::string benchmark_json(const BenchmarkResult &r, const std::string &launch) 
   known("cpu_percent", r.cpu_percent, 1); known("gpu_percent", r.gpu_percent, 1);
   figure("ram", std::to_string(r.ram)); figure("vram", r.vram < 0 ? "null" : std::to_string(r.vram));
   text("launch", launch);
+  if (!r.held_up.empty()) figure("held_up", r.held_up);
   out += ",\n  \"frame_ms\": [";
   for (size_t i = 0; i < r.frame_ms.size(); ++i) out += (i ? "," : "") + number(r.frame_ms[i]);
   return out + "]\n}\n";

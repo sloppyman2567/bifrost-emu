@@ -95,6 +95,20 @@ class BenchmarkTests(unittest.TestCase):
         unknown = self.recording("2.4.0", 50, cpu_percent=None, gpu_percent=None, ram=0, vram=None)
         self.assertEqual(benchmark.usage(unknown), [])
 
+    def test_a_recording_says_what_held_its_frames_up(self):
+        parts = [{"thread": "Main", "what": "running", "normal_ms": 9.0, "slow_ms": 10.0},
+                 {"thread": "Loader", "what": "translating code", "normal_ms": 0.0, "slow_ms": 21.5}]
+        slowest = [{"at_ms": 61000.0, "ms": 48.2, "parts": [["Main", "running", 9.0], ["Loader", "translating code", 39.0]]}]
+        one = self.recording("2.8.0", 50, held_up={"normal_frames": 2990, "slow_frames": 10, "events_lost": 0, "parts": parts, "slowest": slowest})
+        text = "\n".join(benchmark.details(one))
+        self.assertRegex(text, r"Loader: translating code +0\.00 +21\.50\n +Main: running +9\.00 +10\.00\n")     # the largest difference first
+        self.assertIn("At 1:01, 48 ms: Loader translating code 39, Main running 9", text)
+        self.assertIn("Slow frames took longer because of: Loader translating code (+21.5 ms), Main running (+1.0 ms)", benchmark.brief(one))
+        smooth = self.recording("2.8.0", 50, held_up={"normal_frames": 3000, "slow_frames": 0, "parts": parts[:1], "slowest": []})
+        self.assertEqual(benchmark.slow_because(smooth), [])
+        for unusable in (None, {}, {"parts": [{}]}, "text"):
+            self.assertEqual(benchmark.waits(self.recording("2.8.0", 50, held_up=unusable)), [])
+
     def recording(self, version, fps, **changes):
         write(self.app, "one", version=version, fps=fps, **changes)
         return benchmark.load(self.app / benchmark.FOLDER / "one.json")

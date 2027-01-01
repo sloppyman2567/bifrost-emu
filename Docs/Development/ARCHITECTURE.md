@@ -52,7 +52,7 @@ There are two layers:
 - **Bifrost** in `Source/` is everything around it: the loader, system calls, files, signals, graphics, sound and the
   Android runtime.
 
-The core calls Bifrost through one interface, `ExecutionContext`, plus three small functions in `HostHooks.hpp`.
+The core calls Bifrost through one interface, `ExecutionContext`, plus four small functions in `HostHooks.hpp`.
 Bifrost's `Emulator` class implements that interface. The standalone library implements it too, in `Source/FrostCPU/`.
 
 The interpreter is the reference. It runs one instruction at a time and is slow, but it's simple enough to trust.

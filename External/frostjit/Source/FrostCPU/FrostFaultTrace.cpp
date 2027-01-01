@@ -5,6 +5,7 @@
 
 namespace arm64emu {
 void wait_prof_note_translation(uint64_t, uint64_t) {}
+bool wait_prof_times_translations() { return false; }
 
 uint64_t& fault_trace_block_pc() {
     static thread_local uint64_t block_pc = 0;

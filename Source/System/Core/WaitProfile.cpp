@@ -4,6 +4,7 @@
 // created on its first counted call and kept for the report, which is cumulative like BIFROST_PROF's samples.
 #include "System/Core/WaitProfile.hpp"
 #include "System/Core/DebugFlags.hpp"
+#include "System/Core/FrameTrace.hpp"
 #include "Bifrost/Version.hpp"  // CODENAME
 #include "System/Syscalls/SyscallNames.hpp"
 #include <algorithm>
@@ -249,7 +250,10 @@ void wait_prof_set_describers(std::function<std::string(int)> thread_name, std::
     g_describers = {std::move(thread_name), std::move(describe_address), std::move(describe_fd)};
 }
 
+bool wait_prof_times_translations() { return dbg().cpu_profile || frame_trace::active(); }
+
 void wait_prof_note_translation(uint64_t translate_ns, uint64_t wait_ns) {
+    frame_trace::translated(translate_ns, wait_ns);
     // A thread is counted from its first syscall, like the rest of its line; translations before it (the dynamic linker's
     // first blocks) are not.
     Record* r = local().record;

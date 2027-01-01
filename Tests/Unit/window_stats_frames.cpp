@@ -1,0 +1,142 @@
+// What a recording says its frames were held up by (Core/FrameTrace.hpp): a made-up history with a known answer, then real
+// threads that hand a frame on with futexes, one of them late every tenth time.
+#include "System/Core/FrameTrace.hpp"
+#include <atomic>
+#include <cassert>
+#include <chrono>
+#include <climits>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <linux/futex.h>
+#include <pthread.h>
+#include <string>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <thread>
+#include <unistd.h>
+using namespace arm64emu;
+using namespace arm64emu::frame_trace;
+namespace {
+constexpr uint64_t ms = 1000000;
+uint64_t now() {
+  timespec t{};
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return uint64_t(t.tv_sec) * 1000000000 + uint64_t(t.tv_nsec);
+}
+std::string text(const std::vector<detail::Part> &parts) {
+  std::string out;
+  for (const auto &part : parts) out += std::to_string(part.tid) + " " + part.what + " " + std::to_string(part.ns / ms) + "; ";
+  return out;
+}
+void expect(const std::vector<detail::Part> &parts, const std::string &wanted) {
+  if (text(parts) == wanted) return;
+  fprintf(stderr, "wanted %s\ngot    %s\n", wanted.c_str(), text(parts).c_str());
+  exit(1);
+}
+// A futex call as the emulator makes it for a guest.
+long futex(std::atomic<uint32_t> &word, int operation, uint32_t value) {
+  uint64_t regs[31] = {reinterpret_cast<uint64_t>(&word), uint64_t(operation), value};
+  Call call(98, regs);
+  const long result = syscall(SYS_futex, &word, operation, value, nullptr, nullptr, 0);
+  regs[0] = uint64_t(result);
+  return result;
+}
+void raise(std::atomic<uint32_t> &word) { ++word; futex(word, FUTEX_WAKE_PRIVATE, 1); }
+void await(std::atomic<uint32_t> &word, uint32_t value) {
+  for (uint32_t seen; (seen = word) < value;) futex(word, FUTEX_WAIT_PRIVATE, seen);
+}
+void work(uint64_t ns) { for (const uint64_t until = now() + ns; now() < until;) {} }
+double figure(const std::string &json, const std::string &thread, const std::string &what, const char *key) {
+  const auto row = json.find("{\"thread\": \"" + thread + "\", \"what\": \"" + what + "\"");
+  if (row == std::string::npos) return 0;
+  const auto at = json.find(std::string("\"") + key + "\": ", row);
+  return atof(json.c_str() + at + std::string(key).size() + 4);
+}
+void made_up() {
+  // Thread 1 presents at 100. It waited from 20 to 90 for thread 2, which worked from 40 to 88 and woke it. Thread 2 slept before.
+  detail::History h;
+  h.threads[1].waits = {{20 * ms, 90 * ms, 98, 0x1000}, {95 * ms, 101 * ms, 0x1000, 0, "eglSwapBuffers"}};
+  h.threads[2].waits = {{10 * ms, 40 * ms, 101}};
+  h.threads[2].translations = {{50 * ms, 8 * ms, 2 * ms}};
+  h.wakes[0x1000] = {{30 * ms, 31 * ms, 0x1000, 0, 3}, {88 * ms, 89 * ms, 0x1000, 0, 2}, {97 * ms, 98 * ms, 0x1000, 0, 3}};
+  expect(detail::explain(h, 1, 0, 100 * ms), "1 in eglSwapBuffers 5; 1 running 5; 1 waking up 2; 2 running 48; 2 translating code 8; "
+                                              "2 waiting to translate code 2; 2 sleeping 30; ");
+  // No part reaches before the frame, and a thread nobody knows was running.
+  expect(detail::explain(h, 1, 60 * ms, 100 * ms), "1 in eglSwapBuffers 5; 1 running 5; 1 waking up 2; 2 running 28; ");
+  expect(detail::explain(h, 9, 60 * ms, 100 * ms), "9 running 40; ");
+  // A wait that ran out was nobody's fault, whoever woke others on that address.
+  h.threads[1].waits[0].timed_out = true;
+  expect(detail::explain(h, 1, 60 * ms, 100 * ms), "1 in eglSwapBuffers 5; 1 running 5; 1 waiting until a set time 30; ");
+  // Moved to another address (FUTEX_REQUEUE), and woken there.
+  h.threads[1].waits[0].timed_out = false;
+  h.wakes = {{0x1000, {{30 * ms, 31 * ms, 0x1000, 0x2000, 3}}}, {0x2000, {{70 * ms, 71 * ms, 0x2000, 0, 4}}}};
+  expect(detail::explain(h, 1, 50 * ms, 90 * ms), "1 waking up 20; 4 running 20; ");
+  // Between two readings of the CPU clock 10 of 40 ms were used: 30 went by off the processor.
+  detail::History idle;
+  idle.threads[1].waits = {{0, 10 * ms, 101, 0, nullptr, 5 * ms}, {50 * ms, 60 * ms, 101, 0, nullptr, 15 * ms}};
+  expect(detail::explain(idle, 1, 10 * ms, 60 * ms), "1 sleeping 10; 1 off the processor 30; 1 running 10; ");
+}
+void real_threads() {
+  constexpr uint32_t frames = 60;
+  std::atomic<uint32_t> start{0}, done{0};
+  begin();
+  std::thread game([&] {
+    pthread_setname_np(pthread_self(), "game");
+    for (uint32_t i = 1; i <= frames; ++i) {
+      await(start, i);
+      work(i % 10 ? 4 * ms : 24 * ms);
+      raise(done);
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));  // its name is still there when the frames are explained
+  });
+  pthread_setname_np(pthread_self(), "draw");
+  uint64_t last = now();
+  for (uint32_t i = 1; i <= frames; ++i) {
+    raise(start);
+    await(done, i);
+    work(1 * ms);
+    const uint64_t shown = now();
+    frame(last, shown);
+    last = shown;
+  }
+  end();
+  const std::string json = report();
+  game.join();
+  const double normal = figure(json, "game", "running", "normal_ms"), slow = figure(json, "game", "running", "slow_ms"),
+               drawing = figure(json, "draw", "running", "slow_ms");
+  // Another program may take the processor for a while, so the limits are wide.
+  if (!(normal > 3 && normal < 12 && slow > 20 && slow < 40 && drawing < 5) || json.find("\"slowest\": []") != std::string::npos) {
+    fprintf(stderr, "%s\n", json.c_str());
+    exit(1);
+  }
+  // Nothing is noted without a recording, and the next one starts empty.
+  raise(start);
+  begin();
+  end();
+  assert(report().empty());
+}
+// A child forked while a recording runs has no recorder and can start its own.
+void forked() {
+  begin();
+  const pid_t child = fork();
+  if (!child) {
+    fork_child();
+    if (active()) _exit(1);
+    begin();
+    const uint64_t to = now();
+    frame(to - 5 * ms, to);
+    end();
+    _exit(report().empty() ? 2 : 0);
+  }
+  int status = 0;
+  assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0 && active());
+  end();
+}
+}  // namespace
+int main() {
+  made_up();
+  real_threads();
+  forked();
+  puts("window_stats frames: PASS");
+}

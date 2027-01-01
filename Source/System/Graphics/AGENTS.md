@@ -312,7 +312,8 @@
   leaves nothing running behind it. Its thread also writes every recording again each 5 seconds (`save_recordings`), to the file chosen when it began; `saving` is
   taken after `mu` or together with it, never before it. F9 exists only in the SDL3 backend; the headless build has to compile without it. The file's `format` is 2. `Scripts/Android/android_benchmark.py` reads it and
   format 1, whose lows it works out again (`low_rate` is in both files), and must refuse a format it doesn't know, so raise the number when a field changes its meaning. `BIFROST_BENCHMARK_LAUNCH` is stored as one string and holds
-  no property values but `device_facts`. `Tests/Unit/window_stats_benchmark.cpp` and `test_android_benchmark.py` cover both sides.
+  no property values but `device_facts`. `held_up` comes from `Core/FrameTrace.hpp`, which runs while at least one window records
+  (`recordings`), and is missing when no frame was explained. `Tests/Unit/window_stats_benchmark.cpp` and `test_android_benchmark.py` cover both sides.
 - Run affected real-GPU GL/EGL/SDL/Vulkan/XWayland probes and the headless header
   check. Rendered smoke frames alone do not validate sustained gameplay.
 

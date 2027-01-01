@@ -7,6 +7,45 @@ How to see where a program spends its time, and how to trace a crash. Everything
 Use [window stats](window-stats.md) for the live readout and what its fields sample.
 For individual frame times, use `BIFROST_FRAME_TRACE=1` on a supported presentation path.
 
+## What held up the slow frames
+
+Start here when a game stutters or runs below its frame rate. Press **F9** in an Android app's window, play through the slow part, press
+**F9** again, and read the recording:
+
+```sh
+asgard benchmark APP       # the recordings, numbered
+asgard benchmark APP 3     # one of them
+```
+
+```
+What a frame was held up by, in ms:
+                                 normal      slow
+  frames                            790        41
+  Loader: running                  3.00     24.72
+  Loader: waiting until a set time 0.00     23.08
+  GLThread: in eglSwapBuffers     12.65      0.07
+At 0:08, 49 ms: Loader running 48, GLThread running 1
+```
+
+A frame is followed back from the moment it was shown. Where the drawing thread waited for another thread, the time goes to what that
+thread was doing until it woke it, and so on, so a row names the cause and not the thread that waited. The rows of a column add up to
+the average frame. A frame is slow when it took half as long again as the usual one of the last 120, and the rows are sorted by what
+slow frames have more of.
+
+- **running**: the thread ran the app's code, or Bifrost's own. The table doesn't say which function; use `perf` for that.
+- **translating code**, **waiting to translate code**: the JIT was at work for that thread.
+- **in NAME**: inside a graphics, sound or system call, working or waiting. Time in `eglSwapBuffers` or `vkQueuePresentKHR` in normal
+  frames is mostly the wait for the screen: time the game has to spare.
+- **off the processor**: it wanted to run and didn't. Another program had the processor, or memory came from the disk. This is the least it can be.
+- **waking up**: from the wake until the thread ran again.
+- **waiting until a set time**, **sleeping**: it waited on purpose.
+- **waiting in NAME**, **waiting, not seen for whom**: nobody in the app was seen ending the wait. Messages from Android's services, network
+  data and wakes from another process look like this, and the trail ends there.
+
+The file has up to 20 of the slowest frames with their steps in order, under `held_up`. `events_lost` above 0 means that some threads had
+too many waits to keep up with, so parts of the trail may be missing. Waits under 0.02 ms count as running. Recording costs about 45 ns for
+each system or graphics call; without a recording it costs nothing you can measure.
+
 ## Compare cold and warm JIT runs
 
 Use an empty, private cache directory so the first run doesn't reuse your normal cache.

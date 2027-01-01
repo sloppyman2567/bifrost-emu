@@ -13,6 +13,7 @@
 #include "System/Core/Emulator.hpp"
 #include "System/VFS/Nodes/SignalFdNode.hpp"
 #include "FrostJIT/Runtime/Host/HostHooks.hpp"
+#include "System/Core/FrameTrace.hpp"
 #include "System/Core/TracyProfile.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "System/Memory/Memory.hpp"
@@ -1046,6 +1047,7 @@ int Emulator::fork_guest(CPU& parent_cpu, uint64_t child_stack,
     linux_children_lock.unlock();
     if (child_pid == 0) {
         tracy_fork_child();
+        frame_trace::fork_child();
         host_fork_child_ = true;
         fork_parent_pid_ = forking_pid;
         g_exclusive_monitor.unlock_all_in_fork_child();

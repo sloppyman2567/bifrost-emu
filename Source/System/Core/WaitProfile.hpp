@@ -43,7 +43,8 @@ private:
     uint64_t number_ = 0, arg0_ = 0, arg1_ = 0, caller_ = 0;
 };
 
-// wait_prof_note_translation() is a core host hook (FrostJIT/Runtime/Host/HostHooks.hpp), defined in WaitProfile.cpp.
+// wait_prof_times_translations() and wait_prof_note_translation() are core host hooks (FrostJIT/Runtime/Host/HostHooks.hpp),
+// defined in WaitProfile.cpp. They serve FrameTrace.hpp too.
 
 // How a `[stall]` line names a guest thread, describes a code address (`library+0xoffset`) and says what a guest descriptor is
 // (a path, a pipe, a socket and its addresses). Set once the emulator can answer; `describe_fd` may be empty.

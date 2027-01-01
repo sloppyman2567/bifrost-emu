@@ -31,6 +31,7 @@
 #include "System/Core/CPU.hpp"
 #include "System/Core/DebugFlags.hpp"
 #include "System/Core/Signals.hpp"
+#include "System/Core/FrameTrace.hpp"
 #include "System/Core/WaitProfile.hpp"
 #include "System/Core/TracyProfile.hpp"
 #include "System/Graphics/Thunks/GraphicThunk.hpp"
@@ -260,6 +261,7 @@ struct UnimplementedReport {
 void Emulator::syscall(CPU& cpu) try {
     uint64_t num = cpu.regs[8];
     WaitTimer wait_timer(cpu.tid, num, cpu.regs[0], cpu.regs[1], cpu.regs[30]);  // BIFROST_PROF: time in this call, by kind
+    frame_trace::Call frame_call(num, &cpu.regs[0]);  // a benchmark recording: what held up each frame
     BIFROST_ZONE_SYSCALL(num);           // BIFROST_PROF=tracy: the same call on the timeline
     UnimplementedReport unimplemented{*this, cpu, num, cpu.regs[0], cpu.regs[1], cpu.regs[2], cpu.regs[30]};
     note_syscall(num);

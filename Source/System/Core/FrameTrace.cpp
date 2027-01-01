@@ -1,0 +1,502 @@
+// FrameTrace.cpp — see FrameTrace.hpp.
+#include "System/Core/FrameTrace.hpp"
+#include "System/Syscalls/SyscallNames.hpp"
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <chrono>
+#include <climits>
+#include <condition_variable>
+#include <csignal>
+#include <ctime>
+#include <fstream>
+#include <mutex>
+#include <system_error>
+#include <thread>
+#include <unistd.h>
+
+namespace arm64emu::frame_trace {
+std::atomic<bool> g_active{false};
+
+namespace {
+using namespace detail;
+constexpr uint64_t kFutex = 98, kThunk = 0x1000;
+constexpr uint64_t kShortest = 20000;      // ns: a shorter wait counts as running
+constexpr uint64_t kCpuClockFrom = 50000;  // the thread's CPU clock takes half a microsecond to read, so only after a wait this long
+constexpr uint64_t kSettled = 250000000;   // a frame is explained this long after its present, when the calls around it have ended
+constexpr auto kInterval = std::chrono::milliseconds(200);
+constexpr size_t kMostEvents = 1000000;  // kept for frames not explained yet: a long freeze must not grow without end
+constexpr size_t kSlowestKept = 20;
+
+uint64_t clock_ns(clockid_t clock) {
+    timespec t{};
+    ::clock_gettime(clock, &t);
+    return static_cast<uint64_t>(t.tv_sec) * 1000000000ull + static_cast<uint64_t>(t.tv_nsec);
+}
+uint64_t now_ns() { return clock_ns(CLOCK_MONOTONIC); }
+
+enum class Kind : uint64_t { Wait, TimedOut, Wake, Translation };
+constexpr size_t kWords = 7;
+using Event = std::array<uint64_t, kWords>;  // kind, start, end, then by kind
+
+// One thread writes, the collector reads. A slot that was overwritten while it was read is thrown away.
+struct Ring {
+    static constexpr uint64_t kSlots = 4096;
+    std::atomic<uint64_t> head{0};
+    std::atomic<bool> ended{false};  // its thread is gone
+    int tid = 0;
+    uint64_t taken = 0;  // the collector's
+    std::array<std::array<std::atomic<uint64_t>, kWords>, kSlots> slots{};
+
+    void push(const Event& event) {
+        const uint64_t at = head.load(std::memory_order_relaxed);
+        auto& slot = slots[at % kSlots];
+        std::atomic_thread_fence(std::memory_order_release);
+        for (size_t i = 0; i < kWords; ++i) slot[i].store(event[i], std::memory_order_relaxed);
+        head.store(at + 1, std::memory_order_release);
+    }
+    template <class Take> uint64_t collect(Take&& take) {  // returns how many were lost
+        const uint64_t end = head.load(std::memory_order_acquire);
+        uint64_t from = std::max(taken, end > kSlots ? end - kSlots : 0);
+        std::vector<Event> copy(end - from);
+        for (uint64_t at = from; at < end; ++at)
+            for (size_t i = 0; i < kWords; ++i) copy[at - from][i] = slots[at % kSlots][i].load(std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        const uint64_t written = head.load(std::memory_order_relaxed);  // slot `written` may be half written by now
+        const uint64_t whole = std::min(end, std::max(from, written + 1 > kSlots ? written + 1 - kSlots : 0));
+        for (uint64_t at = whole; at < end; ++at) take(copy[at - from]);
+        const uint64_t lost = whole - taken;
+        taken = end;
+        return lost;
+    }
+};
+
+struct Frame { int tid; uint64_t from, to; };
+struct Sum { uint64_t normal = 0, slow = 0; };
+struct Slow { uint64_t at, length; std::vector<std::pair<std::string, Part>> parts; };
+
+struct Recorder {
+    std::mutex rings_mutex;  // the lists of rings
+    std::vector<Ring*> rings, spare;
+    std::mutex frames_mutex;
+    std::vector<Frame> frames;  // not explained yet
+    std::mutex mutex;           // everything below; taken before the other two
+    History history;
+    std::map<int, std::string> names;
+    std::map<std::pair<std::string, std::string>, Sum> sums;  // by thread name and part
+    std::vector<Slow> slowest;
+    std::vector<uint64_t> recent;  // the latest frames' lengths, a ring
+    size_t recent_next = 0;
+    uint64_t begun = 0, normal_frames = 0, slow_frames = 0, lost = 0;
+    // The collector's thread. `control` is held while it starts or ends.
+    std::mutex control, wake_mutex;
+    std::condition_variable wake;
+    bool stop = false;
+    std::thread collector;
+};
+// Never destroyed: guest threads can outlive the statics at exit.
+std::atomic<Recorder*> g_recorder{nullptr};
+Recorder& recorder() {
+    Recorder* r = g_recorder.load(std::memory_order_acquire);
+    if (r) return *r;
+    auto* fresh = new Recorder;
+    if (g_recorder.compare_exchange_strong(r, fresh, std::memory_order_acq_rel)) return *fresh;
+    delete fresh;
+    return *r;
+}
+
+struct Local {
+    Ring* ring = nullptr;
+    unsigned depth = 0;
+    const char* name = nullptr;
+    uint64_t translate = 0, wait = 0;  // short ones, added up
+    ~Local() { if (ring) ring->ended.store(true, std::memory_order_release); }
+};
+Local& local() {
+    thread_local Local l;
+    return l;
+}
+void push(Local& l, const Event& event) {
+    if (!l.ring) {
+        Recorder& r = recorder();
+        std::lock_guard<std::mutex> lock(r.rings_mutex);
+        if (r.spare.empty()) l.ring = new Ring;
+        else { l.ring = r.spare.back(); r.spare.pop_back(); }
+        l.ring->tid = static_cast<int>(::gettid());
+        r.rings.push_back(l.ring);
+    }
+    l.ring->push(event);
+}
+
+bool blocks(const Wait& wait) {  // no CPU time passes in it; any other call may work, wait or both
+    switch (wait.number) {
+        case kFutex: case 73: case 72: case 22: case 441: case 260: case 95: case 137: case 101: case 115: return true;
+        default: return false;
+    }
+}
+std::string describe(const Wait& wait) {
+    if (wait.number == kThunk) return std::string("in ") + (wait.name ? wait.name : "a graphics or sound call");
+    if (wait.number == kFutex) return wait.timed_out ? "waiting until a set time" : "waiting, not seen for whom";
+    if (wait.number == 101 || wait.number == 115) return "sleeping";
+    const char* name = aarch64_syscall_name(wait.number);
+    return std::string(blocks(wait) ? "waiting in " : "in ") + (name ? name : "syscall " + std::to_string(wait.number));
+}
+
+// The share of the time between `wait` number `next` and the one before it that its thread ran nothing, though it was in no call
+// that explains it: another program had the processor, or memory came from the disk. Calls that may have waited count as if they
+// used no CPU, so this is the least it can be.
+double off_processor(const Thread& thread, size_t next) {
+    size_t last = next;
+    while (last < thread.waits.size() && !thread.waits[last].cpu) ++last;
+    if (last == thread.waits.size()) return 0;
+    size_t first = next;
+    while (first > 0 && !thread.waits[first - 1].cpu) --first;
+    if (first == 0) return 0;
+    const Wait& before = thread.waits[first - 1];
+    uint64_t in_calls = 0;
+    for (size_t i = first; i <= last; ++i) in_calls += thread.waits[i].end - thread.waits[i].start;
+    const double outside = static_cast<double>(thread.waits[last].end - before.end) - static_cast<double>(in_calls);
+    const double used = static_cast<double>(thread.waits[last].cpu - before.cpu);
+    return outside > 0 ? std::clamp((outside - used) / outside, 0.0, 1.0) : 0;
+}
+
+void add(std::vector<Part>& parts, int tid, std::string what, uint64_t ns) {
+    if (!ns) return;
+    for (size_t i = parts.size(); i > 0 && parts[i - 1].tid == tid; --i)  // the thread's stretch: its kinds are added up
+        if (parts[i - 1].what == what) { parts[i - 1].ns += ns; return; }
+    parts.push_back({tid, std::move(what), ns});
+}
+void add_running(std::vector<Part>& parts, int tid, const Thread* thread, size_t next, uint64_t from, uint64_t to) {
+    uint64_t left = to - from, translate = 0, wait = 0;
+    if (thread) {
+        const auto& all = thread->translations;
+        for (auto it = std::upper_bound(all.begin(), all.end(), from, [](uint64_t t, const Translation& x) { return t < x.end; });
+             it != all.end() && it->end <= to; ++it) {
+            translate += it->translate;
+            wait += it->wait;
+        }
+        translate = std::min(translate, left); left -= translate;
+        wait = std::min(wait, left); left -= wait;
+        const auto off = static_cast<uint64_t>(off_processor(*thread, next) * static_cast<double>(to - from));
+        const uint64_t idle = std::min(off > wait ? off - wait : 0, left);
+        left -= idle;
+        add(parts, tid, "off the processor", idle);
+    }
+    add(parts, tid, "running", left);
+    add(parts, tid, "translating code", translate);
+    add(parts, tid, "waiting to translate code", wait);
+}
+
+// The wake that ended `wait`: the latest one on its address, or on the one its waiters were moved to.
+const Wake* waker(const History& history, const Wait& wait, int tid) {
+    const Wake* found = nullptr;
+    const auto look = [&](uint64_t address, uint64_t after, auto& self, int moves) -> void {
+        const auto at = history.wakes.find(address);
+        if (at == history.wakes.end()) return;
+        for (const Wake& wake : at->second) {
+            if (wake.tid == tid || wake.start >= wait.end || wake.end < after) continue;
+            if (!found || wake.start > found->start) found = &wake;
+            if (wake.moved_to && moves) self(wake.moved_to, wake.start, self, moves - 1);
+        }
+    };
+    look(wait.address, wait.start, look, 1);
+    return found;
+}
+}  // namespace
+
+std::vector<Part> detail::explain(const History& history, int tid, uint64_t from, uint64_t to) {
+    std::vector<Part> parts;
+    for (unsigned steps = 0; to > from && steps < 100000; ++steps) {
+        const auto found = history.threads.find(tid);
+        const Thread* thread = found == history.threads.end() ? nullptr : &found->second;
+        size_t next = 0;  // the first wait that starts at `to` or later
+        if (thread)
+            next = static_cast<size_t>(std::lower_bound(thread->waits.begin(), thread->waits.end(), to,
+                                                        [](const Wait& w, uint64_t t) { return w.start < t; }) - thread->waits.begin());
+        if (!next) {
+            add_running(parts, tid, thread, next, from, to);
+            break;
+        }
+        const Wait& wait = thread->waits[next - 1];
+        if (wait.end < to) {
+            const uint64_t start = std::max(wait.end, from);
+            add_running(parts, tid, thread, next, start, to);
+            to = start;
+            continue;
+        }
+        const Wake* wake = wait.number == kFutex && !wait.timed_out ? waker(history, wait, tid) : nullptr;
+        if (wake && wake->start < to) {
+            add(parts, tid, "waking up", to - std::max(wake->start, from));
+            to = wake->start;
+            tid = wake->tid;
+            continue;
+        }
+        add(parts, tid, describe(wait), to - std::max(wait.start, from));
+        to = wait.start;
+    }
+    return parts;
+}
+
+namespace {
+const std::string& thread_name(Recorder& r, int tid) {
+    std::string& name = r.names[tid];
+    if (name.empty()) {
+        std::ifstream file("/proc/self/task/" + std::to_string(tid) + "/comm");
+        if (!std::getline(file, name) || name.empty()) name = "a thread that ended";
+    }
+    return name;
+}
+
+void collect(Recorder& r) {
+    std::vector<Ring*> rings;
+    { std::lock_guard<std::mutex> lock(r.rings_mutex); rings = r.rings; }
+    for (Ring* ring : rings) {
+        const bool ended = ring->ended.load(std::memory_order_acquire);
+        Thread* thread = nullptr;
+        r.lost += ring->collect([&](const Event& e) {
+            if (e[2] < r.begun) return;
+            if (!thread) { thread = &r.history.threads[ring->tid]; thread_name(r, ring->tid); }
+            switch (static_cast<Kind>(e[0])) {
+                case Kind::Wait: case Kind::TimedOut:
+                    thread->waits.push_back({e[1], e[2], e[3], e[4], reinterpret_cast<const char*>(e[5]), e[6],
+                                             static_cast<Kind>(e[0]) == Kind::TimedOut});
+                    break;
+                case Kind::Wake: r.history.wakes[e[3]].push_back({e[1], e[2], e[3], e[4], ring->tid}); break;
+                case Kind::Translation: thread->translations.push_back({e[2], e[3], e[4]}); break;
+            }
+        });
+        if (!ended) continue;
+        std::lock_guard<std::mutex> lock(r.rings_mutex);
+        std::erase(r.rings, ring);
+        ring->head = 0; ring->taken = 0; ring->ended = false;
+        r.spare.push_back(ring);
+    }
+}
+
+// Forgets what ended before `time`; the last wait before it stays, for the CPU time it was read with.
+void forget_before(History& history, uint64_t time) {
+    for (auto& [tid, thread] : history.threads) {
+        auto& waits = thread.waits;
+        auto keep = std::find_if(waits.begin(), waits.end(), [&](const Wait& w) { return w.end >= time; });
+        while (keep != waits.begin()) if ((--keep)->cpu) break;
+        waits.erase(waits.begin(), keep);
+        std::erase_if(thread.translations, [&](const Translation& t) { return t.end < time; });
+    }
+    for (auto it = history.wakes.begin(); it != history.wakes.end();) {
+        std::erase_if(it->second, [&](const Wake& w) { return w.end < time; });
+        it = it->second.empty() ? history.wakes.erase(it) : std::next(it);
+    }
+}
+size_t events(const History& history) {
+    size_t count = 0;
+    for (const auto& [tid, thread] : history.threads) count += thread.waits.size() + thread.translations.size();
+    for (const auto& [address, wakes] : history.wakes) count += wakes.size();
+    return count;
+}
+
+// Half as long again as the middle one of the latest 120 frames: a game at 30 FPS has no slow frame just for being at 30.
+bool is_slow(Recorder& r, uint64_t length) {
+    constexpr size_t kRecent = 120, kEnough = 10;
+    bool slow = false;
+    if (r.recent.size() >= kEnough) {
+        std::vector<uint64_t> sorted = r.recent;
+        std::nth_element(sorted.begin(), sorted.begin() + static_cast<long>(sorted.size() / 2), sorted.end());
+        slow = length * 2 > sorted[sorted.size() / 2] * 3;
+    }
+    if (r.recent.size() < kRecent) r.recent.push_back(length);
+    else r.recent[r.recent_next++ % kRecent] = length;
+    return slow;
+}
+
+// With `mutex` held.
+void explain_frames(Recorder& r, bool all) {
+    collect(r);
+    const uint64_t settled = now_ns() - kSettled;
+    std::vector<Frame> ready;
+    uint64_t oldest = settled;
+    {
+        std::lock_guard<std::mutex> lock(r.frames_mutex);
+        const auto later = std::find_if(r.frames.begin(), r.frames.end(), [&](const Frame& f) { return !all && f.to > settled; });
+        ready.assign(r.frames.begin(), later);
+        r.frames.erase(r.frames.begin(), later);
+        if (!r.frames.empty()) oldest = std::min(oldest, r.frames.front().from);
+        else if (!ready.empty()) oldest = std::min(oldest, ready.back().to);
+        else return;  // no frame since the last one: the next may have begun long ago
+    }
+    for (const Frame& f : ready) {
+        const uint64_t length = f.to - f.from;
+        const bool slow = is_slow(r, length);
+        ++(slow ? r.slow_frames : r.normal_frames);
+        std::vector<Part> parts = explain(r.history, f.tid, f.from, f.to);
+        for (const Part& part : parts) {
+            Sum& sum = r.sums[{thread_name(r, part.tid), part.what}];
+            (slow ? sum.slow : sum.normal) += part.ns;
+        }
+        if (!slow || (r.slowest.size() == kSlowestKept && r.slowest.back().length >= length)) continue;
+        Slow entry{f.to > r.begun ? f.to - r.begun : 0, length, {}};
+        for (Part& part : parts) entry.parts.emplace_back(thread_name(r, part.tid), std::move(part));
+        r.slowest.insert(std::find_if(r.slowest.begin(), r.slowest.end(), [&](const Slow& s) { return s.length < length; }), std::move(entry));
+        if (r.slowest.size() > kSlowestKept) r.slowest.pop_back();
+    }
+    forget_before(r.history, oldest);
+}
+
+void run_collector(Recorder& r) {
+    std::unique_lock<std::mutex> waiting(r.wake_mutex);
+    while (!r.wake.wait_for(waiting, kInterval, [&] { return r.stop; })) {
+        std::lock_guard<std::mutex> lock(r.mutex);
+        explain_frames(r, false);
+        if (const size_t count = events(r.history); count > kMostEvents) {
+            forget_before(r.history, now_ns() - 1000000000ull);
+            r.lost += count - events(r.history);
+        }
+    }
+}
+
+std::string quoted(const std::string& text) {
+    std::string out = "\"";
+    for (const char c : text) {
+        if (c == '"' || c == '\\') out += '\\';
+        out += static_cast<unsigned char>(c) < 0x20 ? ' ' : c;
+    }
+    return out + '"';
+}
+std::string ms(uint64_t ns, uint64_t over = 1) {
+    char text[48];
+    std::snprintf(text, sizeof(text), "%.3f", over ? static_cast<double>(ns) / 1e6 / static_cast<double>(over) : 0.0);
+    return text;
+}
+}  // namespace
+
+void Call::enter(uint64_t number, const uint64_t* regs) {
+    Local& l = local();
+    if (l.depth++ == 0) l.name = nullptr;
+    regs_ = regs;
+    number_ = number;
+    address_ = regs[0];
+    operation_ = regs[1];
+    second_address_ = regs[4];
+    start_ = now_ns();
+}
+void Call::leave() {
+    Local& l = local();
+    const uint64_t end = now_ns();
+    const auto result = static_cast<int64_t>(regs_[0]);
+    const bool outermost = --l.depth == 0;
+    if (number_ == kFutex) {
+        // Without FUTEX_PRIVATE_FLAG and FUTEX_CLOCK_REALTIME: WAKE, REQUEUE, CMP_REQUEUE, WAKE_OP and WAKE_BITSET.
+        const uint64_t operation = operation_ & 0x7f;
+        const bool moves = operation == 3 || operation == 4;
+        if (moves || operation == 1 || operation == 5 || operation == 10) {
+            if (result > 0 && result <= INT_MAX)
+                push(l, {static_cast<uint64_t>(Kind::Wake), start_, end, address_, moves ? second_address_ : 0, 0, 0});
+            return;
+        }
+    }
+    if (!outermost || end - start_ < kShortest) return;
+    const bool timed_out = number_ == kFutex && result == -ETIMEDOUT;
+    push(l, {static_cast<uint64_t>(timed_out ? Kind::TimedOut : Kind::Wait), start_, end, number_, address_,
+             number_ == kThunk ? reinterpret_cast<uint64_t>(l.name) : 0, end - start_ >= kCpuClockFrom ? clock_ns(CLOCK_THREAD_CPUTIME_ID) : 0});
+}
+void name_call(const char* name) {
+    if (!active()) return;
+    Local& l = local();
+    if (l.depth == 1) l.name = name;
+}
+void translated(uint64_t translate_ns, uint64_t wait_ns) {
+    if (!active()) return;
+    Local& l = local();
+    l.translate += translate_ns;
+    l.wait += wait_ns;
+    if (l.translate + l.wait < kShortest) return;
+    const uint64_t now = now_ns();
+    push(l, {static_cast<uint64_t>(Kind::Translation), now, now, l.translate, l.wait, 0, 0});
+    l.translate = l.wait = 0;
+}
+
+void begin() {
+    Recorder& r = recorder();
+    std::lock_guard<std::mutex> control(r.control);
+    if (r.collector.joinable()) return;
+    {
+        std::lock_guard<std::mutex> lock(r.mutex);
+        { std::lock_guard<std::mutex> frames(r.frames_mutex); r.frames.clear(); }
+        r.history = {};
+        r.names.clear(); r.sums.clear(); r.slowest.clear(); r.recent.clear();
+        r.recent_next = 0;
+        r.begun = now_ns();
+        collect(r);  // drops what an earlier recording left in the rings
+        r.normal_frames = r.slow_frames = r.lost = 0;
+    }
+    r.stop = false;
+    // Signals sent to the process are for the guest's threads.
+    sigset_t every, previous;
+    sigfillset(&every);
+    ::pthread_sigmask(SIG_SETMASK, &every, &previous);
+    try {
+        r.collector = std::thread([&r] { ::pthread_setname_np(::pthread_self(), "frame-trace"); run_collector(r); });
+        g_active.store(true, std::memory_order_release);
+    } catch (const std::system_error&) {
+        // No thread to spare: the recording goes without this.
+    }
+    ::pthread_sigmask(SIG_SETMASK, &previous, nullptr);
+}
+void end() {
+    Recorder& r = recorder();
+    std::lock_guard<std::mutex> control(r.control);
+    if (!r.collector.joinable()) return;
+    g_active.store(false, std::memory_order_release);
+    { std::lock_guard<std::mutex> lock(r.wake_mutex); r.stop = true; }
+    r.wake.notify_all();
+    r.collector.join();
+    std::lock_guard<std::mutex> lock(r.mutex);
+    explain_frames(r, true);
+    r.history = {};
+}
+void frame(uint64_t from, uint64_t to) {
+    if (!active() || to <= from) return;
+    Recorder& r = recorder();
+    std::lock_guard<std::mutex> lock(r.frames_mutex);
+    r.frames.push_back({static_cast<int>(::gettid()), from, to});
+}
+
+std::string report() {
+    Recorder& r = recorder();
+    std::lock_guard<std::mutex> lock(r.mutex);
+    if (!r.normal_frames && !r.slow_frames) return {};
+    std::vector<std::pair<std::pair<std::string, std::string>, Sum>> sums(r.sums.begin(), r.sums.end());
+    const auto weight = [&](const Sum& s) {
+        return std::max(r.normal_frames ? s.normal / r.normal_frames : 0, r.slow_frames ? s.slow / r.slow_frames : 0);
+    };
+    std::sort(sums.begin(), sums.end(), [&](const auto& a, const auto& b) { return weight(a.second) > weight(b.second); });
+    std::string out = "{\"normal_frames\": " + std::to_string(r.normal_frames) + ", \"slow_frames\": " + std::to_string(r.slow_frames) +
+                      ", \"events_lost\": " + std::to_string(r.lost) + ",\n    \"parts\": [";
+    bool first = true;
+    for (const auto& [key, sum] : sums) {
+        if (weight(sum) < 10000) break;  // under 0.01 ms a frame
+        out += std::string(first ? "" : ",") + "\n      {\"thread\": " + quoted(key.first) + ", \"what\": " + quoted(key.second) +
+               ", \"normal_ms\": " + ms(sum.normal, r.normal_frames) + ", \"slow_ms\": " + ms(sum.slow, r.slow_frames) + "}";
+        first = false;
+    }
+    out += "],\n    \"slowest\": [";
+    first = true;
+    for (const Slow& slow : r.slowest) {
+        out += std::string(first ? "" : ",") + "\n      {\"at_ms\": " + ms(slow.at) + ", \"ms\": " + ms(slow.length) + ", \"parts\": [";
+        first = false;
+        bool first_part = true;
+        for (auto part = slow.parts.rbegin(); part != slow.parts.rend(); ++part) {  // in the order they happened
+            if (part->second.ns < 100000) continue;
+            out += std::string(first_part ? "" : ", ") + "[" + quoted(part->first) + ", " + quoted(part->second.what) + ", " + ms(part->second.ns) + "]";
+            first_part = false;
+        }
+        out += "]}";
+    }
+    return out + "]}";
+}
+
+void fork_child() {
+    g_active.store(false, std::memory_order_release);
+    if (g_recorder.load(std::memory_order_acquire)) g_recorder.store(new Recorder, std::memory_order_release);
+    local().ring = nullptr;
+}
+}  // namespace arm64emu::frame_trace

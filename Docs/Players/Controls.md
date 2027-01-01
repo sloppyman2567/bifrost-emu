@@ -64,6 +64,7 @@ You don't need to clear game data.
    If the game closes or crashes first, the recording is kept, up to its last few seconds.
 3. Later, open the game's settings in Asgard and choose **Benchmarks** to see it again. It's a tab on the desktop and a row in the
    gamepad layout. **Copy results** puts the figures on the clipboard, and **Show file** opens the folder with the recording.
+   If some frames were slow, it also says what held them up.
 
 To find out whether a change helped, record the same route about three times before and three times after it.
 If the game already runs at its limit, such as 60 FPS, look at the processor time per frame instead of the frame rate.

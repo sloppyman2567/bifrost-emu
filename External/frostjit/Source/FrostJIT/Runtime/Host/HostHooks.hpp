@@ -1,6 +1,6 @@
 // HostHooks.hpp — the functions the CPU core calls that the embedding program defines at link time.
 //
-// Everything else the core needs from its host goes through ExecutionContext (one object per guest). These three are free
+// Everything else the core needs from its host goes through ExecutionContext (one object per guest). These four are free
 // functions because they are process-wide or per host thread. A program defines each exactly once: Bifrost in
 // System/Core (CrashReport.cpp, Signals.cpp, WaitProfile.cpp), the standalone library in Source/FrostCPU
 // (FrostCrashReport.cpp, FrostFaultTrace.cpp). A new hook needs both definitions.
@@ -24,7 +24,9 @@ void report_crash(const CPU& cpu, const Memory& mem, const char* reason,
 uint64_t& fault_trace_block_pc();
 
 // Adds one translation to the calling thread: the time it translated (and published) and the time it waited for its turn.
-// Called only under BIFROST_PROF (dbg().cpu_profile); a host without a wait report ignores it.
+// Called only for a translation that wait_prof_times_translations() was true for.
 void wait_prof_note_translation(uint64_t translate_ns, uint64_t wait_ns);
+// Whether the host wants translations timed now. Asked once for each; a host without a report says no.
+bool wait_prof_times_translations();
 
 }  // namespace arm64emu

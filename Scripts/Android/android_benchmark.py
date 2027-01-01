@@ -99,6 +99,41 @@ def usage(r):
     return [f"In use on average: {', '.join(parts)}"] * bool(parts) + [f"Most memory held by Bifrost: {', '.join(held)}"] * bool(held)
 
 
+def held_up(r):
+    """What the frames were held up by (Source/System/Core/FrameTrace.hpp): frames of each kind, and (thread, what, ms in a
+    normal frame, ms in a slow one), what slow frames have most more of first. None for a recording without it."""
+    found = r.get("held_up")
+    try:
+        parts = [(str(p["thread"]), str(p["what"]), float(p["normal_ms"]), float(p["slow_ms"])) for p in found["parts"]]
+        normal, slow = int(found["normal_frames"]), int(found["slow_frames"])
+    except (KeyError, TypeError, ValueError): return None
+    return normal, slow, sorted(parts, key=lambda p: p[3] - p[2] if slow else p[2], reverse=True)
+
+
+def waits(r, most=12):
+    """The table of what held the frames up, and the slowest frames in the order things happened."""
+    found = held_up(r)
+    if not found: return []
+    normal, slow, parts = found
+    shown = [p for p in parts if max(p[2:]) >= 0.1][:most]
+    if not shown: return []
+    width = max(len(f"{thread}: {what}") for thread, what, *_ in shown)
+    lines = ["What a frame was held up by, in ms:", f"  {'':<{width}}  {'normal':>8}  {'slow':>8}", f"  {'frames':<{width}}  {normal:>8}  {slow:>8}"]
+    lines += [f"  {f'{thread}: {what}':<{width}}  {a:>8.2f}  {b if slow else 0:>8.2f}" for thread, what, a, b in shown]
+    for frame in r["held_up"].get("slowest", [])[:3]:
+        steps = [p for p in sorted(frame["parts"], key=lambda p: -p[2])[:4] if p[2] >= 1]
+        lines.append(f"At {length(frame['at_ms'] / 1000)}, {frame['ms']:.0f} ms: " + ", ".join(f"{t} {what} {ms:.0f}" for t, what, ms in steps))
+    return lines
+
+
+def slow_because(r):
+    """One sentence for a narrow page: what slow frames have most more of."""
+    found = held_up(r)
+    if not found or not found[1]: return []
+    more = [(thread, what, b - a) for thread, what, a, b in found[2][:2] if b - a >= 0.5]
+    return ["Slow frames took longer because of: " + ", ".join(f"{thread} {what} (+{extra:.1f} ms)" for thread, what, extra in more)] * bool(more)
+
+
 def details(r):
     """Everything about one recording."""
     lines = [f"{r['app'] or 'App'}, {r['started']}, Bifrost {r['bifrost']}, {length(r['seconds'])} minutes, {len(r['frame_ms'])} frames"]
@@ -109,6 +144,7 @@ def details(r):
     lines += ["  " + line for line in usage(r)]
     lines += [f"  {name.capitalize()}: {found}" for name, value in CONDITIONS if (found := value(r))]
     if r.get("pauses"): lines.append(f"  The window was out of sight {r['pauses']} time{'s' if r['pauses'] > 1 else ''}; that time isn't counted")
+    lines += ["  " + line for line in waits(r)]
     return lines + [f"  File: {r['file']}"]
 
 
@@ -182,7 +218,7 @@ def brief(r):
     lines = [f"Average {r['fps']:.1f} FPS, 1% low {r['low_1']:.1f} FPS",
              f"Longest frame {r['longest_ms']:.1f} ms. Over 25 ms: {r['over_25']}, over 50 ms: {r['over_50']}, over 100 ms: {r['over_100']}"]
     if r.get("busiest_ms") is not None: lines.append(f"CPU a frame: {r['busiest_ms']:.2f} ms in {r['busiest_thread']}, the busiest thread")
-    lines += usage(r)
+    lines += slow_because(r) + usage(r)
     lines.append(f"{length(r['seconds'])} minutes, {len(r['frame_ms'])} frames, window {r['window'][0]} x {r['window'][1]}, {r['backend']}")
     if spoofed := r["launch"].get("device", {}).get("Spoofed as"): lines.append("Spoofed as: " + spoofed)
     return lines

@@ -1,6 +1,6 @@
-// TranslationClock.hpp — BIFROST_PROF: splits one translation into waiting for locks and translating, for the thread's
-// line of the host's waiting report, through the wait_prof_note_translation hook (HostHooks.hpp; Bifrost's report is
-// System/Core/WaitProfile.hpp).
+// TranslationClock.hpp — splits one translation into waiting for locks and translating and hands both to the host, when it
+// wants them (wait_prof_times_translations and wait_prof_note_translation, HostHooks.hpp). Bifrost does for BIFROST_PROF's
+// waiting report (System/Core/WaitProfile.hpp) and a benchmark recording (System/Core/FrameTrace.hpp).
 #pragma once
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
@@ -17,7 +17,7 @@ public:
         return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now() - start).count());
     }
-    TranslationClock() : on_(dbg().cpu_profile) { if (on_) start_ = std::chrono::steady_clock::now(); }
+    TranslationClock() : on_(wait_prof_times_translations()) { if (on_) start_ = std::chrono::steady_clock::now(); }
     ~TranslationClock() {
         if (!on_) return;
         const uint64_t total = elapsed_ns(start_);
