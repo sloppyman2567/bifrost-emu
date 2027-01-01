@@ -7,15 +7,20 @@ How to see where a program spends its time, and how to trace a crash. Everything
 Use [window stats](window-stats.md) for the live readout and what its fields sample.
 For individual frame times, use `BIFROST_FRAME_TRACE=1` on a supported presentation path.
 
-## What held up the slow frames
+## Profile a game
 
-Start here when a game stutters or runs below its frame rate. Press **F9** in an Android app's window, play through the slow part, press
-**F9** again, and read the recording:
+Start here when a game stutters or runs below its frame rate. Press **Shift+F9** in an Android app's window, play through the slow
+part, press **F9** again, and read the recording:
 
 ```sh
-asgard benchmark APP       # the recordings, numbered
+asgard benchmark APP       # the recordings, numbered; profiles are marked
 asgard benchmark APP 3     # one of them
 ```
+
+It works on a game that already runs, with no setting to change first. **F9** alone records a plain benchmark: use that one to compare
+frame rates, since a profile takes a little work of its own. Don't build or run anything else meanwhile; it shows in the numbers.
+
+### What held up the slow frames
 
 ```
 What a frame was held up by, in ms:
@@ -32,7 +37,7 @@ thread was doing until it woke it, and so on, so a row names the cause and not t
 the average frame. A frame is slow when it took half as long again as the usual one of the last 120, and the rows are sorted by what
 slow frames have more of.
 
-- **running**: the thread ran the app's code, or Bifrost's own. The table doesn't say which function; use `perf` for that.
+- **running**: the thread ran the app's code, or Bifrost's own. The tables below say which code.
 - **translating code**, **waiting to translate code**: the JIT was at work for that thread.
 - **in NAME**: inside a graphics, sound or system call, working or waiting. Time in `eglSwapBuffers` or `vkQueuePresentKHR` in normal
   frames is mostly the wait for the screen: time the game has to spare.
@@ -43,8 +48,31 @@ slow frames have more of.
   data and wakes from another process look like this, and the trail ends there.
 
 The file has up to 20 of the slowest frames with their steps in order, under `held_up`. `events_lost` above 0 means that some threads had
-too many waits to keep up with, so parts of the trail may be missing. Waits under 0.02 ms count as running. Recording costs about 45 ns for
-each system or graphics call; without a recording it costs nothing you can measure.
+too many waits to keep up with, so parts of the trail may be missing. Waits under 0.02 ms count as running. A profile costs about 45 ns for
+each system or graphics call, and the samples below; without one it costs nothing you can measure.
+
+### Where the processor time went
+
+```
+Processor time by library     all    slow
+  planted.elf               94.5%   95.2%
+  Bifrost                    3.4%    2.9%
+Busiest functions            all    slow
+  logic: planted.elf logic   73.8%   89.4%
+```
+
+The kernel notes 997 times a second of processor time where each thread is. **all** is the share of every frame's time, **slow** the
+share in slow frames. What grows from the first to the second is what slow frames did more of.
+
+- **Bifrost** is the emulator itself, and names like `libgallium` are the PC's graphics driver. Everything else is the game and Android.
+- **function 0x1a2b3c** is a function without a name, by where it starts in the file. Most Unity games have hardly any names
+  (`libil2cpp.so`); Unreal games have nearly all.
+- **Java code** is what Android compiled while the app ran. Its methods aren't named.
+- **translated code, shared, or replaced since** is the JIT's common parts, and code that was translated again before the recording ended.
+- Time inside the kernel isn't in it. The first table shows that as **in** some call.
+
+Debian and Ubuntu don't let a program sample itself. The recording then says so and has the first table only. To allow it until the next
+restart: `sudo sysctl kernel.perf_event_paranoid=2`. An app that crashes or is stopped leaves the first table too.
 
 ## Compare cold and warm JIT runs
 

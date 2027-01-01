@@ -15,20 +15,21 @@ display=Source/System/Graphics/Display
 for part in WindowStats GraphicsCard HostSensors StatsOverlay Benchmark; do
     compile -c "$display/$part.cpp" -o "$TASK_TMP/$part.o" &
 done
-for source in Core/FrameTrace Syscalls/SyscallNames; do
+for source in Core/FrameTrace Core/CpuProfile Core/CpuSamples Core/FunctionNames Syscalls/SyscallNames; do
     compile -c "Source/System/$source.cpp" -o "$TASK_TMP/${source#*/}.o" &
 done
-for part in clock overlay benchmark frames nvml; do
+for part in clock overlay benchmark frames cpu nvml; do
     compile -c "Tests/Unit/window_stats_$part.cpp" -o "$TASK_TMP/test-$part.o" &
 done
 finish_jobs
-for part in clock overlay benchmark frames nvml; do
-    compile "$TASK_TMP/test-$part.o" "$TASK_TMP"/{WindowStats,GraphicsCard,HostSensors,StatsOverlay,Benchmark,FrameTrace,SyscallNames}.o -ldl -o "$TASK_TMP/run-$part"
+for part in clock overlay benchmark frames cpu nvml; do
+    compile "$TASK_TMP/test-$part.o" "$TASK_TMP"/{WindowStats,GraphicsCard,HostSensors,StatsOverlay,Benchmark,FrameTrace,CpuProfile,CpuSamples,FunctionNames,SyscallNames}.o -ldl -o "$TASK_TMP/run-$part"
 done
 "$TASK_TMP/run-clock"
 "$TASK_TMP/run-overlay"
 "$TASK_TMP/run-benchmark" "$TASK_TMP"
 "$TASK_TMP/run-frames"
+"$TASK_TMP/run-cpu" || [[ $? -eq 77 ]]  # 77: this kernel lets no program sample itself
 mkdir "$TASK_TMP/nvml"
 ${CXX:-g++} -std=c++20 -pthread -shared -fPIC -DBIFROST_NVML_FIXTURE \
     Tests/Unit/window_stats_nvml.cpp -o "$TASK_TMP/nvml/libnvidia-ml.so.1"

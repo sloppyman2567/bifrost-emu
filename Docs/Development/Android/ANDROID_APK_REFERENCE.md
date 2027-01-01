@@ -510,8 +510,9 @@ asgard benchmark APP --json                    # the files' contents, every fram
   all of those slowest frames, so their lows are worked out again when they are read; the files stay as they are.
 - "CPU a frame" is processor time, from the threads' own clocks: the busiest thread's and the whole emulator's. It still shows a difference
   when both runs sit at the game's frame limit.
-- `asgard benchmark APP N` also shows what normal and slow frames were held up by, and the library says in one line what slow frames had more of
-  ([how to read it](../PROFILING.md#what-held-up-the-slow-frames)). Recordings made before 2.8.0 don't have it.
+- **Shift+F9** records a profile: `asgard benchmark APP N` then also shows what normal and slow frames were held up by and which code ran, and
+  the library says in one line what slow frames had more of ([how to read it](../PROFILING.md#profile-a-game)). It takes some work while it
+  records, so a comparison by version leaves profiles out.
 - A comparison calls something better or worse only with two or more runs on each side that don't overlap. It names what else was
   different: window, graphics card, game version, spoofed device or settings. The file keeps those settings, never a property's value beyond the
   device facts that **Copy report** also shows.

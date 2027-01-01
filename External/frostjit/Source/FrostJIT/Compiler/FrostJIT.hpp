@@ -83,6 +83,7 @@ class PersistentCache;
 class CodeSnapshot;
 struct BlockBuild;
 struct ProfReport;
+struct FrostBlock;  // Runtime/Host/EmulatorBridge.hpp
 // Regalloc bloat diagnostics (BIFROST_REGALLOC_STATS=1). Counted at the
 // (codegen-time) spill/reload emit sites; reset per translated block.
 struct regalloc_stats_t {
@@ -511,6 +512,7 @@ public:
     const uint8_t* code_buf() const { return code_buf_; }
     // Published code as {offset in code_buf(), bytes}; the rest of the used part is leased to compilers and not written yet.
     std::vector<std::pair<size_t, size_t>> published_code();
+    std::vector<FrostBlock> block_list();  // frost_blocks (EmulatorBridge.hpp)
     // x8 value of the host-call trampolines (GraphicThunk/AudioThunk/DisplayThunk
     // SYSCALL_NUMBER; InterpreterBridge.cpp asserts they agree). Such SVCs stay
     // inline in generated code; every other SVC leaves it first (see

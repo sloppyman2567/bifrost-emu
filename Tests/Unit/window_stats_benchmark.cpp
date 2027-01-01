@@ -113,14 +113,14 @@ int main(int argc, char **argv) {
     assert(entry.path().extension() == ".json");
     ++files;
   }
-  assert(files == 1);
-  for (const char *part : {"\"frames\": 30", "\"backend\": \"Test\"", "\"app\": \"A \\\"game\\\"\\u000a\"", "\"window\": [1920, 1080]",
+  assert(files == 1 && text.find("\"held_up\"") == std::string::npos);  // a benchmark has nothing extra running
+  for (const char *part : {"\"frames\": 30", "\"profile\": false", "\"backend\": \"Test\"", "\"app\": \"A \\\"game\\\"\\u000a\"", "\"window\": [1920, 1080]",
                            "\"busiest_thread\": \"busy one\"", "\"launch\": \"{\\\"package\\\": \\\"a.b\\\"}\""})
     assert(text.find(part) != std::string::npos || (fprintf(stderr, "missing %s in %s\n", part, text.c_str()), false));
   // Closing the window ends a recording and saves it; one that never saw a second frame leaves no file.
   // Memory taken while it records is in its figure.
   const double before = figure(text, "ram");
-  toggle_benchmark(&key);
+  toggle_benchmark(&key, true);  // a profile
   update_native(&key, info);
   constexpr size_t taken = 200000000;
   const std::vector<char> memory(taken, 1);
@@ -129,7 +129,9 @@ int main(int argc, char **argv) {
   double most = 0;
   for (const auto &entry : std::filesystem::directory_iterator(folder)) {
     std::ifstream file(entry.path());
-    most = std::max(most, figure({std::istreambuf_iterator<char>(file), {}}, "ram"));
+    const std::string one{std::istreambuf_iterator<char>(file), {}};
+    most = std::max(most, figure(one, "ram"));
+    assert((one.find("\"profile\": true") != std::string::npos) == (one.find("\"held_up\"") != std::string::npos));
   }
   assert(before > 0 && most > before + 0.9 * taken && memory.back() == 1);
   note_present(&key, "Test");

@@ -1,6 +1,6 @@
 // TranslationClock.hpp — splits one translation into waiting for locks and translating and hands both to the host, when it
 // wants them (wait_prof_times_translations and wait_prof_note_translation, HostHooks.hpp). Bifrost does for BIFROST_PROF's
-// waiting report (System/Core/WaitProfile.hpp) and a benchmark recording (System/Core/FrameTrace.hpp).
+// waiting report (System/Core/WaitProfile.hpp) and for a profile of a game (System/Core/FrameTrace.hpp).
 #pragma once
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "System/Core/CoreDebugFlags.hpp"

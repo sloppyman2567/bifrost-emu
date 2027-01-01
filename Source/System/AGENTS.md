@@ -38,14 +38,20 @@ devices, `Android/` Android host integration, and `Graphics/`/`Audio/` host APIs
   held); a busy or full site table prints a few lines and no more. A descriptor is named through the `FdTable` node
   (`describe_fd_node` in `Core/Emulator/ElfLoading.cpp`), never by treating a guest fd number as a host fd.
   `compile_entry` adds each translation's time and its wait for the compiler (`wait_prof_note_translation`, timed under
-  `BIFROST_PROF` and during a benchmark recording). `test_wait_profile` and `test_wait_stall` cover it.
-- `Core/FrameTrace.*` explains the frames of a benchmark recording: which thread, and what it did, each one was held up by. A
+  `BIFROST_PROF` and during a profile). `test_wait_profile` and `test_wait_stall` cover it.
+- `Core/FrameTrace.*` explains the frames of a profile (Shift and F9; a plain benchmark starts none of this): which thread, and what it did, each one was held up by. A
   `frame_trace::Call` stands beside every `WaitTimer`, so a new path that runs guest syscalls needs both. Waits, wakes and
   translations go into a ring of the thread's own; only its collector thread reads them and walks a frame back from its present
   (`detail::explain`). A wake is a futex call that woke somebody, seen from its arguments and result: a wait that ended through an
   eventfd, a pipe, Binder, another process or a thread's exit shows as that thread's waiting, and the walk goes no further. It reads
   no guest memory, costs a flag test while nothing records, and `fork_guest`'s child calls `frame_trace::fork_child`.
   `Tests/Unit/window_stats_frames.cpp` covers it.
+- `Core/CpuProfile.*` says which code a profile's CPU time went to. `CpuSampler` has the kernel sample every thread of this process
+  (`perf_event_open`, user side, task clock); above `perf_event_paranoid` 2 it is refused and the recording says so. Samples stay host
+  addresses until the end, because listing the translated blocks (`frost_blocks`) holds the JIT's table. `~Emulator` ends a profile
+  and clears `set_guest_code`: the window can outlive the emulator at exit. `FunctionNames` gives a name only to an address inside that
+  function, else its start from `.eh_frame_hdr`; never name by the nearest symbol, since Unity's libraries have almost none. It reads
+  tables, not files, as those libraries reach 500 MB. `Tests/Unit/window_stats_cpu.cpp` covers it.
 - `Core/GuestIdentity.hpp` is the one definition of the kernel identity the guest sees (`uname` nodename, release, version):
   `uname` and the /proc files that repeat it use it, so they cannot disagree. The Android DNS service answers the nodename itself
   (`DnsProxy.GUEST_HOSTNAME`) and `Scripts/Setup/setup-rootfs.sh` writes it to `/etc/hostname`; a name change needs all three, and

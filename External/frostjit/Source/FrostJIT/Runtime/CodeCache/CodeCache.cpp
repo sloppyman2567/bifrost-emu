@@ -23,6 +23,7 @@
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Runtime/CodeCache/Generations.hpp"
 #include "FrostJIT/Runtime/CodeCache/SpinWait.hpp"
+#include "FrostJIT/Runtime/Host/EmulatorBridge.hpp"
 #include "FrostJIT/Runtime/Profiling/TranslationClock.hpp"
 #include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "System/Memory/Memory.hpp"
@@ -252,6 +253,14 @@ std::vector<std::pair<size_t, size_t>> FrostJIT::published_code() {
     for (const auto& kv : blocks_)
         if (kv.second.fn) ranges.emplace_back(reinterpret_cast<const uint8_t*>(kv.second.fn) - code_buf_, kv.second.emitted_bytes);
     return ranges;
+}
+std::vector<FrostBlock> FrostJIT::block_list() {
+    std::shared_lock<std::shared_mutex> lock(blocks_mutex_);
+    std::vector<FrostBlock> list;
+    list.reserve(blocks_.size());
+    for (const auto& kv : blocks_)
+        if (kv.second.fn) list.push_back({reinterpret_cast<const uint8_t*>(kv.second.fn), kv.second.emitted_bytes, kv.first});
+    return list;
 }
 void FrostJIT::dump_code_cache_stats() {
     flush_stat_tls();

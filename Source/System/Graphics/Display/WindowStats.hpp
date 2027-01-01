@@ -71,7 +71,8 @@ std::string update_native(void *key, const WindowInfo &info);
 // or takes the panel away when `image` is empty.
 bool overlay_native(void *key, OverlayImage &image);
 // Starts recording a native window's frame times, or ends the recording, shows what it says and saves it (Benchmark.hpp).
-void toggle_benchmark(void *key);
+// `profile` starts one that also says what held its frames up; either way it ends the recording that runs.
+void toggle_benchmark(void *key, bool profile = false);
 // Ends and saves the recording of a window that is about to close, if there is one.
 void end_benchmark(void *key);
 void forget(void *window);

@@ -33,7 +33,8 @@ bifrost-emu (2.8.0) UNRELEASED; urgency=medium
   * Deliver Activity results on resume, and stack windows by their Activity's
     place in the task.
   * Keep the window and orientation of an Activity below a see-through one.
-  * Say in a benchmark recording what held up its slow frames.
+  * Record a profile with Shift and F9: what held up slow frames, and which
+    code ran.
   * Build OpenGL without SDL2.
 
  -- sloppyman2567 <sloppyman2567@users.noreply.github.com>  Thu, 31 Dec 2026 16:32:48 -0500

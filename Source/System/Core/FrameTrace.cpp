@@ -1,5 +1,6 @@
 // FrameTrace.cpp — see FrameTrace.hpp.
 #include "System/Core/FrameTrace.hpp"
+#include "System/Core/CpuProfile.hpp"
 #include "System/Syscalls/SyscallNames.hpp"
 #include <algorithm>
 #include <array>
@@ -87,6 +88,8 @@ struct Recorder {
     std::vector<Slow> slowest;
     std::vector<uint64_t> recent;  // the latest frames' lengths, a ring
     size_t recent_next = 0;
+    CpuProfile cpu;
+    std::vector<CpuProfile::Row> code;  // filled in when the recording ends
     uint64_t begun = 0, normal_frames = 0, slow_frames = 0, lost = 0;
     // The collector's thread. `control` is held while it starts or ends.
     std::mutex control, wake_mutex;
@@ -311,6 +314,7 @@ bool is_slow(Recorder& r, uint64_t length) {
 // With `mutex` held.
 void explain_frames(Recorder& r, bool all) {
     collect(r);
+    r.cpu.collect();
     const uint64_t settled = now_ns() - kSettled;
     std::vector<Frame> ready;
     uint64_t oldest = settled;
@@ -323,10 +327,12 @@ void explain_frames(Recorder& r, bool all) {
         else if (!ready.empty()) oldest = std::min(oldest, ready.back().to);
         else return;  // no frame since the last one: the next may have begun long ago
     }
+    std::vector<std::pair<uint64_t, uint64_t>> slow_ones;
     for (const Frame& f : ready) {
         const uint64_t length = f.to - f.from;
         const bool slow = is_slow(r, length);
         ++(slow ? r.slow_frames : r.normal_frames);
+        if (slow) slow_ones.emplace_back(f.from, f.to);
         std::vector<Part> parts = explain(r.history, f.tid, f.from, f.to);
         for (const Part& part : parts) {
             Sum& sum = r.sums[{thread_name(r, part.tid), part.what}];
@@ -339,6 +345,7 @@ void explain_frames(Recorder& r, bool all) {
         if (r.slowest.size() > kSlowestKept) r.slowest.pop_back();
     }
     forget_before(r.history, oldest);
+    if (!ready.empty()) r.cpu.settle(ready.back().to, slow_ones);
 }
 
 void run_collector(Recorder& r) {
@@ -427,6 +434,8 @@ void begin() {
         r.begun = now_ns();
         collect(r);  // drops what an earlier recording left in the rings
         r.normal_frames = r.slow_frames = r.lost = 0;
+        r.code.clear();
+        r.cpu.begin();
     }
     r.stop = false;
     // Signals sent to the process are for the guest's threads.
@@ -452,6 +461,8 @@ void end() {
     std::lock_guard<std::mutex> lock(r.mutex);
     explain_frames(r, true);
     r.history = {};
+    r.code = r.cpu.end();
+    for (const CpuProfile::Row& row : r.code) thread_name(r, row.tid);
 }
 void frame(uint64_t from, uint64_t to) {
     if (!active() || to <= from) return;
@@ -491,7 +502,23 @@ std::string report() {
         }
         out += "]}";
     }
-    return out + "]}";
+    out += "]";
+    if (!r.cpu.unavailable().empty()) out += ",\n    \"cpu\": {\"unavailable\": " + quoted(r.cpu.unavailable()) + "}";
+    else if (!r.code.empty()) {
+        constexpr size_t kRows = 200;
+        uint64_t samples = 0, slow = 0;
+        for (const CpuProfile::Row& row : r.code) { samples += row.samples; slow += row.slow; }
+        out += ",\n    \"cpu\": {\"rate\": " + std::to_string(CpuSampler::kRate) + ", \"samples\": " + std::to_string(samples) +
+               ", \"slow_samples\": " + std::to_string(slow) + ", \"lost\": " + std::to_string(r.cpu.lost()) + ", \"code\": [";
+        for (size_t i = 0; i < r.code.size() && i < kRows; ++i) {
+            const CpuProfile::Row& row = r.code[i];
+            out += std::string(i ? "," : "") + "\n      {\"thread\": " + quoted(r.names[row.tid]) + ", \"where\": " + quoted(row.where) +
+                   ", \"function\": " + quoted(row.function) + ", \"guest\": " + (row.guest ? "true" : "false") + ", \"samples\": " +
+                   std::to_string(row.samples) + ", \"slow\": " + std::to_string(row.slow) + "}";
+        }
+        out += "]}";
+    }
+    return out + "}";
 }
 
 void fork_child() {

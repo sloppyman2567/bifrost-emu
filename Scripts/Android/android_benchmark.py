@@ -28,7 +28,8 @@ CONDITIONS = (("window size", lambda r: "{} x {}".format(*r["window"])), ("graph
               ("game version", lambda r: r["launch"].get("version")), ("spoofed as", lambda r: r["launch"].get("device", {}).get("Spoofed as")),
               ("device", lambda r: r["launch"].get("device", {}).get("Device the app saw")),
               ("settings", lambda r: ", ".join(f"{k} {str(v).lower()}" for k, v in sorted(r["launch"].get("settings", {}).items())) or "none"),
-              ("busiest thread", lambda r: r.get("busiest_thread")))
+              ("busiest thread", lambda r: r.get("busiest_thread")),
+              ("kind of recording", lambda r: "profile" if r.get("profile") else "benchmark"))
 
 
 def a_minute(recording, key):
@@ -65,7 +66,7 @@ def recordings(app):
 def select(found, text):
     """The recordings `text` names: numbers ("3", "1-3", "1,4") or a Bifrost version ("2.4.0") for all of that version's."""
     if re.fullmatch(r"\d+\.\d+[\w.-]*", text):
-        chosen = [data for data in found if data["bifrost"] == text]
+        chosen = [data for data in found if data["bifrost"] == text and not data.get("profile")]     # a profile slows itself down a little
         if not chosen: raise ValueError(f"No benchmark was recorded with Bifrost {text}")
         return chosen
     numbers = []
@@ -88,7 +89,7 @@ def listing(found):
     for number, r in enumerate(found, 1):
         cpu = f"{r['busiest_ms']:.2f} ms" if r.get("busiest_ms") is not None else "-"
         lines.append(f"{number:>3}  {r['started'][:16]:<16}  {r['bifrost']:<9} {length(r['seconds']):>6} {r['fps']:>6.1f} {r['low_1']:>6.1f} "
-                     f"{r['longest_ms']:>6.1f} ms {cpu:>12}")
+                     f"{r['longest_ms']:>6.1f} ms {cpu:>12}" + ("  profile" if r.get("profile") else ""))
     return lines
 
 
@@ -126,6 +127,34 @@ def waits(r, most=12):
     return lines
 
 
+def code(r):
+    """Where the CPU time of a profile went: (frames' share of it, rows of (thread, where, function, percent, percent of slow
+    frames)), or the reason there is none as text. None for a recording without it."""
+    found = (r.get("held_up") or {}).get("cpu") if isinstance(r.get("held_up"), dict) else None
+    try:
+        if "unavailable" in found: return str(found["unavailable"])
+        total, slow = int(found["samples"]), int(found["slow_samples"])
+        if not total: return None
+        return [(str(c["thread"]), str(c["where"]), str(c["function"]), 100 * c["samples"] / total, 100 * c["slow"] / slow if slow else 0.0) for c in found["code"]]
+    except (KeyError, TypeError, ValueError): return None
+
+
+def processor(r, most=15):
+    """The tables of `code`: by library, then the busiest functions."""
+    rows = code(r)
+    if not rows: return []
+    if isinstance(rows, str): return [f"Which code ran is not known: {rows}"]
+    def table(title, entries):
+        entries = [e for e in sorted(entries, key=lambda e: -e[1])[:most] if e[1] >= 0.5]
+        width = max([len(name) for name, *_ in entries] + [len(title)])
+        return [f"{title:<{width}}  {'all':>6}  {'slow':>6}"] + [f"  {name:<{width - 2}}  {a:>5.1f}%  {b:>5.1f}%" for name, a, b in entries]
+    libraries, functions = {}, {}
+    for thread, where, function, a, b in rows:
+        for group, key in ((libraries, where), (functions, f"{thread}: {where}" + (f" {function[:80]}" if function else ""))):
+            old = group.get(key, (0, 0)); group[key] = (old[0] + a, old[1] + b)
+    return table("Processor time by library", [(k, *v) for k, v in libraries.items()]) + table("Busiest functions", [(k, *v) for k, v in functions.items()])
+
+
 def slow_because(r):
     """One sentence for a narrow page: what slow frames have most more of."""
     found = held_up(r)
@@ -144,7 +173,7 @@ def details(r):
     lines += ["  " + line for line in usage(r)]
     lines += [f"  {name.capitalize()}: {found}" for name, value in CONDITIONS if (found := value(r))]
     if r.get("pauses"): lines.append(f"  The window was out of sight {r['pauses']} time{'s' if r['pauses'] > 1 else ''}; that time isn't counted")
-    lines += ["  " + line for line in waits(r)]
+    lines += ["  " + line for line in waits(r) + processor(r)]
     return lines + [f"  File: {r['file']}"]
 
 
@@ -206,11 +235,11 @@ def remarks(before, after):
 # The same for the library, whose pages are narrow and set in a proportional font.
 def versions(found):
     """The Bifrost versions recorded with, in the order they first appear."""
-    return list(dict.fromkeys(r["bifrost"] for r in found))
+    return list(dict.fromkeys(r["bifrost"] for r in found if not r.get("profile")))
 
 
 def title(r):
-    return f"{r['started'][5:16]}   Bifrost {r['bifrost']}   {r['fps']:.1f} FPS"
+    return f"{r['started'][5:16]}   Bifrost {r['bifrost']}   {r['fps']:.1f} FPS" + ("   profile" if r.get("profile") else "")
 
 
 def brief(r):

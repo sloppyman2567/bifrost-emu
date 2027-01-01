@@ -69,8 +69,8 @@ What's new:
   a login window opened over it.
 - **Apps save where you were** when you switch away or open another screen, as on a phone.
 - **Apps get answers from their other screens at the right moment,** and closing several screens at once no longer upsets them.
-- **A recording tells you why frames were slow.** Press **F9**, play, press **F9** again: **Benchmarks** in the game's settings now names what
-  held up the slow frames, such as the game's own code, translating or a wait. `asgard benchmark` has the full table.
+- **Find out why a game stutters.** Press **Shift+F9**, play, press **F9**: **Benchmarks** in the game's settings names what held up the slow
+  frames. `asgard benchmark` also shows which code took the time. **F9** alone is still a plain benchmark.
 - **When an app crashes, its log names the library it crashed in,** so a crash report tells us more.
 - **Linux programs that use an empty pointer now get the error a real PC gives.** Bifrost let them read zeros and carry on with wrong data.
 - A build without SDL2 has OpenGL again.

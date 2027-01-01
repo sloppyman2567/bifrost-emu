@@ -1050,7 +1050,7 @@ public:
 #endif
   }
 #if defined(BIFROST_USE_SDL3)
-  bool take_benchmark_key() override { return std::exchange(benchmark_key_, false); }
+  BenchmarkKey take_benchmark_key() override { return std::exchange(benchmark_key_, kNoBenchmarkKey); }
 #endif
   int set_fixed_size(int32_t w, int32_t h) override {
 #if defined(BIFROST_USE_SDL3)
@@ -1691,10 +1691,10 @@ private:
         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) toggle_fullscreen();
         continue;
       }
-      // F9 records a benchmark (Graphics/Display/Benchmark.hpp); the window host owns this key too.
+      // F9 records a benchmark (Graphics/Display/Benchmark.hpp), with Shift a profile; the window host owns this key too.
       if ((e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) && e.key.windowID == id &&
           e.key.scancode == SDL_SCANCODE_F9) {
-        if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) benchmark_key_ = !benchmark_key_;
+        if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) press_benchmark_key(e.key.mod & SDL_KMOD_SHIFT ? kProfileKey : kBenchmarkKey);
         continue;
       }
       if ((e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) && e.key.windowID == id) {
@@ -2019,7 +2019,7 @@ private:
         release_game_button(o.button, time_ms);
         break;
       case PadCursor::Output::Benchmark:
-        benchmark_key_ = !benchmark_key_;
+        press_benchmark_key(kBenchmarkKey);
         break;
       case PadCursor::Output::Toggled:
         std::fprintf(stderr, "[android-window] controller cursor %s\n", o.on ? "on" : "off");
@@ -2364,7 +2364,8 @@ private:
   unsigned traced_moves_ = 0;  // trace_pointer: moves since the last press,
   int64_t traced_move_ms_ = 0;  // and when one was last shown
   bool visible_ = true;        // the last BIFROST_WINDOW_VISIBILITY state reported
-  bool benchmark_key_ = false;  // F9, or Select and the right stick, since the last take_benchmark_key
+  BenchmarkKey benchmark_key_ = kNoBenchmarkKey;  // F9, or Select and the right stick, since the last take_benchmark_key
+  void press_benchmark_key(BenchmarkKey key) { benchmark_key_ = benchmark_key_ ? kNoBenchmarkKey : key; }  // twice is not at all
   bool dark_ = false;          // the colour scheme last reported (BIFROST_WINDOW_THEME), or at open
   bool clipboard_stale_ = false;  // the desktop clipboard may have changed since poll_clipboard last read it
   static constexpr const char *kClipboardImage = "image/png";

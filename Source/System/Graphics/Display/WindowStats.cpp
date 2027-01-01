@@ -607,6 +607,7 @@ static std::atomic<double> session_gpu_percent{-1};
 static std::atomic<const std::string *> session_gpu{nullptr};  // the rendering GPU's sysfs device; never freed
 static std::atomic<pid_t> session_sampler_pid{0};
 static std::atomic<int> recordings{0};  // benchmarks running: no reading of page tables meanwhile
+static int profiles = 0;  // of those, the ones that are profiles; under `mu`
 static std::atomic<uint64_t> session_used_ns{0};  // when update() last took these figures
 static std::mutex saving;  // held while a recording's file is written; taken after `mu`, or together with it
 static void save_recordings();
@@ -663,7 +664,7 @@ static void save_recordings() {
   state_lock.unlock();
   for (Benchmark &benchmark : running) {
     BenchmarkResult result = benchmark.finish();
-    result.held_up = frame_trace::report();
+    if (result.profile) result.held_up = frame_trace::report();
     if (!result.file.empty()) save_benchmark(result, {}, sys_dbg().benchmark_launch);
   }
 }
@@ -672,8 +673,10 @@ static void finish_benchmark(State &state, uint64_t now) {
   std::lock_guard<std::mutex> lock(saving);  // an older copy must not replace this one
   state.result = state.benchmark->finish();
   if (state.benchmark->recording()) {
-    if (recordings == 1) frame_trace::end();
-    state.result.held_up = frame_trace::report();
+    if (state.benchmark->profile()) {
+      if (!--profiles) frame_trace::end();
+      state.result.held_up = frame_trace::report();
+    }
     --recordings;
   }
   state.benchmark.reset();
@@ -786,11 +789,11 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
   // It begins once the session's memory has been read in full, so that reading is not in it; two seconds is long enough to wait.
   if (state.benchmark && (state.benchmark->recording() || session_ram || now - state.armed_ns >= 2000000000ULL)) {
     state.benchmark->sample(stats);
-    if (!state.benchmark->recording()) { state.benchmark->begin(now_ns(), sys_dbg().benchmark_dir); if (!recordings++) frame_trace::begin(); }
+    if (!state.benchmark->recording()) { state.benchmark->begin(now_ns(), sys_dbg().benchmark_dir); ++recordings; if (state.benchmark->profile() && !profiles++) frame_trace::begin(); }
   }
   if (state.native && (sys_dbg().window_stats_overlay || state.showing_benchmark())) {
     std::vector<OverlayRow> rows;
-    if (state.benchmark) rows = recording_rows(state.benchmark->elapsed(now) / 1000000000ULL);
+    if (state.benchmark) rows = recording_rows(state.benchmark->elapsed(now) / 1000000000ULL, state.benchmark->profile());
     else if (state.result_until) rows = benchmark_rows(state.result);
     if (sys_dbg().window_stats_overlay) {
       const auto figures = overlay_rows(stats);
@@ -857,14 +860,14 @@ bool overlay_native(void *key, OverlayImage &image) {
   return true;
 }
 
-void toggle_benchmark(void *key) {
+void toggle_benchmark(void *key, bool profile) {
   if (!key) return;
   std::lock_guard<std::mutex> lock(mu);
   auto it = windows.find(key);
   if (it == windows.end() || !it->second.clock.frames) return;  // nothing drawn yet
   State &state = it->second;
   if (state.benchmark) finish_benchmark(state, now_ns());
-  else { state.benchmark = std::make_unique<Benchmark>(); state.armed_ns = now_ns(); state.result_until = 0; }
+  else { state.benchmark = std::make_unique<Benchmark>(profile); state.armed_ns = now_ns(); state.result_until = 0; }
   state.update_ns = 0;  // show it with the next update
 }
 void end_benchmark(void *key) {

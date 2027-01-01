@@ -109,6 +109,19 @@ class BenchmarkTests(unittest.TestCase):
         for unusable in (None, {}, {"parts": [{}]}, "text"):
             self.assertEqual(benchmark.waits(self.recording("2.8.0", 50, held_up=unusable)), [])
 
+    def test_a_profile_says_which_code_ran_and_stays_out_of_comparisons(self):
+        rows = [{"thread": "Main", "where": "libunity.so", "function": "function 0x10", "guest": True, "samples": 60, "slow": 5},
+                {"thread": "Main", "where": "Bifrost", "function": "translate", "guest": False, "samples": 40, "slow": 15}]
+        held = {"normal_frames": 9, "slow_frames": 1, "parts": [], "slowest": [], "cpu": {"rate": 997, "samples": 100, "slow_samples": 20, "lost": 0, "code": rows}}
+        write(self.app, "1", version="2.8.0"); write(self.app, "2", version="2.8.0", started="2026-12-24 08:00:00", profile=True, held_up=held)
+        plain, profile = benchmark.recordings(self.app)
+        text = "\n".join(benchmark.details(profile))
+        self.assertRegex(text, r"libunity\.so +60\.0% +25\.0%"); self.assertRegex(text, r"Main: Bifrost translate +40\.0% +75\.0%")
+        self.assertEqual(benchmark.select([plain, profile], "2.8.0"), [plain])
+        self.assertIn("Not the same kind of recording: benchmark against profile", benchmark.differences([plain], [profile]))
+        held["cpu"] = {"unavailable": "the kernel doesn't allow it"}
+        self.assertEqual(benchmark.processor({"held_up": held}), ["Which code ran is not known: the kernel doesn't allow it"])
+
     def recording(self, version, fps, **changes):
         write(self.app, "one", version=version, fps=fps, **changes)
         return benchmark.load(self.app / benchmark.FOLDER / "one.json")

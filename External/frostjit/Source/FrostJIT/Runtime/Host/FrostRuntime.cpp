@@ -30,6 +30,7 @@ void frost_request_block_stats(bool on) { FrostJIT::request_block_stats(on); }
 FrostCodeRange frost_code_range(const FrostJIT& jit) {
     return jit.code_buf() ? FrostCodeRange{jit.code_buf(), jit.code_buf_size()} : FrostCodeRange{nullptr, 0};
 }
+std::vector<FrostBlock> frost_blocks(FrostJIT& jit) { return jit.block_list(); }
 FrostCounters frost_counters(const FrostJIT& jit) {
     return {jit.blocks_translated, jit.blocks_executed, jit.cache_hits, jit.cache_misses,
             jit.interpreter_fallbacks, jit.block_chains_patched,

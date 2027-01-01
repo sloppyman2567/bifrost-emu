@@ -25,7 +25,10 @@ struct BenchmarkResult {
   uint64_t ram = 0;
   int64_t vram = -1;  // the emulator's, the most seen
   std::vector<float> frame_ms;
-  std::string held_up;  // what the frames were held up by, a JSON object (Core/FrameTrace.hpp); may be empty
+  // A profile (Shift and F9) also says what held the frames up and which code ran, a JSON object (Core/FrameTrace.hpp). That takes
+  // work while it records, so its figures are not for comparing with a benchmark's.
+  bool profile = false;
+  std::string held_up;  // may be empty
 };
 // Fills in the figures that follow from `frame_ms`.
 void summarize(BenchmarkResult &result);
@@ -42,6 +45,8 @@ class Benchmark {
  public:
   // After this long it ends by itself: a forgotten recording must not grow without end.
   static constexpr uint64_t kLongestNs = 30ull * 60 * 1000000000;
+  explicit Benchmark(bool profile = false) { result_.profile = profile; }
+  bool profile() const { return result_.profile; }
   bool recording() const { return begin_ns_ != 0; }
   bool has_frames() const { return !result_.frame_ms.empty(); }
   uint64_t elapsed(uint64_t now) const { return begin_ns_ ? now - begin_ns_ : 0; }

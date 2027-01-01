@@ -409,6 +409,7 @@ bool SDL_PollEvent(SDL_Event *event) {
         if (strncmp(mode + 5, "f11", 3) && !f9) return false;
         event->type = up ? SDL_EVENT_KEY_UP : SDL_EVENT_KEY_DOWN; event->key.windowID = 1;
         event->key.scancode = f9 ? SDL_SCANCODE_F9 : SDL_SCANCODE_F11; event->key.raw = f9 ? 67 : 68;
+        event->key.mod = !strncmp(mode + 5, "f9-shift", 8) ? SDL_KMOD_LSHIFT : SDL_KMOD_NONE;
         event->key.repeat = !strncmp(mode + 5, "f11-repeat", 10) || !strncmp(mode + 5, "f9-repeat", 9);
         return true;
     }

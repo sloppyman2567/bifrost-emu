@@ -1,4 +1,6 @@
 // Emulator construction/teardown, the main run loop and single-stepping.
+#include "System/Core/CpuProfile.hpp"
+#include "System/Core/FrameTrace.hpp"
 #include "FrostJIT/Runtime/DiskCache/CacheRecorder.hpp"
 #include "FrostJIT/Runtime/DiskCache/PersistentCache.hpp"
 #include "System/Core/Emulator.hpp"
@@ -61,6 +63,9 @@ Emulator::Emulator(uint64_t guest_window_max) : mem_(true, guest_window_max),
     });
 }
 Emulator::~Emulator() {
+    // A recording that the window ends during exit would ask for guest code after this: name what it sampled now.
+    frame_trace::end();
+    set_guest_code({});
     mem_.set_file_close_hook({});  // fds_ goes before mem_
     timers_.stop();  // its thread queues signals on the CPUs torn down below
     debugger_->shutdown();

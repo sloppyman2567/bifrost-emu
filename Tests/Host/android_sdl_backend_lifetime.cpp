@@ -624,7 +624,8 @@ int main() {
     // F9 is the benchmark's: the app never sees it, holding it does nothing more, and each press is told once.
     CHECK(!fs->take_benchmark_key());
     CHECK(key("once:f9-down#5") == 0 && ev.type == 0 && key("once:f9-repeat#6") == 0 && key("once:f9-up#7") == 0);
-    CHECK(fs->take_benchmark_key() && !fs->take_benchmark_key());
+    CHECK(fs->take_benchmark_key() == fs->kBenchmarkKey && !fs->take_benchmark_key());
+    CHECK(key("once:f9-shift#8") == 0 && ev.type == 0 && fs->take_benchmark_key() == fs->kProfileKey);
     unsetenv("BIFROST_TEST_SDL_EVENT");
     fs.reset();
   }

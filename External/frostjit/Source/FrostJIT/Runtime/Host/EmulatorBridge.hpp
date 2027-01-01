@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <vector>
 namespace arm64emu {
 class FrostJIT;
 class Memory;
@@ -41,6 +42,10 @@ void frost_request_block_stats(bool on);
 // The code buffer's host address range (empty when none is mapped).
 struct FrostCodeRange { const uint8_t* base; size_t size; };
 FrostCodeRange frost_code_range(const FrostJIT& jit);
+// The translated blocks there are now: where a block's code is and the guest pc it begins at, for a profile. Translations
+// wait while the list is made (a game has a million blocks), so not for use while something is being timed.
+struct FrostBlock { const uint8_t* code; size_t size; uint64_t guest_pc; };
+std::vector<FrostBlock> frost_blocks(FrostJIT& jit);
 struct FrostCounters {
     uint64_t blocks_translated, blocks_executed, cache_hits, cache_misses;
     uint64_t interpreter_fallbacks, block_chains_patched;

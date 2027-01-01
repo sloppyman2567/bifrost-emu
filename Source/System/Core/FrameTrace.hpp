@@ -1,4 +1,5 @@
-// FrameTrace.hpp — what each frame of a benchmark recording (F9, Graphics/Display/Benchmark.hpp) was held up by.
+// FrameTrace.hpp — what each frame of a profile (Shift and F9, Graphics/Display/Benchmark.hpp) was held up by, and with
+// CpuProfile.hpp which code ran.
 //
 // While a recording runs, every guest thread notes its waits, the threads it woke and its translations in a ring of its own.
 // A background thread follows each frame back from its present: what the presenting thread did last, and where it waited for

@@ -13,6 +13,7 @@
 #include "Bifrost/Version.hpp"
 #include "FrostJIT/Runtime/Host/HostHooks.hpp"
 #include "System/Core/TracyProfile.hpp"
+#include "System/Core/CpuProfile.hpp"
 #include "System/Core/WaitProfile.hpp"
 #include "System/Core/Signals.hpp"
 #include "System/Memory/Memory.hpp"
@@ -224,6 +225,28 @@ void Emulator::load_initial_elf(const std::string& path, std::vector<std::string
         for (const auto& a : argv) text += ' ' + a;
         tracy_consider_process(text);
     }
+    set_guest_code({  // a profile names the code it sampled (CpuProfile.hpp)
+        [this] {
+            std::vector<GuestCode::Block> list;
+            jit_.for_each_live([&](FrostJIT* jit) {
+                for (const FrostBlock& b : frost_blocks(*jit)) list.push_back({reinterpret_cast<uint64_t>(b.code), b.size, b.guest_pc});
+            });
+            return list;
+        },
+        [this] {
+            std::vector<std::pair<uint64_t, uint64_t>> list;
+            jit_.for_each_live([&](FrostJIT* jit) {
+                const FrostCodeRange range = frost_code_range(*jit);
+                list.emplace_back(reinterpret_cast<uint64_t>(range.base), reinterpret_cast<uint64_t>(range.base) + range.size);
+            });
+            return list;
+        },
+        [this] {
+            std::vector<GuestCode::Mapping> list;
+            for (const auto& view : mem_.mappings_snapshot())
+                if (view.prot & 4) list.push_back({view.start, view.end, view.offset, view.file ? view.file->path : std::string()});
+            return list;
+        }});
     if (dbg().cpu_profile) {  // BIFROST_PROF: name the thread and the caller on a `[stall]` line (WaitProfile.hpp)
         wait_prof_set_describers(
             [this](int tid) { std::string name; find_task_comm(tid, name); return name; },

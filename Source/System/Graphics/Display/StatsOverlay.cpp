@@ -515,12 +515,12 @@ std::vector<OverlayRow> overlay_rows(const OverlayStats &s) {
   return rows;
 }
 
-std::vector<OverlayRow> recording_rows(uint64_t seconds) {
+std::vector<OverlayRow> recording_rows(uint64_t seconds, bool profile) {
   char time[32];
   snprintf(time, sizeof(time), "%u:%02u", unsigned(seconds / 60), unsigned(seconds % 60));
   OverlayRow gap;
   gap.kind = OverlayRow::Gap;
-  return {table_row({{"REC", "", kHot, "", ""}, {time, "", kText, "00:00", ""}}), note_row("Press again to stop", kDim), gap};
+  return {table_row({{profile ? "PROFILE" : "REC", "", kHot, "", ""}, {time, "", kText, "00:00", ""}}), note_row("Press again to stop", kDim), gap};
 }
 std::vector<OverlayRow> benchmark_rows(const BenchmarkResult &r) {
   const std::string dot = kDot;

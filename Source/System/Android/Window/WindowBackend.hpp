@@ -145,7 +145,8 @@ public:
   virtual bool window_info(arm64emu::window_stats::WindowInfo &) { return false; }
   // Whether F9, or a controller's Select with a click of the right stick, was pressed since the last call: it starts and ends a
   // benchmark. The app never sees the key or the click.
-  virtual bool take_benchmark_key() { return false; }
+  enum BenchmarkKey { kNoBenchmarkKey, kBenchmarkKey, kProfileKey };
+  virtual BenchmarkKey take_benchmark_key() { return kNoBenchmarkKey; }
   // An open window's buffer size in host pixels. open() takes the window's
   // size in desktop coordinates; on a scaled display the two differ.
   virtual bool pixel_size(int32_t &, int32_t &) { return false; }
