@@ -11,6 +11,7 @@
 #include "System/Audio/Audio.hpp"
 #include "System/Android/Surface/Surface.hpp"
 #include "System/Android/Surface/Yuv420.hpp"
+#include "System/Android/Window/BufferTransform.hpp"
 #include "System/Android/Window/PixelBox.hpp"
 #include "Bifrost/AndroidVulkanFrame.h"
 #include "System/Graphics/Thunks/DisplayThunk.hpp"
@@ -26,6 +27,11 @@
 #include <unistd.h>
 #include <vector>
 namespace arm64emu {
+using frost::TurnedRegion;
+// The largest picture one present takes (FrameworkSurfaces.presentable): an 8K window, or a wall of screens as wide as 16384.
+static bool presentable(int64_t width, int64_t height) {
+    return width > 0 && height > 0 && width <= 16384 && height <= 16384 && width * height <= 64 * 1024 * 1024;
+}
 // Return a one-based visible pixel index, or zero if transparent. Count all
 // visible pixels in the high word only for the first-show diagnostic. After
 // a blank frame only the damaged rectangle can have become visible.
@@ -333,7 +339,7 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                     int64_t record[6];
                     emu.mem().read(cpu.regs[1], record, sizeof(record));
                     const int64_t w = record[3], h = record[4];
-                    if (w <= 0 || h <= 0 || w > 4096 || h > 4096 ||
+                    if (!presentable(w, h) ||
                             record[1] < -65536 || record[1] > 65536 || record[2] < -65536 || record[2] > 65536) {
                         ret_host(-EINVAL); return 0;
                     }
@@ -486,12 +492,12 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
             }
             else if (cpu.regs[0] == 25) { // Acquired YUV_420_888 image: convert the visible region to ARGB and present it.
                 try {
-                    int64_t r[27]; emu.mem().read(cpu.regs[1], r, sizeof(r));
+                    int64_t r[28]; emu.mem().read(cpu.regs[1], r, sizeof(r));
                     // window, x, y, region w/h, layer w/h, region left/top, crop l/t/w/h, plane addresses, sizes,
-                    // row strides, pixel strides, matrix, full range.
+                    // row strides, pixel strides, matrix, full range, buffer transform.
                     const int64_t w = r[3], h = r[4];
-                    if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || r[5] <= 0 || r[5] > 16384 || r[6] <= 0 || r[6] > 16384 ||
-                            r[1] < -65536 || r[1] > 65536 || r[2] < -65536 || r[2] > 65536 || r[25] < 0 || r[25] > 2) {
+                    if (!presentable(w, h) || r[5] <= 0 || r[5] > 16384 || r[6] <= 0 || r[6] > 16384 ||
+                            r[1] < -65536 || r[1] > 65536 || r[2] < -65536 || r[2] > 65536 || r[25] < 0 || r[25] > 2 || r[27] < 0 || r[27] > 7) {
                         ret_host(-EINVAL); return 0;
                     }
                     uint64_t handle = manager.surface_handle(r[0]);
@@ -508,13 +514,20 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                         planes[i]->row_stride = r[19 + i]; planes[i]->pixel_stride = r[22 + i];
                     }
                     source.crop_left = r[9]; source.crop_top = r[10]; source.crop_width = r[11]; source.crop_height = r[12];
-                    static thread_local std::vector<uint32_t> argb;
+                    static thread_local std::vector<uint32_t> argb, turned;
                     argb.resize(static_cast<size_t>(w * h));
+                    const TurnedRegion region{static_cast<uint32_t>(r[27]), r[5], r[6], r[7], r[8], w, h};
+                    const TurnedRegion::Point origin = region.source_origin();
                     const int converted = arm64emu::android::yuv420_to_argb(
-                            source, {r[5], r[6], r[7], r[8], w, h}, static_cast<arm64emu::android::YuvMatrix>(r[25]), r[26] != 0,
-                            argb.data());
+                            source, {region.source_layer_width(), region.source_layer_height(), origin.x, origin.y,
+                                     region.source_width(), region.source_height()},
+                            static_cast<arm64emu::android::YuvMatrix>(r[25]), r[26] != 0, argb.data());
                     if (converted) { ret_host(converted); return 0; }
-                    ret_host(manager.present_pixels(handle, r[1], r[2], w, h, argb.data()));
+                    if (region.transform) {
+                        turned.resize(argb.size());
+                        region.turn(argb.data(), region.source_width(), turned.data());
+                    }
+                    ret_host(manager.present_pixels(handle, r[1], r[2], w, h, region.transform ? turned.data() : argb.data()));
                 } catch (const EmuError&) { ret_host(-EFAULT); }
             }
             else if (cpu.regs[0] == 26) { // Acquired RGBA_8888 image (a GPU producer's buffer): swizzle and present.
@@ -522,32 +535,41 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                 // the swizzle here keeps a 1600x900 frame off the guest UI thread, where
                 // the per-pixel loop cost about 150 ms.
                 try {
-                    int64_t r[17]; emu.mem().read(cpu.regs[1], r, sizeof(r));
+                    int64_t r[18]; emu.mem().read(cpu.regs[1], r, sizeof(r));
                     // window, x, y, region w/h, layer w/h, region left/top, crop l/t/w/h,
-                    // plane address, plane size, row stride, pixel stride.
+                    // plane address, plane size, row stride, pixel stride, buffer transform.
                     const int64_t w = r[3], h = r[4];
-                    if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || r[5] <= 0 || r[5] > 16384 ||
+                    if (!presentable(w, h) || r[5] <= 0 || r[5] > 16384 ||
                             r[6] <= 0 || r[6] > 16384 || r[1] < -65536 || r[1] > 65536 ||
-                            r[2] < -65536 || r[2] > 65536 || r[15] <= 0 || r[16] != 4) {
+                            r[2] < -65536 || r[2] > 65536 || r[15] <= 0 || (r[15] & 3) || r[16] != 4 ||
+                            r[17] < 0 || r[17] > 7) {
                         ret_host(-EINVAL); return 0;
                     }
-                    const int64_t left = r[7], top = r[8], crop_left = r[9], crop_top = r[10];
+                    const TurnedRegion region{static_cast<uint32_t>(r[17]), r[5], r[6], r[7], r[8], w, h};
+                    const TurnedRegion::Point origin = region.source_origin();
+                    const int64_t left = origin.x, top = origin.y, crop_left = r[9], crop_top = r[10];
+                    const int64_t from_w = region.source_width(), from_h = region.source_height();
                     const int64_t crop_w = r[11], crop_h = r[12], size = r[14];
-                    if (left < crop_left || top < crop_top || left + w > crop_left + crop_w ||
-                            top + h > crop_top + crop_h || size <= 0 || size > (1LL << 30)) {
+                    if (left < crop_left || top < crop_top || left + from_w > crop_left + crop_w ||
+                            top + from_h > crop_top + crop_h || size <= 0 || size > (1LL << 30)) {
                         ret_host(-EINVAL); return 0;
                     }
                     // The last byte this conversion samples must be inside the plane.
-                    const int64_t last = (top + h - crop_top - 1) * r[15] +
-                                         (left + w - crop_left - 1) * r[16] + 4;
+                    const int64_t last = (top + from_h - crop_top - 1) * r[15] +
+                                         (left + from_w - crop_left - 1) * r[16] + 4;
                     if (last > size) { ret_host(-EINVAL); return 0; }
                     uint64_t handle = manager.surface_handle(r[0]);
                     if (!handle) { ret_host(-ENODEV); return 0; }
                     const uint8_t* source = emu.mem().guest_to_host_ptr(
                             static_cast<uint64_t>(r[13]), Memory::GUEST_PROT_READ, static_cast<size_t>(size));
                     if (!source) { ret_host(-EFAULT); return 0; }
+                    source += (top - crop_top) * r[15] + (left - crop_left) * r[16];
+                    if (!region.transform) { ret_host(manager.present_rgba(handle, r[1], r[2], w, h, source, r[15])); return 0; }
+                    static thread_local std::vector<uint32_t> turned;
+                    turned.resize(static_cast<size_t>(w * h));
+                    region.turn(reinterpret_cast<const uint32_t*>(source), r[15] / 4, turned.data());
                     ret_host(manager.present_rgba(handle, r[1], r[2], w, h,
-                            source + (top - crop_top) * r[15] + (left - crop_left) * r[16], r[15]));
+                            reinterpret_cast<const uint8_t*>(turned.data()), w * 4));
                 } catch (const EmuError&) { ret_host(-EFAULT); }
             }
             else ret_host(-EINVAL);

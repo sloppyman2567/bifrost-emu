@@ -69,7 +69,9 @@ public final class ManagedSurfaceFormats extends Activity {
         MediaCodec decoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_VP9);
         int fed = 0, shown = 0;
         try {
-            decoder.configure(MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_VP9, 64, 64), surface, null, 0);
+            MediaFormat format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_VP9, 64, 64);
+            format.setInteger(MediaFormat.KEY_ROTATION, 90);  // as a phone stores a video filmed upright
+            decoder.configure(format, surface, null, 0);
             decoder.start();
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
             long deadline = System.nanoTime() + 20_000_000_000L;

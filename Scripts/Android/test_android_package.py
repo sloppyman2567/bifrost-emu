@@ -7010,6 +7010,8 @@ class PackageTests(unittest.TestCase):
             job_permission = '<uses-permission android:name="android.permission.WAKE_LOCK"/>'
         if managed == "ManagedNotifications":
             job_permission = '<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>'
+        if managed == "ManagedAlarmClock":
+            job_permission = '<uses-permission android:name="android.permission.USE_EXACT_ALARM"/>'
         if managed == "ManagedGeometry":
             job_permission = '<uses-permission android:name="android.permission.INTERNET"/>'
         if managed == "ManagedActivities":
@@ -7976,6 +7978,20 @@ class PackageTests(unittest.TestCase):
         # from the browser black), with its own SurfaceView on top between them.
         self.assertIn("POPUPS_SHEET_ORDER picture,top,window", text, text[-30000:])
 
+    def test_managed_alarm_clock(self):
+        # setAlarmClock threw UnsupportedOperationException, which ended an alarm app.
+        state = self.work / "alarm-clock-state"
+        bundle = self.work / "alarm-clock.apkm"
+        with zipfile.ZipFile(bundle, "w") as archive:
+            archive.write(self.apk("alarm-clock", managed="ManagedAlarmClock"), "base.apk")
+            archive.write(self.split, "split.apk")
+        self.install(bundle, state)
+        status = package.launch("org.bifrost.fixture", state, ARGS.emu.resolve(), timeout=60)
+        text = (state / "org.bifrost.fixture/managed/last-run.log").read_text()
+        self.assertEqual(status, 0, text[-30000:])
+        self.assertIn("ALARM_CLOCK_SET first=true", text)
+        self.assertEqual(re.findall(r"ALARM_CLOCK_RANG (.*)", text), ["2 early=false next=null"], text[-30000:])
+
     def test_managed_surface_view_takes_every_producer_format(self):
         # A SurfaceView's queue is an opaque ImageReader read through the HardwareBuffer, so a producer that changes format
         # (YUV from a codec, RGBA from a GPU or CPU producer, and one naming no format) keeps one queue: YouTube's first video
@@ -8001,6 +8017,8 @@ class PackageTests(unittest.TestCase):
         self.assert_kept_awake(calls, "Playing a game")
         # The first producer is a real VP9 decoder, as in a video app: it decoded and rendered frames into the view.
         self.assertRegex(text, r"SURFACE_FORMATS_CODEC frames=[1-9]", text[-30000:])
+        # Its rotation of 90 degrees reaches the host with the frame (a portrait phone video lay on its side).
+        self.assertRegex(text, r"APP_SURFACE_FRAME_FORMAT 0x[0-9a-f]+ 64x64 transform=4", text[-30000:])
         for marker in ("APP_SURFACE_REARM", "APP_SURFACE_UNREADABLE", "has been abandoned"):
             self.assertNotIn(marker, text, marker)
         # Only format changes are logged. A YV12 decoder adds a transition before the first

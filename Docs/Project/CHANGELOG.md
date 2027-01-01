@@ -44,6 +44,9 @@ Many of the Android fixes here come from **frostlinuxdev**, who makes the Nadare
   owner, and the next one in line gets it when the owner is gone.
 - **No more black screen after you come back from the browser.** In Honkai: Star Rail, closing the Facebook sign-in page left the game black: its
   login window was there, but hidden behind an empty picture.
+- **Videos filmed upright on a phone stand upright.** Apps that leave the turning to Android's video decoder showed them lying on their side.
+- **Alarm clock apps can set an alarm.** They got an error before. An alarm rings only while the app runs.
+- **Video plays on windows wider than 4096 pixels,** such as a full screen on a 5K display. It stayed blank there.
 - **When an app crashes, its log names the library it crashed in,** so a crash report tells us more.
 - **Linux programs that use an empty pointer now get the error a real PC gives.** Bifrost let them read zeros and carry on with wrong data.
 - A build without SDL2 has OpenGL again.

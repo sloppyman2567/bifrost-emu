@@ -173,7 +173,30 @@ static_assert(frost::wayland_buffer_transform(0) == 0 && frost::wayland_buffer_t
 static_assert(frost::wayland_buffer_transform(1) == 4 && frost::wayland_buffer_transform(2) == 6 &&
               frost::wayland_buffer_transform(5) == 7 && frost::wayland_buffer_transform(6) == 5);
 static_assert(frost::wayland_buffer_transform(8 | 4) == 1);  // INVERSE_DISPLAY is ignored
+// A converted frame's region (TurnedRegion): each shown pixel comes from where the transform's matrix moved it, around the
+// layer's centre, and turn() reads only the region's own source pixels.
+static bool turned_regions_match() {
+  for (uint32_t transform = 0; transform < 8; ++transform) {
+    const frost::TurnedRegion region{transform, 7, 4, 2, 1, 4, 2};
+    const int64_t sw = region.source_layer_width(), sh = region.source_layer_height();
+    const int64_t w = region.source_width(), h = region.source_height();
+    const auto origin = region.source_origin();
+    std::vector<uint32_t> from(w * h), to(region.width * region.height);
+    for (int64_t y = 0; y < h; ++y)
+      for (int64_t x = 0; x < w; ++x) from[y * w + x] = uint32_t((origin.y + y) * 100 + origin.x + x);
+    region.turn(from.data(), w, to.data());
+    const auto m = frost::android_transform_matrix(transform);
+    for (int64_t y = 0; y < region.height; ++y)
+      for (int64_t x = 0; x < region.width; ++x) {
+        const int64_t value = to[y * region.width + x], cx = 2 * (value % 100) + 1 - sw, cy = 2 * (value / 100) + 1 - sh;
+        if (m.a * cx + m.b * cy != 2 * (region.left + x) + 1 - region.layer_width ||
+            m.c * cx + m.d * cy != 2 * (region.top + y) + 1 - region.layer_height) return false;
+      }
+  }
+  return true;
+}
 int main() {
+  CHECK(turned_regions_match());
   // Window stats are opt-in; the default layout (mode 2) is the title and the in-window overlay.
   setenv("BIFROST_WINDOW_STATS", "1", 1);
   unsetenv("BIFROST_WINDOW_STATS_MODE");

@@ -114,7 +114,8 @@ final class FrameworkSurfaces {
     static final int PLANE_VALUES = 16;
     // Ops 26 and 25: the visible region of a width x height layer from the locked planes, converted by the host.
     private static native int presentPlanes(long window, int x, int y, int width, int height, int layerWidth, int layerHeight,
-            int left, int top, int cropLeft, int cropTop, int cropWidth, int cropHeight, long[] planes, int matrix, int fullRange);
+            int left, int top, int cropLeft, int cropTop, int cropWidth, int cropHeight, long[] planes, int matrix, int fullRange,
+            int transform);
     private static native int geometry(long window, int x, int y, int width, int height);
     // The frame at (x, y) of width x height window pixels shows a bufferWidth x bufferHeight buffer scaled to it (op 28).
     private static native int scaledGeometry(long window, int x, int y, int width, int height, int bufferWidth,
@@ -517,11 +518,11 @@ final class FrameworkSurfaces {
         return ImageReader.newInstance(width, height, ImageFormat.PRIVATE, 3, HardwareBuffer.USAGE_CPU_READ_OFTEN);
     }
 
-    // The widest or tallest visible region one present converts: a layer larger than this on its own edge (a full-screen video
-    // on a 5K screen) is not shown, and its frames are skipped without throwing.
-    static final int MAX_PRESENT_EDGE = 4096;
+    // The largest visible region one present converts, as the host checks it: 64 million pixels (8K and more) and 16384 on an
+    // edge. A larger one is not shown, and its frames are skipped without throwing.
     static boolean presentable(int regionWidth, int regionHeight) {
-        return regionWidth > 0 && regionHeight > 0 && regionWidth <= MAX_PRESENT_EDGE && regionHeight <= MAX_PRESENT_EDGE;
+        return regionWidth > 0 && regionHeight > 0 && regionWidth <= 16384 && regionHeight <= 16384
+                && (long) regionWidth * regionHeight <= 64 * 1024 * 1024;
     }
 
     // Presents the visible region [left,right) x [top,bottom) of the width x height layer from the image: the host converts
@@ -547,10 +548,13 @@ final class FrameworkSurfaces {
                 throw new UnsupportedOperationException("Surface image format: 0x" + Integer.toHexString(buffer.getFormat()));
             if (locked != 0) throw new IllegalStateException("Surface image lock: " + locked);
             try {
+                int transform;  // a video stored turned: MediaCodec puts its rotation on the buffer
+                try { transform = (Integer) Image.class.getMethod("getTransform").invoke(image) & 7; }
+                catch (ReflectiveOperationException error) { throw new IllegalStateException(error); }
                 if (planes[0] != entry.frameFormat) {  // a producer that changes format shows up here once per change
                     entry.frameFormat = (int) planes[0];
                     System.out.println("APP_SURFACE_FRAME_FORMAT 0x" + Integer.toHexString(entry.frameFormat) + " "
-                            + planes[1] + "x" + planes[2]);
+                            + planes[1] + "x" + planes[2] + (transform == 0 ? "" : " transform=" + transform));
                 }
                 int matrix = 0;
                 boolean full = false;
@@ -567,7 +571,7 @@ final class FrameworkSurfaces {
                     full = ((dataspace >> 27) & 7) == 1;
                 }
                 return presentPlanes(entry.window, x, y, regionWidth, regionHeight, width, height, left, top, 0, 0,
-                        (int) planes[1], (int) planes[2], planes, matrix, full ? 1 : 0);
+                        (int) planes[1], (int) planes[2], planes, matrix, full ? 1 : 0, transform);
             } finally {
                 unlockBuffer(buffer);
             }

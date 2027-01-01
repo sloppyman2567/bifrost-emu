@@ -18,6 +18,8 @@ bifrost-emu (2.8.0) UNRELEASED; urgency=medium
   * Link the older certificate folder, and keep the launcher's library in /system/lib64.
   * Find the readelf and debugfs that the AppImage carries.
   * Sort the pictures of software windows with the other layers, so that none hides a window above it.
+  * Turn video frames by their rotation, present up to 64 million pixels, and
+    support AlarmManager.setAlarmClock.
   * Leave page 0 unmapped for Linux programs, and name the library in every
     crash line.
   * Build OpenGL without SDL2.

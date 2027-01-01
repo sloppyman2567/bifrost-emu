@@ -306,6 +306,8 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   Looper; a new frame path keeps `APP_SURFACE_FRAMES` honest. `Yuv420.cpp` is the one YUV converter (SurfaceView layers
   and the EGL buffer images of `Graphics/`): its AVX2 kernel is runtime-gated, must stay bit-identical to the scalar
   `pixel()` and never load past a plane's `size`. `make test-android-yuv420` covers all three (guard-page planes).
+  Ops 25 and 26 turn the region by the image's buffer transform (`TurnedRegion` in `Window/BufferTransform.hpp`): a frame
+  path that leaves it out shows an upright phone video on its side.
 - A SurfaceView's queue reader is opaque (`FrameworkSurfaces.newReader`), never one configured for a format, and is never
   replaced: it takes whatever connects (a codec's YUV, a GPU producer's RGBA, `lockCanvas`'s default), and replacing it
   abandons the queue a codec holds. Frames are read from the Image's `HardwareBuffer` (`lockBuffer` in `surface_buffers.c`,

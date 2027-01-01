@@ -6,6 +6,7 @@
 // process. PendingIntent operations use the same sender registry as apps.
 // Timing and permission rules follow Android 15's AlarmManagerService.
 import android.os.IBinder;
+import android.app.AlarmManager.AlarmClockInfo;
 import android.app.PendingIntent;
 import android.os.Process;
 import android.os.SystemClock;
@@ -47,9 +48,10 @@ final class FrameworkAlarms implements FrameworkServices.Call {
         final Object listener;
         final PendingIntent operation;
         final long interval;
+        final AlarmClockInfo clock;  // from setAlarmClock, else null
         ScheduledFuture<?> future;
-        Alarm(Object listener, PendingIntent operation, long interval) {
-            this.listener = listener; this.operation = operation; this.interval = interval;
+        Alarm(Object listener, PendingIntent operation, long interval, AlarmClockInfo clock) {
+            this.listener = listener; this.operation = operation; this.interval = interval; this.clock = clock;
         }
     }
     private final Map<IBinder, Alarm> alarms = new HashMap<>();
@@ -138,7 +140,6 @@ final class FrameworkAlarms implements FrameworkServices.Call {
                 if ((operation == null) == (listener == null)) return null;
                 if (operation != null && ((Long) a[3] == 0 || a[10] != null) && !exactAllowed())
                     throw new SecurityException("android.permission.SCHEDULE_EXACT_ALARM or USE_EXACT_ALARM");
-                if (a[10] != null) throw new UnsupportedOperationException("AlarmClockInfo scheduling");
                 if (interval < 0) interval = 0;
                 if (interval > 0) interval = Math.max(60000, Math.min(interval, 31536000000L));
                 if (type < RTC_WAKEUP || type > ELAPSED_REALTIME)
@@ -160,7 +161,7 @@ final class FrameworkAlarms implements FrameworkServices.Call {
                     });
                     scheduler.setRemoveOnCancelPolicy(true);
                 }
-                Alarm alarm = new Alarm(listener, operation, interval);
+                Alarm alarm = new Alarm(listener, operation, interval, (AlarmClockInfo) a[10]);
                 alarms.put(key, alarm);
                 if (interval == 0) alarm.future = scheduler.schedule(() -> fire(key, alarm), when - now, TimeUnit.MILLISECONDS);
                 else alarm.future = scheduler.scheduleAtFixedRate(() -> fire(key, alarm), when - now, interval, TimeUnit.MILLISECONDS);
@@ -179,13 +180,16 @@ final class FrameworkAlarms implements FrameworkServices.Call {
                 alarms.clear();
                 return null;
             }
-            // No FLAG_IDLE_UNTIL alarm and no AlarmClockInfo alarm exist.
+            // No FLAG_IDLE_UNTIL alarm exists.
             case getNextWakeFromIdleTime: return Long.MAX_VALUE;
             case getNextAlarmClock: {
                 int user = (Integer) a[0];
                 if (user != 0 && user != USER_CURRENT && user != USER_CURRENT_OR_SELF)
                     enforce("android.permission.INTERACT_ACROSS_USERS_FULL");
-                return null;
+                AlarmClockInfo next = null;
+                for (Alarm alarm : alarms.values())
+                    if (alarm.clock != null && (next == null || alarm.clock.getTriggerTime() < next.getTriggerTime())) next = alarm.clock;
+                return next;
             }
             case canScheduleExactAlarms: {
                 if (packages.packageUid((String) a[0]) != Process.myUid())

@@ -446,10 +446,11 @@ JNIEXPORT jint JNICALL Java_FrameworkSurfaces_present(JNIEnv *env, jclass type, 
 // A frame's locked planes (FrameworkSurfaces.lockBuffer's result array: format, width, height, plane count, then per plane
 // the address, row stride, pixel stride and readable bytes) go to the host, which converts or swizzles the visible region of
 // the layer and presents it. One RGBA plane is op 26; three YUV 4:2:0 planes (Y, U, V) are op 25, with the matrix and range
-// from the image's dataspace. One call per frame: no pixel array crosses the guest.
+// from the image's dataspace, and both with the buffer's transform (a video that is stored turned). One call per frame: no pixel array crosses the guest.
 JNIEXPORT jint JNICALL Java_FrameworkSurfaces_presentPlanes(JNIEnv *env, jclass type, jlong window, jint x, jint y,
         jint width, jint height, jint layerWidth, jint layerHeight, jint left, jint top,
-        jint cropLeft, jint cropTop, jint cropWidth, jint cropHeight, jlongArray planes, jint matrix, jint fullRange) {
+        jint cropLeft, jint cropTop, jint cropWidth, jint cropHeight, jlongArray planes, jint matrix, jint fullRange,
+        jint transform) {
     (void)type;
     jlong v[16];
     if (!planes || (*env)->GetArrayLength(env, planes) != 16) return -22;
@@ -457,14 +458,14 @@ JNIEXPORT jint JNICALL Java_FrameworkSurfaces_presentPlanes(JNIEnv *env, jclass 
     for (int i = 0, count = (int)v[3]; i < count && i < 3; ++i)
         if (!v[4 + i * 4] || v[7 + i * 4] <= 0) return -22;
     if (v[3] == 1) {
-        int64_t record[17] = {window, x, y, width, height, layerWidth, layerHeight, left, top,
-                cropLeft, cropTop, cropWidth, cropHeight, v[4], v[7], v[5], v[6]};
+        int64_t record[18] = {window, x, y, width, height, layerWidth, layerHeight, left, top,
+                cropLeft, cropTop, cropWidth, cropHeight, v[4], v[7], v[5], v[6], transform};
         return (jint)bifrost_window(26, (long)record, 0);
     }
     if (v[3] == 3) {
-        int64_t record[27] = {window, x, y, width, height, layerWidth, layerHeight, left, top,
+        int64_t record[28] = {window, x, y, width, height, layerWidth, layerHeight, left, top,
                 cropLeft, cropTop, cropWidth, cropHeight, v[4], v[8], v[12], v[7], v[11], v[15],
-                v[5], v[9], v[13], v[6], v[10], v[14], matrix, fullRange};
+                v[5], v[9], v[13], v[6], v[10], v[14], matrix, fullRange, transform};
         return (jint)bifrost_window(25, (long)record, 0);
     }
     return -22;
