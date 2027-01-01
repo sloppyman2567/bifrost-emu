@@ -363,6 +363,50 @@ std::string Yggdrasil::proc_stat_text(int tid) const {
     return stat;
 }
 
+// Name, parent and thread count are the family table's; group, session, CPU times and start time are the host's, because
+// a guest fork is a host fork with the same pid. The rest is zero or this process's, as in the status text.
+std::string Yggdrasil::family_stat_text(int pid, int tid, const std::string& fields, size_t threads) const {
+    auto field_of = [&fields](const char* key) {
+        const std::string start = std::string(key) + ":\t";
+        const size_t at = fields.find(start);
+        return at == std::string::npos ? std::string()
+                                       : fields.substr(at + start.size(), fields.find('\n', at) - at - start.size());
+    };
+    std::vector<std::string> host_fields(53);
+    if (FILE* host = fopen(("/proc/" + std::to_string(pid) + "/stat").c_str(), "re")) {
+        char text[1024];
+        const size_t n = fread(text, 1, sizeof text - 1, host);
+        fclose(host);
+        text[n] = '\0';
+        if (const char* close = strrchr(text, ')')) {
+            std::istringstream rest(close + 1);
+            for (unsigned field = 3; field <= 52 && (rest >> host_fields[field]); ++field) {}
+        }
+    }
+    const std::string state = field_of("State");
+    std::string stat = std::to_string(tid) + " (" + field_of("Name") + ") ";
+    stat += !state.empty() && state[0] == 't' ? "t" : host_fields[3].empty() ? "R" : host_fields[3];
+    for (unsigned field = 4; field <= 52; ++field) {
+        stat += ' ';
+        switch (field) {
+            case 4: stat += field_of("PPid"); break;
+            case 5: case 6: case 14: case 15: case 16: case 17: case 19: case 22:
+                stat += host_fields[field].empty() ? "0" : host_fields[field]; break;
+            case 8: stat += "-1"; break;
+            case 18: stat += "20"; break;
+            case 20: stat += std::to_string(threads); break;
+            case 23: {
+                const uint64_t mapped = map_totals_provider_ ? map_totals_provider_().pages * 4096 : 0;
+                stat += std::to_string(mapped ? mapped : 8ull * 1024 * 1024);
+                break;
+            }
+            case 24: stat += std::to_string(resident_pages().all); break;
+            default: stat += "0"; break;
+        }
+    }
+    return stat + '\n';
+}
+
 std::unique_ptr<Node> Yggdrasil::resolve_procfs(const std::string& path,
                                              int flags, mode_t /*mode*/,
                                              int* err_out) {
@@ -395,15 +439,16 @@ std::unique_ptr<Node> Yggdrasil::resolve_procfs(const std::string& path,
             }
             for (int tid : tids) {
                 const std::string own = "/" + std::to_string(tid);
-                if (rest == own) return serve_dir(task_dir + own, {{"comm", 0x1 /*DT_REG*/}, {"status", 0x1 /*DT_REG*/}}, flags);
+                if (rest == own) return serve_dir(task_dir + own, {{"comm", 0x1 /*DT_REG*/}, {"stat", 0x1 /*DT_REG*/}, {"status", 0x1 /*DT_REG*/}}, flags);
                 std::string fields;
-                if (rest != own + "/status" && rest != own + "/comm") continue;
+                if (rest != own + "/status" && rest != own + "/comm" && rest != own + "/stat") continue;
                 if ((flags & O_ACCMODE) != O_RDONLY) { *err_out = -EACCES; return nullptr; }
                 if (!family_status_provider_(pid, tid, fields)) break;
                 if (rest == own + "/comm") {
                     const size_t start = strlen("Name:\t");
                     return serve_static(fields.substr(start, fields.find('\n') - start) + '\n', flags);
                 }
+                if (rest == own + "/stat") return serve_static(family_stat_text(pid, tid, fields, tids.size()), flags);
                 return serve_static(proc_status_text(fields), flags);
             }
             *err_out = -ENOENT;
@@ -518,7 +563,7 @@ std::unique_ptr<Node> Yggdrasil::resolve_procfs(const std::string& path,
             *err_out = -ENOENT;
             return nullptr;
         }
-        return serve_dir(path, {{"comm", 0x1 /*DT_REG*/}, {"stat", 0x1 /*DT_REG*/}}, flags);
+        return serve_dir(path, {{"comm", 0x1 /*DT_REG*/}, {"stat", 0x1 /*DT_REG*/}, {"status", 0x1 /*DT_REG*/}}, flags);
     }
     // ── /proc/self/task/<tid>/stat → one guest task's stat ─────────
     // ART's WaitUntilSingleThreaded reads /proc/<pid>/task/<pid>/stat (GetOsThreadStat) before a Zygote forks;
@@ -534,6 +579,38 @@ std::unique_ptr<Node> Yggdrasil::resolve_procfs(const std::string& path,
         }
         const int tid = std::stoi(digits);
         return serve_lazy([this, tid]() -> std::string { return proc_stat_text(tid); }, flags);
+    }
+    // ── /proc/self/task/<tid>/status → one guest task's status ─────
+    // Only the leader is a host thread with that id; worker TIDs are guest-only,
+    // so passthrough used to fail with ENOENT for them (and exposed the host
+    // uid/tracer for the leader).
+    if (path.compare(0, 16, "/proc/self/task/") == 0 && path.size() > 23 &&
+            path.compare(path.size() - 7, 7, "/status") == 0 && task_list_provider_) {
+        const std::string digits = path.substr(16, path.size() - 23);
+        const auto tids = task_list_provider_();
+        if (digits.empty() || digits.size() > 9 || digits.find_first_not_of("0123456789") != std::string::npos ||
+                std::find(tids.begin(), tids.end(), std::stoi(digits)) == tids.end()) {
+            *err_out = -ENOENT;
+            return nullptr;
+        }
+        const int tid = std::stoi(digits);
+        // As with /proc/self/status, a descriptor inherited over a fork keeps the process that opened it. The family's table
+        // has each thread's own name, state and tracer.
+        const int opened_pid = self_pid_;
+        return serve_lazy([this, opened_pid, tid]() -> std::string {
+            std::string fields;
+            const bool known = family_status_provider_ && family_status_provider_(opened_pid, tid, fields);
+            if (opened_pid != self_pid_) return known ? proc_status_text(fields) : std::string();
+            if (known) {
+                // The table keeps the parent a process started with; proc_status_text has the one it has now.
+                const size_t at = fields.find("PPid:\t");
+                if (at != std::string::npos) fields.erase(at, fields.find('\n', at) - at + 1);
+                return proc_status_text(fields);
+            }
+            std::string name;
+            if (!task_comm_get_ || !task_comm_get_(tid, name)) name = comm_provider_ ? comm_provider_() : "bifrost-emu";
+            return proc_status_text("Name:\t" + name + "\nPid:\t" + std::to_string(tid));
+        }, flags);
     }
     // ── /proc/self/task/<tid>/comm → one thread's name ──────────────
     // Bionic pthread_setname_np/getname_np use it for other threads.
@@ -625,7 +702,18 @@ std::unique_ptr<Node> Yggdrasil::resolve_procfs(const std::string& path,
     // ── /proc/self/status → process info (LAZY) ─────────────────────
     // Status includes VmSize/VmRSS which depend on live memory layout.
     if (path == "/proc/self/status") {
-        return serve_lazy([this]() { return proc_status_text(); }, flags);
+        // /proc/self resolves to this process when the file is opened. An inherited
+        // descriptor keeps that identity across fork: a child reading the parent's
+        // procfs status file must still see the parent (Tgid/Pid/TracerPid), not itself.
+        const int opened_pid = self_pid_;
+        return serve_lazy([this, opened_pid]() -> std::string {
+            if (opened_pid != self_pid_ && debug_status_provider_) {
+                std::string task_fields;
+                if (debug_status_provider_(opened_pid, task_fields))
+                    return proc_status_text(task_fields);
+            }
+            return proc_status_text();
+        }, flags);
     }
     // ── Static-content files ────────────────────────────────────────
     if (path == "/proc/meminfo") {
