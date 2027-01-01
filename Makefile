@@ -812,8 +812,9 @@ check-fresh: $(TARGET)
 # HOST (it cannot be cross-compiled as a guest ELF). Builds and runs it.
 # Note: the guest hello.elf path is relative to the repo root.
 CAPI_TESTLIB := Tests/Unit/capi_testlib.so
+# Without the stack protector, which some toolchains turn on: its __stack_chk_guard is in the libc that -nostdlib leaves out.
 $(CAPI_TESTLIB): Tests/Unit/capi_call_lib.c
-	@$(CROSS_CC) -O2 -shared -fPIC -nostdlib $< -o $@
+	@$(CROSS_CC) -O2 -shared -fPIC -nostdlib -fno-stack-protector $< -o $@
 	@echo "Built $@"
 
 test-capi: lib $(TARGET) $(CAPI_TESTLIB)
