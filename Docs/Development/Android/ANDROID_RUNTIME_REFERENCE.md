@@ -3300,10 +3300,10 @@ The relaunch is `ActivityThread.handleRelaunchActivity`: `isChangingConfiguratio
 `onSaveInstanceState` (after `onStop`, as since P); `retainNonConfigurationInstances`; `onDestroy`; the window and context
 cleaned up; then a new instance of the same class with the same token, `Record`, results and caller, made with the saved Bundle
 and the retained instance, the Intent `setIntent()` last set, `onCreate(state)`, `onStart`, `onRestoreInstanceState`,
-`onPostCreate`, and `onResume` if the old one was resumed. The launcher Activity is relaunched the same way (`activities.root()`
+`onPostCreate`, and `onResume` if the old one was resumed. One that was only paused, visible under a see-through Activity, goes through
+`onResume` and `onPause`: its window is added there. The launcher Activity is relaunched the same way (`activities.root()`
 follows it, and `ManagedLauncher.activityReplaced` moves the process-state reference). Not done: `PersistableBundle` state
-(`persistableMode`), `onSaveInstanceState` on an ordinary stop (an existing gap, so a stopped Activity saves its state only
-when it is relaunched), and a relaunch that keeps the window (`preserveWindow`): the decor is removed and added again.
+(`persistableMode`) and a relaunch that keeps the window (`preserveWindow`): the decor is removed and added again.
 
 Checked on the real runtime with a fixture (`Tests/Host/ManagedRelaunch.java`): without `configChanges` it is relaunched on a
 turn of the window with its state, retained instance and Intent, and `changing=true` on the old instance; with `configChanges` it

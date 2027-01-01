@@ -10,7 +10,8 @@
       <h2 id="version-2-8-0-title">Bifrost 2.8.0</h2>
       <time datetime="2026-12-31">Dec 31, 2026</time>
     </summary>
-    <p>Sign in through your browser, let a game run on while you do something else, and start apps the way a phone does. Many of the Android fixes come from frostlinuxdev, who makes the Nadare launcher. Thank you!</p>
+    <p>Sign in through your browser, let a game run on while you do something else, and start apps the way a phone does.</p>
+    <p><strong>Thank you, frostlinuxdev!</strong> The maker of the Nadare launcher <a href="https://github.com/sloppyman2567/bifrost-emu/issues/21">sent us fixes</a>, and these are their work: getting back to the game after a browser sign-in, games that unpack themselves starting without a crash, a video decoder that doesn't stop at random, more memory for apps that ask for it, apps finding the touchscreen, <code>pm</code> and <code>/etc</code>, installing with the AppImage without <code>readelf</code> or <code>debugfs</code>, and OpenGL without SDL2. Running in the background, files that belong to their app, and Android's shell commands started from their ideas.</p>
     <ul>
       <li><strong>Your browser finds the way back to the game.</strong> A game that opened its sign-in page in the browser waited forever. Now the browser asks to open <strong>Android app on Bifrost</strong>: allow it, and keep the game running until then. Links that another program on your PC handles stay with it.</li>
       <li><strong>Honkai: Star Rail is out of slow motion.</strong> It dropped to 4 FPS a minute after the start, because Bifrost copied a piece of graphics memory back and forth many times a frame. Now the game uses it directly, and so do other Vulkan games that ask for memory the same way.</li>
@@ -35,6 +36,9 @@
       <li>Video shows on windows wider than 4096 pixels, such as a full screen on a 5K display.</li>
       <li><strong>Programs wake up when they should.</strong> A program that waits for a signal now hears it, and signals no longer get lost when many arrive at once. Both could leave a program waiting forever.</li>
       <li><strong>Closer to real Linux.</strong> We let thousands of random programs run on Linux and on Bifrost, and fixed where the answers differed: memory areas that are partly missing, copied connections, chains of short commands, and paths that go up with <code>..</code> in apps.</li>
+      <li><strong>Simple 2D games show their picture.</strong> Games that draw with Android's basic drawing calls used to stay blank.</li>
+      <li><strong>Your game stays put behind its login window.</strong> When the window turned, the game could vanish for good, and a landscape game could turn back by itself. Not any more.</li>
+      <li><strong>Apps remember where you were.</strong> They now save their place when you switch away or open another screen, as on a phone.</li>
       <li><strong>Crash logs that say where.</strong> When an app crashes, its log now names the library it crashed in.</li>
       <li>Linux programs that use an empty pointer now get the error a real PC gives, instead of zeros.</li>
       <li>A build without SDL2 has OpenGL again.</li>

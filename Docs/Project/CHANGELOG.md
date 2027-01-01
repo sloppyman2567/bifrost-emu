@@ -10,7 +10,20 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ## [2.8.0] — Signing in through the browser, games that keep running, and apps that start as on a phone (2026-12-31)
 
-Many of the Android fixes here come from **frostlinuxdev**, who makes the Nadare launcher. Thank you!
+Thank you to **frostlinuxdev**, who makes the Nadare launcher and sent us fixes
+([#21](https://github.com/sloppyman2567/bifrost-emu/issues/21)). These are their work:
+
+- getting back to the game after signing in through the browser
+- games that unpack themselves no longer crash at the start
+- Android's video decoder no longer stops at random
+- the larger memory limit for apps that ask for it
+- what apps find out about the phone: the touchscreen, `pm`, `/etc` and the older certificate folder
+- installing with the AppImage on a PC without `readelf` or `debugfs`
+- OpenGL in a build without SDL2
+
+Keeping a game running in the background, files that belong to their app, and Android's shell commands started from their ideas. We built those ourselves.
+
+What's new:
 
 - **Signing in through the browser gets back to the game.** A game that opens its sign-in page in your browser waited forever. Now the browser
   asks to open **Android app on Bifrost**; allow it, and keep the game running until then. Links that another program on your PC handles stay with it.
@@ -51,6 +64,11 @@ Many of the Android fixes here come from **frostlinuxdev**, who makes the Nadare
   arrive at once. Both could leave a program waiting forever.
 - **More programs behave as on Linux:** ones that save to a memory area that is partly missing, watch a copied connection, or start short commands in a
   chain, as a shell does. In apps, paths that go up with `..` from an open folder work.
+- **Simple 2D games show their picture.** Games that draw with Android's basic drawing calls stayed blank.
+- **A game stays visible under its login window** when the window turns. It could disappear for good, and a game in landscape could turn back by itself when
+  a login window opened over it.
+- **Apps save where you were** when you switch away or open another screen, as on a phone.
+- **Apps get answers from their other screens at the right moment,** and closing several screens at once no longer upsets them.
 - **When an app crashes, its log names the library it crashed in,** so a crash report tells us more.
 - **Linux programs that use an empty pointer now get the error a real PC gives.** Bifrost let them read zeros and carry on with wrong data.
 - A build without SDL2 has OpenGL again.

@@ -178,6 +178,7 @@ public final class ManagedLauncher {
 
     // An Activity stopped or visible again: its dialogs and popups follow.
     static void appVisible(IBinder token, boolean visible) throws Exception { windows.appVisible(token, visible); }
+    static void activityOrder(java.util.List<IBinder> tokens) throws Exception { windows.activityOrder(tokens); }
     // Op 24: the pointer shape over the window, a BIFROST_WINDOW_CURSOR_* value.
     private static native int setCursor(int cursor);
     private static native int windowMetrics(long[] metrics); // pixel width, height, density dpi

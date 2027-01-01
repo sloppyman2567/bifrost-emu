@@ -28,6 +28,11 @@ bifrost-emu (2.8.0) UNRELEASED; urgency=medium
     partly unmapped.
   * Let a process join the group of a child that has ended, and resolve ".."
     from an open folder in apps.
+  * Let SurfaceHolder.lockCanvas draw, and save an Activity's state when it
+    stops.
+  * Deliver Activity results on resume, and stack windows by their Activity's
+    place in the task.
+  * Keep the window and orientation of an Activity below a see-through one.
   * Build OpenGL without SDL2.
 
  -- sloppyman2567 <sloppyman2567@users.noreply.github.com>  Thu, 31 Dec 2026 16:32:48 -0500

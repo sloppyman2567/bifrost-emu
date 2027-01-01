@@ -97,6 +97,8 @@ final class FrameworkSurfaces {
     private static final Field DRAW_FINISHED = field("mDrawFinished");
     private static final Method DRAW_FINISHED_METHOD = method("performDrawFinished");
     private static final Field HAVE_FRAME = field("mHaveFrame");
+    private static final Field DRAWING_STOPPED = field("mDrawingStopped"), SURFACE_CONTROL = field("mSurfaceControl"),
+            SURFACE_LOCK = field("mSurfaceLock");
     private static final Field DRAW_LISTENER = field("mDrawListener");
 
     private final Host host;
@@ -334,6 +336,7 @@ final class FrameworkSurfaces {
                 entry.clipLeft = clip[0]; entry.clipTop = clip[1]; entry.clipRight = clip[2]; entry.clipBottom = clip[3];
                 placeLayer(entry, "Surface geometry: ");
             }
+            if (created) letDraw(view, true);
             SurfaceHolder holder = view.getHolder();
             for (SurfaceHolder.Callback callback : callbacks(view)) {
                 if (created) callback.surfaceCreated(holder);
@@ -746,12 +749,47 @@ final class FrameworkSurfaces {
         return new ArrayList<>((List<SurfaceHolder.Callback>) CALLBACKS.get(view));
     }
 
+    // SurfaceView.performSurfaceTransaction: SurfaceHolder.lockCanvas gives a canvas only between these two, and only to a view
+    // with a SurfaceControl. Taking the lock waits for a frame another thread is drawing.
+    private static void letDraw(SurfaceView view, boolean draw) throws Exception {
+        java.util.concurrent.locks.ReentrantLock lock = (java.util.concurrent.locks.ReentrantLock) SURFACE_LOCK.get(view);
+        lock.lock();
+        try {
+            DRAWING_STOPPED.setBoolean(view, !draw);
+            if (draw && SURFACE_CONTROL.get(view) == null) SURFACE_CONTROL.set(view, emptyControl());
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    // A SurfaceControl that stands for no layer. The view removes it in a transaction of its own when it detaches, which takes a
+    // valid one. Read from a parcel, as one that another process sent (SurfaceControl.readFromParcel, in Java and libgui).
+    private static Object emptyControl() throws Exception {
+        android.os.Parcel parcel = android.os.Parcel.obtain();
+        try {
+            android.os.Parcel.class.getMethod("writeString8", String.class).invoke(parcel, "SurfaceView");
+            parcel.writeInt(0);  // width
+            parcel.writeInt(0);  // height
+            parcel.writeInt(1);  // a native one follows
+            parcel.writeStrongBinder(new android.os.Binder());  // its client
+            parcel.writeStrongBinder(new android.os.Binder());  // its handle
+            parcel.writeInt(0);  // layer id
+            parcel.writeString("SurfaceView");
+            for (int i = 0; i < 4; i++) parcel.writeInt(0);  // transform hint, width, height, format
+            parcel.setDataPosition(0);
+            return android.view.SurfaceControl.CREATOR.createFromParcel(parcel);
+        } finally {
+            parcel.recycle();
+        }
+    }
+
     // surfaceDestroyed runs while the host surface is still valid, as the
     // app may read it back (Unity copies its last frame).
     private void destroy(Entry entry, boolean callbacks) throws Exception {
         synchronized (this) {
             if (entries.remove(entry.key()) != entry) return;  // destroyed by another path
         }
+        if (entry.view != null) letDraw(entry.view, false);
         if (callbacks && entry.view != null) DRAW_FINISHED.setBoolean(entry.view, false);
         try {
             if (callbacks && entry.view != null) {

@@ -66,6 +66,8 @@ final class FrameworkActivities {
         boolean occludes = true;  // ActivityRecord.mOccludesParent
         int resultCode = Activity.RESULT_CANCELED;
         Intent resultData;
+        final List<Result> results = new ArrayList<>();  // for it, until it is resumed (ActivityRecord.results); under its own lock
+        boolean answered;  // its own result is among its caller's
         // The Activity that started a session's root from another process.
         ComponentName remoteCaller;
         // ActivityRecord.mCaptureCallbacks (IScreenCaptureObserver).
@@ -75,6 +77,13 @@ final class FrameworkActivities {
             this.activity = activity; this.info = info; this.intent = intent; this.token = token; this.caller = caller;
             this.resultWho = resultWho; this.requestCode = requestCode;
         }
+    }
+
+    private static final class Result {
+        final String who;
+        final int request, code;
+        final Intent data;
+        Result(String who, int request, int code, Intent data) { this.who = who; this.request = request; this.code = code; this.data = data; }
     }
 
     // A link opens in the host browser only just after the user pressed or
@@ -171,9 +180,8 @@ final class FrameworkActivities {
             if (changeWindow) showWindow(false, null);
         } else {
             List<Record> revealed = ensureVisibility();
-            Record record = top();
-            if (record != null && !record.activity.isFinishing() && !resumedState(record.activity))
-                resume(record.activity);
+            Record record = topLive();
+            if (record != null && !resumedState(record.activity)) resume(record);
             for (Record each : revealed) setVisible(each.activity, true);
         }
         transitionNanos = System.nanoTime();
@@ -237,9 +245,7 @@ final class FrameworkActivities {
     private void deliverRemote(IBinder resultTo, String who, int requestCode, int code, Intent data)
             throws Exception {
         Record caller = find(resultTo);
-        if (caller == null || caller.activity.isFinishing()) return;
-        method(Activity.class, "dispatchActivityResult", String.class, int.class, int.class,
-                Intent.class, String.class).invoke(caller.activity, who, requestCode, code, data, "bifrost");
+        if (caller != null) deliverResult(caller, who, requestCode, code, data);
     }
 
     // Activity.attach receives the ActivityThread from performLaunchActivity;
@@ -265,6 +271,15 @@ final class FrameworkActivities {
         Record record = new Record(root, info, intent, token, null, null, -1);
         record.reported = new Configuration(root.getResources().getConfiguration());
         stack.add(record);
+        reordered();
+    }
+
+    // Tells the windows the new order. It can move the focus, which runs code of the app: not under this object's lock.
+    private void reordered() {
+        List<IBinder> tokens = new ArrayList<>();
+        synchronized (this) { for (Record record : stack) tokens.add(record.token); }
+        try { ManagedLauncher.activityOrder(tokens); }
+        catch (Exception error) { throw new IllegalStateException(error); }
     }
 
     // IActivityTaskManager.startActivity(caller, callingPackage, callingFeatureId,
@@ -494,16 +509,43 @@ final class FrameworkActivities {
         deliverResult(caller, resultWho, requestCode, Activity.RESULT_OK, data);
     }
 
-    // The result of an Activity that ran over `caller`: the caller pauses, receives it, then resumes.
+    // ActivityRecord.sendResult: a resumed Activity pauses, receives the result and resumes (ActivityThread.handleSendResult).
+    // Any other, paused or stopped or in a hidden task, gets it when it is resumed again.
     private void deliverResult(Record caller, String who, int request, int code, Intent data) throws Exception {
-        boolean resumed = caller == top() && resumedState(caller.activity);
-        if (resumed) pause(caller.activity);
-        method(Activity.class, "dispatchActivityResult", String.class, int.class, int.class,
-                Intent.class, String.class).invoke(caller.activity, who, request, code, data, "bifrost");
-        if (resumed) {
-            resume(caller.activity);
-            System.out.println("APP_ACTIVITY_RESUMED " + caller.activity.getClass().getName());
+        if (caller.activity.isFinishing()) return;
+        Result result = new Result(who, request, code, data);
+        if (!resumedState(caller.activity)) {
+            synchronized (caller.results) { caller.results.add(result); }
+            return;
         }
+        pause(caller.activity);
+        dispatch(caller, result);
+        resume(caller.activity);
+        System.out.println("APP_ACTIVITY_RESUMED " + caller.activity.getClass().getName());
+    }
+
+    private static void dispatch(Record record, Result result) throws Exception {
+        method(Activity.class, "dispatchActivityResult", String.class, int.class, int.class, Intent.class, String.class)
+                .invoke(record.activity, result.who, result.request, result.code, result.data, "bifrost");
+    }
+
+    private static void deliverWaiting(Record record) throws Exception {
+        List<Result> waiting;
+        synchronized (record.results) {
+            waiting = new ArrayList<>(record.results);
+            record.results.clear();
+        }
+        for (Result result : waiting) dispatch(record, result);
+    }
+
+    // TaskFragment.resumeTopActivity: the results that waited for the Activity come first. One that finishes over them is not
+    // resumed (ActivityThread.performResumeActivity); update() goes on with the Activity below it.
+    private void resume(Record record) throws Exception {
+        deliverWaiting(record);
+        if (record.activity.isFinishing()) return;
+        resume(record.activity);
+        setVisible(record.activity, true);
+        System.out.println("APP_ACTIVITY_RESUMED " + record.activity.getClass().getName());
     }
 
     private void launch(ActivityInfo info, Intent intent, IBinder resultTo, String resultWho,
@@ -545,6 +587,7 @@ final class FrameworkActivities {
         record.reported = new Configuration(activity.getResources().getConfiguration());
         record.occludes = occludesParent(info);
         synchronized (this) { stack.add(record); }
+        reordered();
         System.out.println("APP_ACTIVITY_STARTING " + info.name);
         instrumentation.callActivityOnCreate(activity, null);
         if (!activity.isFinishing()) {
@@ -553,9 +596,7 @@ final class FrameworkActivities {
         }
         if (!activity.isFinishing()) {
             if (!background) {
-                resume(activity);
-                show(activity);
-                System.out.println("APP_ACTIVITY_RESUMED " + info.name);
+                resume(record);
                 FrameworkNotificationConsent.activityResumed();
             }
             // Once the new Activity is visible, the ones it covers stop.
@@ -563,6 +604,9 @@ final class FrameworkActivities {
         }
         // An Activity finishing during creation is torn down by update().
         for (Record old : replaced) clear(old);
+        // They may have covered others that show beside the new one.
+        if (!replaced.isEmpty() && !background)
+            for (Record revealed : ensureVisibility()) setVisible(revealed.activity, true);
     }
 
     // ActivityInfo.name, or for an <activity-alias> the Activity it stands for (ActivityRecord.mActivityComponent).
@@ -596,6 +640,7 @@ final class FrameworkActivities {
             Record target = live.get(at), top = live.get(live.size() - 1);
             if (target != top && resumedState(top.activity)) pause(top.activity);
             synchronized (this) { stack.remove(target); stack.add(target); }
+            reordered();
             deliver(target, intent);
             return true;
         }
@@ -616,19 +661,19 @@ final class FrameworkActivities {
 
     // ActivityThread.handleNewIntent: the Activity is started and paused when it receives the Intent, then resumes.
     private void deliver(Record target, Intent intent) throws Exception {
-        Activity activity = target.activity;
-        if (resumedState(activity)) pause(activity);
+        if (resumedState(target.activity)) pause(target.activity);
         List<Record> revealed = background ? new ArrayList<>() : ensureVisibility();
+        Activity activity = target.activity;  // a window change it missed may just have made a new instance of it
         intent.setExtrasClassLoader(activity.getClassLoader());
         Field fragments = Activity.class.getDeclaredField("mFragments");
         fragments.setAccessible(true);
         Object controller = fragments.get(activity);
         method(controller.getClass(), "noteStateNotSaved").invoke(controller);
         System.out.println("APP_ACTIVITY_NEW_INTENT " + activity.getClass().getName());
+        if (!background) deliverWaiting(target);
         instrumentation.callActivityOnNewIntent(activity, intent);
         if (background || activity.isFinishing()) return;
-        resume(activity);
-        System.out.println("APP_ACTIVITY_RESUMED " + activity.getClass().getName());
+        resume(target);
         for (Record uncovered : revealed) setVisible(uncovered.activity, true);
     }
 
@@ -683,11 +728,13 @@ final class FrameworkActivities {
         return revealed;
     }
 
-    // ActivityThread.handleStopActivity: performStop, then updateVisibility(false).
-    private static void stop(Activity activity) throws Exception {
+    // ActivityThread.handleStopActivity: performStop, the state saved after it (callActivityOnStop) in case the system ends the
+    // process, which the app uses to save its progress, then updateVisibility(false).
+    private void stop(Activity activity) throws Exception {
         if (stoppedState(activity)) return;
         if (resumedState(activity)) pause(activity);
         method(Activity.class, "performStop", boolean.class, String.class).invoke(activity, false, "bifrost");
+        if (!activity.isFinishing()) instrumentation.callActivityOnSaveInstanceState(activity, new Bundle());
         setVisible(activity, false);
         System.out.println("APP_ACTIVITY_STOPPED " + activity.getClass().getName());
     }
@@ -698,7 +745,10 @@ final class FrameworkActivities {
         Field decorField = Activity.class.getDeclaredField("mDecor");
         decorField.setAccessible(true);
         View decor = (View) decorField.get(activity);
-        if (decor == null) return;
+        if (decor == null) {  // a new instance, or one that was started while the task was hidden
+            if (show && !activity.isFinishing()) show(activity);
+            return;
+        }
         Field server = Activity.class.getDeclaredField("mVisibleFromServer");
         server.setAccessible(true);
         if (show == server.getBoolean(activity)) return;
@@ -729,12 +779,18 @@ final class FrameworkActivities {
     }
 
     // IActivityClientController.finishActivity(token, resultCode, resultData,
-    // finishTask): records the result; teardown happens on the UI loop.
-    synchronized boolean finishing(IBinder token, int resultCode, Intent data) {
+    // finishTask): records the result, for a caller that waits at once, so that several arrive in the order the Activities
+    // finished (ActivityRecord.finishActivityResults). Teardown happens on the UI loop.
+    synchronized boolean finishing(IBinder token, int resultCode, Intent data) throws Exception {
         Record record = find(token);
         if (record == null) return false;
         record.resultCode = resultCode;
         record.resultData = data;
+        Record caller = record.caller;
+        if (caller != null && !record.answered && stack.contains(caller) && !resumedState(caller.activity)) {
+            deliverResult(caller, record.resultWho, record.requestCode, resultCode, data);
+            record.answered = true;
+        }
         return true;
     }
 
@@ -795,12 +851,16 @@ final class FrameworkActivities {
     // The task's root: the launcher Activity until it finishes while others
     // remain (a splash screen that starts the main Activity), then the next.
     synchronized Activity root() { return stack.isEmpty() ? null : stack.get(0).activity; }
+    // WindowContainer.getOrientation: the topmost Activity decides, but one that is see-through and asks for nothing, as a login
+    // sheet over a game, leaves it to the one below (providesOrientation).
     synchronized int requestedOrientation() {
         for (int i = stack.size() - 1; i >= 0; --i) {
             Record record = stack.get(i);
             if (record.activity.isFinishing()) continue;
             int request = orientations.getOrDefault(record.token, ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
-            if (request != ActivityInfo.SCREEN_ORIENTATION_BEHIND) return request;
+            if (request == ActivityInfo.SCREEN_ORIENTATION_BEHIND
+                    || request == ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED && !record.occludes) continue;
+            return request;
         }
         return ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
     }
@@ -920,20 +980,27 @@ final class FrameworkActivities {
         method(Activity.class, "performStart", String.class).invoke(fresh, "bifrost");
         instrumentation.callActivityOnRestoreInstanceState(fresh, state);
         instrumentation.callActivityOnPostCreate(fresh, state);
-        if (resume && !background) {
+        if (background) return;
+        if (resume) {
+            resume(record);
+        } else if (record != topLive()) {
+            // ActivityRecord.relaunchActivityLocked asks for a paused Activity, which the client reaches through onResume: its
+            // window is added there. Without it a game under a login sheet was gone once the window had turned.
             resume(fresh);
             show(fresh);
-            System.out.println("APP_ACTIVITY_RESUMED " + record.info.name);
-        }
+            pause(fresh);
+        }  // else it is resumed next
     }
 
     // Called from the launcher's UI loop: destroys finished Activities, newest
     // first, the root included while another remains. The launcher closes
-    // the last one, which ends the app.
+    // the last one, which ends the app. While a start is on its way the finished one stays, as on Android: what is beneath
+    // does not resume in between, and its window is there until the new one is.
     void update() throws Exception {
         while (true) {
             Record done = null;
             synchronized (this) {
+                if (pendingLaunches > 0) return;
                 for (int i = stack.size() - 1; i >= 0 && stack.size() > 1; i--)
                     if (stack.get(i).activity.isFinishing()) { done = stack.get(i); break; }
             }
@@ -959,33 +1026,22 @@ final class FrameworkActivities {
     private void destroy(Record record, boolean resumeBelow) throws Exception {
         resumeBelow &= !background;
         Activity activity = record.activity;
-        Record below;
-        boolean wasTop;
-        synchronized (this) {
-            wasTop = top() == record;
-            stack.remove(record);
-            below = top();
-        }
+        synchronized (this) { stack.remove(record); }
         if (resumedState(activity)) pause(activity);
-        // Restart what the finished Activity uncovered, deliver the result,
-        // resume the new top, then show the uncovered windows: a stopped
-        // caller sees onRestart/onStart, onActivityResult, then onResume.
+        if (record.caller != null && !record.answered && stackContains(record.caller))
+            deliverResult(record.caller, record.resultWho, record.requestCode, record.resultCode, record.resultData);
+        // Restart what the finished Activity uncovered, resume the new top, then show the uncovered windows: a stopped
+        // caller sees onRestart/onStart, onActivityResult, then onResume. One that is finishing too stays as it is.
         List<Record> revealed = resumeBelow ? ensureVisibility() : new ArrayList<>();
-        if (record.caller != null && stackContains(record.caller)) {
-            method(Activity.class, "dispatchActivityResult", String.class, int.class, int.class,
-                    Intent.class, String.class).invoke(record.caller.activity, record.resultWho,
-                    record.requestCode, record.resultCode, record.resultData, "bifrost");
-        }
-        if (wasTop && resumeBelow && below != null) {
-            resume(below.activity);
-            System.out.println("APP_ACTIVITY_RESUMED " + below.activity.getClass().getName());
-        }
+        Record below = topLive();
+        if (resumeBelow && below != null && !resumedState(below.activity)) resume(below);
         for (Record uncovered : revealed) setVisible(uncovered.activity, true);
         if (!stoppedState(activity))
             method(Activity.class, "performStop", boolean.class, String.class).invoke(activity, false, "bifrost");
         method(Activity.class, "performDestroy").invoke(activity);
         removeWindow(activity);
         finalCleanup(activity);
+        reordered();  // once its windows are gone, which kept their place until now
         orientations.remove(record.token);
         record.captureObservers.kill();
         System.out.println("APP_ACTIVITY_DESTROYED " + activity.getClass().getName());
@@ -1156,6 +1212,12 @@ final class FrameworkActivities {
         return stack.isEmpty() ? null : stack.get(stack.size() - 1);
     }
 
+    // TaskFragment.topRunningActivity: the topmost one that is not finishing.
+    private synchronized Record topLive() {
+        for (int i = stack.size() - 1; i >= 0; i--) if (!stack.get(i).activity.isFinishing()) return stack.get(i);
+        return null;
+    }
+
     // The Activity on top while it is resumed (FrameworkNotificationConsent puts its question over it), or null.
     private Activity resumedTop() {
         try {
@@ -1174,8 +1236,7 @@ final class FrameworkActivities {
         Intent data = intent == null ? null : new Intent(intent);
         main.post(() -> {
             try {
-                method(Activity.class, "dispatchActivityResult", String.class, int.class, int.class,
-                        Intent.class, String.class).invoke(record.activity, who, requestCode, code, data, "pending-intent");
+                if (stackContains(record)) deliverResult(record, who, requestCode, code, data);
             } catch (Exception error) { throw new RuntimeException("PendingIntent Activity result", error); }
         });
     }

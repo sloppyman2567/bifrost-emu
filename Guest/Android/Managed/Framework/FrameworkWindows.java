@@ -175,7 +175,7 @@ final class FrameworkWindows {
                 if (isSubWindow(popup.attrs.type) && other.token == popup.attrs.token) popup.parent = other;
             }
             popups.add(popup);
-            popups.sort(Z_ORDER);
+            popups.sort(zOrder);
             popup.clientVisible = activityVisible(popup);
         }
         for (Object out : a) {
@@ -238,18 +238,19 @@ final class FrameworkWindows {
         }
     }
 
-    // Bottom to top. Roots stack by layer, then by token (an Activity's windows stay together, in the order of its
-    // first window), then by add order, except that an Activity's base window is below the dialogs sharing its token
+    // Bottom to top. Roots stack by layer, then by token (an Activity's windows stay together, where the Activity is in the
+    // task, whenever they were added; windows of no Activity come after those, in the order of the token's first), then by
+    // add order, except that an Activity's base window is below the dialogs sharing its token
     // whatever the add order (a dialog shown from onResume is added first). Sub-windows stack within their parent's
     // subtree by sub-layer; equal sub-layers below the parent stack newest first (WindowState.sWindowSubLayerComparator).
-    private static final java.util.Comparator<Popup> Z_ORDER = (a, b) -> {
+    private final java.util.Comparator<Popup> zOrder = (a, b) -> {
         if (a == b) return 0;
         List<Popup> up = chain(a), vp = chain(b);
         Popup ra = up.get(0), rb = vp.get(0);
         if (ra != rb) {
             if (typeLayer(ra.attrs.type) != typeLayer(rb.attrs.type))
                 return Integer.compare(typeLayer(ra.attrs.type), typeLayer(rb.attrs.type));
-            if (ra.group != rb.group) return Long.compare(ra.group, rb.group);
+            if (ra.group != rb.group) return Long.compare(place(ra), place(rb));
             return Long.compare(member(ra), member(rb));
         }
         int k = 1;
@@ -260,6 +261,24 @@ final class FrameworkWindows {
         if (sa != sb) return Integer.compare(sa, sb);
         return sa < 0 ? Long.compare(vp.get(k).id, up.get(k).id) : Long.compare(up.get(k).id, vp.get(k).id);
     };
+
+    private final java.util.Map<IBinder, Integer> tasks = new java.util.HashMap<>();  // Activity tokens, by place from the bottom
+
+    private long place(Popup root) {
+        Integer at = tasks.get(root.attrs.token);
+        return at != null ? at - Integer.MAX_VALUE : root.group;
+    }
+
+    // The task's Activities from bottom to top, whenever that changes: their windows follow (an Activity that came to the
+    // front, or a relaunched one whose window is new and still belongs below the Activity above it).
+    void activityOrder(List<IBinder> tokens) throws Exception {
+        synchronized (this) {
+            tasks.clear();
+            for (IBinder token : tokens) tasks.put(token, tasks.size());
+            popups.sort(zOrder);
+        }
+        updateFocus();
+    }
 
     private static long member(Popup root) {
         return root.attrs.type == WindowManager.LayoutParams.TYPE_BASE_APPLICATION && root.attrs.token != null
@@ -279,7 +298,7 @@ final class FrameworkWindows {
 
     private int relayout(Object[] a) throws Exception {
         Popup popup = find(((IInterface) a[0]).asBinder());
-        if (popup == null) throw new IllegalArgumentException("relayout of unknown window");
+        if (popup == null) return 0;  // it went with the window it belongs to (WindowManagerService.relayoutWindow)
         Rect display = displays.bounds();
         boolean focusChanged;
         List<Popup> attached = new ArrayList<>();
@@ -379,9 +398,15 @@ final class FrameworkWindows {
     private void remove(IBinder token) throws Exception {
         Popup popup;
         Channel channel;
+        List<IBinder> attached = new ArrayList<>();
         synchronized (this) {
             popup = find(token);
             if (popup == null) return;
+            for (Popup other : popups) if (other.parent == popup) attached.add(other.token);
+        }
+        // WindowState.removeImmediately: the windows that belong to it go with it, as a menu with its dialog.
+        for (IBinder child : attached) remove(child);
+        synchronized (this) {
             popups.remove(popup);
             popup.removed = true;
             channel = popup.channel;  // none is made once removed is set (channel())
