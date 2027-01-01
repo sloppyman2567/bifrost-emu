@@ -109,6 +109,16 @@ class BenchmarkTests(unittest.TestCase):
         for unusable in (None, {}, {"parts": [{}]}, "text"):
             self.assertEqual(benchmark.waits(self.recording("2.8.0", 50, held_up=unusable)), [])
 
+    def test_a_profile_from_the_start_says_what_the_first_picture_waited_for(self):
+        begun = {"ms": 7100.0, "parts": [["main", "running", 3000.0], ["main", "in read", 400.0], ["draw", "translating code", 900.0], ["main", "running", 500.0]],
+                 "code": [["main", "libart.so", "function 0x10", 2100], ["draw", "Bifrost", "", 800]]}
+        one = self.recording("2.8.2", 50, profile=True, held_up={"normal_frames": 9, "slow_frames": 0, "parts": [], "slowest": [], "start": begun})
+        text = "\n".join(benchmark.details(one))
+        self.assertRegex(text, r"first picture came after 7\.1 s.*\n +3500  main: running\n +900  draw: translating code\n +400  main: in read\n")
+        self.assertRegex(text, r" 2100  main: libart\.so function 0x10\n +800  draw: Bifrost\n")
+        for unusable in (None, {}, {"start": {}}, {"start": {"ms": 1, "parts": [["a"]], "code": []}}):
+            self.assertEqual(benchmark.start({"held_up": unusable}), [])
+
     def test_a_profile_says_which_code_ran_and_stays_out_of_comparisons(self):
         rows = [{"thread": "Main", "where": "libunity.so", "function": "function 0x10", "guest": True, "samples": 60, "slow": 5},
                 {"thread": "Main", "where": "Bifrost", "function": "translate", "guest": False, "samples": 40, "slow": 15}]

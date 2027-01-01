@@ -45,6 +45,8 @@ devices, `Android/` Android host integration, and `Graphics/`/`Audio/` host APIs
   (`detail::explain`). A wake is a futex call that woke somebody, seen from its arguments and result: a wait that ended through an
   eventfd, a pipe, Binder, another process or a thread's exit shows as that thread's waiting, and the walk goes no further. It reads
   no guest memory, costs a flag test while nothing records, and `fork_guest`'s child calls `frame_trace::fork_child`.
+  `BIFROST_BENCHMARK_START=1` (`asgard start --profile`) begins a profile in `load_initial_elf`. `first_picture` closes its start, which is reported
+  apart (`held_up.start`) and never counts as a frame. Before a thread existed the walk goes on with its maker (`frame_trace::started` in `spawn_thread`).
   `Tests/Unit/window_stats_frames.cpp` covers it.
 - `Core/CpuProfile.*` says which code a profile's CPU time went to. `CpuSampler` has the kernel sample every thread of this process
   (`perf_event_open`, user side, task clock); above `perf_event_paranoid` 2 it is refused and the recording says so. Samples stay host

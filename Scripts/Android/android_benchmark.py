@@ -129,6 +129,20 @@ def waits(r, most=12):
     return lines
 
 
+def start(r, most=12):
+    """What a profile that began with the app says about the time until its first picture."""
+    try:
+        found = r["held_up"]["start"]
+        total, parts, ran = float(found["ms"]), {}, [(str(t), str(w), str(f), int(n)) for t, w, f, n in found["code"]]
+        for thread, what, ms in found["parts"]: parts[f"{thread}: {what}"] = parts.get(f"{thread}: {what}", 0) + float(ms)
+    except (KeyError, TypeError, ValueError): return []
+    lines = [f"The first picture came after {total / 1000:.1f} s. What that waited for, in ms:"]
+    lines += [f"  {ms:>7.0f}  {name}" for name, ms in sorted(parts.items(), key=lambda p: -p[1])[:most] if ms >= 1]
+    # A sample is about a millisecond of processor time.
+    if ran: lines += ["Code that ran until then, in about ms of processor time:"]
+    return lines + [f"  {n:>7}  {t}: {where} {function[:80]}".rstrip() for t, where, function, n in ran[:most]]
+
+
 def code(r):
     """Where the CPU time of a profile went: (frames' share of it, rows of (thread, where, function, percent, percent of slow
     frames)), or the reason there is none as text. None for a recording without it."""
@@ -178,7 +192,7 @@ def details(r):
     lines += ["  " + line for line in usage(r)]
     lines += [f"  {name.capitalize()}: {found}" for name, value in CONDITIONS if (found := value(r))]
     if r.get("pauses"): lines.append(f"  The window was out of sight {r['pauses']} time{'s' if r['pauses'] > 1 else ''}; that time isn't counted")
-    lines += ["  " + line for line in waits(r) + processor(r)]
+    lines += ["  " + line for line in start(r) + waits(r) + processor(r)]
     return lines + [f"  File: {r['file']}"]
 
 

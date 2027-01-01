@@ -20,6 +20,20 @@ asgard benchmark APP 3     # one of them
 It works on a game that already runs, with no setting to change first. **F9** alone records a plain benchmark: use that one to compare
 frame rates, since a profile takes a little work of its own. Don't build or run anything else meanwhile; it shows in the numbers.
 
+### Profile an app's start
+
+Shift+F9 needs a window, so it can't see what happens before the first picture. Close the app, then start it like this:
+
+```sh
+asgard start --profile APP
+```
+
+Press **F9** in its window when you have seen enough. `asgard benchmark APP N` then begins with how long the first picture took, what that time
+went to, and which code ran until then. The clock starts when Bifrost loads the app's process. The launcher's work before that isn't in it, and
+neither is that time in the frame figures. The first 50 ms of each new thread may be missing from the list of code.
+
+The first picture is the first one the app draws by itself, as games do. An app that only has Android's own screens makes no recording.
+
 ### What held up the slow frames
 
 ```
@@ -34,7 +48,7 @@ At 0:08, 49 ms: Loader running 48, GLThread running 1
 
 A frame is followed back from the moment it was shown. Where the drawing thread waited for another thread, the time goes to what that
 thread was doing until it woke it, and so on, so a row names the cause and not the thread that waited. The rows of a column add up to
-the average frame. A frame is slow when it took half as long again as the usual one of the last 120, and the rows are sorted by what
+the average frame. A frame is slow when it took half as long again as the usual one of the last 120 (among the first ten: over 100 ms), and the rows are sorted by what
 slow frames have more of.
 
 - **running**: the thread ran the app's code, or Bifrost's own. The tables below say which code.

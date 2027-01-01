@@ -29,6 +29,7 @@ struct BenchmarkResult {
   // work while it records, so its figures are not for comparing with a benchmark's.
   bool profile = false;
   std::string held_up;  // may be empty
+  double first_picture_ms = -1;  // from the program's start, in a profile that began with it; not among the frames
 };
 // Fills in the figures that follow from `frame_ms`.
 void summarize(BenchmarkResult &result);
@@ -52,6 +53,7 @@ class Benchmark {
   uint64_t elapsed(uint64_t now) const { return begin_ns_ ? now - begin_ns_ : 0; }
   void begin(uint64_t now, const std::string &folder = {});  // chooses the file in `folder`
   void frame(uint64_t now);
+  void first_picture(double ms) { result_.first_picture_ms = ms; }
   void hidden();  // the window is out of sight: the game may stop drawing
   void sample(const OverlayStats &stats);
   BenchmarkResult finish();

@@ -35,6 +35,12 @@ void expect(const std::vector<detail::Part> &parts, const std::string &wanted) {
   fprintf(stderr, "wanted %s\ngot    %s\n", wanted.c_str(), text(parts).c_str());
   exit(1);
 }
+// The kernel's id of a thread that runs.
+long thread_id(std::thread &thread) {
+  clockid_t clock;  // the number holds it (CPUCLOCK_PERTHREAD_MASK | CPUCLOCK_SCHED, as in Benchmark.cpp)
+  assert(pthread_getcpuclockid(thread.native_handle(), &clock) == 0);
+  return ~(clock >> 3);
+}
 // A futex call as the emulator makes it for a guest.
 long futex(std::atomic<uint32_t> &word, int operation, uint32_t value) {
   uint64_t regs[31] = {reinterpret_cast<uint64_t>(&word), uint64_t(operation), value};
@@ -102,6 +108,13 @@ void made_up() {
   h.threads[1].waits[0].timed_out = false;
   h.wakes = {{0x1000, {{30 * ms, 31 * ms, 0x1000, 0x2000, 3}}}, {0x2000, {{70 * ms, 71 * ms, 0x2000, 0, 4}}}};
   expect(detail::explain(h, 1, 50 * ms, 90 * ms), "1 waking up 20; 4 running 20; ");
+  // Before a thread was made, the time goes to the one that made it, inside the call it did that with.
+  detail::History made;
+  made.threads[1].waits = {{5 * ms, 15 * ms, 101}, {30 * ms, 41 * ms, 220}};
+  made.threads[2].waits = {{50 * ms, 60 * ms, 101}};
+  made.starts[2] = {40 * ms, 1};
+  expect(detail::explain(made, 2, 0, 100 * ms), "2 running 50; 2 sleeping 10; 1 in clone 10; 1 running 20; 1 sleeping 10; ");
+  expect(detail::explain(made, 2, 45 * ms, 100 * ms), "2 running 45; 2 sleeping 10; ");
   // Between two readings of the CPU clock 10 of 40 ms were used: 30 went by off the processor.
   detail::History idle;
   idle.threads[1].waits = {{0, 10 * ms, 101, 0, nullptr, 5 * ms}, {50 * ms, 60 * ms, 101, 0, nullptr, 15 * ms}};
@@ -146,6 +159,44 @@ void real_threads() {
   end();
   assert(report().empty());
 }
+// A profile that began with the program: what came before the first picture is no frame, and stands apart.
+void from_the_start() {
+  begin_with_program();
+  pthread_setname_np(pthread_self(), "main");
+  work(30 * ms);
+  std::atomic<bool> go{false};
+  uint64_t took = 0;
+  std::thread draw([&] {
+    while (!go) std::this_thread::yield();
+    pthread_setname_np(pthread_self(), "draw");
+    uint64_t regs[31] = {};
+    { Call call(101, regs); std::this_thread::sleep_for(std::chrono::milliseconds(60)); }
+    uint64_t last = now();
+    took = first_picture(last);
+    assert(first_picture(now()) == 0);
+    for (int i = 0; i < 3; ++i) { work(2 * ms); const uint64_t shown = now(); frame(last, shown); last = shown; }
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+  });
+  // spawn_thread says so before the new thread runs.
+  started(static_cast<int>(thread_id(draw)));
+  go = true;
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  end();
+  const std::string json = report();
+  draw.join();
+  const auto at = json.find("\"start\": {\"ms\": ");
+  const double whole = at == std::string::npos ? 0 : atof(json.c_str() + at + 16);
+  const auto part = [&](const char *name) { const auto p = json.find(name, at); return p == std::string::npos ? 0 : atof(json.c_str() + p + std::string(name).size()); };
+  if (!(whole > 90 && whole < 400 && took / 1e6 > whole - 1 && took / 1e6 < whole + 1 && part("[\"main\", \"running\", ") > 25 &&
+        part("[\"draw\", \"sleeping\", ") > 55 && json.find("{\"normal_frames\": 3, \"slow_frames\": 0,") == 0)) {
+    fprintf(stderr, "%s\n", json.c_str());
+    exit(1);
+  }
+  // An ordinary profile has no such part.
+  begin();
+  assert(first_picture(now()) == 0);
+  end();
+}
 // A child forked while a recording runs has no recorder and can start its own.
 void forked() {
   begin();
@@ -168,6 +219,7 @@ int main() {
   made_up();
   waits();
   real_threads();
+  from_the_start();
   forked();
   puts("window_stats frames: PASS");
 }

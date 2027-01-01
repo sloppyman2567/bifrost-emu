@@ -60,11 +60,13 @@ void set_guest_code(GuestCode code) {
 void CpuProfile::begin() {
     waiting_.clear();
     counts_.clear();
+    start_.clear();
+    start_rows_.clear();
     frames_.clear();
     unavailable_ = sampler_.begin();
 }
 
-void CpuProfile::settle(uint64_t until, const std::vector<std::pair<uint64_t, uint64_t>>& slow) {
+void CpuProfile::settle(uint64_t until, const std::vector<std::pair<uint64_t, uint64_t>>& slow, std::pair<uint64_t, uint64_t> start) {
     constexpr size_t kFrames = 20;
     for (const auto& [from, to] : slow) {
         const auto place = std::find_if(frames_.begin(), frames_.end(), [&](const Frame& f) { return f.length < to - from; });
@@ -74,6 +76,7 @@ void CpuProfile::settle(uint64_t until, const std::vector<std::pair<uint64_t, ui
     }
     std::erase_if(waiting_, [&](const CpuSample& s) {
         if (s.time > until) return false;
+        if (s.time >= start.first && s.time < start.second) { ++start_[{s.tid, s.address}].samples; return true; }
         Count& count = counts_[{s.tid, s.address}];
         ++count.samples;
         const auto next = std::upper_bound(slow.begin(), slow.end(), s.time, [](uint64_t t, const auto& frame) { return t < frame.first; });
@@ -94,7 +97,7 @@ std::vector<CpuProfile::Row> CpuProfile::end() {
     std::vector<GuestCode::Block> blocks;
     std::vector<GuestCode::Mapping> mappings;
     std::vector<std::pair<uint64_t, uint64_t>> buffers;
-    if (!counts_.empty() && guest.blocks) {
+    if ((!counts_.empty() || !start_.empty()) && guest.blocks) {
         blocks = guest.blocks();
         mappings = guest.mappings();
         buffers = guest.buffers();
@@ -147,6 +150,8 @@ std::vector<CpuProfile::Row> CpuProfile::end() {
         return rows;
     };
     std::vector<Row> all = name_all(counts_);
+    start_rows_ = name_all(start_);
+    start_.clear();
     for (Frame& frame : frames_) { frame.rows = name_all(frame.counts); frame.counts.clear(); }
     counts_.clear();
     return all;

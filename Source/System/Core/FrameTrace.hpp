@@ -36,10 +36,16 @@ private:
 };
 // Names the thunk call the thread is in. `name` must stay valid while the process runs.
 void name_call(const char* name);
+// The thread just made guest thread `tid`, which doesn't run yet.
+void started(int tid);
 // The thread just translated a block; `times` says where the time went.
 void translated(const TranslationTimes& times);
 
 void begin();
+// The same with the program's start (BIFROST_BENCHMARK_START). The thread that shows the first picture then calls first_picture, which
+// returns how long that took in ns; 0: not such a profile, or not the first. It is reported apart from the frames.
+void begin_with_program();
+uint64_t first_picture(uint64_t to);
 // Ends the recording and explains the frames that are left.
 void end();
 // The calling thread presented a frame that took from `from` to `to` (CLOCK_MONOTONIC, ns).
@@ -57,11 +63,13 @@ struct Wait {
     bool timed_out = false;
 };
 struct Wake { uint64_t start = 0, end = 0, address = 0, moved_to = 0; int tid = 0; };
+struct Start { uint64_t time = 0; int by = 0; };
 struct Translation { uint64_t end = 0; TranslationPart part{}; uint64_t ns = 0; };
 struct Thread { std::vector<Wait> waits; std::vector<Translation> translations; };  // both in the order they ended
 struct History {
     std::map<int, Thread> threads;                         // by host thread id
     std::unordered_map<uint64_t, std::vector<Wake>> wakes;  // by futex address
+    std::map<int, Start> starts;                            // by the new thread's id
 };
 struct Part { int tid = 0; std::string what; uint64_t ns = 0; };
 // The frame's parts, the last first. A thread's parts between two changes of thread are added up by kind.

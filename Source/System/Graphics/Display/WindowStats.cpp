@@ -570,6 +570,8 @@ static void start_helper(State &state) {
     }).detach();
   }
 }
+static std::atomic<int> recordings{0};  // benchmarks running: no reading of page tables meanwhile
+static int profiles = 0;  // of those, the ones that are profiles; under `mu`
 static void record_present(State &state, const char *backend, uint64_t now, void *egl_display = nullptr,
                            const VulkanGpu &vulkan = {}) {
   state.backend = backend;
@@ -577,6 +579,12 @@ static void record_present(State &state, const char *backend, uint64_t now, void
     fprintf(stderr, "[render] bifrost-emu %s: rendering started (%s)\n",
             VERSION, backend);
   state.clock.present(now);
+  if (const uint64_t start = state.benchmark ? 0 : frame_trace::first_picture(now)) {  // the profile began with the program
+    state.benchmark = std::make_unique<Benchmark>(true);
+    state.benchmark->begin(now, sys_dbg().benchmark_dir);
+    state.benchmark->first_picture(start / 1e6);
+    ++recordings; ++profiles;
+  }
   if (state.benchmark) state.benchmark->frame(now);
   const bool stats = enabled();
   state.last_egl_display = egl_display;
@@ -606,8 +614,6 @@ static std::atomic<int64_t> session_vram{-1};
 static std::atomic<double> session_gpu_percent{-1};
 static std::atomic<const std::string *> session_gpu{nullptr};  // the rendering GPU's sysfs device; never freed
 static std::atomic<pid_t> session_sampler_pid{0};
-static std::atomic<int> recordings{0};  // benchmarks running: no reading of page tables meanwhile
-static int profiles = 0;  // of those, the ones that are profiles; under `mu`
 static std::atomic<uint64_t> session_used_ns{0};  // when update() last took these figures
 static std::mutex saving;  // held while a recording's file is written; taken after `mu`, or together with it
 static void save_recordings();

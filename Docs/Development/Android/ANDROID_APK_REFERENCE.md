@@ -512,7 +512,8 @@ asgard benchmark APP --json                    # the files' contents, every fram
   when both runs sit at the game's frame limit.
 - **Shift+F9** records a profile: `asgard benchmark APP N` then also shows what normal and slow frames were held up by and which code ran, and
   the library says in one line what slow frames had more of ([how to read it](../PROFILING.md#profile-a-game)). It takes some work while it
-  records, so a comparison by version leaves profiles out.
+  records, so a comparison by version leaves profiles out. `asgard start --profile APP` (or `BIFROST_BENCHMARK_START=1`) records one from the
+  app's start; the file then has `first_picture_ms`, and `held_up.start` says what that time went to.
 - A comparison calls something better or worse only with two or more runs on each side that don't overlap. It names what else was
   different: window, graphics card, game version, spoofed device or settings. The file keeps those settings, never a property's value beyond the
   device facts that **Copy report** also shows.

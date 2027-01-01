@@ -1226,6 +1226,7 @@ def add_launch_options(parser):
     parser.add_argument("--window-stats-mode", choices=("minimal", "normal", "overlay", "1", "2", "3"), default=None,
                         help="stats layout: title only, title and in-window overlay, or overlay only (turns stats on)")
     parser.add_argument("--frames", type=int, default=0, help="NativeActivity redraw cycles; zero runs until window close")
+    parser.add_argument("--profile", action="store_true", help="record a profile from the app's start; F9 in its window ends it")
 
 
 def main():
@@ -1497,6 +1498,7 @@ def main():
             raise ValueError("--frames must be in 0..36000")
         if args.timeout < 0:
             raise ValueError("--timeout must be nonnegative")
+        if args.profile: os.environ["BIFROST_BENCHMARK_START"] = "1"
         emu_args = []
         for mode in ("", "_title", "_window", "_overlay"):
             value = getattr(args, "window_stats" + mode)

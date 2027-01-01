@@ -91,6 +91,7 @@ struct DebugFlags {
     // Where F9's recordings of an Android window go (Graphics/Display/Benchmark.hpp): BIFROST_BENCHMARK_DIR, and what the launcher says
     // about the run, BIFROST_BENCHMARK_LAUNCH. Without a folder the result is only shown.
     std::string benchmark_dir, benchmark_launch;
+    bool benchmark_start = false;  // BIFROST_BENCHMARK_START=1: a profile begins with the program, as if Shift and F9 came first
     // BIFROST_PROF=tracy[:TARGET] — a Tracy timeline instead of the sampler (needs a `make USE_TRACY=1` build). Without a
     // target this process is profiled; with one, the process whose name or command line matches (External/frostjit/Source/System/Core/TracyProfile.hpp).
     bool tracy = false;
@@ -201,6 +202,7 @@ struct DebugFlags {
         if (const char* value = std::getenv("BIFROST_GRAPHICS_CARD")) f.graphics_card = value;
         if (const char* value = std::getenv("BIFROST_BENCHMARK_DIR")) f.benchmark_dir = value;
         if (const char* value = std::getenv("BIFROST_BENCHMARK_LAUNCH")) f.benchmark_launch = value;
+        f.benchmark_start = toggle("BIFROST_BENCHMARK_START", false);
         f.no_native_mutex = C::env("BIFROST_NO_NATIVE_MUTEX");
         f.frame_trace = all || C::env("BIFROST_FRAME_TRACE");
         // Any other BIFROST_PROF value turns on the core's sampler (CoreDebugFlags::cpu_profile).

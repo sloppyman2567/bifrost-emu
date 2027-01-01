@@ -14,6 +14,7 @@
 #include "FrostJIT/Runtime/Host/HostHooks.hpp"
 #include "System/Core/TracyProfile.hpp"
 #include "System/Core/CpuProfile.hpp"
+#include "System/Core/FrameTrace.hpp"
 #include "System/Core/WaitProfile.hpp"
 #include "System/Core/Signals.hpp"
 #include "System/Memory/Memory.hpp"
@@ -247,6 +248,10 @@ void Emulator::load_initial_elf(const std::string& path, std::vector<std::string
                 if (view.prot & 4) list.push_back({view.start, view.end, view.offset, view.file ? view.file->path : std::string()});
             return list;
         }});
+    if (sys_dbg().benchmark_start) {
+        ::unsetenv("BIFROST_BENCHMARK_START");  // this program only, not the ones it starts
+        frame_trace::begin_with_program();
+    }
     if (dbg().cpu_profile) {  // BIFROST_PROF: name the thread and the caller on a `[stall]` line (WaitProfile.hpp)
         wait_prof_set_describers(
             [this](int tid) { std::string name; find_task_comm(tid, name); return name; },

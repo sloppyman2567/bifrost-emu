@@ -147,6 +147,7 @@ std::string benchmark_json(const BenchmarkResult &r, const std::string &launch) 
   figure("ram", std::to_string(r.ram)); figure("vram", r.vram < 0 ? "null" : std::to_string(r.vram));
   text("launch", launch);
   figure("profile", r.profile ? "true" : "false");
+  if (r.first_picture_ms >= 0) figure("first_picture_ms", number(r.first_picture_ms, 1));
   if (!r.held_up.empty()) figure("held_up", r.held_up);
   out += ",\n  \"frame_ms\": [";
   for (size_t i = 0; i < r.frame_ms.size(); ++i) out += (i ? "," : "") + number(r.frame_ms[i]);

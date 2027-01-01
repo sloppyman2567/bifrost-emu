@@ -35,11 +35,13 @@ public:
     void begin();
     void collect() { sampler_.collect(waiting_); }
     // The frames up to `until` are known: the samples before it are counted, those inside `slow` as slow ones too. `slow` is in order.
-    void settle(uint64_t until, const std::vector<std::pair<uint64_t, uint64_t>>& slow);
+    // Those inside `start`, the program's start until its first picture, are kept apart.
+    void settle(uint64_t until, const std::vector<std::pair<uint64_t, uint64_t>>& slow, std::pair<uint64_t, uint64_t> start = {});
     // Names what was counted, most samples first, and stops sampling.
     std::vector<Row> end();
     // After end(): what ran in the slow frame that began at `from`, if it was among the longest.
     std::vector<Row> in_frame(uint64_t from) const;
+    const std::vector<Row>& start() const { return start_rows_; }  // after end()
     const std::string& unavailable() const { return unavailable_; }  // why there are no samples; empty when there are
     uint64_t lost() const { return sampler_.lost(); }
 
@@ -49,7 +51,8 @@ private:
     std::vector<CpuSample> waiting_;
     using Counts = std::map<std::pair<int, uint64_t>, Count>;  // by thread and address
     struct Frame { uint64_t from, length; Counts counts; std::vector<Row> rows; };
-    Counts counts_;
+    Counts counts_, start_;
+    std::vector<Row> start_rows_;
     std::vector<Frame> frames_;  // the longest slow ones, the longest first
     std::string unavailable_;
 };

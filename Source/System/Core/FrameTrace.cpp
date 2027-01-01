@@ -26,6 +26,8 @@ constexpr uint64_t kShortest = 20000;      // ns: a shorter wait counts as runni
 constexpr uint64_t kCpuClockFrom = 50000;  // the thread's CPU clock takes half a microsecond to read, so only after a wait this long
 constexpr uint64_t kSettled = 250000000;   // a frame is explained this long after its present, when the calls around it have ended
 constexpr auto kInterval = std::chrono::milliseconds(200);
+constexpr auto kStartInterval = std::chrono::milliseconds(50);  // until the first picture: new threads are sampled from the next round on
+constexpr uint64_t kSlowAtFirst = 100000000;  // ns: slow while there are too few frames to compare with
 constexpr size_t kMostEvents = 1000000;  // kept for frames not explained yet: a long freeze must not grow without end
 constexpr size_t kSlowestKept = 20;
 
@@ -36,7 +38,7 @@ uint64_t clock_ns(clockid_t clock) {
 }
 uint64_t now_ns() { return clock_ns(CLOCK_MONOTONIC); }
 
-enum class Kind : uint64_t { Wait, TimedOut, Wake, Translation };
+enum class Kind : uint64_t { Wait, TimedOut, Wake, Translation, Start };
 constexpr size_t kWords = 7;
 using Event = std::array<uint64_t, kWords>;  // kind, start, end, then by kind
 
@@ -72,7 +74,7 @@ struct Ring {
     }
 };
 
-struct Frame { int tid; uint64_t from, to; };
+struct Frame { int tid; uint64_t from, to; bool first_picture = false; };
 struct Sum { uint64_t normal = 0, slow = 0; };
 struct Slow { uint64_t from, at, length; std::vector<std::pair<std::string, Part>> parts; };
 
@@ -86,6 +88,7 @@ struct Recorder {
     std::map<int, std::string> names;
     std::map<std::pair<std::string, std::string>, Sum> sums;  // by thread name and part
     std::vector<Slow> slowest;
+    Slow start{};  // the program's start until the first picture; length 0: not recorded
     std::vector<uint64_t> recent;  // the latest frames' lengths, a ring
     size_t recent_next = 0;
     CpuProfile cpu;
@@ -95,6 +98,7 @@ struct Recorder {
     std::mutex control, wake_mutex;
     std::condition_variable wake;
     bool stop = false;
+    std::atomic<uint64_t> program_start{0};  // until the first picture, in a profile that began with the program
     std::thread collector;
 };
 // Never destroyed: guest threads can outlive the statics at exit.
@@ -226,8 +230,15 @@ std::vector<Part> detail::explain(const History& history, int tid, uint64_t from
             next = static_cast<size_t>(std::lower_bound(thread->waits.begin(), thread->waits.end(), to,
                                                         [](const Wait& w, uint64_t t) { return w.start < t; }) - thread->waits.begin());
         if (!next) {
-            add_running(parts, tid, thread, next, from, to);
-            break;
+            const auto start = history.starts.find(tid);
+            if (start == history.starts.end() || start->second.time <= from || start->second.time >= to) {
+                add_running(parts, tid, thread, next, from, to);
+                break;
+            }
+            add_running(parts, tid, thread, next, start->second.time, to);
+            to = start->second.time;  // before it there was no such thread: on with the one that made it
+            tid = start->second.by;
+            continue;
         }
         const Wait& wait = thread->waits[next - 1];
         if (wait.end < to) {
@@ -258,16 +269,26 @@ const std::string& thread_name(Recorder& r, int tid) {
     }
     return name;
 }
+// A new thread has its maker's name until it takes its own.
+void read_name_again(Recorder& r, int tid) {
+    std::ifstream file("/proc/self/task/" + std::to_string(tid) + "/comm");
+    if (std::string name; std::getline(file, name) && !name.empty()) r.names[tid] = std::move(name);
+}
 
 void collect(Recorder& r) {
     std::vector<Ring*> rings;
     { std::lock_guard<std::mutex> lock(r.rings_mutex); rings = r.rings; }
+    const bool starting = r.program_start.load(std::memory_order_relaxed);
     for (Ring* ring : rings) {
         const bool ended = ring->ended.load(std::memory_order_acquire);
         Thread* thread = nullptr;
         r.lost += ring->collect([&](const Event& e) {
             if (e[2] < r.begun) return;
-            if (!thread) { thread = &r.history.threads[ring->tid]; thread_name(r, ring->tid); }
+            if (!thread) {
+                thread = &r.history.threads[ring->tid];
+                if (starting) read_name_again(r, ring->tid);
+                thread_name(r, ring->tid);
+            }
             switch (static_cast<Kind>(e[0])) {
                 case Kind::Wait: case Kind::TimedOut:
                     thread->waits.push_back({e[1], e[2], e[3], e[4], reinterpret_cast<const char*>(e[5]), e[6],
@@ -275,6 +296,7 @@ void collect(Recorder& r) {
                     break;
                 case Kind::Wake: r.history.wakes[e[3]].push_back({e[1], e[2], e[3], e[4], ring->tid}); break;
                 case Kind::Translation: thread->translations.push_back({e[2], static_cast<TranslationPart>(e[3]), e[4]}); break;
+                case Kind::Start: r.history.starts[static_cast<int>(e[3])] = {e[1], ring->tid}; break;
             }
         });
         if (!ended) continue;
@@ -298,6 +320,7 @@ void forget_before(History& history, uint64_t time) {
         std::erase_if(it->second, [&](const Wake& w) { return w.end < time; });
         it = it->second.empty() ? history.wakes.erase(it) : std::next(it);
     }
+    std::erase_if(history.starts, [&](const auto& s) { return s.second.time < time; });
 }
 size_t events(const History& history) {
     size_t count = 0;
@@ -309,7 +332,7 @@ size_t events(const History& history) {
 // Half as long again as the middle one of the latest 120 frames: a game at 30 FPS has no slow frame just for being at 30.
 bool is_slow(Recorder& r, uint64_t length) {
     constexpr size_t kRecent = 120, kEnough = 10;
-    bool slow = false;
+    bool slow = length > kSlowAtFirst;
     if (r.recent.size() >= kEnough) {
         std::vector<uint64_t> sorted = r.recent;
         std::nth_element(sorted.begin(), sorted.begin() + static_cast<long>(sorted.size() / 2), sorted.end());
@@ -337,8 +360,15 @@ void explain_frames(Recorder& r, bool all) {
         else return;  // no frame since the last one: the next may have begun long ago
     }
     std::vector<std::pair<uint64_t, uint64_t>> slow_ones;
+    std::pair<uint64_t, uint64_t> start{};
     for (const Frame& f : ready) {
         const uint64_t length = f.to - f.from;
+        if (f.first_picture) {
+            start = {f.from, f.to};
+            r.start = {f.from, 0, length, {}};
+            for (Part& part : explain(r.history, f.tid, f.from, f.to)) r.start.parts.emplace_back(thread_name(r, part.tid), std::move(part));
+            continue;
+        }
         const bool slow = is_slow(r, length);
         ++(slow ? r.slow_frames : r.normal_frames);
         if (slow) slow_ones.emplace_back(f.from, f.to);
@@ -354,12 +384,12 @@ void explain_frames(Recorder& r, bool all) {
         if (r.slowest.size() > kSlowestKept) r.slowest.pop_back();
     }
     forget_before(r.history, oldest);
-    if (!ready.empty()) r.cpu.settle(ready.back().to, slow_ones);
+    if (!ready.empty()) r.cpu.settle(ready.back().to, slow_ones, start);
 }
 
 void run_collector(Recorder& r) {
     std::unique_lock<std::mutex> waiting(r.wake_mutex);
-    while (!r.wake.wait_for(waiting, kInterval, [&] { return r.stop; })) {
+    while (!r.wake.wait_for(waiting, r.program_start.load(std::memory_order_relaxed) ? kStartInterval : kInterval, [&] { return r.stop; })) {
         std::lock_guard<std::mutex> lock(r.mutex);
         explain_frames(r, false);
         if (const size_t count = events(r.history); count > kMostEvents) {
@@ -431,7 +461,14 @@ void translated(const TranslationTimes& times) {
     l.translation = {};
 }
 
-void begin() {
+void started(int tid) {
+    if (!active()) return;
+    const uint64_t now = now_ns();
+    push(local(), {static_cast<uint64_t>(Kind::Start), now, now, static_cast<uint64_t>(tid), 0, 0, 0});
+}
+
+namespace {
+void begin(bool with_program) {
     Recorder& r = recorder();
     std::lock_guard<std::mutex> control(r.control);
     if (r.collector.joinable()) return;
@@ -440,12 +477,14 @@ void begin() {
         { std::lock_guard<std::mutex> frames(r.frames_mutex); r.frames.clear(); }
         r.history = {};
         r.names.clear(); r.sums.clear(); r.slowest.clear(); r.recent.clear();
+        r.start = {};
         r.recent_next = 0;
         r.begun = now_ns();
         collect(r);  // drops what an earlier recording left in the rings
         r.normal_frames = r.slow_frames = r.lost = 0;
         r.code.clear();
         r.cpu.begin();
+        r.program_start.store(with_program ? r.begun : 0, std::memory_order_relaxed);
     }
     r.stop = false;
     // Signals sent to the process are for the guest's threads.
@@ -460,6 +499,9 @@ void begin() {
     }
     ::pthread_sigmask(SIG_SETMASK, &previous, nullptr);
 }
+}  // namespace
+void begin() { begin(false); }
+void begin_with_program() { begin(true); }
 void end() {
     Recorder& r = recorder();
     std::lock_guard<std::mutex> control(r.control);
@@ -472,6 +514,7 @@ void end() {
     explain_frames(r, true);
     r.history = {};
     r.code = r.cpu.end();
+    r.program_start.store(0, std::memory_order_relaxed);
     for (const CpuProfile::Row& row : r.code) thread_name(r, row.tid);
 }
 void frame(uint64_t from, uint64_t to) {
@@ -481,10 +524,39 @@ void frame(uint64_t from, uint64_t to) {
     r.frames.push_back({static_cast<int>(::gettid()), from, to});
 }
 
+uint64_t first_picture(uint64_t to) {
+    if (!active()) return 0;
+    Recorder& r = recorder();
+    const uint64_t from = r.program_start.exchange(0, std::memory_order_relaxed);
+    if (!from || to <= from) return 0;
+    std::lock_guard<std::mutex> lock(r.frames_mutex);
+    r.frames.push_back({static_cast<int>(::gettid()), from, to, true});
+    return to - from;
+}
+
+namespace {
+// In the order they happened.
+std::string parts_json(const std::vector<std::pair<std::string, Part>>& parts) {
+    std::string out = "[";
+    for (auto part = parts.rbegin(); part != parts.rend(); ++part) {
+        if (part->second.ns < 100000) continue;
+        out += std::string(out.size() > 1 ? ", " : "") + "[" + json_quoted(part->first) + ", " + json_quoted(part->second.what) + ", " + ms(part->second.ns) + "]";
+    }
+    return out + "]";
+}
+std::string code_json(Recorder& r, const std::vector<CpuProfile::Row>& ran, size_t most) {
+    std::string out = "[";
+    for (size_t i = 0; i < ran.size() && i < most; ++i)
+        out += std::string(i ? ", [" : "[") + json_quoted(thread_name(r, ran[i].tid)) + ", " + json_quoted(ran[i].where) + ", " + json_quoted(ran[i].function) + ", " +
+               std::to_string(ran[i].samples) + "]";
+    return out + "]";
+}
+}  // namespace
+
 std::string report() {
     Recorder& r = recorder();
     std::lock_guard<std::mutex> lock(r.mutex);
-    if (!r.normal_frames && !r.slow_frames) return {};
+    if (!r.normal_frames && !r.slow_frames && !r.start.length) return {};
     std::vector<std::pair<std::pair<std::string, std::string>, Sum>> sums(r.sums.begin(), r.sums.end());
     const auto weight = [&](const Sum& s) {
         return std::max(r.normal_frames ? s.normal / r.normal_frames : 0, r.slow_frames ? s.slow / r.slow_frames : 0);
@@ -502,23 +574,19 @@ std::string report() {
     out += "],\n    \"slowest\": [";
     first = true;
     for (const Slow& slow : r.slowest) {
-        out += std::string(first ? "" : ",") + "\n      {\"at_ms\": " + ms(slow.at) + ", \"ms\": " + ms(slow.length) + ", \"parts\": [";
+        out += std::string(first ? "" : ",") + "\n      {\"at_ms\": " + ms(slow.at) + ", \"ms\": " + ms(slow.length) + ", \"parts\": " + parts_json(slow.parts);
         first = false;
-        bool first_part = true;
-        for (auto part = slow.parts.rbegin(); part != slow.parts.rend(); ++part) {  // in the order they happened
-            if (part->second.ns < 100000) continue;
-            out += std::string(first_part ? "" : ", ") + "[" + json_quoted(part->first) + ", " + json_quoted(part->second.what) + ", " + ms(part->second.ns) + "]";
-            first_part = false;
-        }
-        out += "]";
         const std::vector<CpuProfile::Row> ran = r.cpu.in_frame(slow.from);
         constexpr size_t kInFrame = 8;
-        for (size_t i = 0; i < ran.size() && i < kInFrame; ++i)
-            out += std::string(i ? ", [" : ", \"code\": [[") + json_quoted(r.names[ran[i].tid]) + ", " + json_quoted(ran[i].where) + ", " + json_quoted(ran[i].function) +
-                   ", " + std::to_string(ran[i].samples) + "]";
-        out += ran.empty() ? "}" : "]}";
+        if (!ran.empty()) out += ", \"code\": " + code_json(r, ran, kInFrame);
+        out += "}";
     }
     out += "]";
+    if (r.start.length) {
+        constexpr size_t kInStart = 300;
+        out += ",\n    \"start\": {\"ms\": " + ms(r.start.length) + ", \"parts\": " + parts_json(r.start.parts) + ", \"code\": " +
+               code_json(r, r.cpu.start(), kInStart) + "}";
+    }
     if (!r.cpu.unavailable().empty()) out += ",\n    \"cpu\": {\"unavailable\": " + json_quoted(r.cpu.unavailable()) + "}";
     else if (!r.code.empty()) {
         constexpr size_t kRows = 200;

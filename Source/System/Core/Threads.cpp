@@ -417,6 +417,7 @@ int Emulator::spawn_thread(CPU& parent_cpu, uint64_t flags, uint64_t stack_top,
     const int child_tid = parked->tid();
     gt->cpu.tid = child_tid;
     gt->tid = child_tid;
+    frame_trace::started(child_tid);
     inherit_task_comm(parent_cpu.tid, child_tid);
     if ((flags & BIFROST_CLONE_CHILD_SETTID) && ctid_ptr) {
         mem_.store<uint32_t>(ctid_ptr, child_tid);
