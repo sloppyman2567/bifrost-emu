@@ -59,10 +59,10 @@ $coremark_rows
     </table>
   </figure>
   <h3 class="table-title">Against Waydroid</h3>
-  <p>In a <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid">December 30 comparison</a>,
-  Android CoreMark ran at <strong>67% of native speed</strong> on Bifrost 2.7.0 with one thread. Waydroid's ARM translator reached 57%.
-  Frames of a small made-up game took <strong>53% longer</strong> on Waydroid, and Bifrost is now ahead in matrix products too.
-  In older tests from December 25, Waydroid was faster at some other vector arithmetic and at allocating memory. The two use different loaders, so this isn't a pure JIT comparison.</p>
+  <p>In a <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#android-binaries-on-bifrost-and-waydroid">January 1, 2027 comparison</a>,
+  Android CoreMark ran at <strong>66% of native speed</strong> on Bifrost 2.8.1 with one thread. Waydroid's ARM translator reached 57%.
+  Frames of a small made-up game took <strong>51% longer</strong> on Waydroid. Of 27 small programs, Bifrost was faster in 17.
+  Waydroid was faster at most vector and matrix arithmetic in those, and at allocating memory. The two use different loaders, so this isn't a pure JIT comparison.</p>
   <h3 class="table-title">Loading and decoding</h3>
   <p>In <a href="$repo/blob/main/Docs/Development/PERFORMANCE.md#melon-sandbox-startup">offline Melon Sandbox tests</a>,
   the first frame took about 17 seconds with an empty disk cache and 13 with a populated one.

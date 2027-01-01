@@ -54,6 +54,13 @@ iterations (Dynarmic and ARMeilleure weren't rerun):
 | `-O2` (`coremark-o2.elf`) | 38,338 | 22,463 | 58.59% |
 | `-O3` (`coremark.elf`) | 38,741 | 23,931 | 61.77% |
 
+On [January 1, 2027](../archive/perf/android-waydroid-2027-01-01.md#linux-coremark-one-thread), Bifrost 2.8.1 scored the same within a percent or two, medians of four runs:
+
+| Guest build | Native x86-64 | FrostJIT 1.5.6 | Native throughput |
+|---|---:|---:|---:|
+| `-O2` (`coremark-o2.elf`) | 38,666 | 22,692 | 58.7% |
+| `-O3` (`coremark.elf`) | 38,680 | 23,561 | 60.9% |
+
 On December 18 the `-O3` build ran at 57% to 59% of native in [two sets on a busy desktop](../archive/perf/coremark-and-small-programs-2026-12-18.md).
 Run back to back with the December 15 build, the current one was about 4% slower. That's the cost of the check that
 lets `stop()`, `alarm` and Ctrl-C end a program stuck in a JIT loop.
@@ -124,42 +131,44 @@ for where the results changed and where ARMeilleure led.
 
 ## Android binaries on Bifrost and Waydroid
 
-On [December 30](../archive/perf/android-waydroid-2026-12-30.md), the same ARM64 build of Android CoreMark reached **21,865 iterations/s (67% of native)** on
-Bifrost 2.7.0 and **18,521 (57%)** on Waydroid's `libndk_translation`: Bifrost was 18% ahead. JIT regions, which are an option, made no clear difference (21,185).
+On [January 1, 2027](../archive/perf/android-waydroid-2027-01-01.md), the same ARM64 build of Android CoreMark reached **22,002 iterations/s (66% of native)** on
+Bifrost 2.8.1 and **19,239 (57%)** on Waydroid's `libndk_translation`: Bifrost was 14% ahead. JIT regions, which are an option, made no clear difference (22,373).
 The two translators use different loaders and Bionic libraries, so this doesn't isolate the JIT.
 
-Three C programs from the same session, in milliseconds (lower is better). Waydroid won both matrix rows on December 15:
+Three C programs from the same session, in milliseconds (lower is better):
 
 | Program | Waydroid | Bifrost | Bifrost's lead |
 |---|---:|---:|---:|
-| Mixed: hashing, memory, floating point and vectors | 315.6 | 105.1 | 3.0 times as fast |
-| 64×64 matrix products | 230.4 | 182.5 | 26% faster |
-| 128×128 matrix products | 160.1 | 148.3 | 8% faster |
+| Mixed: hashing, memory, floating point and vectors | 308.1 | 103.8 | 3.0 times as fast |
+| 64×64 matrix products | 224.9 | 179.6 | 25% faster |
+| 128×128 matrix products | 155.2 | 145.2 | 7% faster |
 
-Smaller programs with Bifrost 2.4.0, from [December 25](../archive/perf/android-waydroid-2026-12-25.md#second-race-with-quick-start-the-same-evening), in
-milliseconds (lower is better). The last column has two options on, JIT regions and JIT quick start. Quick start was still off by default then:
+Smaller programs, also in milliseconds (lower is better). JIT regions are an option:
 
-| Part | Waydroid | Bifrost | Bifrost, both options on |
+| Part | Waydroid | Bifrost | Bifrost, regions on |
 |---|---:|---:|---:|
-| Small function calls | 2.839 | 2.315 | 1.452 |
-| Dictionary lookups | 3.144 | 2.703 | 1.652 |
-| Sorting | 4.906 | 3.521 | 3.226 |
-| Box2D pile, one step | 10.79 | 8.457 | 8.492 |
-| Game menu imitation, warm | 1.458 | 1.099 | 0.959 |
-| Game menu imitation, first opening | 10.24 | 16.57 | 7.947 |
-| SHA-256 | 13.96 | 10.7 | 10.7 |
-| Compressing | 3.156 | 2.748 | 2.679 |
-| Taking a free lock | 10.46 | 1.807 | 1.746 |
-| Atomic adds | 8.362 | 1.830 | 1.219 |
-| 3,000 new functions, first run | 8.880 | 28.1 | 10.54 |
-| 3,000 new functions, fourth run | 0.682 | 0.967 | 0.535 |
-| 128×128 FP32 product | 1.203 | 1.679 | 1.646 |
-| Vector multiply, then add | 0.541 | 1.085 | 1.085 |
-| Allocating and freeing memory | 5.582 | 13.89 | 11.49 |
+| Small function calls | 2.860 | 2.317 | 1.396 |
+| Dictionary lookups | 3.124 | 2.720 | 1.869 |
+| Sorting | 4.929 | 3.528 | 2.954 |
+| Box2D pile, one step | 10.84 | 8.433 | 8.396 |
+| Game menu imitation, warm | 1.463 | 1.056 | 0.884 |
+| Game menu imitation, first opening | 10.11 | 7.471 | 7.844 |
+| SHA-256 | 14.02 | 10.48 | 9.757 |
+| Compressing | 3.188 | 2.740 | 2.657 |
+| Taking a free lock | 10.48 | 1.803 | 1.716 |
+| Atomic adds | 8.401 | 1.964 | 1.219 |
+| 3,000 new functions, first run | 8.817 | 8.975 | 9.033 |
+| 3,000 new functions, fourth run | 0.684 | 0.574 | 0.509 |
+| 64×64 FP32 product | 0.917 | 1.181 | 1.151 |
+| 128×128 FP32 product | 1.203 | 1.317 | 1.286 |
+| Eight independent FP32 multiply-adds | 0.634 | 0.995 | 0.994 |
+| Vector multiply, then add | 0.541 | 0.902 | 0.905 |
+| Marking objects | 0.504 | 0.716 | 0.716 |
+| Allocating and freeing memory | 5.585 | 15.22 | 11.62 |
 
-With both options on, Bifrost was faster in 17 of all 27 programs. It was ahead in calls, lookups, sorting, physics, hashing, locks and opening a menu for the
-first time. Waydroid was ahead on vector and matrix arithmetic, on allocating memory, where it uses its own native allocator, and by a little on
-the very first run of new code. The report has all 27 rows.
+Bifrost was faster in 17 of all 27 programs, and in 19 with regions on. It was ahead in calls, lookups, sorting, physics, hashing, locks and opening a menu for the
+first time. Waydroid was ahead on most vector and matrix arithmetic and on allocating memory, where it uses its own native allocator. The 128×128 FP32
+product was 40% slower than on Waydroid [on December 25](../archive/perf/android-waydroid-2026-12-25.md#second-race-with-quick-start-the-same-evening), and is 9% slower now. The report has all 27 rows.
 
 Older reports, with other loops: [December 15](../archive/perf/android-frostjit-waydroid-2026-12-15.md) and
 [December 14](../archive/perf/waydroid-2026-12-14.md).
@@ -252,21 +261,21 @@ FrostJIT 1.5.5 on `frost-run`, one core of a Ryzen 7 5800X3D, December 30, 2026.
 That's 9.2 times as fast as QEMU. Regions made little difference to the whole frame (838.4). The first frame, which includes translating the code, took 3.1 ms
 against 0.3 ms natively. The sound and pixel loops used to be the weak spot, at 14% of native with FrostJIT 1.5.4. It isn't a real game: it says nothing about FPS.
 
-Built for Android, in Bifrost 2.7.0 and in Waydroid (Android 13, `libndk_translation`), on December 30. The native build ran inside Waydroid, and each
-time is the median of five runs:
+Built for Android, in Bifrost 2.8.1 and in Waydroid (Android 13, `libndk_translation`), on [January 1, 2027](../archive/perf/android-waydroid-2027-01-01.md#the-made-up-game). The native build ran inside
+Waydroid, and each time is the median of five runs:
 
 | Part | Native x86-64 | Bifrost | Waydroid | Bifrost's share of native | Waydroid's |
 |---|---:|---:|---:|---:|---:|
-| Objects | 35.1 | 76.5 | 88.1 | 46% | 40% |
-| Collisions | 145.6 | 343.4 | 376.3 | 42% | 39% |
-| Animation | 32.3 | 75.7 | 78.5 | 43% | 41% |
-| Script | 56.7 | 100.1 | 149.2 | 57% | 38% |
-| Draw list | 66.8 | 125.1 | 139.4 | 53% | 48% |
-| Sound and pixels | 17.5 | 32.8 | 318.7 | 53% | 5% |
-| **Whole frame** | **353.5** | **753.4** | **1,150.7** | **47%** | **31%** |
+| Objects | 34.2 | 75.1 | 85.4 | 46% | 40% |
+| Collisions | 141.6 | 332.3 | 362.8 | 43% | 39% |
+| Animation | 31.6 | 73.8 | 76.6 | 43% | 41% |
+| Script | 54.4 | 102.9 | 145.6 | 53% | 37% |
+| Draw list | 64.8 | 120.0 | 135.4 | 54% | 48% |
+| Sound and pixels | 16.8 | 32.3 | 309.7 | 52% | 5% |
+| **Whole frame** | **343.3** | **738.1** | **1,114.6** | **47%** | **31%** |
 
-Bifrost is 53% faster over the whole frame and ahead in every part, most in the hot loops (9.7 times) and the script (1.5 times). With 2.6.0 the lead was
-34%, and the hot loops took 127.4. The first frame took 2.4 ms against 4.0. With regions on, the whole frame took 759.0. The two use different loaders and
+Bifrost is 51% faster over the whole frame and ahead in every part, most in the hot loops (9.6 times) and the script (1.4 times). With 2.7.0 the lead was
+53%, and with 2.6.0 34%. The first frame took 2.1 ms against 4.0. With regions on, the whole frame took 725.6. The two use different loaders and
 Bionic libraries, NDK r30 built the programs at `-O2`, and Bifrost's disk cache was off.
 
 To run it: `make cross SRC=Tests/Apps/bench_game.c OUT=Tests/Apps/bench_game.elf`, then `Scripts/Bench/run_benchmarks.py --bench game`. That builds
