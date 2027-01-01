@@ -94,10 +94,21 @@ by its own window ID, converts mouse coordinates to pixels and preserves
 modifier state. The left mouse button is a finger that follows the cursor;
 the right button is a second finger held where it was pressed (steer and
 boost at once). Touchscreen fingers keep separate keys, and SDL's synthetic
-mouse events for touches are ignored. The SDL3 adapter also turns desktop
-scrolling into the two-finger gestures a touch app expects (`WheelGestures`):
-the mouse wheel and a trackpad pinch zoom around the cursor, Shift+wheel or a
-horizontal scroll pans, and a held middle button drags both fingers with the
+mouse events for touches are ignored.
+
+What the mouse wheel does is the `wheel` setting (`BIFROST_ANDROID_WHEEL`).
+`scroll` sends a `BIFROST_WINDOW_SCROLL` event (append-only: type 9, with
+`scroll_x` and `scroll_y`), which the app gets as `ACTION_SCROLL` of a mouse.
+`zoom` is the two-finger gesture below, and `drag` moves one finger with
+60 px at 720p for each notch. Unset or `auto`, it scrolls in an app that the
+managed launcher says is no game (`appCategory` or `isGame`) and zooms
+elsewhere, native activities included. Ctrl zooms where the wheel scrolls or
+drags, and scrolls where it zooms.
+
+The SDL3 adapter also turns desktop
+input into the two-finger gestures a touch app expects (`WheelGestures`):
+a zooming wheel and a trackpad pinch zoom around the cursor, Shift+wheel or a
+horizontal scroll then pans, and a held middle button drags both fingers with the
 cursor. These are two synthetic fingers (keys `0x7ffffff0`/`0x7ffffff1`) that
 go down together, move and lift together once the wheel has been quiet for
 160 ms, so nothing stays pressed; a zoom that runs out of room on the surface

@@ -1055,6 +1055,7 @@ public:
 #if defined(BIFROST_USE_SDL3)
   BenchmarkKey take_benchmark_key() override { return std::exchange(benchmark_key_, kNoBenchmarkKey); }
   bool take_overlay_key() override { return std::exchange(overlay_key_, false); }
+  void set_wheel_scrolls(bool scrolls) override { wheel_scrolls_ = scrolls; }
 #endif
   int set_fixed_size(int32_t w, int32_t h) override {
 #if defined(BIFROST_USE_SDL3)
@@ -1265,6 +1266,9 @@ public:
     run_in_background_ = background && !std::strcmp(background, "1");
     resolution_ = panel_resolution::parse(std::getenv("BIFROST_ANDROID_RESOLUTION"));
     // Gamepads are optional: SDL reports the connected ones as added events.
+    const char *wheel = std::getenv("BIFROST_ANDROID_WHEEL");
+    const std::string_view wheel_name = wheel ? wheel : "";
+    wheel_ = wheel_name == "scroll" ? Wheel::Scroll : wheel_name == "zoom" ? Wheel::Zoom : wheel_name == "drag" ? Wheel::Drag : Wheel::Auto;
     gamepads_ready_ = sdl_.InitSubSystem(SDL_INIT_GAMEPAD);
     if (!gamepads_ready_) std::fprintf(stderr, "[android-window] no gamepads: %s\n", sdl_.GetError());
     dark_ = sdl_.GetSystemTheme() == SDL_SYSTEM_THEME_DARK;
@@ -1537,7 +1541,7 @@ public:
 #if defined(BIFROST_USE_SDL3)
     if (!window_) return 0;
     gesture_out_.clear();
-    gestures_.idle(static_cast<uint64_t>(monotonic_ms()), gesture_out_);
+    gestures_.tick(static_cast<uint64_t>(monotonic_ms()), gesture_out_);
     pending_.insert(pending_.end(), gesture_out_.begin(), gesture_out_.end());
     tick_cursor(monotonic_ms());
     // Synthetic fingers of a wheel gesture go out in order, ahead of the event that came after them.
@@ -2103,8 +2107,8 @@ private:
     event.time_ms = time_ms;
     pending_.push_back(event);
   }
-  // Mouse wheel, trackpad pinch and middle-button drag as two-finger touch gestures (WheelGestures), queued in
-  // pending_. True when the event was used up here; a button press only lifts the fingers and goes on.
+  // Trackpad pinch and middle-button drag as two-finger touch gestures (WheelGestures), and the mouse wheel as a scroll, a
+  // two-finger zoom or a one-finger drag (wheel_now), queued in pending_. True when the event was used up here; a button press only lifts the fingers and goes on.
   bool gesture_event(const SDL_Event &e, SDL_WindowID id, int64_t time_ms) {
     const uint64_t now = static_cast<uint64_t>(time_ms);
     gesture_out_.clear();
@@ -2143,6 +2147,8 @@ private:
     case SDL_EVENT_MOUSE_MOTION:
       if (e.motion.windowID != id || e.motion.which == SDL_TOUCH_MOUSEID) return false;
       if (view(e.motion.x, e.motion.y, ax, ay)) { cursor_x_ = ax; cursor_y_ = ay; }
+      // A hand on the wheel also moves the mouse a little: the dragging finger stays where it is, and the app hears of neither.
+      if (gestures_.swiping()) return true;
       if (!gestures_.dragging()) return false;
       if (!(e.motion.state & SDL_BUTTON_MMASK)) gestures_.drag_end(now, gesture_out_);  // released elsewhere
       else gestures_.drag_move(cursor_x_, cursor_y_, now, gesture_out_);
@@ -2155,7 +2161,26 @@ private:
       cursor_x_ = ax; cursor_y_ = ay;
       const float flip = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;  // up is positive
       const float dx = e.wheel.x * flip, dy = e.wheel.y * flip;
-      const bool shift = (sdl_.GetModState() & SDL_KMOD_SHIFT) != 0;
+      const SDL_Keymod keys = sdl_.GetModState();
+      const bool shift = (keys & SDL_KMOD_SHIFT) != 0;
+      const Wheel wheel = wheel_now(keys & SDL_KMOD_CTRL);
+      if (wheel != Wheel::Zoom) {
+        // With Shift a notch down goes to the right.
+        const float across = shift && dx == 0 ? -dy : dx, along = shift && dx == 0 ? 0 : dy;
+        if (across == 0 && along == 0) return true;
+        if (wheel == Wheel::Drag) {
+          gestures_.swipe(across, along, ax, ay, now, gesture_out_);
+          return queue_and_return(true);
+        }
+        gestures_.cancel(now, gesture_out_);  // no finger is down during a scroll, so it can't become a tap
+        AndroidWindowEvent scroll{};
+        scroll.type = BIFROST_WINDOW_SCROLL;
+        scroll.time_ms = time_ms;
+        scroll.x = ax; scroll.y = ay;
+        scroll.scroll_x = across; scroll.scroll_y = along;
+        gesture_out_.push_back(scroll);
+        return queue_and_return(true);
+      }
       if (shift || std::fabs(dx) > std::fabs(dy)) {
         const float step = gestures_.scroll_step();
         gestures_.pan(-dx * step, dy * step, ax, ay, now, gesture_out_);
@@ -2382,6 +2407,15 @@ private:
   static constexpr const char *kClipboardImage = "image/png";
   bool clipboard_image_ = false;  // poll_clipboard found another program's picture; clipboard_image_offered tells it once
   bool clipboard_own_ = false;    // the clipboard still holds the picture set_clipboard_image put there
+  // What the mouse wheel does (BIFROST_ANDROID_WHEEL). Auto scrolls where the app asked for it (set_wheel_scrolls: one that is no game)
+  // and zooms elsewhere. Ctrl does the other one.
+  enum class Wheel { Auto, Scroll, Zoom, Drag };
+  Wheel wheel_ = Wheel::Auto;
+  bool wheel_scrolls_ = false;
+  Wheel wheel_now(bool other) const {
+    const Wheel wheel = wheel_ == Wheel::Auto ? wheel_scrolls_ ? Wheel::Scroll : Wheel::Zoom : wheel_;
+    return !other ? wheel : wheel == Wheel::Zoom ? Wheel::Scroll : Wheel::Zoom;
+  }
   // Wheel, pinch and middle-drag gestures: their synthetic fingers wait in pending_ for the next polls.
   WheelGestures gestures_;
   std::deque<AndroidWindowEvent> pending_;

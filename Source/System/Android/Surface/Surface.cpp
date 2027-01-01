@@ -160,6 +160,7 @@ int AndroidSurfaceManager::set_cursor(int cursor) {
     return window_backend_->set_cursor(cursor);
 }
 
+void AndroidSurfaceManager::set_wheel_scrolls(bool scrolls) { window_backend_->set_wheel_scrolls(scrolls); }
 int AndroidSurfaceManager::set_awake(int reason) {
     return window_backend_->set_awake(reason);
 }
@@ -1048,6 +1049,7 @@ static constexpr int32_t ACT_CANCEL     = 3;
 static constexpr int32_t ACT_POINTER_DOWN = 5;
 static constexpr int32_t ACT_POINTER_UP   = 6;
 static constexpr int32_t ACT_HOVER_MOVE = 7;
+static constexpr int32_t ACT_SCROLL     = 8;
 static constexpr int32_t ACT_POINTER_INDEX_SHIFT = 8;
 static constexpr int32_t SRC_KEYBOARD    = 0x00000301;
 static constexpr int32_t SRC_TOUCHSCREEN = 0x00001002;
@@ -1286,6 +1288,11 @@ float AndroidSurfaceManager::motion_axis_value(uint64_t h, int axis,
     case 3: return motion_size(h, idx);
     case 4: return motion_touch_major(h, idx);
     case 5: return motion_touch_minor(h, idx);
+    case 9: case 10: {  // AMOTION_EVENT_AXIS_VSCROLL, AXIS_HSCROLL
+        std::lock_guard<std::mutex> lk(mu_);
+        const InputEvent* ev = find_event(h);
+        return !ev || ev->type != IE_TYPE_MOTION ? 0 : axis == 9 ? ev->scroll_y : ev->scroll_x;
+    }
     default: return 0;
     }
 }
@@ -1366,6 +1373,21 @@ void AndroidSurfaceManager::translate_window_event_(const AndroidWindowEvent& e)
         if (int error = handle_host_resize(e.width, e.height))
             std::fprintf(stderr, "[android] window backend %s resize failed (%d)\n",
                          window_backend_->name(), error);
+        return;
+    }
+    if (e.type == BIFROST_WINDOW_SCROLL) {
+        InputEvent scroll{};
+        scroll.type = IE_TYPE_MOTION;
+        scroll.source = SRC_MOUSE;
+        scroll.action = ACT_SCROLL;
+        scroll.down_time_ns = scroll.event_time_ns = e.time_ms * 1000000;
+        scroll.pointer_count = 1;
+        scroll.pointers[0] = TouchPointer{e.x, e.y, 0.0f, 1.0f, 0};
+        scroll.scroll_x = e.scroll_x;
+        scroll.scroll_y = e.scroll_y;
+        std::lock_guard<std::mutex> lk(mu_);
+        if (pending_.size() >= 256) pending_.pop_front();
+        pending_.push_back(scroll);
         return;
     }
     InputEvent ev{};

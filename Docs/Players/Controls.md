@@ -43,6 +43,13 @@ to turn anything on. If you don't like it, look for a vibration switch in the ga
 If you feel nothing, the game may not use vibration, or it may be off in the game. The controller also stays still while another
 window has the focus.
 
+## Scroll and zoom with the mouse wheel
+
+The wheel **scrolls in apps**, such as a browser, and **zooms in games**. Hold **Ctrl** for the other one, and **Shift** to go sideways.
+
+To change it for one app, open its **Settings** in Asgard and set **Mouse wheel**. If a game's lists ignore the wheel, try
+**Drags one finger**.
+
 ## Fix the picture
 
 Press **F11** in the game to enter or leave fullscreen. For other changes, open the game's **Settings**

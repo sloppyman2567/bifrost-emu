@@ -262,6 +262,7 @@ public:
     int set_cursor(int cursor);
     // Whether the desktop's screen must stay on (a BIFROST_WINDOW_AWAKE_* reason), sent when it changes.
     int set_awake(int reason);
+    void set_wheel_scrolls(bool scrolls);
 
     // ── NativeActivity lifecycle (v2) ──────────────────────────────────
     // ANativeActivityCallbacks slots (MODERN NDK layout — the first five
@@ -438,6 +439,7 @@ public:
         char text[BIFROST_WINDOW_TEXT_MAX + 1] = {};
         // Joystick motion: the gamepad's axes (BIFROST_GAMEPAD_AXIS_* slots).
         float axes[BIFROST_GAMEPAD_AXIS_COUNT] = {};
+        float scroll_x = 0, scroll_y = 0;  // a mouse wheel's ACTION_SCROLL
         GamepadInfo gamepad;  // EVENT_TYPE_DEVICE: action 1 added / 0 removed; the name is the text payload
     };
     // Private (not an AINPUT_EVENT_TYPE_*): only the managed launcher starts text

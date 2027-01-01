@@ -24,7 +24,7 @@ import android_gamepad
 import android_paths
 import android_updates
 from android_package import PACKAGE, ROOT
-from android_settings import (BACK_KEYS, DEVICE_PROPERTIES, DISK_CACHE_LIMIT, DISK_CACHE_LIMITS, disk_cache_folder, disk_cache_used, ENTER_KEYS, GPU_NAMES, GRAPHICS_APIS, GRAPHICS_CARDS, JIT_CARRIES, JIT_DISK_CACHE_SIZES, JIT_DISK_CACHES, JIT_QUICK_STARTS, JIT_REGIONS, NETWORKS, PHONES, RESOLUTIONS, ROTATIONS, FRAME_RATES, STATS_MODES, WINDOW_MODES,
+from android_settings import (BACK_KEYS, DEVICE_PROPERTIES, DISK_CACHE_LIMIT, DISK_CACHE_LIMITS, disk_cache_folder, disk_cache_used, ENTER_KEYS, GPU_NAMES, GRAPHICS_APIS, GRAPHICS_CARDS, JIT_CARRIES, JIT_DISK_CACHE_SIZES, JIT_DISK_CACHES, JIT_QUICK_STARTS, JIT_REGIONS, NETWORKS, PHONES, RESOLUTIONS, ROTATIONS, FRAME_RATES, STATS_MODES, WHEELS, WINDOW_MODES,
                               CONTROLLERS, NOTIFICATIONS,
                               device_facts, load as load_settings, save as save_settings)
 from android_processes import media_destinations, shared_folder
@@ -782,6 +782,11 @@ def settings_dialog(window, app, settings):
             for name, text in ENTER_KEYS: self.enter.addItem(text, name)
             self.enter.setCurrentIndex(max(0, self.enter.findData(settings.get("enter_key", "enter"))))
             form.addRow("Enter key", self.enter)
+            self.wheel = Choice()
+            for name, text in WHEELS: self.wheel.addItem(text, name)
+            self.wheel.setCurrentIndex(max(0, self.wheel.findData(settings.get("wheel", "auto"))))
+            self.wheel.setToolTip("Hold Ctrl for the other one: zoom where the wheel scrolls, scroll where it zooms. Drags one finger is for games whose lists ignore the wheel")
+            form.addRow("Mouse wheel", self.wheel)
             self.stats = QCheckBox("Show FPS, load and temperatures while the app runs")
             self.stats.setChecked(settings.get("window_stats", False)); form.addRow("Window stats", self.stats)
             self.stats_mode = Choice()
@@ -991,7 +996,7 @@ def settings_dialog(window, app, settings):
             benchmarks = Page(self.benchmark_page(dim)); tabs.addTab(benchmarks, "Benchmarks")
             # Read when it is first looked at: every file holds all of its frames.
             tabs.currentChanged.connect(lambda index: self.load_benchmarks() if tabs.widget(index) is benchmarks and not self.benchmark.count() else None)
-            self.choices = {"window_stats_mode": self.stats_mode, "back_key": self.back, "enter_key": self.enter,
+            self.choices = {"window_stats_mode": self.stats_mode, "back_key": self.back, "enter_key": self.enter, "wheel": self.wheel,
                             "jit_disk_cache": self.disk_cache, "jit_disk_cache_mb": self.disk_cache_mb, "jit_carry": self.carry, "jit_regions": self.regions,
                             "jit_quick_start": self.quick_start, "network": self.network,
                             "window_mode": self.window_mode, "resolution": self.resolution,
@@ -1012,7 +1017,7 @@ def settings_dialog(window, app, settings):
             for button in buttons.buttons(): button.setIcon(QIcon())
             buttons.accepted.connect(self.accept); buttons.rejected.connect(self.reject); layout.addWidget(buttons)
             self.initial = (self.stats.isChecked(), self.stats_mode.currentData(), self.back.currentData(),
-                            self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(), self.regions.currentData(),
+                            self.enter.currentData(), self.wheel.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(), self.regions.currentData(),
                             self.quick_start.currentData(), self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                             self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
                             self.clipboard.isChecked(), self.background.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked(),
@@ -1105,7 +1110,7 @@ def settings_dialog(window, app, settings):
                 "General": [
                     choice("Window", self.window_mode), choice("Frame rate", self.frame_rate),
                     choice("Resolution", self.resolution), choice("Rotation", self.rotation), choice("Controller", self.controller),
-                    choice("Back key", self.back), choice("Enter key", self.enter),
+                    choice("Back key", self.back), choice("Enter key", self.enter), choice("Mouse wheel", self.wheel),
                     toggle("Show FPS, load and temperatures", self.stats), choice("Stats layout", self.stats_mode),
                     choice("Network", self.network), toggle("Share the clipboard with the desktop", self.clipboard),
                     toggle("Keep running in the background", self.background),
@@ -1345,7 +1350,7 @@ def settings_dialog(window, app, settings):
         def reset_profile(self):
             self.settings = {}
             self.stats.setChecked(False); self.stats_mode.setCurrentIndex(self.stats_mode.findData("normal"))
-            self.back.setCurrentIndex(0); self.enter.setCurrentIndex(0); self.disk_cache.setCurrentIndex(0)
+            self.back.setCurrentIndex(0); self.enter.setCurrentIndex(0); self.wheel.setCurrentIndex(0); self.disk_cache.setCurrentIndex(0)
             self.disk_cache_mb.setCurrentIndex(0); self.carry.setCurrentIndex(0); self.regions.setCurrentIndex(0); self.quick_start.setCurrentIndex(0); self.network.setCurrentIndex(0); self.window_mode.setCurrentIndex(0)
             self.resolution.setCurrentIndex(0); self.rotation.setCurrentIndex(0); self.controller.setCurrentIndex(0); self.frame_rate.setCurrentIndex(0)
             self.menu.setChecked(self.menu_default); self.clipboard.setChecked(True); self.background.setChecked(False); self.google.setChecked(self.google_default)
@@ -1358,7 +1363,7 @@ def settings_dialog(window, app, settings):
                 elif key == "run_in_background": self.background.setChecked(value)
                 elif key == "google_account": self.google.setChecked(value)
             self.initial = (self.stats.isChecked(), self.stats_mode.currentData(), self.back.currentData(),
-                            self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(), self.regions.currentData(),
+                            self.enter.currentData(), self.wheel.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(), self.regions.currentData(),
                             self.quick_start.currentData(), self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                             self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
                             self.clipboard.isChecked(), self.background.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked(),
@@ -1369,11 +1374,11 @@ def settings_dialog(window, app, settings):
 
         def result_settings(self):
             result = {k: v for k, v in self.settings.items() if not android_settings.property_name(k)}
-            for key, value, initial in zip(("window_stats", "window_stats_mode", "back_key", "enter_key", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry", "jit_regions",
+            for key, value, initial in zip(("window_stats", "window_stats_mode", "back_key", "enter_key", "wheel", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry", "jit_regions",
                      "jit_quick_start", "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "clipboard", "run_in_background", "notifications",
                      "menu_entry", "google_account", "graphics_card", "graphics_api", "phone"),
                     (self.stats.isChecked(), self.stats_mode.currentData(), self.back.currentData(),
-                     self.enter.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(), self.regions.currentData(),
+                     self.enter.currentData(), self.wheel.currentData(), self.disk_cache.currentData(), self.disk_cache_mb.currentData(), self.carry.currentData(), self.regions.currentData(),
                      self.quick_start.currentData(), self.network.currentData(), self.window_mode.currentData(), self.resolution.currentData(),
                      self.rotation.currentData(), self.controller.currentData(), self.frame_rate.currentData(),
                      self.clipboard.isChecked(), self.background.isChecked(), self.notifications.currentData(), self.menu.isChecked(), self.google.isChecked(),

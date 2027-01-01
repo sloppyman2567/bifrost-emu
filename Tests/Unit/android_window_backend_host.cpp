@@ -650,6 +650,28 @@ int main() {
     local.pump_host_events(nullptr);
     CHECK(next() == 111 && next() == -1);
   }
+  // A mouse wheel reaches apps as a generic motion event: ACTION_SCROLL of SOURCE_MOUSE at the cursor, with its axes.
+  auto wheel = std::make_shared<State>();
+  {
+    frost::AndroidSurfaceManager local(std::make_unique<TestBackend>(wheel));
+    CHECK(local.open_host_window());
+    const uint64_t queue = frost::AndroidSurfaceManager::kQueueBase | 1;
+    frost::AndroidWindowEvent scroll{};
+    scroll.type = BIFROST_WINDOW_SCROLL;
+    scroll.time_ms = 1234;
+    scroll.x = 111; scroll.y = 222;
+    scroll.scroll_x = -1.5f; scroll.scroll_y = 2.0f;
+    wheel->events.push_back(scroll);
+    local.pump_host_events(nullptr);
+    uint64_t handle = 0;
+    CHECK(local.queue_get_event(queue, &handle, true) == 0);
+    CHECK(local.event_type(handle) == 2 && local.event_source(handle) == 0x2002);
+    CHECK(local.motion_action(handle) == 8 && local.motion_pointer_count(handle) == 1 && local.motion_pointer_id(handle, 0) == 0);
+    CHECK(local.motion_x(handle, 0) == 111 && local.motion_y(handle, 0) == 222);
+    CHECK(local.motion_axis_value(handle, 10, 0) == -1.5f && local.motion_axis_value(handle, 9, 0) == 2.0f);
+    CHECK(local.motion_down_time(handle) == 1234000000 && local.motion_event_time(handle) == 1234000000);
+    local.queue_finish_event(queue, handle);
+  }
   // The desktop clipboard: new text reaches the app once, its copies reach the desktop, and its clear takes back only
   // what it put there itself.
   auto clip = std::make_shared<State>();

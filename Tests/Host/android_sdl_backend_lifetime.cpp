@@ -192,6 +192,26 @@ int main() {
   CHECK(step(kA, 1, 680, 660));
   CHECK(first->poll(event) == 1 && event.pointer_id == 0 && event.action == 0);
   CHECK(next("gesture-left-up") == 1 && event.action == 1);
+  // An app that scrolls with the wheel gets the step itself and no finger; Shift sends it sideways, Ctrl zooms. In a game Ctrl scrolls.
+  const auto scrolls = [&](const char *mode, float across, float along) {
+    return next(mode) == 1 && event.type == BIFROST_WINDOW_SCROLL && near(event.scroll_x, across) && near(event.scroll_y, along) &&
+           near(event.x, 800) && near(event.y, 600) && first->poll(event) == 0;
+  };
+  setenv("BIFROST_TEST_SDL_CTRL", "1", 1);
+  CHECK(scrolls("gesture-wheel-ctrl:2", 0, 2));
+  unsetenv("BIFROST_TEST_SDL_CTRL");
+  first->set_wheel_scrolls(true);
+  CHECK(scrolls("gesture-wheel-app:-1", 0, -1) && scrolls("gesture-wheel-app-flipped:1", 0, -1));
+  setenv("BIFROST_TEST_SDL_SHIFT", "1", 1);
+  CHECK(scrolls("gesture-wheel-app-shift:-1", 1, 0));
+  unsetenv("BIFROST_TEST_SDL_SHIFT");
+  setenv("BIFROST_TEST_SDL_CTRL", "1", 1);
+  CHECK(next("gesture-wheel-app-ctrl:1") == 1 && event.pointer_id == kA && event.action == 0);
+  CHECK(next("gesture-left-down") == 1);
+  while (event.pointer_id != 0) CHECK(first->poll(event) == 1);
+  CHECK(next("gesture-left-up") == 1 && event.action == 1);
+  unsetenv("BIFROST_TEST_SDL_CTRL");
+  first->set_wheel_scrolls(false);
   // A held middle button drags both fingers with the cursor (hover moves are not reported while it does).
   CHECK(next("gesture-middle-down") == 1 && event.pointer_id == kA && event.action == 0);
   CHECK(step(kB, 0, 920, 600));

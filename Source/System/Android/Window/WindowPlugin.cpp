@@ -192,7 +192,9 @@ public:
       const bool bad_gamepad = event.type == BIFROST_WINDOW_GAMEPAD && !api_.poll_gamepad;
       const bool bad_visibility = event.type == BIFROST_WINDOW_VISIBILITY && (event.action < 0 || event.action > 1);
       const bool bad_theme = event.type == BIFROST_WINDOW_THEME && (event.action < 0 || event.action > 1);
-      if (event.type < BIFROST_WINDOW_CLOSE || event.type > BIFROST_WINDOW_THEME ||
+      const bool bad_scroll = event.type == BIFROST_WINDOW_SCROLL && (!std::isfinite(event.x) || !std::isfinite(event.y) ||
+          !std::isfinite(event.scroll_x) || !std::isfinite(event.scroll_y));
+      if (event.type < BIFROST_WINDOW_CLOSE || event.type > BIFROST_WINDOW_SCROLL || bad_scroll ||
           event.time_ms < 0 || bad_key || bad_pointer || bad_text || bad_gamepad || bad_visibility || bad_theme ||
           (event.type == BIFROST_WINDOW_RESIZE && (event.width <= 0 || event.height <= 0))) {
         event = {};

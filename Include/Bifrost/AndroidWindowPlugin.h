@@ -29,7 +29,10 @@ enum bifrost_android_window_event_type {
     BIFROST_WINDOW_VISIBILITY = 7,
     /* The desktop's colour scheme changed: action 1 dark, 0 light. Sent only when it changes (a host that cannot tell
      * sends nothing); the scheme at the start comes from the backend's system_theme(), not from an event. */
-    BIFROST_WINDOW_THEME = 8
+    BIFROST_WINDOW_THEME = 8,
+    /* A mouse wheel step for an app that scrolls with it (ACTION_SCROLL): the cursor in x and y, the step in scroll_x and
+     * scroll_y (AXIS_HSCROLL and AXIS_VSCROLL: one notch is 1, right and up are positive). */
+    BIFROST_WINDOW_SCROLL = 9
 };
 enum bifrost_android_window_text_kind {
     BIFROST_WINDOW_TEXT_COMMIT = 1,   /* text the editor keeps (replaces any composition) */
@@ -105,6 +108,7 @@ typedef struct bifrost_android_window_event_v2 {
     int32_t action, key_code, scan_code, meta_state, repeat_count, pointer_id;
     float x, y, pressure;
     int64_t time_ms;
+    float scroll_x, scroll_y; /* BIFROST_WINDOW_SCROLL */
 } bifrost_android_window_event_v2;
 typedef struct bifrost_android_window_plugin_v2 {
     uint32_t abi_version, struct_size; /* Append-only within v2. */

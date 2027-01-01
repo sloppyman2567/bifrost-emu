@@ -13,6 +13,8 @@ BACK_KEYS = (("escape", "Esc"), ("backspace", "Backspace"), ("delete", "Delete")
 # Names accepted by [android] enter_key / BIFROST_ANDROID_ENTER_KEY: what Enter sends outside a text field, for games
 # that draw their own cursor.
 ENTER_KEYS = (("enter", "Enter"), ("dpad_center", "D-pad centre"), ("button_a", "Gamepad A"))
+# What the mouse wheel does (BIFROST_ANDROID_WHEEL). Ctrl does the other one of scroll and zoom.
+WHEELS = (("auto", "Scrolls in apps, zooms in games"), ("scroll", "Scrolls"), ("zoom", "Zooms"), ("drag", "Drags one finger"))
 # Reuse of JIT translations across launches (BIFROST_JIT_DISK_CACHE); default follows [jit] disk_cache.
 JIT_DISK_CACHES = (("default", "Default (off)"), ("on", "On"), ("off", "Off"),
                    ("verify", "Verify against fresh compiles (slow)"))
@@ -94,6 +96,7 @@ CHOICES = {"bionic_time": ("stock", "inverse-v1"),
            "window_stats_mode": tuple(name for name, _ in STATS_MODES),
            "back_key": tuple(name for name, _ in BACK_KEYS),
            "enter_key": tuple(name for name, _ in ENTER_KEYS),
+           "wheel": tuple(name for name, _ in WHEELS),
            "jit_disk_cache": tuple(name for name, _ in JIT_DISK_CACHES),
            "jit_disk_cache_mb": tuple(name for name, _ in JIT_DISK_CACHE_SIZES),
            "jit_carry": tuple(name for name, _ in JIT_CARRIES), "jit_regions": tuple(name for name, _ in JIT_REGIONS),
@@ -107,7 +110,7 @@ CHOICES = {"bionic_time": ("stock", "inverse-v1"),
            "graphics_api": tuple(name for name, _ in GRAPHICS_APIS),
            "graphics_card": tuple(name for name, _ in GRAPHICS_CARDS),
            "phone": tuple(name for name, _ in PHONES)}
-KEYS = ("window_stats", "window_stats_mode", "back_key", "enter_key", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry", "jit_regions",
+KEYS = ("window_stats", "window_stats_mode", "back_key", "enter_key", "wheel", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry", "jit_regions",
         "jit_quick_start", "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "graphics_card", "graphics_api", "amd_etc2", "phone", "gpu_name", "clipboard",
         "run_in_background", "notifications", "menu_entry", "google_account", "bionic_time")
 # Settings that are on or off. amd_etc2 is on by default: Bifrost decodes ETC2 textures and leaves AMD out of the
@@ -288,6 +291,8 @@ def launch_changes(settings):
         env["BIFROST_ANDROID_BACK_KEY"] = settings["back_key"]
     if "enter_key" in settings:
         env["BIFROST_ANDROID_ENTER_KEY"] = settings["enter_key"]
+    if settings.get("wheel", "auto") != "auto":
+        env["BIFROST_ANDROID_WHEEL"] = settings["wheel"]
     if settings.get("jit_disk_cache") in JIT_DISK_CACHE_VALUES:
         env["BIFROST_JIT_DISK_CACHE"] = JIT_DISK_CACHE_VALUES[settings["jit_disk_cache"]]
     if settings.get("jit_disk_cache_mb", "default") != "default":

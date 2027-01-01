@@ -127,6 +127,8 @@ public:
   virtual int set_cursor(int) { return -ENOTSUP; }
   // Keep the desktop's screen on, a BIFROST_WINDOW_AWAKE_* reason. Display thread. A new window lets it turn off.
   virtual int set_awake(int) { return -ENOTSUP; }
+  // Whether the mouse wheel scrolls (BIFROST_WINDOW_SCROLL) where the user chose nothing; else it zooms with two fingers.
+  virtual void set_wheel_scrolls(bool) {}
   // The desktop clipboard's plain text, only while the window has keyboard focus. poll_clipboard answers 1 with the text
   // once after it may have changed (focus gained, or another client set it), 0 otherwise; text over
   // BIFROST_WINDOW_CLIPBOARD_MAX is not reported. set_clipboard replaces it (empty clears), -EACCES without focus.

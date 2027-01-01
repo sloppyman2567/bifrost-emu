@@ -172,6 +172,13 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
                                 uint32_t bits; std::memcpy(&bits, &axes[i], sizeof(bits));
                                 data[20 + i] = bits;
                             }
+                        // A mouse wheel's step: across in word 28, along in 29 (AXIS_HSCROLL, AXIS_VSCROLL).
+                        const float scroll[] = {manager.motion_axis_value(event, 10, 0), manager.motion_axis_value(event, 9, 0)};
+                        if (data[4] == 8 && count == 1)
+                            for (unsigned i = 0; i < 2; ++i) {
+                                uint32_t bits; std::memcpy(&bits, &scroll[i], sizeof(bits));
+                                data[28 + i] = bits;
+                            }
                     }
                     manager.queue_finish_event(manager.input_queue_handle(), event);
                 }
@@ -489,6 +496,10 @@ int64_t syscall_android_launcher(Emulator& emu, CPU& cpu, uint64_t num) {
             else if (cpu.regs[0] == 43) { // Managed display: keep the desktop's screen on, a BIFROST_WINDOW_AWAKE_* reason.
                 if (cpu.regs[1] > INT32_MAX) ret_host(-EINVAL);
                 else ret_host(manager.set_awake(static_cast<int>(cpu.regs[1])));
+            }
+            else if (cpu.regs[0] == 44) { // Managed window: whether the app takes the mouse wheel as a scroll (x1).
+                manager.set_wheel_scrolls(cpu.regs[1] != 0);
+                ret_host(0);
             }
             else if (cpu.regs[0] == 25) { // Acquired YUV_420_888 image: convert the visible region to ARGB and present it.
                 try {

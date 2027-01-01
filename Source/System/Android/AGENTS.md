@@ -435,7 +435,8 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   and Select held with a click of the right stick is the benchmark key (`take_benchmark_key`, as F9). Turning the cursor on releases A and X and centres the stick and triggers for the game. Its events are a mouse's
   (`kMouseFinger`, `kMouseSecondFinger`) in app pixels, and they hide the desktop pointer like any pad use
   (`pad_hides_pointer`). Run `make test-android-pad-cursor` and `make test-android-sdl-backend`.
-- Wheel, trackpad pinch and middle-drag input become synthetic two-finger gestures in `Window/WheelGestures`
+- The mouse wheel scrolls, zooms or drags (`wheel_now` in the SDL3 backend; `ManagedLauncher.isGame` picks for `auto` through op 44). A scroll is
+  `BIFROST_WINDOW_SCROLL`, op 3's words 28 and 29, and never a touch. A zooming wheel, trackpad pinch and middle-drag input become synthetic two-finger gestures in `Window/WheelGestures`
   (SDL-free; the SDL3 backend queues its events ahead of newer ones). Fingers never stay down: they lift on idle,
   button press, focus loss and close. Test with `make test-android-wheel-gestures` and
   `make test-android-sdl-backend` (the fake SDL3 in `Tests/Host/android_sdl3_fixture.c`).

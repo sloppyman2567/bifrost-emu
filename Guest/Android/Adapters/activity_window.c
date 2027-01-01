@@ -191,7 +191,7 @@ static void release_surface(void *window) {
 // ActivityProbe's JNI bridge to the managed-window ops of Bifrost's private
 // Android syscall 0x100E. Op 2 opens the host window and prepares this
 // thread's adapter looper; op 3 pumps host events and returns 55 words (up to
-// eight touch pointers, a joystick's axes in words 20..27, or a text or gamepad
+// eight touch pointers, a joystick's axes in words 20..27, a mouse wheel's step in 28 and 29, or a text or gamepad
 // device payload: kind or action in word 4, UTF-8 length in word 13, bytes from
 // word 14).
 
@@ -400,6 +400,11 @@ JNIEXPORT jint JNICALL Java_ManagedLauncher_shareClipboardImage(JNIEnv *env, jcl
 JNIEXPORT jint JNICALL Java_ManagedLauncher_setAwake(JNIEnv *env, jclass type, jint reason) {
     (void)env; (void)type;
     return (jint)bifrost_window(43, reason, 0);
+}
+// Whether the mouse wheel scrolls in this app rather than zooms (op 44).
+JNIEXPORT void JNICALL Java_ManagedLauncher_setWheelScrolls(JNIEnv *env, jclass type, jboolean scrolls) {
+    (void)env; (void)type;
+    bifrost_window(44, scrolls != JNI_FALSE, 0);
 }
 // The desktop's colour scheme: 2 dark, 1 light, 0 when the host cannot tell (op 27).
 JNIEXPORT jint JNICALL Java_ManagedLauncher_systemTheme(JNIEnv *env, jclass type) {

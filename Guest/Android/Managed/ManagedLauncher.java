@@ -156,13 +156,14 @@ public final class ManagedLauncher {
     private static final int AWAKE_NO = 0, AWAKE_GAME = 1, AWAKE_SCREEN_ON = 2;
     private static int awake = AWAKE_NO;  // what the desktop was last told
 
+    private static boolean isGame(ApplicationInfo app) {
+        return app.category == ApplicationInfo.CATEGORY_GAME || (app.flags & ApplicationInfo.FLAG_IS_GAME) != 0;
+    }
     // A phone turns its screen off when nobody touches it, unless an app keeps it on. The desktop does not see a gamepad as
     // somebody there, so a game keeps it on by itself; any other app does so when it asks for it, as for a video. None does in
     // the background, where Android too ignores a screen wake lock (PowerManagerService.setWakeLockDisabledStateLocked).
     private static void syncAwake() {
-        ApplicationInfo app = installed.applicationInfo;
-        boolean game = app.category == ApplicationInfo.CATEGORY_GAME || (app.flags & ApplicationInfo.FLAG_IS_GAME) != 0;
-        int now = activities.isBackground() ? AWAKE_NO : game ? AWAKE_GAME : windows.keepScreenOn() || power.screenOn() ? AWAKE_SCREEN_ON : AWAKE_NO;
+        int now = activities.isBackground() ? AWAKE_NO : isGame(installed.applicationInfo) ? AWAKE_GAME : windows.keepScreenOn() || power.screenOn() ? AWAKE_SCREEN_ON : AWAKE_NO;
         if (now == awake) return;
         awake = now;
         int error = setAwake(now);
@@ -231,6 +232,7 @@ public final class ManagedLauncher {
     private static boolean fixedWindowSize;
     private static int appliedOrientation = Integer.MIN_VALUE;
     private static native int displaySize(long[] size); // host display pixel width, height
+    private static native void setWheelScrolls(boolean scrolls); // what the mouse wheel does where the user chose nothing
     private static native long displayPeriod(); // display clock period in ns, negative errno without a window
     static native int audioConfig(long[] config); // also FrameworkNativeServices.AudioFlinger
     private static native int activeAudioOutputs();
@@ -851,6 +853,8 @@ public final class ManagedLauncher {
                 // Host events carry no signature to verify, and the host pointer cannot be captured.
                 case "verifyInputEvent": java.util.Objects.requireNonNull(a[0], "event"); return null;
                 case "requestPointerCapture": java.util.Objects.requireNonNull(a[0], "channel"); return null;
+                // ViewRootImpl asks for a shape after each mouse event. The host's cursor follows the hover events (FrameworkCursors).
+                case "setPointerIcon": return true;
                 // InputManagerService on devices without sensors: none can be enabled, and one listener per process may
                 // still register.
                 case "disableSensor": return null;
@@ -1728,6 +1732,8 @@ public final class ManagedLauncher {
             loadActivityLibrary();
             int error = openWindow(portrait ? 720 : 1280, portrait ? 1280 : 720);
             if (error != 0) throw new IllegalStateException("host window: " + error);
+            // Games are made for fingers, and few know a mouse wheel: there it zooms. Other apps scroll with it, as on Android.
+            setWheelScrolls(!isGame(app));
             // The display clock follows the display the window opened on, before the app reads the display or draws.
             FrameworkNativeServices.setDisplayPeriod(displayPeriod());
             long[] metrics = new long[3];
@@ -1977,7 +1983,8 @@ public final class ManagedLauncher {
             event.recycle();
         } else if (e[0] == 2) {  // AINPUT_EVENT_TYPE_MOTION
             // Pointer 0 is at words 14..18, pointer i > 0 at 15 + 5i: x, y,
-            // pressure, size, id.
+            // pressure, size, id. A mouse wheel's step is in words 28 and 29.
+            boolean scroll = e[4] == MotionEvent.ACTION_SCROLL;
             int count = (int) Math.max(1, Math.min(e[13], 8));
             MotionEvent.PointerProperties[] properties = new MotionEvent.PointerProperties[count];
             MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[count];
@@ -1985,18 +1992,22 @@ public final class ManagedLauncher {
                 int base = i == 0 ? 14 : 15 + 5 * i;
                 properties[i] = new MotionEvent.PointerProperties();
                 properties[i].id = (int) e[base + 4];
-                properties[i].toolType = MotionEvent.TOOL_TYPE_FINGER;
+                properties[i].toolType = scroll ? MotionEvent.TOOL_TYPE_MOUSE : MotionEvent.TOOL_TYPE_FINGER;
                 coords[i] = new MotionEvent.PointerCoords();
                 coords[i].x = Float.intBitsToFloat((int) e[base]);
                 coords[i].y = Float.intBitsToFloat((int) e[base + 1]);
                 coords[i].pressure = Float.intBitsToFloat((int) e[base + 2]);
                 coords[i].size = Float.intBitsToFloat((int) e[base + 3]);
+                if (scroll) {
+                    coords[i].setAxisValue(MotionEvent.AXIS_HSCROLL, Float.intBitsToFloat((int) e[28]));
+                    coords[i].setAxisValue(MotionEvent.AXIS_VSCROLL, Float.intBitsToFloat((int) e[29]));
+                }
             }
             MotionEvent event = MotionEvent.obtain(e[11] / ms, e[12] / ms, (int) e[4], count,
                     properties, coords, 0, 0, 1f, 1f, (int) e[6], 0, (int) e[5], 0);
             if ((e[5] & InputDevice.SOURCE_CLASS_POINTER) != 0) {
                 if (!windows.dispatchPointer(event)) {
-                    activity.dispatchTouchEvent(event);
+                    if (scroll) activity.dispatchGenericMotionEvent(event); else activity.dispatchTouchEvent(event);
                     if (event.getActionMasked() == MotionEvent.ACTION_HOVER_MOVE)
                         cursors.hover(activity.getWindow().peekDecorView(), event);
                 }

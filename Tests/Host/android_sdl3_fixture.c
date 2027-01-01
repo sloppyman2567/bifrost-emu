@@ -116,7 +116,9 @@ bool SDL_SetTextInputArea(SDL_Window *window, const SDL_Rect *rect, int cursor) 
 int SDL_PeepEvents(SDL_Event *events, int count, SDL_EventAction action, Uint32 min, Uint32 max) {
     (void)events; (void)count; (void)action; (void)min; (void)max; return 0;
 }
-SDL_Keymod SDL_GetModState(void) { return getenv("BIFROST_TEST_SDL_SHIFT") ? SDL_KMOD_LSHIFT : SDL_KMOD_NONE; }
+SDL_Keymod SDL_GetModState(void) {
+    return (getenv("BIFROST_TEST_SDL_SHIFT") ? SDL_KMOD_LSHIFT : SDL_KMOD_NONE) | (getenv("BIFROST_TEST_SDL_CTRL") ? SDL_KMOD_LCTRL : SDL_KMOD_NONE);
+}
 bool SDL_PushEvent(SDL_Event *event) { return event != NULL; }
 bool SDL_AddEventWatch(SDL_EventFilter filter, void *userdata) { (void)filter; (void)userdata; return true; }
 void SDL_RemoveEventWatch(SDL_EventFilter filter, void *userdata) { (void)filter; (void)userdata; }

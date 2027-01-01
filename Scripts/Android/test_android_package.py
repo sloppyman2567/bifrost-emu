@@ -520,6 +520,8 @@ class LauncherArgumentTests(unittest.TestCase):
                              (["--no-window-stats"], {"BIFROST_ANDROID_BACK_KEY": "f2", "BIFROST_ANDROID_OFFLINE": "1"}))
             self.assertEqual(launch_changes({"enter_key": "dpad_center"}),
                              ([], {"BIFROST_ANDROID_ENTER_KEY": "dpad_center"}))
+            self.assertEqual(launch_changes({"wheel": "drag"}), ([], {"BIFROST_ANDROID_WHEEL": "drag"}))
+            self.assertEqual(launch_changes({"wheel": "auto"}), ([], {}))
             for value, expected in (("on", "1"), ("off", "0"), ("verify", "verify")):
                 self.assertEqual(launch_changes({"jit_disk_cache": value}), ([], {"BIFROST_JIT_DISK_CACHE": expected}))
             self.assertEqual(launch_changes({"jit_disk_cache": "default", "jit_disk_cache_mb": "default"}), ([], {}))
@@ -2933,7 +2935,7 @@ class LauncherLibraryTests(unittest.TestCase):
         self.press(window, pads.DPAD_LEFT); self.press(window, pads.DPAD_LEFT); self.press(window, pads.DPAD_LEFT)
         self.assertEqual(dialog.back.currentIndex(), dialog.back.count() - 1)           # Left wraps round
         self.assertIn("‹", rows["Back key"].shown.text())
-        self.press(window, pads.DPAD_DOWN); self.press(window, pads.DPAD_DOWN); self.press(window, pads.DPAD_DOWN)
+        for _ in range(4): self.press(window, pads.DPAD_DOWN)
         self.assertEqual(self.row(), "Network")                                          # the dimmed "Stats layout" is skipped
         self.press(window, pads.DPAD_UP)
         self.assertEqual(self.row(), "Show FPS, load and temperatures")
@@ -7875,6 +7877,23 @@ class PackageTests(unittest.TestCase):
         if calls is None: return
         asked = [json.loads(line)["payload"]["data"] for line in calls.read_text().splitlines() if '"Inhibit"' in line]
         self.assertEqual(asked[:1], [["asgard-org.bifrost.fixture", reason]])
+
+    def test_managed_mouse_wheel_scrolls(self):
+        # A wheel step is a generic motion event of a mouse: a list moves, and no row is clicked.
+        state = self.work / "scroll-state"
+        bundle = self.work / "scroll.apkm"
+        with zipfile.ZipFile(bundle, "w") as archive:
+            archive.write(self.apk("scroll", managed="ManagedScroll"), "base.apk")
+            archive.write(self.split, "split.apk")
+        self.install(bundle, state)
+        status = package.launch("org.bifrost.fixture", state, ARGS.emu.resolve(), timeout=90)
+        text = (state / "org.bifrost.fixture/managed/last-run.log").read_text()
+        self.assertEqual(status, 0, text[-30000:])
+        self.assertNotRegex(text, r"FATAL EXCEPTION|AssertionError")
+        self.assertIn("MANAGED_SCROLL_GENERIC action=8 source=8194 tool=3 x=200.0 y=200.0 h=-2.0 v=-3.0", text)
+        scrolled = [int(value) for value in re.findall(r"MANAGED_SCROLL_Y (\d+)", text)]
+        self.assertTrue(scrolled and max(scrolled) > 0, text[-30000:])
+        self.assertNotIn("MANAGED_SCROLL_CLICK", text, "a wheel step became a click")
 
     def test_managed_view_window_and_surface_lifecycle(self):
         state = self.work / "views-state"
