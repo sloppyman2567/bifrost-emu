@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/prctl.h>
+#include <sys/ptrace.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -32,6 +33,25 @@ static void *worker(void *unused) {
     for (;;) pause();
 }
 
+// A tracer that is not its process's first thread: TracerPid names the thread, as on Linux.
+static int traced, tracer_tid, tracer_seen = -1;
+static void *tracer(void *unused) {
+    (void)unused;
+    char path[64], text[8192];
+    tracer_tid = (int)syscall(SYS_gettid);
+    if (ptrace(PTRACE_ATTACH, traced, NULL, NULL)) return NULL;
+    waitpid(traced, NULL, __WALL);
+    snprintf(path, sizeof path, "/proc/%d/status", traced);
+    int fd = open(path, O_RDONLY);
+    ssize_t n = fd < 0 ? 0 : read(fd, text, sizeof text - 1);
+    if (fd >= 0) close(fd);
+    text[n > 0 ? n : 0] = 0;
+    const char *at = strstr(text, "TracerPid:");
+    if (at) tracer_seen = atoi(at + 10);
+    ptrace(PTRACE_DETACH, traced, NULL, NULL);
+    return NULL;
+}
+
 static int list_tasks(int pid, int *tids, int room) {
     char path[64];
     snprintf(path, sizeof path, "/proc/%d/task", pid);
@@ -46,13 +66,27 @@ static int list_tasks(int pid, int *tids, int room) {
 
 static int read_task(int pid, int tid, const char *file, char *text, size_t size) {
     char path[96];
-    snprintf(path, sizeof path, "/proc/%d/task/%d/%s", pid, tid, file);
+    if (tid) snprintf(path, sizeof path, "/proc/%d/task/%d/%s", pid, tid, file);
+    else snprintf(path, sizeof path, "/proc/%d/%s", pid, file);
     int fd = open(path, O_RDONLY);
     if (fd < 0) return -errno;
     ssize_t n = read(fd, text, size - 1);
     close(fd);
     text[n > 0 ? n : 0] = 0;
     return (int)n;
+}
+
+// The number of fields in a stat line, and the ones the test compares.
+static int parse_stat(const char *text, int *pid, char *state, int *ppid, int *pgid, int *sid, int *threads) {
+    const char *at = strrchr(text, ')');
+    if (!at || sscanf(text, "%d", pid) != 1) return 0;
+    if (sscanf(at + 1, " %c %d %d %d", state, ppid, pgid, sid) != 4) return 0;
+    int field = 2;
+    char copy[4096];
+    snprintf(copy, sizeof copy, "%s", at + 1);
+    for (char *word = strtok(copy, " \n"); word; word = strtok(NULL, " \n"))
+        if (++field == 20) *threads = atoi(word);
+    return field;
 }
 
 int main(int argc, char **argv) {
@@ -89,11 +123,62 @@ int main(int argc, char **argv) {
     CHECK(read_task(child, child, "comm", text, sizeof text) > 0 && strchr(text, '\n'), "the leader's comm is readable");
 
     CHECK(read_task(child, 999999999, "status", text, sizeof text) == -ENOENT, "an unknown thread is ENOENT");
+
+    // The same process seen without its task directory: its stat and comm, and each thread's stat.
+    char state = 0;
+    int pid = 0, ppid = 0, pgid = 0, sid = 0, threads = 0;
+    CHECK(read_task(child, 0, "stat", text, sizeof text) > 0, "the child's stat is readable");
+    CHECK(parse_stat(text, &pid, &state, &ppid, &pgid, &sid, &threads) == 52, "the child's stat has all 52 fields");
+    CHECK(pid == child && ppid == getpid(), "the child's stat has its pid and parent");
+    CHECK(pgid == getpgid(child) && sid == getsid(child), "the child's stat has its group and session");
+    CHECK(threads == 2, "the child's stat counts its own threads");
+    CHECK(strchr("RSDt", state), "the child's stat says it is alive");
+    CHECK(read_task(child, 0, "comm", text, sizeof text) > 0 && strchr(text, '\n'), "the child's comm is readable");
+    CHECK(read_task(child, second, "stat", text, sizeof text) > 0, "the second thread's stat is readable");
+    CHECK(parse_stat(text, &pid, &state, &ppid, &pgid, &sid, &threads) == 52 && pid == second, "the second thread's stat names it");
+    CHECK(strstr(text, "(second)"), "the second thread's stat has its name");
+    snprintf(path, sizeof path, "/proc/%d/stat", child);
+    CHECK(stat(path, &st) == 0 && S_ISREG(st.st_mode), "stat says the child's stat is a file");
+
+    // This process's own worker thread has a status file too, and the listing of its directory names it.
+    pthread_t thread;
+    int own = 0;
+    CHECK(pthread_create(&thread, NULL, worker, NULL) == 0 && read(ready[0], &own, sizeof own) == sizeof own, "a second thread of this process");
+    CHECK(read_task(getpid(), own, "status", text, sizeof text) > 0, "an own thread's status is readable");
+    snprintf(want, sizeof want, "\nPid:\t%d\n", own);
+    CHECK(strstr(text, want), "an own thread's status names that thread");
+    snprintf(want, sizeof want, "\nTgid:\t%d\n", getpid());
+    CHECK(strstr(text, want), "an own thread's Tgid is this process");
+    CHECK(strstr(text, "\nThreads:\t2\n"), "an own thread's status counts this process's threads");
+    CHECK(read_task(getpid(), 999999999, "status", text, sizeof text) == -ENOENT, "an unknown own thread is ENOENT");
+
+    // A status file opened before a fork still describes the process that opened it.
+    int status_fd = open("/proc/self/status", O_RDONLY);
+    pid_t parent = getpid(), reader = fork();
+    if (reader == 0) {
+        // Seeking back to the start makes the text again, on Linux too.
+        lseek(status_fd, 0, SEEK_SET);
+        ssize_t n = read(status_fd, text, sizeof text - 1);
+        text[n > 0 ? n : 0] = 0;
+        snprintf(want, sizeof want, "\nPid:\t%d\n", parent);
+        _exit(strstr(text, want) ? 0 : 1);
+    }
+    int code = -1;
+    waitpid(reader, &code, 0);
+    CHECK(WIFEXITED(code) && WEXITSTATUS(code) == 0, "an inherited status file keeps its process");
+
+    pthread_t tracing;
+    traced = child;
+    CHECK(pthread_create(&tracing, NULL, tracer, NULL) == 0 && pthread_join(tracing, NULL) == 0, "the tracing thread ran");
+    CHECK(tracer_seen == tracer_tid, "TracerPid is the tracing thread's id");
+
     // In a sandbox the emulator's parent, a host process, stays hidden. (Natively it is visible, as Linux has it.)
     if (argc > 1 && !strcmp(argv[1], "sandboxed")) CHECK(list_tasks(getppid(), tids, 16) == -1 && errno == ENOENT, "a process outside the family has no task directory");
+    if (argc > 1 && !strcmp(argv[1], "sandboxed")) CHECK(read_task(getppid(), 0, "stat", text, sizeof text) < 0, "a process outside the family has no stat");
     kill(child, SIGKILL);
     waitpid(child, NULL, 0);
     CHECK(list_tasks(child, tids, 16) == -1 && errno == ENOENT, "a reaped child has no task directory");
+    CHECK(read_task(child, 0, "stat", text, sizeof text) == -ENOENT, "a reaped child has no stat");
     printf(failures ? "test_proc_child_task: FAILED\n" : "test_proc_child_task: ALL PASS\n");
     return failures != 0;
 }

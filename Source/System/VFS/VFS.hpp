@@ -305,6 +305,8 @@ public:
     // /proc/self/stat (`tid` < 0) or /proc/self/task/<tid>/stat: the guest's identity, name and task count over the
     // host's own state and times.
     std::string proc_stat_text(int tid = -1) const;
+    // A task of another process in the fork family; `fields` is its family_status_provider_ text.
+    std::string family_stat_text(int pid, int tid, const std::string& fields, size_t threads) const;
     std::string canonical_proc_path(const std::string& path) const;
     // Wire up the graphics backend (for /dev/fb0). May be null if the
     // emulator was built without SDL2 and the guest never opens /dev/fb0.
