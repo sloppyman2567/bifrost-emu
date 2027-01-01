@@ -519,7 +519,7 @@ asgard benchmark APP --json                    # the files' contents, every fram
   different: window, graphics card, game version, spoofed device or settings. The file keeps those settings, never a property's value beyond the
   device facts that **Copy report** also shows.
 - "In use on average" is the whole computer's processor and graphics card. "Most memory held by Bifrost" is the most RAM and VRAM the
-  session held at once, read every second.
+  session held at once, read twice a second (VRAM once).
 - The full memory reading walks page tables, so a recording begins after one (within about a second) and then follows the kernel's counters
   ([details](../window-stats.md)). Reading the sensors goes on, so it is part of every run.
 

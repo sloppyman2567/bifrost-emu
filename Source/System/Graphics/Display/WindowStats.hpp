@@ -43,11 +43,14 @@ std::string nvidia_drm_pci(const std::string &sysfs_device);
 }
 // Monotonic presentation clock, independent of guest time and instruction rate.
 struct Clock {
-  uint64_t frames = 0, sample_frames = 0, sample_ns = 0, last_ns = 0;
-  double fps = 0;
+  uint64_t frames = 0, last_ns = 0;
   float history[kFrameHistory] = {};  // milliseconds between recent presentations, a ring
   size_t history_next = 0, history_count = 0;
   void present(uint64_t now);
+  // The frame rate of the newest frames that fill kRateNs (or the whole ring, if they are shorter), from their own times, so no frame is
+  // cut in two. A frame that takes longer than they did counts while it lasts: the rate falls during a freeze, not after it. 0 until
+  // there are two frames, and after two seconds without one.
+  static constexpr uint64_t kRateNs = 500000000;
   double active_fps(uint64_t now) const;
   // Up to `capacity` of the latest frame times in milliseconds, oldest first; returns how many. A frame after
   // an idle gap has no time of its own, so the history starts again there.

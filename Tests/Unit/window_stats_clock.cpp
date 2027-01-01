@@ -34,15 +34,27 @@ int main() {
   Clock c;
   assert(c.active_fps(0) == 0);
   c.present(1000000000);
-  assert(c.fps == 0 && c.frames == 1);
+  assert(c.active_fps(1000000000) == 0 && c.frames == 1);
   for (int i = 1; i <= 60; i++)
     c.present(1000000000ULL + i * 1000000000ULL / 60);
-  assert(c.frames == 61 && std::abs(c.fps - 60) < 0.001);
+  assert(c.frames == 61 && std::abs(c.active_fps(2000000000ULL) - 60) < 0.001);
   assert(c.active_fps(5000000000ULL) == 0);
   c.present(6000000000ULL);
-  assert(c.fps == 0);
+  assert(c.active_fps(6000000000ULL) == 0);
   c.present(7000000000ULL);
-  assert(c.fps == 1);
+  assert(c.active_fps(7000000000ULL) == 1);
+  {
+    // The rate is the newest half second's: a game that drops from 100 to 20 FPS shows 20 half a second later. It falls while a freeze
+    // lasts, and a wait that is no longer than a usual frame changes nothing.
+    Clock r;
+    const uint64_t ms = 1000000, at = 1000 * ms;
+    for (int i = 0; i <= 100; ++i) r.present(at + i * 10 * ms);
+    assert(std::abs(r.active_fps(at + 1000 * ms) - 100) < 0.001 && std::abs(r.active_fps(at + 1009 * ms) - 100) < 0.001);
+    for (int i = 1; i <= 10; ++i) r.present(at + (1000 + i * 50) * ms);
+    assert(std::abs(r.active_fps(at + 1500 * ms) - 20) < 0.001);
+    assert(std::abs(r.active_fps(at + 2500 * ms) - 11 / 1.5) < 0.001);  // one second without a frame
+    assert(r.active_fps(at + 3501 * ms) == 0);
+  }
   {
     // The frame times the overlay's graph shows: each frame's gap, oldest first, kept to the history's size, and
     // restarted by a frame after an idle gap (which has no gap of its own).

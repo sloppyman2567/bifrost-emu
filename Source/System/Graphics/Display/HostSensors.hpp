@@ -7,6 +7,7 @@
 #include <vector>
 
 namespace arm64emu::window_stats {
+constexpr uint64_t kSensorPeriodNs = 500000000;  // between two readings
 // Host load and temperature readings for the stats overlay. Everything comes
 // from generic Linux interfaces (/proc, hwmon, thermal zones, DRM sysfs), with
 // no vendor tools or libraries; a missing source stays unavailable.
@@ -153,10 +154,11 @@ class HostSensors {
 public:
   // Roots exist so tests can read a fixture tree.
   explicit HostSensors(std::string proc_root = "/proc", std::string sys_root = "/sys");
-  // Readings at most once per second. `gpu_device` is the rendering GPU's sysfs
+  // Reads only the GPU's load, for the average that the next sample() gives: the driver's figure jumps about.
+  void watch_gpu(const std::string &gpu_device);
+  // Readings at most once per kSensorPeriodNs. `gpu_device` is the rendering GPU's sysfs
   // device directory (empty when unknown, which leaves the GPU readings unavailable).
   const SensorReading &sample(uint64_t now_ns, const std::string &gpu_device);
-  bool sample_is_for(const std::string &gpu_device) const { return gpu_for_ == gpu_device; }
 
 private:
   std::string read(const std::string &path) const;
@@ -172,5 +174,8 @@ private:
   std::string cpu_path_, gpu_path_, gpu_for_;
   bool cpu_scanned_ = false;
   detail::EngineLoad engines_;
+  std::string watched_;
+  double watched_sum_ = 0;
+  unsigned watched_count_ = 0;
 };
 }  // namespace arm64emu::window_stats

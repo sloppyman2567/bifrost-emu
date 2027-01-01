@@ -292,7 +292,7 @@
   same `--rootfs` (`session_members`), never the whole realm, which all open Asgard apps share. Session RAM and swap
   (`session_memory`) walks page tables, so it runs on its own signal-blocking thread every 5 seconds, never in a benchmark, and the render
   path only loads the atomic result. Between full readings `session_memory_estimate` adds what each process's `VmRSS`/`VmSwap` moved. The same thread reads the session's GPU load and VRAM (`session_drm_clients`) every
-  second; what it reads must outlive static destruction. The overlay panel
+  second and the computer's own figures (`HostSensors`, `HostFigures`) every half second; never read those on the window's thread. What it reads must outlive static destruction. The overlay panel
   (`StatsOverlay`) is one ARGB image: an Android window backend shows it as a popup layer, and the X11 desktop
   HUD helper draws the same image from the figures in its `Packet` (`overlay_stats` builds both). Never draw
   statistics through guest GL or Vulkan state. Mode/title/overlay defaults live in `DebugFlags.hpp`.

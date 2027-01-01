@@ -20,6 +20,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <spawn.h>
 #include <set>
 #include <sstream>
@@ -58,9 +59,6 @@ static uint64_t now_ns() {
 }
 void Clock::present(uint64_t now) {
   if (!frames || now - last_ns > 2000000000ULL) {
-    sample_ns = now;
-    sample_frames = frames + 1;
-    fps = 0;
     history_count = 0;
   } else {
     history[history_next] = static_cast<float>((now - last_ns) / 1e6);
@@ -69,17 +67,14 @@ void Clock::present(uint64_t now) {
   }
   last_ns = now;
   ++frames;
-  const uint64_t elapsed = now - sample_ns;
-  if (elapsed >= 1000000000ULL) {
-    // The first presentation starts the sample, rather than contributing
-    // an extra interval. Subsequent windows count every new presentation.
-    fps = (frames - sample_frames) * 1e9 / elapsed;
-    sample_frames = frames;
-    sample_ns = now;
-  }
 }
 double Clock::active_fps(uint64_t now) const {
-  return frames && now - last_ns <= 2000000000ULL ? fps : 0;
+  if (!history_count || now - last_ns > 2000000000ULL) return 0;
+  double ms = 0;
+  size_t count = 0;
+  while (count < history_count && ms < kRateNs / 1e6) ms += history[(history_next + kFrameHistory - ++count) % kFrameHistory];
+  if (const double waiting = (now - last_ns) / 1e6; waiting * count > ms) { ms += waiting; ++count; }
+  return ms > 0 ? 1000 * count / ms : 0;
 }
 size_t Clock::recent_frames(float *out, size_t capacity) const {
   const size_t count = std::min(history_count, capacity);
@@ -512,6 +507,8 @@ struct State {
   uint64_t armed_ns = 0;        // when it was asked for
   BenchmarkResult result;       // the last recording's
   uint64_t result_until = 0;    // how long the panel shows it; 0: not now
+  double fps = 0;               // as shown
+  uint64_t fps_ns = 0;
   bool showing_benchmark() const { return benchmark || result_until; }
   ~State() {
     if (socket >= 0)
@@ -519,7 +516,6 @@ struct State {
   }
 };
 static std::mutex mu;
-static HostSensors host_sensors;
 static std::map<void *, State> windows;
 static std::map<uint64_t, void *> surfaces, swapchains;
 static std::map<void *, void *> renderers;
@@ -528,6 +524,9 @@ static bool enabled() {
   return f.window_stats_title || f.window_stats_window ||
          f.window_stats_overlay;
 }
+// The title and the panel with its graph change four times a second, the frame rate in them every other time: faster is hard to read.
+constexpr uint64_t kUpdateNs = 250000000, kFiguresNs = 500000000;
+static bool update_due(const State &state, uint64_t now) { return !state.update_ns || now - state.update_ns >= kUpdateNs; }
 static void start_helper(State &state) {
   if (state.helper_attempted)
     return;
@@ -608,7 +607,8 @@ static void record_present(State &state, const char *backend, uint64_t now, void
 
 // What the whole session uses, read away from the render path. session_memory() walks page tables, and the mmap lock it
 // holds there is one the guest's own mmap calls wait for, so it runs every fifth second and never in a recording. Every other
-// second session_memory_estimate() follows the memory from there; the GPU's figures run every second. It rests while nobody
+// half second session_memory_estimate() follows the memory from there; its GPU figures run every second. The computer's own load,
+// temperatures and memory are read here too, twice a second, with the GPU's load averaged over the readings of each tick. It rests while nobody
 // uses the figures, as after a benchmark with the statistics off. A forked child starts its own sampler.
 static std::atomic<uint64_t> session_ram{0}, session_swap{0};
 static std::atomic<int64_t> session_vram{-1};
@@ -616,42 +616,70 @@ static std::atomic<double> session_gpu_percent{-1};
 static std::atomic<const std::string *> session_gpu{nullptr};  // the rendering GPU's sysfs device; never freed
 static std::atomic<pid_t> session_sampler_pid{0};
 static std::atomic<uint64_t> session_used_ns{0};  // when update() last took these figures
+// Never destroyed, and made anew in a forked child, which may have inherited the lock held.
+struct HostFigures {
+  std::mutex mutex;
+  SensorReading reading;
+  std::string gpu;  // the device it was read for
+};
+static std::atomic<HostFigures *> host_figures{nullptr};
 static std::mutex saving;  // held while a recording's file is written; taken after `mu`, or together with it
 static void save_recordings();
 static void start_session_sampler() {
   const pid_t pid = getpid();
   if (session_sampler_pid.exchange(pid) == pid) return;
   session_ram = 0; session_swap = 0; session_vram = -1; session_gpu_percent = -1;
+  auto *figures = new HostFigures;
+  host_figures = figures;
   // Signals sent to the process are for the guest's threads, so this one never takes them.
   sigset_t all, previous;
   sigfillset(&all);
   pthread_sigmask(SIG_SETMASK, &all, &previous);
   try {
-    std::thread([pid] {
+    std::thread([pid, figures] {
+      constexpr unsigned kHalf = 5, kSecond = 10;  // in ticks
       std::set<long> members;
       MemoryOffsets offsets;
       detail::EngineLoad engines;
-      for (unsigned second = 0;; ++second) {
-        if (recordings && second % 5 == 4) save_recordings();
+      std::optional<HostSensors> sensors;
+      const auto publish_host = [&](const SensorReading &reading, const std::string &gpu) {
+        std::lock_guard<std::mutex> lock(figures->mutex);
+        figures->reading = reading; figures->gpu = gpu;
+      };
+      auto next = std::chrono::steady_clock::now();
+      for (unsigned tick = 0;; ++tick) {
+        next = std::max(next + std::chrono::milliseconds(100), std::chrono::steady_clock::now());  // a slow reading is not made up for
+        if (recordings && tick % (5 * kSecond) == 4 * kSecond) save_recordings();
         if (now_ns() - session_used_ns > 3000000000ULL) {
-          members.clear();
-          offsets.clear();
-          session_ram = 0; session_swap = 0;  // out of date by the time someone asks again
-          std::this_thread::sleep_for(std::chrono::seconds(1));
+          if (sensors) {  // out of date by the time someone asks again
+            members.clear();
+            offsets.clear();
+            sensors.reset();
+            session_ram = 0; session_swap = 0;
+            publish_host({}, {});
+          }
+          std::this_thread::sleep_for(std::chrono::milliseconds(500));
+          tick = 4;  // the next one reads everything
           continue;
         }
-        const bool fifth = second % 5 == 0 || members.empty();
+        if (!sensors) sensors.emplace();
+        const std::string *gpu = session_gpu;
+        const std::string device = gpu ? *gpu : std::string();
+        sensors->watch_gpu(device);
+        if (tick % kHalf) { std::this_thread::sleep_until(next); continue; }
+        publish_host(sensors->sample(now_ns(), device), device);
+        const bool fifth = tick % (5 * kSecond) == 0 || members.empty();
         if (fifth) members = session_members("/proc", pid);
         // A recording waits for the first full reading (update), so it only makes one itself when none came in time.
         const auto memory = offsets.empty() || (fifth && !recordings) ? session_memory("/proc", members, &offsets)
                                                                       : session_memory_estimate("/proc", members, offsets);
         session_ram = memory.ram; session_swap = memory.swap;
-        if (const std::string *gpu = session_gpu) {
+        if (gpu && tick % kSecond == 0) {
           const auto clients = session_drm_clients("/proc", members);
           session_gpu_percent = engines.sample(now_ns(), *gpu, clients);
           session_vram = detail::vram_on_gpu(clients, *gpu);
         }
-        std::this_thread::sleep_for(std::chrono::seconds(1));
+        std::this_thread::sleep_until(next);
       }
     }).detach();
   } catch (const std::system_error &) {
@@ -701,8 +729,7 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
   if (state.benchmark && state.benchmark->elapsed(now) >= Benchmark::kLongestNs) finish_benchmark(state, now);
   if (state.result_until && now >= state.result_until) state.result_until = 0;
   // An overlay that is still up goes away with one more update.
-  if (!(enabled() || state.show_overlay || state.showing_benchmark() || state.overlay.w) || !state.clock.frames ||
-      (state.update_ns && now - state.update_ns < 250000000ULL))
+  if (!(enabled() || state.show_overlay || state.showing_benchmark() || state.overlay.w) || !state.clock.frames || !update_due(state, now))
     return {};
   state.update_ns = now;
   Packet packet;
@@ -728,7 +755,13 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
     static auto &devices = *new std::set<std::string>;
     session_gpu = &*devices.insert(state.device).first;
   }
-  const SensorReading &sensors = host_sensors.sample(now, state.device);
+  SensorReading sensors;
+  bool sensors_are_for_device = false;
+  if (HostFigures *figures = host_figures) {
+    std::lock_guard<std::mutex> lock(figures->mutex);
+    sensors = figures->reading;
+    sensors_are_for_device = figures->gpu == state.device;
+  }
   packet.emulator_vram = session_vram; packet.emulator_gpu_percent = session_gpu_percent;
   packet.vram = state.vram ? state.vram : sensors.vram_total;  // a Vulkan window has no GL context to ask
   packet.vram_known = packet.vram && packet.emulator_vram >= 0;
@@ -756,7 +789,7 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
     // Don't pair the NVIDIA temperature/VRAM with generic measurements guessed from another render device.
     const auto drm_pci = detail::canonical_pci_bus_id(state.device.substr(state.device.find_last_of('/') + 1));
     if (reading.gpu_percent >= 0) packet.gpu_percent = reading.gpu_percent;
-    else if (nvidia.pci.empty() || nvidia.pci != drm_pci || !host_sensors.sample_is_for(state.device))
+    else if (nvidia.pci.empty() || nvidia.pci != drm_pci || !sensors_are_for_device)
       packet.gpu_percent = SensorReading::unavailable;
     packet.gpu_temp = reading.temperature;
     packet.vram = packet.panel_vram_total = reading.vram_total;
@@ -782,7 +815,8 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
   snprintf(packet.gpu, sizeof(packet.gpu), "%s", gpu_text.c_str());
   packet.frames = state.clock.frames;
   packet.last_ns = state.clock.last_ns;
-  packet.fps = state.clock.active_fps(now);
+  if (!state.fps_ns || now - state.fps_ns >= kFiguresNs || now - state.clock.last_ns > 2000000000ULL) { state.fps = state.clock.active_fps(now); state.fps_ns = now; }
+  packet.fps = state.fps;
   packet.frame_count = static_cast<unsigned>(state.clock.recent_frames(packet.frame_ms, kFrameHistory));
   packet.x = info.x; packet.y = info.y;
   packet.w = info.w; packet.h = info.h;
@@ -900,7 +934,7 @@ static void publish(void *key, const char *backend, bool sdl,
   state.owner = std::this_thread::get_id();
   if (presented)
     record_present(state, backend, now);
-  if (!enabled() || (state.update_ns && now - state.update_ns < 250000000ULL))
+  if (!enabled() || !update_due(state, now))
     return;
   WindowInfo packet;
   packet.title = state.title;

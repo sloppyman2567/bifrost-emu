@@ -50,7 +50,7 @@ in RAM (zram) that memory still takes some room there. Where `smaps_rollup` cann
 process that is not dumpable, restricted `/proc`), that process counts its `VmRSS`, which
 counts shared pages in full, and its `VmSwap`. A background thread takes this full reading every 5 seconds, because the
 read walks page tables (about 37 ms in total for a 2.7 GB game on the development
-machine) and holds a lock the guest's `mmap` calls wait for. In the seconds between, and throughout a benchmark, it adds what each
+machine) and holds a lock the guest's `mmap` calls wait for. Every half second between, and throughout a benchmark, it adds what each
 process's `VmRSS` and `VmSwap` changed since; the kernel keeps those as counters, so reading them costs almost nothing. Until its first sample,
 and if the thread cannot start, the value is this process's `VmRSS`. CPU share remains
 this process only.
@@ -93,10 +93,11 @@ Environment equivalents are `BIFROST_WINDOW_STATS`,
 `BIFROST_WINDOW_STATS_OVERLAY`. Set a switch to `1` to enable or `0` to disable.
 These are cached in `DebugFlags.hpp`; blanket `BIFROST_TRACE` does not enable UI.
 
-FPS measures completed host presentation calls using a monotonic clock and
-one-second samples. It starts at zero until a sample is available. No frame
-for two seconds means idle, with zero FPS; a resumed presentation starts a fresh
-sample. This measures presentation, not guest instruction throughput or whether
+FPS is the average of the newest frames that fill half a second, worked out from
+the time each one took, and is shown anew twice a second. It starts with the second frame.
+While a frame takes longer than those did, the wait counts too, so the rate falls
+during a freeze. No frame
+for two seconds means idle, with zero FPS; a resumed presentation starts afresh. This measures presentation, not guest instruction throughput or whether
 the pixels themselves changed. Menus and repeated frames still count. Title
 refreshes are limited to four per second and run when the guest presents or
 pumps events. A blocked guest cannot refresh its title; the separate UI continues
@@ -118,7 +119,7 @@ On an **Android window** the overlay is a small half-transparent panel in the wi
 the window on both Wayland and X11. It uses the window backend's popup layer (the one framework dialogs use,
 reserved id `0xFFFF0001`): software-rendered ARGB pixels in a separate layer above every surface that never takes
 host input. Nothing is drawn through the guest's GL or Vulkan state, and nothing is added to its framebuffer.
-It refreshes at most four times a second.
+It refreshes at most four times a second for the graph. The frame rate and the readings below change twice a second, so that they can be read.
 
 It is styled after [MangoHud](https://github.com/flightlessmango/MangoHud) and uses the colours of its default
 configuration: a 50 percent black panel with rounded corners, white text with a black outline, a coloured label for each
@@ -146,7 +147,8 @@ their ASCII forms, and other characters as `?`. A title or GPU name too long for
 with nothing the font can show (all CJK, say) is left out. The panel keeps one width whatever the readings are. Values that
 cannot be read show `--`. A window plugin without popup layers logs once and keeps the title statistics.
 
-Generic readings come from Linux interfaces, sampled once a second. On NVIDIA cards, NVML adds the GPU figures below:
+Generic readings come from Linux interfaces, sampled twice a second by a background thread. amdgpu's load figure jumps about, so it is read ten times
+a second and averaged. On NVIDIA cards, NVML adds the GPU figures below:
 
 - CPU usage: `/proc/stat`; the process share: `/proc/self/stat`, divided by the online CPU count.
 - CPU temperature: the hwmon package sensor by driver (`k10temp`, `zenpower`, `coretemp`, `cpu_thermal`,

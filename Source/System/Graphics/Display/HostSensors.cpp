@@ -228,7 +228,7 @@ NvidiaReading NvmlSensors::sample(uint64_t now_ns, const std::string &pci, const
   // Do not call back into an inherited driver library from a guest fork.
   if (!initialised_ || owner_pid_ != getpid()) return {};
   auto &device = devices_[id];
-  if (device.sampled && now_ns - device.at < 1000000000ULL) return device.reading;
+  if (device.sampled && now_ns - device.at < kSensorPeriodNs) return device.reading;
   device.at = now_ns;
   device.sampled = true;
   device.reading = {};
@@ -324,7 +324,7 @@ NvidiaReading NvmlSampler::snapshot(uint64_t now_ns, const std::string &pci) {
   if (!lock.owns_lock()) return {};
   const auto &last = state_->latest;
   const bool changed = last.pci != pci;
-  if (changed || !last.serial || now_ns - last.at >= 1000000000ULL) {
+  if (changed || !last.serial || now_ns - last.at >= kSensorPeriodNs) {
     state_->latest = {last.serial + 1, now_ns, pci};
     state_->pending = true;  // supersedes, rather than enqueueing behind, any unclaimed request
   }
@@ -542,8 +542,16 @@ double HostSensors::temperature(const std::string &path) {
   return SensorReading::unavailable;
 }
 
+void HostSensors::watch_gpu(const std::string &gpu_device) {
+  if (gpu_device != watched_) { watched_ = gpu_device; watched_sum_ = 0; watched_count_ = 0; }
+  if (gpu_device.empty()) return;
+  const auto busy = trimmed(read(gpu_device + "/gpu_busy_percent"));  // amdgpu
+  char *end = nullptr;
+  const long value = strtol(busy.c_str(), &end, 10);
+  if (!busy.empty() && !*end && value >= 0 && value <= 100) { watched_sum_ += double(value); ++watched_count_; }
+}
 const SensorReading &HostSensors::sample(uint64_t now_ns, const std::string &gpu_device) {
-  if (sample_ns_ && now_ns - sample_ns_ < 1000000000ULL) return reading_;
+  if (sample_ns_ && now_ns - sample_ns_ < kSensorPeriodNs) return reading_;
   SensorReading next;
   detail::CpuTimes cpu;
   if (detail::parse_cpu_stat(read(proc_ + "/stat"), cpu)) {
@@ -593,10 +601,9 @@ const SensorReading &HostSensors::sample(uint64_t now_ns, const std::string &gpu
       next.vram_total = total; next.vram_used = used; next.vram_known = true;
     }
     next.gpu_temp = temperature(gpu_path_);
-    const auto busy = trimmed(read(gpu_device + "/gpu_busy_percent"));  // amdgpu
-    char *end = nullptr;
-    const long value = strtol(busy.c_str(), &end, 10);
-    if (!busy.empty() && !*end && value >= 0 && value <= 100) next.gpu_percent = double(value);
+    if (gpu_device != watched_ || !watched_count_) watch_gpu(gpu_device);
+    if (watched_count_) next.gpu_percent = watched_sum_ / watched_count_;
+    watched_sum_ = 0; watched_count_ = 0;
     // No usage file (not amdgpu): the kernel's per-process engine times, as Intel and other drivers report.
     if (next.gpu_percent < 0) {
       std::vector<std::string> clients;

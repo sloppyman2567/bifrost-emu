@@ -192,7 +192,7 @@ int main(int argc, char **argv) {
     const auto calls = reinterpret_cast<int (*)(int)>(dlsym(fake, "fixture_calls"));
     const auto errors = reinterpret_cast<void (*)(int, int, bool)>(dlsym(fake, "fixture_errors"));
     assert(calls && errors && calls(0) == 1 && calls(1) == 1 && calls(2) == 1 && calls(3) == 1);
-    assert(sensors.sample(sec - 1, "0000:03:00.0").temperature == 45 && calls(2) == 1);
+    assert(sensors.sample(sec / 2 - 1, "0000:03:00.0").temperature == 45 && calls(2) == 1);
     const auto other = sensors.sample(sec / 2, second.pci);
     assert(other.vram_total == 4000000000 && other.vram_used == 1750000000 && other.temperature == 72);
     assert(calls(0) == 1 && calls(1) == 2 && calls(2) == 2 && calls(3) == 2);

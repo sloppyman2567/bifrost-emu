@@ -190,11 +190,15 @@ int main() {
   assert(first.ram_known && first.ram_total == 16000000ULL * 1024 && first.ram_used == 12000000ULL * 1024);
   put(root / "proc/stat", "cpu  200 0 200 800 100 0 0 0 0 0\n");  // +200 busy of +300 total
   put(root / "proc/self/stat", "7 (probe) S 1 1 1 0 -1 0 0 0 0 0 150 150 0 0 20 0 1 0 1 1 1\n");
-  assert(near(sensors.sample(10500000000ULL, gpu).cpu_percent, -1));  // under a second: cached reading
+  assert(near(sensors.sample(10400000000ULL, gpu).cpu_percent, -1));  // under half a second: cached reading
+  // The GPU's load is the average of the readings in between, and each one counts once.
+  for (const char *load : {"10\n", "20\n", "90\n"}) { put(gpu + "/gpu_busy_percent", load); sensors.watch_gpu(gpu); }
   auto second = sensors.sample(11000000000ULL, gpu);
+  assert(near(second.gpu_percent, 40));
   assert(near(second.cpu_percent, 100.0 * 200 / 300));
   const long cpus = sysconf(_SC_NPROCESSORS_ONLN), rate = sysconf(_SC_CLK_TCK);
   assert(near(second.process_percent, 100.0 * (100.0 / rate) / 1.0 / cpus));  // 100 ticks in one second
+  assert(near(sensors.sample(11500000000ULL, gpu).gpu_percent, 90));
   // Without a known GPU its readings stay unavailable.
   assert(sensors.sample(12000000000ULL, "").gpu_temp < 0 && sensors.sample(13000000000ULL, "").gpu_percent < 0);
   assert(!sensors.sample(14000000000ULL, "").vram_known && sensors.sample(15000000000ULL, "").gpu_driver.empty());
