@@ -910,7 +910,6 @@ void FrostJIT::QuickCompiler::exit_to(uint64_t target, bool taken, uint64_t retu
 
 // RAX = the target.
 void FrostJIT::QuickCompiler::exit_indirect(uint64_t return_pc, bool is_ret) {
-    store_cpu(RAX, PC_OFF);
     if (jit.core_->quick_votes_) {
         FrostJIT::QuickVote* const vote = jit.core_->quick_votes_ + (taken - jit.core_->quick_taken_);
         *vote = {};
@@ -925,6 +924,7 @@ void FrostJIT::QuickCompiler::exit_indirect(uint64_t return_pc, bool is_ret) {
     if (return_pc) {
         jit.emit_indirect_branch_probe(return_pc);
         resync();
+        store_cpu(RAX, PC_OFF);
         jump_to(jit.frame_exit_stub_);
         return;
     }
@@ -1318,6 +1318,7 @@ void FrostJIT::emit_quick_stubs() {
     for (const bool mt : {false, true}) {
         quick_probe_[mt] = static_cast<uint32_t>(code_buf_used_);
         emit_indirect_branch_probe(0, mt);
+        emit_store(CPU_REG, PC_OFF, RAX);
         emit_frame_return(true);
     }
     if (quick_votes_) {  // as emit_carry_target_sample: the candidate gains on a match, loses otherwise, and is replaced when it has no lead

@@ -855,11 +855,11 @@ void FrostJIT::emit_native_libc_entry(uint64_t start_pc, uint32_t kind) {
 }
 void FrostJIT::emit_native_return() {
     emit_load_arm(RAX, 30);
-    emit_store(CPU_REG, PC_OFF, RAX);
     if (chain_skip_enabled() && !dbg().no_chain) {
         if (uses_return_ring()) emit_ring_return();
         emit_indirect_branch_probe();
     }
+    emit_store(CPU_REG, PC_OFF, RAX);
     emit_frame_return(false);
 }
 size_t FrostJIT::emit_forget_native_fault() {

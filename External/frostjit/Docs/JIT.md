@@ -253,6 +253,8 @@ Bitfield lowering uses small immediates for low-field masks when they fit.
 BMI2 variable shifts read the count directly and leave comparison flags
 live. The CL fallback saves guest flags first. Bitfield extracts can
 save flags without evicting the registers that hold their inputs.
+After a compare or test, a `B.EQ` or `B.NE` often settles all four flags, as equal operands do. They are
+then stored as one constant.
 When NZCV is in memory, integer and FP selects, branches and conditional
 compares can test the stored bits directly. HI needs both the inverted
 carry bit and the zero bit clear. LS needs either bit set.

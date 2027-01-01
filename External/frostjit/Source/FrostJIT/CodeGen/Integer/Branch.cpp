@@ -599,12 +599,15 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
             // (exit_flags_dead): the store is then dead.
             const bool clean = host_flags_match_pstate();  // loaded above, unchanged
             const bool fall_dead = countdown_pin_ < 0 && (clean || exit_flags_dead(inst.arm_pc + 4));
+            const auto known = [&](bool taken) {  // what either side of a B.EQ or B.NE says about the flags
+                return flags_in_host_ && !fp_raw && bp.cond < 2 ? known_nzcv(*cur_insts_, cur_op_index_, taken == (bp.cond == 0)) : -1;
+            };
             auto emit_fall = [&]() {
                 if (need_cmc_for_hi_ls && !fall_dead) emit_byte(0xF5);
                 // JCC has consumed the host flags. Only architectural NZCV must
                 // survive the exit; restoring RFLAGS here is dead work.
                 if (fp_raw) materialize_fp_raw_flags_to_pstate(fall_dead);
-                else        materialize_flags_to_pstate(false, fall_dead);
+                else        materialize_flags_to_pstate(false, fall_dead, known(false));
                 if (defer_pc_store()) late_fall_pc_ = inst.arm_pc + 4;
                 else emit_mov_imm_to_rax(inst.arm_pc + 4);
             };
@@ -647,7 +650,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
                 }
                 // Materialize flags to pstate (the taken-target block may read them).
                 if (fp_raw) materialize_fp_raw_flags_to_pstate(false);
-                else        materialize_flags_to_pstate(false);
+                else        materialize_flags_to_pstate(false, false, known(true));
 
             }
             // ── Self-loop chaining ──

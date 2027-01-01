@@ -31,13 +31,13 @@ bool FrostJIT::return_ring_allowed() {
     static const bool allowed = !dbg().no_return_ring && !host_has_shadow_stack();
     return allowed;
 }
-// Behind the entry setup of the shared entry (emit_cold_stubs); RAX is free there.
-void FrostJIT::emit_return_ring_setup() {
+// Behind the entry setup of the shared entry (emit_cold_stubs); RAX is free there. `stop_return` stores the pc and leaves the frame.
+void FrostJIT::emit_return_ring_setup(uint32_t stop_return) {
     if (!return_ring_allowed()) return;
     emit_byte(0x48); emit_byte(0x81); emit_byte(0xE4); emit_u32(~(2 * kRingBytes - 1));    // and rsp, -8192
     emit_byte(0x48); emit_byte(0xC7); emit_byte(0x04); emit_byte(0x24); emit_u32(~0u);     // mov qword [rsp], -1
-    emit_byte(0x48); emit_byte(0x8D); emit_byte(0x05);                                     // lea rax, [rip + frame exit]
-    emit_u32(frame_exit_stub_ - static_cast<uint32_t>(code_buf_used_ + 4));
+    emit_byte(0x48); emit_byte(0x8D); emit_byte(0x05);                                     // lea rax, [rip + stop_return]
+    emit_u32(stop_return - static_cast<uint32_t>(code_buf_used_ + 4));
     emit_push(RAX);
 }
 // The guest call being compiled has set x30 to `pc` with a store of its own, and memory holds the value already, as does x30's register if it
@@ -73,7 +73,7 @@ void FrostJIT::emit_return_push(uint64_t pc, bool in_state) {
         emit_byte(0xFF); emit_modrm_disp(6, CPU_REG, reg_off(30));                         // push qword [x30]
     }
 }
-// Where the host `ret` of a matched RET arrives, right behind the host call: RAX = pc, which the RET's block has stored.
+// Where the host `ret` of a matched RET arrives, right behind the host call: RAX = pc, which the RET's block left out of cpu.pc.
 void FrostJIT::emit_return_landing(uint64_t pc) {
     emit_pop(R11);  // the pair's pc
     size_t stop = SIZE_MAX;
@@ -83,9 +83,10 @@ void FrostJIT::emit_return_landing(uint64_t pc) {
     }
     emit_mt_chain_slot(pc);
     if (stop != SIZE_MAX) patch_jcc_rel8(stop, static_cast<int8_t>(code_buf_used_ - (stop + 2)));
+    emit_store(CPU_REG, PC_OFF, RAX);
     emit_frame_return(false);
 }
-// A RET's exit, in front of its table lookup: RAX = target, stored.
+// A RET's exit, in front of its table lookup: RAX = target. The pc is stored behind both, where they miss.
 void FrostJIT::emit_ring_return() {
     emit_byte(0x48); emit_byte(0x39); emit_byte(0x44); emit_byte(0x24); emit_byte(0x08);   // cmp [rsp+8], rax
     emit_byte(0x75); emit_byte(0x01);                                                      // jne past the ret

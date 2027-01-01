@@ -370,7 +370,7 @@ public:
     // frame; single-thread code sets it up and leaves it empty.
     static bool return_ring_allowed();
     bool uses_return_ring() const { return mt_active() && shared_entry() && return_ring_allowed(); }
-    void emit_return_ring_setup();
+    void emit_return_ring_setup(uint32_t stop_return);
     void emit_return_push(uint64_t pc, bool in_state);
     bool x30_stored_as(uint64_t pc) const;
     void emit_return_landing(uint64_t pc);
@@ -602,6 +602,9 @@ private:
     std::atomic<uint64_t> nzcv_recompute_exits{0};  // fault exits emitted with the recompute (-v), on the core
     bool nzcv_flags_dead_ahead();  // clobber_flags: the pack can be skipped (may set nzcv_lazy_)
     bool nzcv_recipe(const std::vector<IRInst>& insts, size_t at, NzcvRecompute& r) const;
+    static int nzcv_image_if(const std::vector<IRInst>& insts, size_t setter, bool zero);
+    static int known_nzcv(const std::vector<IRInst>& insts, size_t at, int zero = -1);
+    void emit_store_nzcv_image(int image);       // keeps every register and RFLAGS
     static bool nzcv_lazy_safe_op(const IRInst& inst);
     bool flag_neutral_vector_access(const IRInst& inst) const;                        // CodeGen/Integer/Memory.cpp, as the next
     bool flags_wanted_after_access(const IRInst& inst, NzcvRecompute& fault) const;
@@ -1863,7 +1866,8 @@ private:
     // cache this equals block_body_start_off_.
     size_t  chain_entry_off_ = 0;        // offset of chain-skip entry point
     // Deferred PC store (defer_pc_store): a static chain-skip exit stores
-    // cpu.pc after its slot, so a patched edge skips it and cpu.pc is stale
+    // cpu.pc after its slot and an indirect one after its lookup, so a patched
+    // edge or a hit skips it and cpu.pc is stale
     // inside the successor. A block with a call that needs the entry PC
     // (unlike a recorded fault exit that writes its own instruction PC)
     // publishes chain_entry_pc_off_ instead, which stores its own start pc
@@ -2045,7 +2049,7 @@ private:
     // Used at block exits (BRCOND fall-through and taken paths) where the
     // next block may read pstate. No-op if flags_in_host_ is false.
     // Does NOT clear flags_in_host_ — the caller manages that.
-    void materialize_flags_to_pstate(bool preserve_flags = true, bool dead = false);
+    void materialize_flags_to_pstate(bool preserve_flags = true, bool dead = false, int known = -1);
     // Translation entry point.
     uint64_t (*translate_block(ExecutionContext& emu, uint64_t start_pc))(CPU*, ExecutionContext*);
 private:

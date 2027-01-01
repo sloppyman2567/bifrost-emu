@@ -2,7 +2,7 @@
 // with cmp, cmn or tst, faults on a guarded access, and sets them again: the JIT keeps the flags out of memory between the two setters
 // and its fault exit recomputes them from the compare's inputs. The handler checks the NZCV and registers the signal frame shows and
 // skips the access. A second set checks carry and overflow at a branch after a native load. Forms: 64 and 32 bits, register and immediate operands, all four flags, a load that overwrites a compare input,
-// a store, a fault on the second access, and a control whose input is rewritten before the access. Loops that copy memory meet a closed
+// a store, a fault on the second access, a branch that settles the flags, and a control whose input is rewritten before the access. Loops that copy memory meet a closed
 // page at the load or at the store of every pass. All of it runs again after a second thread has started. QEMU is an oracle.
 #define _GNU_SOURCE
 #include <pthread.h>
@@ -412,6 +412,37 @@ static void round_of_probes(void) {
     SUNK("cmp x19, #0x123", "and x19, x19, #0xff\n\tmov x20, #0x123", "hi", SUB, 1, big, 0x123, 0);
     SUNK("cmn w19, w20", "eor w19, w19, w20", "vs", ADD, 0, 0x7fffffff, 1, 0x7ffffffe);
 #undef SUNK
+    // A B.EQ or B.NE can settle every flag (known_nzcv). SETTLED goes on past the branch and rewrites both inputs, so only what the branch
+    // said is left; TAKEN leaves by it. An addition that gives zero, and a test that can set N, settle nothing when they look alike.
+#define SETTLED(SETTER, COND, kind, w64, a, b) \
+    PROBE("b 2f\n\t2: " SETTER, "b." COND " 5f\n\tmov x19, #29\n\tmov x20, #1", "ldr x10, [%[addr]]\n\t5:", kind, w64, a, b, 29)
+#define TAKEN(SETTER, COND, kind, w64, a, b) \
+    PROBE("b 2f\n\t2: " SETTER, "b." COND " 1f\n\tmov x19, #29", "ldr x10, [%[addr]]", kind, w64, a, b, a)
+    SETTLED("cmp x19, x20", "ne", SUB, 1, big, big);
+    SETTLED("cmp w19, w20", "ne", SUB, 0, 0x100000005ull, 5);
+    SETTLED("cmp x19, #5", "ne", SUB, 1, 5, 5);
+    SETTLED("cmp x19, x20", "eq", SUB, 1, big, 1);
+    SETTLED("cmp x19, x20\n\tb.hi 5f", "ne", SUB, 1, 7, 7);
+    SETTLED("cmn x19, x20", "ne", ADD, 1, ~0ull, 1);
+    SETTLED("cmn x19, x20", "ne", ADD, 1, big, big);
+    SETTLED("cmn x19, x20", "ne", ADD, 1, 0, 0);
+    SETTLED("tst x19, x20", "ne", AND, 1, 0xf0, 0x0f);
+    SETTLED("tst x19, #15", "ne", AND, 1, 0xf0, 15);
+    SETTLED("tst x19, #15", "eq", AND, 1, 0xf1, 15);
+    SETTLED("tst x19, x20", "eq", AND, 1, big, big);
+    SETTLED("tst x19, #0x80000000", "eq", AND, 1, 0x80000000u, 0x80000000u);
+    SETTLED("tst w19, #0x80000000", "eq", AND, 0, 0x80000000u, 0x80000000u);
+    SETTLED("tst x19, #0xff00000000000000", "eq", AND, 1, big, 0xff00000000000000ull);
+    SETTLED("cmp x19, x19\n\tb.ne 5f\n\tccmp x19, x20, #1, eq", "eq", SUB, 1, 5, 6);
+    TAKEN("cmp x19, x20", "eq", SUB, 1, big, big);
+    TAKEN("cmp w19, w20", "eq", SUB, 0, 0x100000005ull, 5);
+    TAKEN("cmp x19, x20", "ne", SUB, 1, big, 1);
+    TAKEN("cmn x19, x20", "eq", ADD, 1, big, big);
+    TAKEN("tst x19, x20", "eq", AND, 1, 0xf0, 0x0f);
+    TAKEN("tst x19, #15", "ne", AND, 1, 0xf1, 15);
+    TAKEN("tst w19, #0x80000000", "ne", AND, 0, 0x80000000u, 0x80000000u);
+#undef SETTLED
+#undef TAKEN
     // Control: x19 is rewritten before the access, so the flags must be stored first.
     PROBE("cmp x19, x20", "mov x19, #77", "ldr x10, [%[addr]]", SUB, 1, 4, 8, 77);
     // The signal frame sees the W result, not the old high half, even if

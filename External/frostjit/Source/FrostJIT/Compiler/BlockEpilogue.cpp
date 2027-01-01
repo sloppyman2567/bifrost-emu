@@ -58,8 +58,9 @@ void FrostJIT::emit_block_epilogue(BlockBuild& b) {
     // A static chain-skip exit stores it after the slot instead: a patched
     // slot jumps past the store, and every other way out of the slot (still
     // unpatched, an empty or revoked MT edge, the backward-edge checks) falls
-    // into it. Indirect and unchainable exits keep the store here.
-    const bool pc_after_slot = defer_pc_store() && !unchainable_end_ && !indirect_exit_;
+    // into it. An indirect exit stores it after its lookup for the same reason.
+    // Other unchainable exits keep the store here.
+    const bool pc_after_slot = defer_pc_store() && (indirect_exit_ || !unchainable_end_);
     // A next pc not yet in RAX (late_fall_pc_) follows the slot with the store,
     // unless the slot reads RAX: an MT backward edge compares it with the stop
     // sentinel. mt_active() is read once; it can change during this compile.
@@ -110,7 +111,7 @@ void FrostJIT::emit_block_epilogue(BlockBuild& b) {
             if (b.ir_block.ends_in_ret && uses_return_ring()) emit_ring_return();
             emit_indirect_branch_probe(return_pc);
         }
-        // Cold exit (only reached when the slot above is unpatched).
+        // Cold exit (only reached when the slot above is unpatched, or the lookup missed).
         if (imm_after_slot) emit_mov_imm_to_rax(late_fall_pc_);
         if (pc_after_slot) emit_store(CPU_REG, PC_OFF, RAX);
         emit_frame_return(false);

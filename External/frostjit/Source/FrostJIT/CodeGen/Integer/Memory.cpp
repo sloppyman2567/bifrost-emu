@@ -803,6 +803,9 @@ void FrostJIT::emit_cold_stubs() {
     emit_call_abs(reinterpret_cast<void*>(&jit_fault_step));
     frame_exit_stub_ = static_cast<uint32_t>(code_buf_used_);
     emit_frame_return(false);
+    const uint32_t stop_return = static_cast<uint32_t>(code_buf_used_);
+    emit_store(CPU_REG, PC_OFF, RAX);
+    emit_frame_return(false);
     emit_fp_step_stub();
     for (const bool dbl : {false, true}) {
         nan_fix_stub_[dbl] = static_cast<uint32_t>(code_buf_used_);
@@ -817,7 +820,7 @@ void FrostJIT::emit_cold_stubs() {
     const size_t enter = code_buf_used_;
     if (shared_entry) {
         emit_entry_setup(kChainSkipFrameBytes);
-        emit_return_ring_setup();
+        emit_return_ring_setup(stop_return);
         emit_byte(0xFF); emit_byte(0xE2);  // jmp rdx
         emit_quick_stubs();
     }

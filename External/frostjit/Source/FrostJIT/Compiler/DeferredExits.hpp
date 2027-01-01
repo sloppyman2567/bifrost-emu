@@ -12,7 +12,7 @@ struct DeferredExits {
     // nothing writes before the last of those accesses. Their fault exits recompute and store NZCV; anything else resolves it first.
     struct NzcvRecompute {
         bool active = false;
-        uint8_t kind = 0;      // 0: cmp (SUBS), 1: add (ADDS), 2: test (TST)
+        uint8_t kind = 0;      // 0: cmp (SUBS), 1: add (ADDS), 2: test (TST), 3: known (known_nzcv), the stored image is in a_imm
         bool w64 = false;
         int8_t a = -1, b = -1;  // guest registers (0-30), or -1 for the constant in a_imm / b_imm
         int64_t a_imm = 0, b_imm = 0;
@@ -99,6 +99,7 @@ struct DeferredExits {
     struct DeferredSideExit {
         size_t branch; uint64_t target; GuardState state;
         bool flags_in_host = false, flags_from_sub = false, flags_match_pstate = false, need_cmc = false;
+        int known_nzcv = -1;  // the image to store, if leaving here settles every flag
         int exit_index = -1;  // its position in carry_exits_
         int dynamic_target = -1;  // vreg with the pc a followed indirect branch goes to instead: no chain slot
         FollowedEdge dynamic_edge = FollowedEdge::None;

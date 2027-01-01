@@ -343,6 +343,10 @@ A new history section can make an older "not measured" or "next section" line wr
   recomputes. Anything else compiled while a recipe is pending (and the unguarded LOAD_MEM/STORE_MEM fallback, whose helper can raise a guest fault)
   calls `resolve_nzcv_lazy` first. It takes the `kInline` ops that keep NZCV: none of them may exit, call out, read NZCV or fault except through
   `emit_memory_fault_exit`. `jit_nzcv_fault` covers every setter form; removing the recompute fails it.
+- A B.EQ or B.NE can settle all of NZCV (`known_nzcv`, `Compiler/Flags.cpp`): on the side where the result is zero after SUBS or TST, and on the other after a
+  TST whose constant mask leaves out the sign. NZCV is then stored as a constant, which keeps RAX and RFLAGS, or is the recipe of a fault exit (kind 3). An ADDS
+  that gives zero settles nothing (C and V depend on the operands). The search goes back to the nearest op that writes NZCV and stops at calls and `BRCOND_SKIP`,
+  so an emitter must not pack flags that its own op has just set. The `SETTLED` and `TAKEN` cases of `jit_nzcv_fault` cover both sides.
 - `sink_flag_setters` (IR/Passes/Optimize.cpp, after `optimize_ir`, never with BRCOND_SKIP) moves a compare or test down to the access, branch or
   select that ends a run of plain integer ops, which would overwrite RFLAGS. It never crosses an access, so a fault still sees the setter's
   NZCV (`jit_nzcv_fault`).
@@ -957,7 +961,8 @@ A new history section can make an older "not measured" or "next section" line wr
   `~FrostJIT` runs after some of them are gone.
 - `cpu.pc` is not maintained across a patched chain edge (`defer_pc_store`: every chain-skip layout). A static exit
   stores it after its slot, so only the paths that leave generated code write it, and inside a chained block it holds an
-  older block's PC. Code that needs it current must not assume the block start: an exit or helper call site sets it
+  older block's PC. An indirect exit does the same: its store comes after the return ring and the table lookup, on the miss, and a return landing's
+  cold exit has a store of its own, as has the ring's last pair (pc -1, `stop_return`). Code that needs it current must not assume the block start: an exit or helper call site sets it
   itself, and a block that calls out of generated code publishes a chain entry that stores its start PC first
   (`chain_entry_pc_off_`). `emit_call_abs` and `emit_call_rel32_placeholder` set `block_calls_out_`; a new way of
   calling out (a raw `call`, a tail jump to C++) must set it too. One recording exception: a recoverable fault exit

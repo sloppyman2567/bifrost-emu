@@ -99,9 +99,9 @@ void FrostJIT::emit_block_prologue(BlockBuild& b) {
     // the entry published for a block that calls out of generated code sets
     // cpu.pc itself; RAX is free here on every entry. The dispatcher's entry
     // falls through it with the same value.
-    // Only blocks expected to call out get it inline: these ops' emitters
-    // stay inside generated code (guarded accesses reach helpers only through
-    // exits that set cpu.pc themselves). The list is a size prediction, not
+    // Only blocks expected to call out get it inline: the emitters of integer
+    // ops and branches stay inside generated code (guarded accesses reach
+    // helpers only through exits that set cpu.pc themselves). The list is a size prediction, not
     // the contract: a call needing the entry PC still gets a stub. A recorded
     // fault exit stores its own PC (see emit_memory_fault_exit).
     chain_entry_pc_off_ = SIZE_MAX;
@@ -120,8 +120,7 @@ void FrostJIT::emit_block_prologue(BlockBuild& b) {
     if (defer_pc_store()) {
         bool may_call_out = false;
         for (const IRInst& inst : b.ir_block.insts) {
-            const bool branch = op_info(inst.op).kind == OpKind::Branch && inst.op != IROp::BRCOND_SKIP;
-            if (has_trait(inst.op, kInline) || inst.op == IROp::CSEL || branch) continue;
+            if (keeps_xmm(inst.op) && inst.op != IROp::BRCOND_SKIP) continue;
             may_call_out = true;
             break;
         }

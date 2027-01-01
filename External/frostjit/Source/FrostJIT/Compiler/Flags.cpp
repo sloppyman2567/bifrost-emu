@@ -46,7 +46,11 @@ void FrostJIT::clobber_flags(bool dead, bool preserve_gprs) {
         }
         const bool keep_rax = !preserve_gprs || rax_holds_next_pc_ || reg_vreg_[RAX] >= 0 ||
                               (unavailable_gprs() & (1u << RAX));
-        if (!dead) emit_materialize_flags(flags_from_sub_, keep_rax);
+        if (!dead) {
+            const int known = cur_insts_ ? known_nzcv(*cur_insts_, nzcv_scan_ok_ ? cur_op_index_ : cur_insts_->size()) : -1;
+            if (known >= 0) emit_store_nzcv_image(known);
+            else emit_materialize_flags(flags_from_sub_, keep_rax);
+        }
         flags_in_host_ = false;
         if (!preserve_gprs) invalidate_host_regs(scratch);
     }
@@ -90,9 +94,51 @@ bool FrostJIT::nzcv_lazy_safe_op(const IRInst& inst) {
     return has_trait(inst.op, kInline) && op_info(inst.op).nzcv == NzcvUse::Keeps;
 }
 
+// The stored image of a compare's or test's NZCV if its result is zero (or is not), or -1 if that leaves a flag open. Equal operands
+// give Z and C; a test clears C and V, and N too if its mask leaves out the sign.
+int FrostJIT::nzcv_image_if(const std::vector<IRInst>& insts, size_t setter, bool zero) {
+    const IRInst& x = insts[setter];
+    if (zero) {
+        if (x.op == IROp::SUBS) return static_cast<int>(host_from_arm_nzcv(0x60000000));
+        return x.op == IROp::TST ? static_cast<int>(host_from_arm_nzcv(0x40000000)) : -1;
+    }
+    if (x.op != IROp::TST || x.src2 <= 32) return -1;
+    for (size_t k = setter; k-- > 0;) {
+        if (insts[k].op == IROp::IMM && insts[k].dest == x.src2)
+            return insts[k].imm_value() >> (x.tst_params().sf ? 63 : 31) & 1 ? -1 : static_cast<int>(host_from_arm_nzcv(0));
+        if (insts[k].dest == x.src2 && insts[k].op != IROp::STORE_REG) return -1;
+    }
+    return -1;
+}
+// NZCV at op `at`, as its stored image, if a B.EQ or B.NE that stays in the block since the setter has settled every flag; else -1.
+// `zero` is what the caller knows itself: 1 or 0 on a side of such a branch at `at`, -1 for nothing.
+int FrostJIT::known_nzcv(const std::vector<IRInst>& insts, size_t at, int zero) {
+    for (size_t s = at; s-- > 0;) {
+        const IRInst& x = insts[s];
+        if (x.writes_nzcv()) return zero < 0 ? -1 : nzcv_image_if(insts, s, zero != 0);
+        if (x.op == IROp::BRCOND && x.aux == 1) {
+            const uint8_t cond = x.brcond_params().cond;
+            if (zero < 0 && cond < 2) zero = cond;  // past a B.NE (1) the result was zero, past a B.EQ (0) it was not
+        } else if (x.op == IROp::BRCOND_SKIP || op_info(x.op).kind == OpKind::Call) {
+            return -1;
+        }
+    }
+    return -1;
+}
+void FrostJIT::emit_store_nzcv_image(int image) {
+    emit_byte(0xC7); emit_modrm_disp(0, CPU_REG, NZCV_OFF);  // mov dword [nzcv], imm32
+    emit_u32(static_cast<uint32_t>(image));
+}
+
 // The flags in RFLAGS at op `at` come from the nearest ADDS/SUBS/TST before it (flags_in_host_ and not loaded from memory): how to
 // compute them again from guest registers and constants, valid as long as none of those registers is written.
 bool FrostJIT::nzcv_recipe(const std::vector<IRInst>& insts, size_t at, NzcvRecompute& r) const {
+    if (const int known = known_nzcv(insts, at); known >= 0) {
+        r = NzcvRecompute{};
+        r.kind = 3;
+        r.a_imm = known;
+        return true;
+    }
     size_t s = at;
     while (s-- > 0) {
         const IRInst& x = insts[s];
@@ -190,6 +236,7 @@ bool FrostJIT::nzcv_flags_dead_ahead() {
 void FrostJIT::emit_nzcv_recompute(bool from_memory) {
     const NzcvRecompute& r = nzcv_lazy_;
     if (from_memory) core_->nzcv_recompute_exits.fetch_add(1, std::memory_order_relaxed);
+    if (r.kind == 3) { emit_store_nzcv_image(static_cast<int>(r.a_imm)); return; }
     auto home = [&](int g) {
         if (from_memory || g < 0) return -1;
         const int h = vreg_home_[g];
@@ -244,10 +291,17 @@ void FrostJIT::resolve_nzcv_lazy() {
 // saved around the pack either. Both branch exits still commit guest NZCV. No-op if flags aren't
 // currently in host. Does NOT clear flags_in_host_ — the caller manages that,
 // since BRCOND emits this on both paths before clearing flags_in_host_ at the
-// end.
-void FrostJIT::materialize_flags_to_pstate(bool preserve_flags, bool dead) {
+// end. `known` is NZCV's image where this exit knows it (known_nzcv): one store, and only RAX is flushed.
+void FrostJIT::materialize_flags_to_pstate(bool preserve_flags, bool dead, int known) {
     if (!flags_in_host_) return;
     dead = dead || host_flags_match_pstate();
+    if (known >= 0) {
+        flush_dirty_host_regs(1u << RAX);
+        flush_scratch_host_regs(1u << RAX);
+        if (!dead) emit_store_nzcv_image(known);
+        invalidate_host_regs(1u << RAX);
+        return;
+    }
     constexpr uint16_t FLAGS3 = (1u << RAX) | (1u << RCX) | (1u << RDX);
     if (!dead && preserve_flags) emit_pushfq();
     flush_dirty_host_regs(FLAGS3);

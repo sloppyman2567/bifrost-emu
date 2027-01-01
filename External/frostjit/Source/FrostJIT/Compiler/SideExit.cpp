@@ -219,6 +219,7 @@ int FrostJIT::compile_cond_side_exit(const IRInst& inst) {
     exit.flags_from_sub = flags_from_sub_;
     exit.flags_match_pstate = flags_match_pstate_;
     exit.need_cmc = need_cmc;
+    if (exit.flags_in_host && bp.cond < 2 && cur_insts_) exit.known_nzcv = known_nzcv(*cur_insts_, cur_op_index_, bp.cond == 0);
     if (need_cmc) emit_byte(0xF5);  // the continuing path sees the flags as they were
     deferred_side_exits_.push_back(std::move(exit));
     block_has_side_exit_ = true;
@@ -299,12 +300,12 @@ void FrostJIT::flush_deferred_side_exits() {
             if (host < 0) throw std::logic_error("a followed branch lost its target");
             count_taken();
             emit_mov_reg(RAX, host);
-            emit_store(CPU_REG, PC_OFF, RAX);
             if (!dbg().no_chain) {
                 const bool ring = uses_return_ring();
                 if (ring && (exit.dynamic_edge == FollowedEdge::Return || exit.dynamic_edge == FollowedEdge::ReturnOut)) emit_ring_return();
                 emit_indirect_branch_probe(ring ? exit.return_pc : 0);
             }
+            emit_store(CPU_REG, PC_OFF, RAX);
             emit_frame_return(true);
             swap_guard_state(state);
             continue;
@@ -316,7 +317,7 @@ void FrostJIT::flush_deferred_side_exits() {
         flags_match_pstate_ = exit.flags_match_pstate;
         // A deferred inner repeat can also expire before the header executes.
         if (exit.flags_in_host && !host_flags_match_pstate())
-            materialize_flags_to_pstate(false, exit.target != current_start_pc_ && exit_flags_dead(exit.target));
+            materialize_flags_to_pstate(false, exit.target != current_start_pc_ && exit_flags_dead(exit.target), exit.known_nzcv);
         flags_in_host_ = saved_in_host;
         flags_from_sub_ = saved_from_sub;
         flags_match_pstate_ = saved_match;

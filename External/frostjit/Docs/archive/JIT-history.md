@@ -2,6 +2,36 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Fewer writes around branches and returns (2027-01-01)
+
+Found in the listing's `Allocate memory` entry, where 13 of the 16 memory writes were the JIT's own. Three causes, all general:
+
+- **Flags a branch has settled.** Past `tst x5, #15; b.ne` or `cmp; b.ne` the result was zero, so NZCV is a constant. It is stored with one `mov`, where
+  `push`, `cmc`, `lahf`, `seto`, the store and `pop` were. The same holds on the taken side of `b.eq`, and where a test wasn't zero and its mask leaves out the sign.
+- **The pc on entry.** A block with an op that isn't plain integer code stored its pc on entry, in case it calls a helper. Reading the thread pointer, `CLZ`,
+  `REV`, divisions, `CCMP` and the other integer ops never call one. This only ever was a guess about size: a block that does call gets the store behind its code.
+  It saves work where the dispatcher enters the block and at register entries; a plain chained edge already went past a store nobody needed. The listing enters
+  like the dispatcher, so its counts show more than a program gains. Blocks with floating point or vectors still make the store at a register entry.
+- **The pc on returns and indirect branches.** It was stored before the lookup. Now only a miss stores it, as with direct exits.
+
+Listing, instructions and memory writes with an app's settings: allocate 65 to 58 and 16 to 14, free 73 to 71 and 19 to 18, dictionary lookup 68 to 64 and
+14 to 13. 23 of 305 entries got shorter and none longer.
+
+glibc's `malloc(64)` and `free` in a loop, static, one thread, medians of 15 rounds in turns on one core of a 5800X3D with a browser open, per pair:
+
+| | Time | Instructions | Stores | Cycles in user mode |
+|---|---:|---:|---:|---:|
+| Before | 11.66 ns | 212 | 55.4 | 60.6 |
+| After | 11.06 ns | 203 | 52.4 | 57.6 |
+| Regions, before | 8.72 ns | 161 | 44.7 | 47.4 |
+| Regions, after | 8.70 ns | 156 | 44.7 | 47.2 |
+| Native | 4.10 ns | 72 | 9.4 | 17.9 |
+
+Most of the other stores look like guest registers, which a return has to leave in memory; they were not counted one by one. Android's own allocator and Waydroid
+were not measured again.
+
+`jit_nzcv_fault` has cases for both sides of the branch. It fails with a zero sum taken for equal operands, with the sign of a mask ignored, and with the sides swapped.
+
 ## A released code cache lost its compilers under a walker (2027-01-01)
 
 `test_prctl` crashed once in 1,900 runs on two busy cores: `log_invalidation_for_compiles` read a null entry of `compilers_`. A guest thread that changes a mapping tells

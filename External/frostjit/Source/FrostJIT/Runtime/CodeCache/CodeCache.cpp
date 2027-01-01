@@ -513,9 +513,9 @@ size_t FrostJIT::emit_mt_chain_slot(uint64_t target_pc, bool cold_entry, int cpu
     return off;
 }
 // Indirect-branch fast path for a chain-skip BR/BLR/RET exit. Entered with
-// RAX = guest target (already stored to cpu.pc) and every vreg/flag committed;
-// RBX = CPU_REG as everywhere, and RCX, RDX and R11 are free. Falls through to the
-// caller's cold exit (dispatcher return) on any miss. Immutable code that
+// RAX = guest target and every vreg/flag committed; RBX = CPU_REG as everywhere,
+// and RCX, RDX and R11 are free. Falls through to the caller's cold exit on any
+// miss: it stores cpu.pc and returns to the dispatcher. Immutable code that
 // reads only data, so it is valid in ST and MT publication alike.
 // With `return_pc` it is a BLR that goes on the return ring.
 void FrostJIT::emit_indirect_branch_probe(uint64_t return_pc, bool mt) {
