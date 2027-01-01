@@ -48,6 +48,9 @@ is written relative to this folder.
 - Many checks still run through Bifrost, since they need its Linux layer: `make verify`, `Scripts/Testing/run_tests.sh`,
   `sequence_fuzz.py` and the `Tests/Unit/jit_*.cpp` host tests are Bifrost's. A contract below that names one means the
   Bifrost checkout.
+- Work on the speed of generated code starts at `Tests/Host/emitted_code.txt`: find the hot ARM code in a profile of a real program, add its
+  usual path as an entry, and change the JIT until instructions, reads and writes go down there. Then measure the time, which the listing
+  doesn't show. Write entries yourself in the shape of the real code; don't copy code whose license is stricter than 0BSD.
 - Update the docs after the change: the guide says how things work now, history goes to `Docs/archive/`. Sweep for
   stale text before committing: grep every removed or renamed op, function, switch and file, read the comments around
   each edited declaration, and recheck the guide's section, the history and the nearest `AGENTS.md`.

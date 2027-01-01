@@ -17,7 +17,8 @@ and `make emitted-code-update` fills in the rest: the instruction words, and the
     app     a hot one in an Android app: several threads, tagged addresses, no checks before plain accesses
 
 TOOL (Tests/Host/emitted_code.cpp) steps through the code, so a listing has the instructions that ran, in order, and the number in front
-counts them. Of a loop it has one pass. "bytes" is the size of all the code, with what did not run: faults, counters, the other side
+counts them. Behind it is how many of them read and write memory: the ARM64 code's own loads and stores, and the guest registers that
+the JIT keeps there. Of a loop it has one pass. "bytes" is the size of all the code, with what did not run: faults, counters, the other side
 of a branch. A jump that was not taken is marked "no". Left out is what changes without the JIT: padding, addresses inside the process
 (HOST), where a jump out of the block goes (exit), and the C functions that the code calls.
 """
@@ -164,8 +165,31 @@ def a_pass(steps):
     return None
 
 
+# With memory as the first operand: these only write it, these only read it, and any other instruction does both.
+WRITES = re.compile(r"v?mov\w*|set\w+|v?pextr\w|v?extract\w+|v?cvtps2ph|stmxcsr")
+READS = re.compile(r"cmp|test|bt|v?u?comis[sd]|push|call|jmp|i?mul|i?div|ldmxcsr|prefetch\w*")
+
+
+def memory_use(lines):
+    """How many of the instructions read memory, and how many write it."""
+    reads = writes = 0
+    for line in lines:
+        name, _, operands = line.removeprefix("lock ").partition(" ")
+        if name in ("push", "pushf", "call"):
+            writes += 1
+        elif name in ("pop", "popf", "ret"):
+            reads += 1
+        if "[" not in operands or name == "lea":
+            continue
+        first = "[" in operands.split(",")[0]
+        reads += not (first and WRITES.fullmatch(name))
+        writes += first and not READS.fullmatch(name)
+    return reads, writes
+
+
 def listing_of(blocks, texts, ran):
-    """(instructions that ran, or of one pass of a loop; those before and after the loop, or None; the listing)."""
+    """((instructions that ran, memory reads, memory writes), of one pass if it is a loop; those before and after the loop, or None;
+    the listing)."""
     lines = []
     ran = [(block, offset) for block, offset in ran if offset in texts[block]]
     last = len(ran) - 1
@@ -181,7 +205,7 @@ def listing_of(blocks, texts, ran):
         lines.append(text)
     loop = a_pass(ran)
     if not loop:
-        return len(lines), None, lines
+        return (len(lines), *memory_use(lines)), None, lines
     begin, length = loop
     end = begin
     while ran[end:end + length] == ran[begin:begin + length]:
@@ -190,11 +214,11 @@ def listing_of(blocks, texts, ran):
     body, rest = lines[begin:begin + length], lines[end:]
     while rest and rest[0] == body[len(lines) - end - len(rest)]:
         del rest[0]
-    return length, (begin, len(rest)), [*lines[:begin], "each pass:", *body, "leaving it:", *rest]
+    return (length, *memory_use(body)), (begin, len(rest)), [*lines[:begin], "each pass:", *body, "leaving it:", *rest]
 
 
 def answers(tool, pieces):
-    """Per piece {tier: (count, the loop's (before, after) or None, bytes of code, listing)}."""
+    """Per piece {tier: ((instructions, reads, writes), the loop's (before, after) or None, bytes of code, listing)}."""
     with ThreadPoolExecutor() as pool:
         tiers = dict(zip(TIERS, pool.map(lambda tier: run(tool, tier, pieces), TIERS)))
     result = [{} for _ in pieces]
@@ -209,10 +233,10 @@ def answers(tool, pieces):
 def written(words, answer):
     """The lines of an entry that `update` writes."""
     lines, last = ["words " + " ".join(words)], None
-    for tier, (count, loop, size, listing) in answer.items():
+    for tier, ((count, reads, writes), loop, size, listing) in answer.items():
         around = f" a pass, {loop[0]} before, {loop[1]} after" if loop else ""
         same = " (the same)" if listing == last else ""
-        lines.append(f"{tier}: {count}{around}, {size} bytes{same}")
+        lines.append(f"{tier}: {count}{around}, {reads} reads, {writes} writes, {size} bytes{same}")
         if not same:
             lines += ["    " + line for line in listing]
         last = listing
@@ -220,7 +244,12 @@ def written(words, answer):
 
 
 def counts(lines):
-    return {found[1]: int(found[2]) for line in lines if (found := re.match(r"(\w+): (\d+)", line))}
+    """Per tier {"": instructions, "reads": ..., "writes": ...}."""
+    result = {}
+    for line in lines:
+        if found := re.match(r"(\w+): (\d+)", line):
+            result[found[1]] = {"": int(found[2]), **{name: int(number) for number, name in re.findall(r"(\d+) (reads|writes)", line)}}
+    return result
 
 
 def report(entries, now):
@@ -230,8 +259,9 @@ def report(entries, now):
         if before == after:
             continue
         old, new = counts(before), counts(after)
-        parts = [f"{tier} {old[tier]} -> {new[tier]}" for tier in TIERS if tier in old and old[tier] != new[tier]]
-        change = sum(new[tier] - old[tier] for tier in TIERS if tier in old)
+        parts = [f"{tier} {name + ' ' if name else ''}{was} -> {new[tier][name]}" for tier in TIERS if tier in old
+                 for name, was in old[tier].items() if was != new[tier][name]]
+        change = sum(new[tier][""] - old[tier][""] for tier in TIERS if tier in old)
         changes.append((-change, title, ", ".join(parts) or ("other code, as long as before" if old else "new")))
     for _, title, text in sorted(changes):
         print(f"  {title}: {text}")
