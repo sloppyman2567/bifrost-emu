@@ -57,7 +57,7 @@ $(FROST_FP_OBJECTS): private CXXFLAGS += -frounding-math
 
 # ── Checks ────────────────────────────────────────────────────────────────
 test-frost-cpu: $(FROST_LIB) $(FROST_TEST_OBJECTS)
-	$(CXX) -pthread $(FROST_TEST_OBJECTS) $(FROST_LIB) -ldl -o $(OBJDIR)/frost_cpu_api
+	$(CXX) -pthread $(FROST_TEST_OBJECTS) $(FROST_LIB) -ldl -Wl,--wrap=jit_carry_promote -o $(OBJDIR)/frost_cpu_api
 	$(OBJDIR)/frost_cpu_api
 	BIFROST_NO_CHAIN_SKIP=1 $(OBJDIR)/frost_cpu_api
 	BIFROST_NO_POLL_PAGE=1 $(OBJDIR)/frost_cpu_api

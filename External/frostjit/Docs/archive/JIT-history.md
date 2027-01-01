@@ -2,6 +2,26 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## A late count kept a block in its first translation (2027-01-01)
+
+CoreMark with 8 threads sometimes ran 1.3 to 9 times slower, with the same number of instructions. `ibs_op` samples of a run at 20,370 iterations a second had
+83% of their load latency on two cache lines that all eight threads wrote: the entry count of a quick start block and the count of its branch.
+
+The blocks count down without a lock. The thread that gets to 0 calls `carry_promote`, which swaps the count for 1 << 30 and took any old value above 0 to mean that
+another thread had been first. But a thread that read the count a moment earlier can write a 4 over the 0 before the swap. Then nobody retired the block, and the next
+try was a billion entries away. `count_loop` had the same test. Now only a count near `INT32_MAX`, the new mark, means taken (`take_spent_count`, Carry/HotSide.cpp).
+The test dates from Lean first, Carry when hot (November 29), so Lean blocks could be stuck as well; quick start's were the ones seen.
+
+8 threads, 26,000 iterations each, the builds taking turns on a 5800X3D, runs under 140,000 a second:
+
+| | Before | After |
+|---|---:|---:|
+| Regions off | 6 of 38, slowest 85,351 | 0 of 36, slowest 166,800 |
+| Regions on | 11 of 36, slowest 20,177 | 0 of 36, slowest 159,387 |
+
+The medians are as before (171,972 and 174,059; 176,420 and 176,496). `test_late_count_still_promotes` writes the late 4 itself and fails without the fix; it covers quick start,
+not Lean blocks or `count_loop`. No game was measured.
+
 ## FrostJIT 1.5.6 on frost-run (2027-01-01)
 
 The tables in the README, with the programs, arguments and pinning of [December 29](#coremark-on-frost-run-in-several-threads-2026-12-29). Ryzen 7 5800X3D, governor and energy
@@ -14,7 +34,7 @@ preference on `performance`, the desktop idle: other programs took 0.2 to 0.6 CP
 | 8 | 296,696 / 301,061 / 301,913 | 161,158 / 162,037 / 163,225 | 156,694 / 165,115 / 166,558 | 71,963 / 73,514 / 73,568 |
 | 16 | 398,567 / 409,152 / 411,107 | 176,316 / 181,147 / 181,534 | 182,754 / 183,655 / 186,336 | 80,319 / 80,460 / 81,101 |
 
-The 59,224 with 4 threads has no explanation; other programs took 0.3 CPUs then. Don't read a gain over 1.5.4 into the table: native rose too, by 1% with one thread and
+The 59,224 with 4 threads was most likely [a block stuck in its first translation](#a-late-count-kept-a-block-in-its-first-translation-2027-01-01); it was not traced in that run. Don't read a gain over 1.5.4 into the table: native rose too, by 1% with one thread and
 12% with 16, and the versions were not run in turns.
 
 `bench_game`, five rounds of 3,000 frames on CPU 3, microseconds a frame, medians, the same checksum everywhere:
@@ -9144,5 +9164,5 @@ seconds, all validated. The desktop was in use: other programs took 1.1 to 1.7 C
 | 8 | 282,232 / 285,066 / 288,052 | 150,169 / 151,903 / 152,553 | 120,774 / 153,893 / 154,897 | 67,756 / 68,232 / 68,683 |
 | 16 | 353,735 / 364,217 / 364,305 | 166,667 / 167,858 / 169,157 | 167,824 / 171,446 / 174,340 | 73,139 / 73,384 / 73,400 |
 
-The 120,774 has no explanation; files were being edited on the PC then. A fourth round of 8 threads gave 283,140, 140,130, 152,159 and 66,111. Don't read a gain
+The 120,774 was most likely [a block stuck in its first translation](#a-late-count-kept-a-block-in-its-first-translation-2027-01-01), found later. A fourth round of 8 threads gave 283,140, 140,130, 152,159 and 66,111. Don't read a gain
 over 1.3.0 into it: that table used another build of CoreMark, and the versions were not run in turns.

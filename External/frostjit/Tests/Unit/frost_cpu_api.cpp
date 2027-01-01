@@ -5,6 +5,7 @@
 #include "FrostJIT/FrostCPU.hpp"
 #include "FrostJIT/frost_cpu.h"
 #include "FrostJIT/Compiler/BlockAnalysis.hpp"
+#include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/IR/Builder.hpp"
 #include "FrostJIT/Runtime/Dispatch/PollPage.hpp"
 #include <atomic>
@@ -1073,6 +1074,41 @@ static void test_interpreter_fallback() {
     CHECK(steps(0x48207C82));   // casp x0, x1, x2, x3, [x4]
 }
 
+// Guest threads count a block's entries without a lock. One that read the count just before it ran out writes a small number over the 0,
+// and the block must get its second translation all the same. The linker sends quick start's call here (--wrap in frostjit.mk).
+static bool late_count = false;
+static int spent_counts = 0, promoted_blocks = 0;
+namespace arm64emu {
+extern "C" void __real_jit_carry_promote(FrostJIT* jit, int32_t* budget, uint64_t pc);
+extern "C" void __wrap_jit_carry_promote(FrostJIT* jit, int32_t* budget, uint64_t pc);
+extern "C" void __wrap_jit_carry_promote(FrostJIT* jit, int32_t* budget, uint64_t pc) {
+    if (!late_count) return __real_jit_carry_promote(jit, budget, pc);
+    ++spent_counts;
+    *budget = 4;
+    const uint64_t before = jit->carry_promotions;
+    __real_jit_carry_promote(jit, budget, pc);
+    promoted_blocks += static_cast<int>(jit->carry_promotions - before);
+}
+}  // namespace arm64emu
+
+static void test_late_count_still_promotes() {
+    CPU cpu;
+    const uint32_t code[] = {add_x_imm(0, 0, 1), subs_x_imm(1, 1, 1), bne_rel(-8), hlt()};
+    CHECK(cpu.map(0x10000, 0x1000, ReadWrite) && cpu.write(0x10000, code, sizeof(code)) && cpu.protect(0x10000, 0x1000, ReadExec));
+    CpuState state{};
+    state.pc = 0x10000;
+    state.x[1] = 10000;
+    cpu.set_state(state);
+    late_count = true;
+    cpu.run();
+    late_count = false;
+    cpu.get_state(state);
+    CHECK(state.x[0] == 10000);
+    CHECK(promoted_blocks == spent_counts);
+    // Without quick start, and that needs chain skipping, no call comes this way.
+    CHECK(spent_counts > 0 || std::getenv("BIFROST_QUICK_START") || std::getenv("BIFROST_NO_CHAIN_SKIP"));
+}
+
 int main() {
     test_memory();
     test_guest_abi();
@@ -1090,6 +1126,7 @@ int main() {
     test_zero_block();
     test_system_instructions();
     test_rounding_modes();
+    test_late_count_still_promotes();
     test_interpreter_fallback();
     test_features();
     test_fork();

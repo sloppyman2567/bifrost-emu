@@ -191,8 +191,13 @@ void FrostJIT::carry_trip(CarryProfile* p) {
 
 extern "C" void jit_count_loop(FrostJIT* jit, int32_t* ticks, uint64_t pc) { jit->count_loop(ticks, pc); }
 
+// Whether this thread is the first to find a count spent; the count is then out of the way for good. Guest threads count down without a
+// lock, so a thread that read the count just before it ran out can still write a small number over the 0. Only a count near INT32_MAX
+// was taken: reading the small number as that would leave the block in its first translation, with every thread writing to its count.
+static bool take_spent_count(int32_t* count) { return __atomic_exchange_n(count, INT32_MAX, __ATOMIC_RELAXED) < INT32_MAX / 2; }
+
 void FrostJIT::count_loop(int32_t* ticks, uint64_t pc) {
-    if (__atomic_exchange_n(ticks, INT32_MAX, __ATOMIC_RELAXED) > 0) return;  // another thread was first
+    if (!take_spent_count(ticks)) return;  // another thread was first
     lock_table();
     std::unique_lock<std::shared_mutex> table(blocks_mutex_, std::adopt_lock);
     carry_tripped_.add(pc);
@@ -313,7 +318,7 @@ bool FrostJIT::region_foreseen(const BlockBuild& b) const {
 
 void FrostJIT::carry_promote(int32_t* budget, uint64_t pc) {
     // The first entry to find the budget spent takes it; the others (other threads, or entries before the block is retired) just leave.
-    if (__atomic_exchange_n(budget, int32_t{1} << 30, __ATOMIC_RELAXED) > 0) return;
+    if (!take_spent_count(budget)) return;
     lock_table();
     std::unique_lock<std::shared_mutex> table(blocks_mutex_, std::adopt_lock);
     carry_hot_starts_.add(pc);
