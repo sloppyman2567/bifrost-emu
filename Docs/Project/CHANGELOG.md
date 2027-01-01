@@ -87,7 +87,7 @@ What's new:
 - **Linux programs that use an empty pointer now get the error a real PC gives.** Bifrost let them read zeros and carry on with wrong data.
 - **The statistics over a game write its name right.** Honkai: Star Rail showed up as `Honkai:?Star?Rail`.
 - A build without SDL2 has OpenGL again.
-- **Updating may download 326 MB of Android files once,** because of the shell commands. If the whole Android image that versions before 2.6
+- **Updating may download 342 MB of Android files once,** because of the shell commands. If the whole Android image that versions before 2.6
   downloaded is still on your PC, Bifrost uses that instead. Your games aren't downloaded again.
 
 ## [2.7.0] — Faster sound, picture and encryption code, games with data files, and time played (2026-12-30)
