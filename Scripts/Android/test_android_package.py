@@ -8278,6 +8278,22 @@ class PackageTests(unittest.TestCase):
         self.assertNotIn("MANAGED_TEXT_INPUT_TEXT 68 68", text)
         self.assertEqual(re.findall(r"MANAGED_TEXT_INPUT_ACTION .*", text), ["MANAGED_TEXT_INPUT_ACTION 6 key=false"])
 
+    def test_managed_magnifier_stays_away(self):
+        # Dragging the cursor of a text field shows Android's magnifier, a SurfaceControl layer. None exists here, and the
+        # Surface$OutOfResourcesException ended the app (a game's sign-in field).
+        state = self.work / "magnifier-state"
+        bundle = self.work / "magnifier.apkm"
+        with zipfile.ZipFile(bundle, "w") as archive:
+            archive.write(self.apk("magnifier", managed="ManagedMagnifier"), "base.apk")
+            archive.write(self.split, "split.apk")
+        self.install(bundle, state)
+        status = package.launch("org.bifrost.fixture", state, ARGS.emu.resolve(), timeout=60)
+        text = (state / "org.bifrost.fixture/managed/last-run.log").read_text()
+        self.assertEqual(status, 0, text[-30000:])
+        self.assertNotRegex(text, r"FATAL EXCEPTION|OutOfResourcesException|AssertionError|APP_MAGNIFIER_")
+        self.assertIn("MANAGED_MAGNIFIER_SHOWN position=null", text)
+        self.assertIn("MANAGED_MAGNIFIER_DRAGGED cursor=true", text)
+
     def test_managed_hardware_canvas(self):
         # HWUI's RenderThread, Skia GL and EGL draw through the GL thunk onto
         # a SurfaceView's host-backed surface.

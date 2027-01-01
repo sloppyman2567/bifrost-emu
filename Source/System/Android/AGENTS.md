@@ -483,7 +483,8 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   and implement the most common small call from its AOSP source, with a check in `ManagedServiceBatch` (both engines).
   A service declared by a `Contract` enum lists its methods in `methods()`, so grepping for a quoted name misses
   it. A call that needs a model, not a stub, is `ISurfaceComposer.createConnection` (the SurfaceControl layers); do not
-  answer it with an empty success.
+  answer it with an empty success. The text magnifier is such a layer, so `FrameworkMagnifier` makes `Magnifier.show` do
+  nothing in every app process (`APP_MAGNIFIER_UNCHANGED` in a log: the image's `ArtMethod` is not the one it knows).
 - A new host window is fitted once at `open` (`fit_new_window`: the compositor clamps it to the work area and changes
   its shape; the clamp is the work area limit). A fixed-size app's rotation takes its opening panel, or the phone panel of the other shape
   within that limit, inside the host window as it is (only the first request, or `BIFROST_ANDROID_ROTATION=reshape`, reshapes it)
