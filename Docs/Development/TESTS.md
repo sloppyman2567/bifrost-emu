@@ -190,6 +190,25 @@ that depend on the machine, calls that wait, threads, and calls with two mistake
 7.4 changed that order for a read or write at a negative position in a closed file.
 2.2.3 differed from Linux in 129 of the 144 runs. `test_receive_bounds` holds the serious findings as a direct test.
 
+### Stress patterns compared with Linux (2026-12-31)
+
+`Scripts/Testing/linux_stress.py` (`run_tests.sh` entry `linux_stress`) goes further with the same idea. The programs in `Tests/Stress/` follow six
+patterns: `memory`, `files`, `signals`, `processes`, `descriptors` and `threads`. Each runs on your PC's own kernel, then in the JIT, in the
+interpreter and as an Android app's process, the way Asgard starts one. All have to answer the same. `threads` checks itself, since its order is
+never the same twice.
+
+```sh
+python3 Scripts/Testing/linux_stress.py                                    # the seeds of the test suite
+python3 Scripts/Testing/linux_stress.py --seed 1000 --minutes 10           # go on with new seeds for ten minutes
+python3 Scripts/Testing/linux_stress.py --pattern signals --engine asgard  # one pattern, one way to run it
+python3 Scripts/Testing/linux_stress.py --keep FOLDER                      # leave the programs there, to run one by hand
+```
+
+A failure is cut down to the few calls that cause it, and ends with the command that shows it. Linux and Bifrost run in `bwrap` (bubblewrap) with the
+disk read-only except for the test's own folder. Without it, or without the cross compiler, the script says so and exits with 77.
+It covers the Linux side of an Android app, not Java, windows, graphics or sound: those have small programs of their own in `Tests/Host/Managed*.java`.
+Calls that Bifrost is known to answer differently are left out, with a comment in the program.
+
 ### Calls that games make every frame (2026-12-23)
 
 `Tests/Unit/test_call_cost.c` times 30 calls in a small process and again with 6,000 mappings, 1,500 shared files, 400 descriptors,

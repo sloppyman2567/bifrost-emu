@@ -355,6 +355,8 @@ UNIT_TESTS=(
     "guest_cwd|Scripts/Testing/test_guest_cwd.sh||60|PASS an absolute cd back out works|HOST_JIT"
     # Random system call sequences read the same as on the host kernel, in the JIT, the interpreter and a BIFROST_ROOT.
     "syscall_sequences|Scripts/Testing/test_syscall_sequences.sh||120|syscall_sequences: ALL PASS|HOST_JIT"
+    # The same for processes, passed descriptors, nested signals and threads, and as an Android app's process (Tests/Stress).
+    "linux_stress|Scripts/Testing/linux_stress.py||150|linux_stress: .* ALL PASS|HOST_JIT"
     "stdio_offsets|Scripts/Testing/test_stdio_offsets.sh||60|stdio_offsets: ALL PASS|HOST_JIT"
     "jit_profiler|Scripts/Testing/test_jit_profiler.sh||60|jit_profiler: ALL PASS|HOST_JIT"
     # BIFROST_PROF's per-thread waiting report charges sleeping, futex, poll, io and computing threads to the right column.
@@ -1234,7 +1236,7 @@ REALWORLD_TESTS=(
 
 # Tests that other tests would disturb, as whole names: they measure time, open windows, or use the GPU or the sound card.
 ALONE_TESTS='bench_.*|test_posix_timers|test_futex_timed|test_poll_signals|test_fork_lock_contention|test_call_cost'
-ALONE_TESTS+='|futex_shared_memfd|vdso_clock|fork_stuck_report|wait_profile'
+ALONE_TESTS+='|futex_shared_memfd|vdso_clock|fork_stuck_report|wait_profile|linux_stress'
 ALONE_TESTS+='|(sdl|gl|gles|vulkan|wayland|xwayland|test_dyn_sdl)_.*|vulkan|audio_.*|.*_audio|android_(surface|activity|looper)'
 ALONE_TESTS+='|start_page|game_demo|gamepad_test|input_test|window_stats|graphics_card'
 
@@ -1363,6 +1365,7 @@ run_test() {
         # Host harnesses invoke the requested emulator themselves. This
         # zstd harness checks both engines, so run it once in the JIT suite.
         test_runner=(bash "${test_command[@]}")
+        [[ "${test_command[0]}" == *.py ]] && test_runner[0]=python3
         test_env+=("BIFROST_EMU=$EMU")
     fi
     tmpout=$(mktemp "$RUN_DIR/out.XXXXXX") || {

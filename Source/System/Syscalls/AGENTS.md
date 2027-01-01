@@ -47,6 +47,16 @@
   the two. A `readv` is one host read, scattered afterwards: one read per buffer waits, or fails, with data already in hand.
 - `test_syscall_sequences.sh` compares random call sequences with the host kernel in the JIT, the interpreter and a `BIFROST_ROOT`. After
   changing a file, memory, event or signal call, run it with other seeds too: `test_syscall_sequences.sh 1000 1100 500`. Leave crash dumps off.
+- `linux_stress.py` (programs in `Tests/Stress/`) does the same for processes, descriptors, nested signals and threads, also as an
+  Android app's process, and cuts a difference down to the calls it needs. After a change here, in signals, memory, the VFS or locks, run
+  `python3 Scripts/Testing/linux_stress.py --seed N --minutes 1`. Reproduce a new kind of bug as a step there (or as a small program of
+  its own) before starting a game for it.
+- `ppoll`, `pselect6`, `epoll_pwait`, `epoll_pwait2` and `rt_sigsuspend` put their mask in force through `WaitMask`
+  (`Process/WaitMask.hpp`). A handler that ends the wait runs under that mask plus its `sa_mask`, and its return restores the old one.
+- An epoll watch belongs to an open file and a descriptor number, so two copies of one descriptor can both be watched:
+  `epoll_control` gives the second one a host descriptor of its own (`Node::epoll_watches`).
+- Queued real-time signals are limited by `CPU::pending_limit()` (RLIMIT_SIGPENDING), not by a number of ours; a full queue is EAGAIN.
+- Copy to and from a guest buffer that is partly bad up to where it ends (`Memory::usable_bytes`). `read`, `write`, `pread` and `pwrite` do.
 - An EINTR with no guest handler is not the guest's to see: Linux waits on. The dispatcher issues reads, writes, socket calls and
   locks again (`restart_unless_signalled`); child waits loop; calls with a timeout loop for the rest of it (`ppoll`,
   `pselect6`, `epoll_pwait`, the sleeps). Such a loop must leave when `Emulator::handle_eintr` returns true, which it also
