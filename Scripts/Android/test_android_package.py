@@ -8299,7 +8299,7 @@ class PackageTests(unittest.TestCase):
 
     def test_managed_magnifier_stays_away(self):
         # Dragging the cursor of a text field shows Android's magnifier, a SurfaceControl layer. None exists here, and the
-        # Surface$OutOfResourcesException ended the app (a game's sign-in field, natively and in a WebView).
+        # Surface$OutOfResourcesException ended the app (a game's sign-in field).
         state = self.work / "magnifier-state"
         bundle = self.work / "magnifier.apkm"
         with zipfile.ZipFile(bundle, "w") as archive:
