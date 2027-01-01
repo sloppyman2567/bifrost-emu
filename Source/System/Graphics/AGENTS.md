@@ -101,8 +101,9 @@
 - A buffer map's bounce starts with the buffer's contents, in a map for writing only as well, since all of it goes back at unmap. Read a host
   mapping through `vk_mapped::copy_from_mapping` after an `_mm_mfence`: it may be the card's memory (64 KB in 2 ms with `memcpy`, 0.15 ms so).
   Not with `GL_MAP_FLUSH_EXPLICIT_BIT`, where only flushed ranges go back: a byte that is flushed but was never written is then an old one.
-- After a change to a GL path run `Scripts/Testing/gles_fuzz.py` with new seeds (`--seed N --minutes M`), not only the suite's. What it may
-  not do because the specification leaves it open, or because Mesa gets it wrong, stands at the step in `Tests/Stress/Graphics/gles.c`.
+- After a change to a GL or Vulkan path run `Scripts/Testing/graphics_fuzz.py --api gles` or `vulkan` with new seeds (`--seed N --minutes M`),
+  not only the suite's. What it may not do because the specification leaves it open, or because Mesa gets it wrong, stands at the step in
+  `Tests/Stress/Graphics/`. A new step in `vulkan.c` must be clean under the Khronos validation layer.
 - Android `EGL_NATIVE_BUFFER_ANDROID` images (`AndroidBufferImages`) are
   tagged guest handles over a read-only host mapping of the gralloc memfd.
   Each GL context gets its own host texture and EGL image. Refresh with
@@ -185,7 +186,8 @@
   pages: `allocate_memory` rounds it up, and leaves out the dedicated struct of a mappable buffer or image that the driver
   doesn't require one for, since a dedicated size must match exactly. Anything
   else (no extension, a required dedicated allocation of odd size, unknown allocation) keeps the bounce below, which costs a
-  read of the whole mapping per fence wait or status query (`copy_from_mapping`: never read a mapping with plain loads).
+  read of the whole mapping per fence wait or status query (`copy_from_mapping`: never read a mapping with plain loads). Bytes the guest wrote and did
+  not flush survive every read back (`mapped_pull`), `vkInvalidateMappedMemoryRanges` included.
   `vulkan_dedicated_map` covers both ways;
   `BIFROST_VK_NO_PLACED=1` forces it. Not handled: a guest munmap/MAP_FIXED over a placed range
   (the driver memory would be reused as plain memory) and a forked child inheriting the mapping.

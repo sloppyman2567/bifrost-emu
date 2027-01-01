@@ -162,7 +162,8 @@ void allocate_memory(DisplayThunkImpl& d, CPU& cpu, PFN_vkAllocateMemory allocat
 }
 
 // vkFlushMappedMemoryRanges and vkInvalidateMappedMemoryRanges: a bounced range is copied to the host mapping before the
-// flush, and back from it after the invalidate.
+// flush, and back from it after the invalidate. What the guest wrote and did not flush stays: coherent memory may be
+// invalidated at any time.
 void sync_ranges(DisplayThunkImpl& d, CPU& cpu, void* fn, bool flush) {
     const uint32_t count = static_cast<uint32_t>(cpu.regs[1]);
     if (!count) { cpu.regs[0] = 0; return; }
@@ -186,7 +187,11 @@ void sync_ranges(DisplayThunkImpl& d, CPU& cpu, void* fn, bool flush) {
         for (const VkMappedMemoryRange& range : ranges) {
             const BouncedRange r = bounced_range(d, range);
             if (!r.size) continue;
-            std::memcpy(flush ? r.host : r.guest, flush ? r.guest : r.host, r.size);
+            if (!flush) {
+                vk_mapped::mapped_pull(r.host, r.guest, r.baseline, r.size);
+                continue;
+            }
+            std::memcpy(r.host, r.guest, r.size);
             std::memcpy(r.baseline, r.guest, r.size);
         }
     }

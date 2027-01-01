@@ -209,23 +209,29 @@ disk read-only except for the test's own folder. Without it, or without the cros
 It covers the Linux side of an Android app. Its screens and windows have a test of their own (next section).
 Calls that Bifrost is known to answer differently are left out, with a comment in the program.
 
-### Random OpenGL ES calls (2027-01-01)
+### Random OpenGL ES and Vulkan calls (2027-01-01)
 
-`Scripts/Testing/gles_fuzz.py` (`run_tests.sh` entry `gles_fuzz`) runs random OpenGL ES 3.2 calls twice on your graphics card: directly, and through
-Bifrost. Every picture, buffer, answer and error has to be the same. The calls are draws, buffers, maps, textures, shaders, uniforms, queries and two
-contexts that share their objects (`Tests/Stress/Graphics/gles.c`).
+`Scripts/Testing/graphics_fuzz.py` (`run_tests.sh` entries `gles_fuzz` and `vulkan_fuzz`) makes random calls twice on your graphics card: directly, and
+through Bifrost. Every picture, buffer, answer and error has to be the same. The programs are in `Tests/Stress/Graphics/`:
+
+- `gles.c` (OpenGL ES 3.2): draws, buffers, maps, textures, shaders, uniforms, queries, and two contexts that share their objects.
+- `vulkan.c` (Vulkan 1.3): memory and maps, transfers, draws, dispatches, descriptor sets, pipelines, render passes, queries, synchronization, and
+  questions about the card. It runs twice through Bifrost: with graphics memory mapped into the program, and with copies of it
+  (`BIFROST_VK_NO_PLACED=1`), as on a driver that can't do the first.
 
 ```sh
-python3 Scripts/Testing/gles_fuzz.py                           # the seeds of the test suite, a few seconds
-python3 Scripts/Testing/gles_fuzz.py --seed 5000 --minutes 10  # go on with new seeds for ten minutes
-python3 Scripts/Testing/gles_fuzz.py --seed 7 --seeds 1        # one again
+python3 Scripts/Testing/graphics_fuzz.py                                        # the seeds of the test suite, under a minute
+python3 Scripts/Testing/graphics_fuzz.py --api vulkan --seed 5000 --minutes 10  # go on with new seeds for ten minutes
+python3 Scripts/Testing/graphics_fuzz.py --api gles --seed 7 --seeds 1          # one again
 ```
 
 It opens no window, but keeps the graphics card busy, so don't run it beside a game. A failure is cut down to the steps that cause it, and ends with
 the command that shows it. Some drivers answer a sequence in two ways or crash on it without Bifrost: those seeds are listed and don't count.
-It needs OpenGL ES 3.2, its headers and the cross compiler, and exits with 77 without them. It covers neither Vulkan nor what a window shows.
+It needs the cross compiler, and OpenGL ES 3.2 with its headers or Vulkan 1.3; what is missing is skipped. It covers neither windows nor
+swapchains, and in Vulkan no depth buffers, several queues, ray tracing or extensions.
 
-2.8.2 differed in all 40 sequences of the suite. `gl_state` holds each of the bugs found as a direct test.
+2.8.2 differed in all 40 OpenGL ES sequences of the suite. `gl_state` holds each of the bugs found there as a direct test.
+After a change to `vulkan.c`, run its native program under the Khronos validation layer: a mistake in it looks like a bug in Bifrost.
 
 ### Screens and windows of an Android app (2026-12-31)
 

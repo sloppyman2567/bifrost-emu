@@ -1,6 +1,6 @@
 /* test_gl_state.c — state that lives in the driver, and what the thunk remembers of it.
  *
- * The cases are what Scripts/Testing/gles_fuzz.py found on 2027-01-01, each on its own:
+ * The cases are what Scripts/Testing/graphics_fuzz.py found on 2027-01-01, each on its own:
  *   - glGet answers with the driver's values (the thunk used to answer from a mirror with other defaults),
  *   - floats next to integers reach the driver (glBlendColor, glVertexAttrib4f, glSamplerParameterf, glProgramUniform4f),
  *   - a buffer mapped for writing keeps the bytes that were not written, and new storage ends its mapping,

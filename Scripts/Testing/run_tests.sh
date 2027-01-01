@@ -846,8 +846,10 @@ INTEGRATION_TESTS=(
     # hidden, common extensions' entry points resolve and alias rows run.
     # Needs host EGL + GLES 3; exit 77 = skip.
     "gles_extensions|Tests/Apps/test_gles_extensions.elf||60|ALL PASS"
-    # Random OpenGL ES calls draw and answer the same as on the driver without Bifrost. Needs OpenGL ES 3.2 and its headers; exit 77 = skip.
-    "gles_fuzz|Scripts/Testing/gles_fuzz.py||120|gles_fuzz: .* ALL PASS|HOST_JIT"
+    # Random OpenGL ES and Vulkan calls draw and answer the same as on the driver without Bifrost. Needs OpenGL ES 3.2 and its headers,
+    # or Vulkan 1.3; exit 77 = skip.
+    "gles_fuzz|Scripts/Testing/graphics_fuzz.py --api gles||120|gles_fuzz: .* ALL PASS|HOST_JIT"
+    "vulkan_fuzz|Scripts/Testing/graphics_fuzz.py --api vulkan||180|vulkan_fuzz: .* ALL PASS|HOST_JIT"
     # A function the driver lacks: NULL for a Linux program, still there for an Android app.
     "gl_proc_address|Scripts/Testing/test_gl_proc_address.sh||60|gl proc address: ALL PASS|HOST_JIT"
     # VAO + EBO + multidraw + indirect draws with readback pins
