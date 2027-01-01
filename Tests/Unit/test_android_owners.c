@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -109,6 +110,37 @@ int main(void) {
     REFUSED(mkdir("made", 0700), EACCES);
     CHECK((fd = open("own/files/there", O_CREAT | O_RDWR, 0600)) >= 0 && unlink("own/files/there") == 0, "and reaches its own from there");
     CHECK(entries("/") > 2 && entries("/data/local/tmp") >= 2 && entries("/data/system") >= 2, "the rest lists as before");
+
+    // ── its installed code belongs to the system: read, never changed (Asgard's BIFROST_ROOT_READONLY names /data/app) ──
+    const char *apk = "/data/app/own-1/base.apk";
+    char byte = 0;
+    int code = open(apk, O_RDONLY);
+    CHECK(code >= 0 && read(code, &byte, 1) == 1 && byte == 'a' && access(apk, R_OK) == 0, "it reads its package");
+    REFUSED(open(apk, O_WRONLY), EACCES);
+    REFUSED(open(apk, O_RDWR | O_CREAT, 0600), EACCES);
+    REFUSED(open(apk, O_RDONLY | O_TRUNC), EACCES);
+    REFUSED(open(apk, O_WRONLY | O_CREAT | O_EXCL, 0600), EEXIST);
+    REFUSED(open("/data/app/own-1/made", O_WRONLY | O_CREAT, 0600), EACCES);
+    REFUSED(open("/data/app/own-1", O_RDWR | O_TMPFILE, 0600), EACCES);
+    REFUSED(access(apk, W_OK), EACCES);
+    REFUSED(access("/data/app/own-1", W_OK), EACCES);
+    REFUSED(truncate(apk, 0), EACCES);
+    REFUSED(chmod(apk, 0666), EPERM);
+    REFUSED(fchmod(code, 0666), EPERM);
+    REFUSED(chmod("/data/app/own-1", 0777), EPERM);
+    REFUSED(chown(apk, me, group), EPERM);
+    REFUSED(utimensat(AT_FDCWD, apk, (struct timespec[2]){{1, 0}, {1, 0}}, 0), EPERM);
+    REFUSED(utimensat(AT_FDCWD, apk, NULL, 0), EACCES);
+    REFUSED(unlink(apk), EACCES);
+    REFUSED(unlink("/data/app/own-1/made"), ENOENT);
+    REFUSED(rename("/data/app/own-1/made", "/data/user/0/own/files/made"), ENOENT);
+    REFUSED(rename(apk, "/data/user/0/own/files/made"), EACCES);
+    REFUSED(rename("/data/user/0/own/files", "/data/app/own-1/made"), EACCES);
+    REFUSED(link(apk, "/data/user/0/own/files/made"), EPERM);
+    REFUSED(rename(apk, "/system/lib/made"), EXDEV);
+    REFUSED(mkdir("/data/app/own-1/made", 0700), EACCES);
+    REFUSED(mmap(NULL, 1, PROT_READ | PROT_WRITE, MAP_SHARED, code, 0) == MAP_FAILED ? -1 : 0, EACCES);
+    close(code);
 
     // ── a child is held to the same ──
     pid_t child = fork();

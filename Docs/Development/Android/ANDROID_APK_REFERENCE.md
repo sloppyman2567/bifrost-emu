@@ -877,8 +877,11 @@ Asgard (`~/.local/share/bifrost/android` when XDG data home is unset). `BIFROST_
 can select another library. The desktop library passes its chosen root to child commands; the package name alone
 does not identify the saved data.
 
-- `<state>/<package>/rootfs` holds the installed package, with its signed APKs and extracted assets under
-  `/data/app/<package>-<digest>`. The package metadata identifies the code; a verified staging directory is published by rename.
+- `<state>/<package>/rootfs` holds the installed package, with its signed APKs and ARM64 libraries under
+  `/data/app/<package>-<digest>`. Assets are unpacked beside them only for a NativeActivity, whose launcher reads them from there.
+  The package metadata identifies the code; a verified staging directory is published by rename. An update deletes the version it
+  replaced; `remove_unused_code` also deletes, at an app's next launch, the old versions and unpacked assets that earlier
+  releases left behind.
 - For managed Activities, `<state>/<package>/managed/rootfs` holds the prepared Android runtime and the persistent
   private app data at `/data/user/0/<package>/`, and the app-specific external data at
   `/storage/emulated/0/Android/data/<package>/`. The temporary session path points to that same managed root; it is not a fresh save.

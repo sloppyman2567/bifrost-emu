@@ -27,7 +27,10 @@
   the guest's descriptor, `readonly_entry` on the confined parent plus name, and `open_host_fd`/`open_host_at` before a
   writing open. Errors follow Linux on a read-only mount: EROFS, EEXIST when a created name exists, EISDIR/EEXIST opens
   reaching the host as usual, EXDEV for a rename across the boundary or a hard link of a read-only file elsewhere (the
-  link would make it changeable), W_OK access EROFS. A new mutating call (including an fd form) needs the same check;
+  link would make it changeable), W_OK access EROFS. A listed directory under `/data` (Asgard adds `/data/app` for an app's
+  processes, whose files there are links to the installed package) is no mount but the system's folder: `readonly_fd` and
+  `readonly_entry` return the error, EACCES there, and a change that only the owner may make uses `readonly_owner_error` (EPERM).
+  `test_android_owners` covers those. A new mutating call (including an fd form) needs the same check;
   `test_sandbox` covers each one with a file that only the emulator protects, and its host post-check.
 - The xattr family resolves like the other metadata calls: confined paths through `open_confined_path` (an l* call on
   a symlink names it under its confined parent), descriptors through the FdTable; a guest fd number never names a host fd.

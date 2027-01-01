@@ -5267,11 +5267,15 @@ class DexoptCacheTests(unittest.TestCase):
 
     def test_artifacts_survive_runtime_rebuild_but_not_framework_change(self):
         self.compile()
-        fresh = self.work / "fresh"           # a root being built holds neither the code nor the app's profile
-        shutil.copytree(self.root, fresh, ignore=shutil.ignore_patterns("app", "misc"))
+        fresh = self.work / "fresh"           # a root being built doesn't hold the app's profile
+        shutil.copytree(self.root, fresh, ignore=shutil.ignore_patterns("oat", "misc"))
+        directory = fresh / self.code.lstrip("/"); directory.chmod(0o555)
         identity = dict(self.runtime["identity"], launcher="new launcher", properties={"ro.kernel.qemu": "0"})
         result = self.managed.retain_dexopt(self.work, self.root, fresh, identity, self.metadata, self.code, self.env)
         self.assertIsNotNone(result)
+        self.assertEqual(directory.stat().st_mode & 0o777, 0o555)
+        self.assertEqual(self.managed.dexopt_artifacts(self.root, self.code),
+                         self.managed.dexopt_artifacts(fresh, self.code))
         identity["framework"] = "new ART"
         self.assertIsNone(self.managed.retain_dexopt(self.work, self.root, fresh, identity, self.metadata, self.code, self.env))
 
@@ -5646,8 +5650,6 @@ class SettingsIdentityTests(unittest.TestCase):
             for path, was in ((root / relative, before[0]), (root / "data/user/0/org.bifrost.fixture/save", before[1])):
                 self.assertEqual(identity(path), was, f"{path.name} was copied")
                 self.assertEqual(path.stat().st_nlink, 1)
-            apk = root / code.lstrip("/") / "base.apk"
-            kept = identity(apk)
             dex.write_text("launcher version three")
             real_link = os.link
             def refuse_data(source, target, **options):            # not even linked
@@ -5655,10 +5657,97 @@ class SettingsIdentityTests(unittest.TestCase):
                 return real_link(source, target, **options)
             with patch.object(managed.os, "link", side_effect=refuse_data): root = prepare()
             self.assertEqual((root / relative).read_bytes(), b"downloaded" * 1000)
-            self.assertEqual(identity(apk), kept, "the unchanged package was copied again")
-            apk.chmod(0o600); apk.write_bytes(b"changed")           # not the package that was installed: replaced
-            dex.write_text("launcher version four")
-            self.assertEqual((prepare() / code.lstrip("/") / "base.apk").read_text(), "fixture APK")
+
+    def test_the_apps_code_is_the_installed_packages_and_its_compiled_code_is_its_own(self):
+        import json
+        import android_managed as managed
+        with tempfile.TemporaryDirectory(prefix="bifrost-code-") as temporary, ExitStack() as patches:
+            work = Path(temporary)
+            app, framework, adapters, dex, metadata, code = managed_runtime_fixture(work)
+            installed = app / "rootfs"
+            (installed / "data").mkdir(parents=True)
+            (framework / "data/app").rename(installed / "data/app")
+            package_dir = installed / code.lstrip("/")
+            (package_dir / "base.apk").chmod(0o444); package_dir.chmod(0o555)
+            managed_runtime_patches(patches)
+            prepare = lambda: managed.prepare_root(app, metadata, code, installed, framework, work / "art", adapters, dex)[0]
+            root = prepare()
+            own = root / code.lstrip("/")
+            self.assertTrue((own / "base.apk").samefile(package_dir / "base.apk"))
+            def tool(root, emu, env, no_jit, binary, *arguments, **options):
+                for name in ("base.odex", "base.vdex"): (own / "oat/arm64" / name).write_text(name)
+                return subprocess.CompletedProcess([], 0, b"", b"")
+            with patch.object(managed, "run_guest_tool", side_effect=tool) as compiler:
+                managed.dexopt(app / "managed", root, metadata, code, Path("/unused"), {})
+                for version in ("two", "three"):                   # rebuilds: linked again, compiled code kept
+                    dex.write_text("launcher version " + version)
+                    prepare()
+                    managed.dexopt(app / "managed", root, metadata, code, Path("/unused"), {})
+                self.assertEqual(compiler.call_count, 1)
+            self.assertEqual((own / "oat/arm64/base.odex").read_text(), "base.odex")
+            self.assertEqual((own / "oat/arm64/base.odex").stat().st_nlink, 1)
+            self.assertEqual([path.name for path in package_dir.iterdir()], ["base.apk"], "the installed tree was written to")
+            self.assertEqual((package_dir / "base.apk").stat().st_nlink, 2)
+            self.assertEqual((package_dir.stat().st_mode & 0o777, own.stat().st_mode & 0o777), (0o555, 0o555))
+            self.assertIn("/data/app", managed.APP_ENVIRONMENT["BIFROST_ROOT_READONLY"].split(":"))
+            package_dir.chmod(0o755); own.chmod(0o755)
+
+    def test_images_from_before_they_were_linked_are_shared_afterwards(self):
+        import json
+        import android_managed as managed
+        with tempfile.TemporaryDirectory(prefix="bifrost-share-") as temporary, ExitStack() as patches:
+            work = Path(temporary)
+            app, framework, adapters, dex, metadata, code = managed_runtime_fixture(work)
+            (framework / "system/lib64").mkdir(); (framework / "system/lib64/libother.so").write_text("original")
+            other = work / "other"; other.mkdir()
+            managed_runtime_patches(patches)
+            prepare = lambda target, mask: managed.prepare_root(target, metadata, code, None, framework, work / "art",
+                                                                adapters, dex, mask)[0]
+            with patch.object(managed, "newest_image", return_value=None):
+                first = prepare(app, 15); time.sleep(0.02); second = prepare(other, 1)
+            names = ("system/build.prop", "system/lib64/libother.so", "vendor/etc/media_codecs.xml")
+            (other / "save").write_text("x")
+            images = [path.parent / "rootfs" for path in (work / ".runtime-images").glob("[!.]*/image.json")]
+            self.assertEqual(len({(image / names[0]).stat().st_ino for image in images}), 2)
+            changed = first / names[1]                             # not the image's file any more: left alone
+            changed.unlink(); changed.write_text("modified"); changed.chmod(0o444)
+            tree = lambda top: {str(path.relative_to(top)): (path.lstat().st_mode, path.is_file() and path.read_bytes())
+                                for path in top.rglob("*")}
+            before = [tree(top) for top in (first, second, *images)]
+            managed.share_images(work)
+            self.assertEqual([tree(top) for top in (first, second, *images)], before)
+            self.assertEqual(len({(top / names[0]).stat().st_ino for top in (first, second, *images)}), 1)
+            self.assertFalse(changed.samefile(second / names[1]))
+            self.assertEqual([path.name for path in (work / ".runtime-images").glob(".link*")], [])
+            with patch.object(managed, "partition_files", side_effect=AssertionError("done twice")): managed.share_images(work)
+            changed.unlink(); os.link(images[0] / names[1], changed)
+            self.assertEqual((prepare(app, 15), prepare(other, 1)), (first, second))       # both still pass their check
+
+    def test_unused_code_of_an_installed_app_goes_and_nothing_else(self):
+        import json
+        with tempfile.TemporaryDirectory(prefix="bifrost-unused-") as temporary:
+            app = Path(temporary) / "org.bifrost.fixture"
+            code = app / "rootfs/data/app"
+            current, replaced = (code / ("org.bifrost.fixture-" + digit * 24) for digit in "ab")
+            files = {"base.apk": "apk", "lib/arm64/liba.so": "library", "assets/deep/pack": "asset"}
+            for directory in (current, replaced):
+                for name, text in files.items():
+                    (directory / name).parent.mkdir(parents=True, exist_ok=True); (directory / name).write_text(text)
+                for path in [*directory.rglob("*"), directory]: path.chmod(0o555 if path.is_dir() else 0o444)
+            (code / "notes").mkdir(); save = app / "rootfs/data/user/0/org.bifrost.fixture/save"
+            save.parent.mkdir(parents=True); save.write_text("saved game")
+            metadata = {"guest_code": "/data/app/" + current.name, "launcher": {"kind": "native_activity"}, "files": dict(files)}
+            left = lambda: sorted(str(path.relative_to(code)) for path in code.rglob("*") if path.is_file())
+            self.assertEqual(package.remove_unused_code(app, metadata), metadata)          # its launcher reads the assets
+            self.assertEqual(left(), sorted(f"{current.name}/{name}" for name in files))
+            metadata["launcher"]["kind"] = "managed_activity"
+            trimmed = package.remove_unused_code(app, metadata)
+            self.assertEqual(sorted(trimmed["files"]), ["base.apk", "lib/arm64/liba.so"])
+            self.assertEqual(json.loads((app / "package.json").read_text()), trimmed)
+            self.assertEqual(left(), [f"{current.name}/base.apk", f"{current.name}/lib/arm64/liba.so"])
+            self.assertEqual(package.remove_unused_code(app, trimmed), trimmed)
+            self.assertEqual((current.stat().st_mode & 0o777, save.read_text(), (code / "notes").is_dir()), (0o555, "saved game", True))
+            current.chmod(0o755)
 
     def test_app_runtimes_link_one_read_only_image_and_keep_their_own_settings(self):
         import json

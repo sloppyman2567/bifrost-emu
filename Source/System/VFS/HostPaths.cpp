@@ -37,7 +37,7 @@ namespace arm64emu::yggdrasil {
 static std::string sandbox_root_str();
 static bool have_openat2();
 static bool dirfd_confined(int host_dirfd);
-static bool readonly_open(int host_dirfd, const std::string& path, int flags);
+static int readonly_open(int host_dirfd, const std::string& path, int flags);
 // ── Sandboxed open (openat2 RESOLVE_IN_ROOT) ──────────────────────────
 // The lexical `..` normalization in map_guest_path stops "../.." walks,
 // but host openat() still FOLLOWS symlinks: a guest symlink inside
@@ -379,7 +379,7 @@ std::unique_ptr<Node> Yggdrasil::open_host(const std::string& guest_path,
 // Returns a host fd or -1 with errno set (O_DIRECT retry included).
 int Yggdrasil::open_host_fd(const std::string& guest_path, int flags,
                             mode_t mode) {
-    if (readonly_open(AT_FDCWD, guest_path, flags)) { errno = EROFS; return -1; }
+    if (int e = readonly_open(AT_FDCWD, guest_path, flags)) { errno = e; return -1; }
     std::string root = sandbox_root_str();
     std::string host_path = map_guest_path(guest_path, root.c_str());
     if (host_path.empty()) { errno = ENOENT; return -1; }  // denied proc path
@@ -439,7 +439,7 @@ int Yggdrasil::open_host_at(int host_dirfd, const std::string& relpath,
     // Include AT_FDCWD once chdir has moved inside the root. Outside-root
     // cwd retains the existing host-relative game-asset behavior.
     if (host_dirfd == AT_FDCWD) return open_host_fd(relpath, flags, mode);
-    if (readonly_open(host_dirfd, relpath, flags)) { errno = EROFS; return -1; }
+    if (int e = readonly_open(host_dirfd, relpath, flags)) { errno = e; return -1; }
     if (dirfd_confined(host_dirfd) && have_openat2()) {
 #ifdef SYS_openat2
         struct open_how how = rooted_open_how(flags, mode);
@@ -670,16 +670,16 @@ static std::vector<std::string> readonly_partitions() {
     }
     return cached;
 }
-// True when the canonical host path `host` lies inside the sandbox root and its guest view is (under) a
-// read-only partition.
-static bool readonly_host_path(const std::string& host) {
+// The error for a change at the canonical host path `host`: 0 unless it lies inside the sandbox root and its guest view is
+// (under) a listed directory.
+static int readonly_host_path(const std::string& host) {
     const std::vector<std::string> dirs = readonly_partitions();
-    if (dirs.empty() || sandbox_root_str().empty() || !Yggdrasil::path_inside_root(host.c_str())) return false;
+    if (dirs.empty() || sandbox_root_str().empty() || !Yggdrasil::path_inside_root(host.c_str())) return 0;
     const std::string guest = Yggdrasil::guest_view_of_host_path(host);
     for (const std::string& dir : dirs)
         if (guest.compare(0, dir.size(), dir) == 0 && (guest.size() == dir.size() || guest[dir.size()] == '/'))
-            return true;
-    return false;
+            return dir.compare(0, 6, "/data/") == 0 ? EACCES : EROFS;
+    return 0;
 }
 static bool host_path_of(int host_fd, std::string& out) {
     char target[PATH_MAX + 1];
@@ -695,28 +695,32 @@ static bool host_path_of(int host_fd, std::string& out) {
     out.assign(target, static_cast<size_t>(n));
     return out[0] == '/';  // not a pipe, socket or anonymous inode
 }
-bool Yggdrasil::readonly_fd(int host_fd) {
-    if (readonly_partitions().empty()) return false;
+int Yggdrasil::readonly_fd(int host_fd) {
+    if (readonly_partitions().empty()) return 0;
     std::string host;
-    return host_path_of(host_fd, host) && readonly_host_path(host);
+    return host_path_of(host_fd, host) ? readonly_host_path(host) : 0;
 }
-bool Yggdrasil::readonly_entry(const ParentDir& pd) {
-    if (readonly_partitions().empty() || !pd.valid()) return false;
+int Yggdrasil::readonly_owner_error(int host_fd) {
+    const int error = readonly_fd(host_fd);
+    return error == EACCES ? EPERM : error;
+}
+int Yggdrasil::readonly_entry(const ParentDir& pd) {
+    if (readonly_partitions().empty() || !pd.valid()) return 0;
     std::string host;
-    if (!host_path_of(pd.fd, host)) return false;
+    if (!host_path_of(pd.fd, host)) return 0;
     if (host.back() != '/') host += '/';
     return readonly_host_path(host + pd.base);
 }
 bool Yggdrasil::open_mutates(int flags) {
     return (flags & O_ACCMODE) != O_RDONLY || (flags & (O_CREAT | O_TRUNC)) || (flags & O_TMPFILE) == O_TMPFILE;
 }
-// An open that would change a read-only partition fails with EROFS before it reaches the host, as Linux
+// An open that would change a read-only partition fails with EROFS (readonly_fd) before it reaches the host, as Linux
 // answers on a read-only mount (fs/namei.c): an existing file opened for writing or truncation, a new file
 // created there, an O_TMPFILE there. An existing file opened read-only with O_CREAT succeeds, O_CREAT|O_EXCL
 // on one is EEXIST and a directory opened for writing EISDIR, so those reach the host as usual. The shared
 // image's file and directory modes back this up should a symlink change between the check and the open.
-static bool readonly_open(int host_dirfd, const std::string& path, int flags) {
-    if (readonly_partitions().empty() || !Yggdrasil::open_mutates(flags)) return false;
+static int readonly_open(int host_dirfd, const std::string& path, int flags) {
+    if (readonly_partitions().empty() || !Yggdrasil::open_mutates(flags)) return 0;
     const bool tmpfile = (flags & O_TMPFILE) == O_TMPFILE;
     const int probe_flags = O_PATH | O_CLOEXEC | (flags & O_NOFOLLOW) | (tmpfile ? O_DIRECTORY : 0);
     int probe = host_dirfd == AT_FDCWD || path.empty() || path[0] == '/'
@@ -726,12 +730,12 @@ static bool readonly_open(int host_dirfd, const std::string& path, int flags) {
         struct stat st {};
         const bool directory = ::fstat(probe, &st) == 0 && S_ISDIR(st.st_mode);
         const bool writes = (flags & O_ACCMODE) != O_RDONLY || (flags & O_TRUNC);
-        const bool refused = (tmpfile || (writes && !directory)) && !((flags & O_CREAT) && (flags & O_EXCL))
-                             && Yggdrasil::readonly_fd(probe);
+        const int refused = (tmpfile || (writes && !directory)) && !((flags & O_CREAT) && (flags & O_EXCL))
+                                ? Yggdrasil::readonly_fd(probe) : 0;
         ::close(probe);
         return refused;
     }
-    if (errno != ENOENT || !(flags & O_CREAT) || tmpfile) return false;  // the real open reports its error
+    if (errno != ENOENT || !(flags & O_CREAT) || tmpfile) return 0;  // the real open reports its error
     Yggdrasil::ParentDir pd = Yggdrasil::open_parent(host_dirfd, path);
     return Yggdrasil::readonly_entry(pd);
 }

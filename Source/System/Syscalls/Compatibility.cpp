@@ -98,7 +98,8 @@ static std::string read_path(Memory& mem, uint64_t addr) {
 //
 // A path resolves like the other metadata calls (VFS guide): confined under BIFROST_ROOT, the call acts on the
 // resolved file through its /proc magic link, and an l* call on a symlink names it under its confined parent.
-// A descriptor resolves through the FdTable. Setting or removing an attribute in a read-only partition is EROFS.
+// A descriptor resolves through the FdTable. Setting or removing an attribute there is
+// refused as readonly_fd says.
 template <class Call>
 static ssize_t xattr_on_path(const std::string& guest, bool follow, bool mutates, Call&& call) {
     using yggdrasil::Yggdrasil;
@@ -110,7 +111,7 @@ static ssize_t xattr_on_path(const std::string& guest, bool follow, bool mutates
     const int fd = Yggdrasil::open_confined_path(AT_FDCWD, guest, follow);
     if (fd < 0) return -1;
     struct Closer { int fd; ~Closer() { ::close(fd); } } closer{fd};
-    if (mutates && Yggdrasil::readonly_fd(fd)) { errno = EROFS; return -1; }
+    if (int e = mutates ? Yggdrasil::readonly_fd(fd) : 0) { errno = e; return -1; }
     struct stat st {};
     if (!follow && ::fstat(fd, &st) == 0 && S_ISLNK(st.st_mode)) {
         Yggdrasil::ParentDir pd = Yggdrasil::open_parent(AT_FDCWD, guest);
@@ -127,7 +128,7 @@ static int xattr_fd(Emulator& emu, uint64_t guest_fd, bool mutates) {
     if (!node) { errno = EBADF; return -1; }
     const int hfd = node->host_fd();
     if (hfd < 0) { errno = EOPNOTSUPP; return -1; }  // a virtual node keeps no attributes
-    if (mutates && yggdrasil::Yggdrasil::readonly_fd(hfd)) { errno = EROFS; return -1; }
+    if (int e = mutates ? yggdrasil::Yggdrasil::readonly_fd(hfd) : 0) { errno = e; return -1; }
     return hfd;
 }
 static int64_t do_getxattr(Emulator& emu, CPU& cpu, int kind) {

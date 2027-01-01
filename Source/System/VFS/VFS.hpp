@@ -198,11 +198,14 @@ public:
     static int open_overlay_path(const std::string& guest_path, bool follow);
     // Read-only partitions of the sandbox: BIFROST_ROOT_READONLY lists guest directories (colon-separated,
     // "/system:/vendor"), and, as on Android's read-only mounts, nothing in them may change. Mutating calls
-    // check the object they resolved and fail with EROFS. Inactive without a sandbox root or the variable.
-    // True when the open host file `host_fd` (an O_PATH fd included) lies in a read-only partition.
-    static bool readonly_fd(int host_fd);
-    // True when the entry `pd.base` of the directory `pd.fd` lies in one, or is one (a partition's own name).
-    static bool readonly_entry(const ParentDir& pd);
+    // check the object they resolved and fail with EROFS. A listed directory under /data (an app's installed code) is not a
+    // mount of its own: there the system owns the files and an app gets EACCES. Inactive without a sandbox root or the variable.
+    // That error when the open host file `host_fd` (an O_PATH fd included) lies in a listed directory, else 0.
+    static int readonly_fd(int host_fd);
+    // The same for the entry `pd.base` of the directory `pd.fd`, also when it is a listed directory itself.
+    static int readonly_entry(const ParentDir& pd);
+    // The same for a change that only a file's owner may make (mode, owner, times): EPERM in place of EACCES.
+    static int readonly_owner_error(int host_fd);
     // ── Owners as an Android app sees them (AndroidOwners.cpp) ──
     // Off until the Android runtime names this process's user. `host_fd` is what a path or descriptor led to.
     static void set_android_user(uint32_t uid, uint32_t gid);

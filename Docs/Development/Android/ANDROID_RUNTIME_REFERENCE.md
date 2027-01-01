@@ -4073,13 +4073,17 @@ device, and a guest can never change a file other roots share. Per-app settings
 live outside them (`debug_ramdisk/adb_debug.prop`, `/data`). Measured on Subway
 Surfers (2026-11-11): the image is 904 MB once and the app's own root 677 MB
 instead of a 1.6 GB copy. A new image links the files the newest earlier one has with the same content, so an update that
-changes only adapters doesn't write another 1 GB.
+changes only adapters doesn't write another 1 GB. Images from before that are linked to the newest one after a session, with the
+roots made from them (`share_images`): whole files are replaced by others with the same digest, once per set of images.
 
 A rebuild (an update, or a changed setting) happens in place: `replace_runtime` renames the new runtime's entries into the
 root and the old ones out of it, and leaves `KEPT_DATA` (`data/user`, `data/user_de`, `data/misc/profiles`,
 `data/misc/keystore`, `storage`, and the saved system settings and accounts) where it is, whatever its size. The app's code
-(`data/app`) stays too, with its ART artifacts, while it is still what the last rebuild recorded for the same package; otherwise
-it is copied again, since a link would let the guest write into the verified tree. A rename that fails undoes the ones before
+(`data/app`) is links to the installed package's files in directories of the root's own, where ART's artifacts go; valid
+artifacts are carried over. So that no app changes the installed package through such a link, its processes run with
+`/data/app` in `BIFROST_ROOT_READONLY` too (`APP_ENVIRONMENT`). That isn't a read-only mount on a device but a folder of the
+system's, so a change there gets EACCES, or EPERM where only the owner may make it. The image's tools run without that entry:
+`dex2oat` writes beside the code. A rename that fails undoes the ones before
 it. `runtime.json` is moved away first and written last, so a launch killed in between makes the next one rebuild, and the app's
 data never leaves the root. Only the runtime's own files are hashed for the reuse check (`android_art.inventory` takes a
 filter), never the kept data.
@@ -4090,8 +4094,7 @@ and in the next one of every app.
 
 Measured on a copy of Smash Hit with 172,200 added data files (2027-01-01, one run each, `prepare_root` alone): an update of
 the launcher 14.3 s before and 0.6 s now, one with a new image 14.8 s and 1.1 s, a start with nothing changed 0.3 s in both.
-The installed package's verified
-root is kept separate.
+
 Every launch recreates the package's CE/DE data directories
 (`data/user/0/<package>`, `data/user_de/0/<package>`) if absent, as `installd`
 does on Android; `ContextImpl` creates only their subdirectories and otherwise

@@ -361,7 +361,9 @@ def install(source, state, runtime, adapters, aapt2, apksigner, media_root=None,
             code = staging / "code"
             code.mkdir()
             (code / "lib/arm64").mkdir(parents=True)
-            (code / "assets").mkdir()
+            # An app with Activities reads them from its packages; only the native launcher is given a directory.
+            unpacks_assets = base["launcher"]["kind"] == "native_activity"
+            if unpacks_assets: (code / "assets").mkdir()
             files = {}
             for index, (report, path) in enumerate(packages):
                 filename = "base.apk" if not report["split"] else f"split-{index}.apk"
@@ -374,7 +376,7 @@ def install(source, state, runtime, adapters, aapt2, apksigner, media_root=None,
                         relative = None
                         if re.fullmatch(r"lib/arm64-v8a/[^/]+\.so", item.filename):
                             relative = "lib/arm64/" + PurePosixPath(item.filename).name
-                        elif item.filename.startswith("assets/"):
+                        elif unpacks_assets and item.filename.startswith("assets/"):
                             relative = item.filename
                         if not relative:
                             continue
@@ -553,7 +555,27 @@ def install(source, state, runtime, adapters, aapt2, apksigner, media_root=None,
                     "arm64_library_count": len(libraries),
                 }
                 publish_json(metadata_path, metadata)
+                remove_unused_code(app, metadata)
             return metadata
+
+
+def remove_unused_code(app, metadata):
+    """Delete what no launch of the installed version reads: the versions it replaced, and the assets that earlier installs
+    unpacked for every app. Returns the record without them. Caller holds the app's lock and has verified the installed files."""
+    current = app / "rootfs" / metadata["guest_code"].lstrip("/")
+    if metadata.get("system") or not current.is_dir(): return metadata
+    for other in current.parent.iterdir():
+        if other != current and re.fullmatch(re.escape(app.name) + r"-[0-9a-f]{24}", other.name): remove_tree(other)
+    if metadata["launcher"]["kind"] != "managed_activity": return metadata
+    if any(name.startswith("assets/") for name in metadata["files"]):
+        metadata = dict(metadata, files={name: value for name, value in metadata["files"].items() if not name.startswith("assets/")})
+        publish_json(app / "package.json", metadata)     # first: a file the record doesn't name harms no launch
+    if (current / "assets").is_dir():
+        mode = current.stat().st_mode
+        current.chmod(mode | stat.S_IWUSR)
+        try: remove_tree(current / "assets")
+        finally: current.chmod(mode)
+    return metadata
 
 
 ICON_TYPES = ((b"\x89PNG\r\n\x1a\n", ".png"), (b"\xff\xd8\xff", ".jpg"), (b"RIFF", ".webp"))
@@ -689,7 +711,7 @@ def launch(package, state, emu, no_jit=False, window_plugin=None, frames=0,
     close_state_to_others(state)
     app = state / package
     from android_sessions import LaunchStopped, Session, app_id, prune_session_logs
-    from android_managed import cancel_optimizer
+    from android_managed import cancel_optimizer, share_images
     # A finished session may still be compiling the app for this launch's benefit: stop it rather than refuse.
     with app_lock(app, blocking=False, on_busy=lambda: cancel_optimizer(app / "managed")):
         metadata = json.loads((app / "package.json").read_text())
@@ -701,11 +723,14 @@ def launch(package, state, emu, no_jit=False, window_plugin=None, frames=0,
         uid = app_id(state, package)
         try:
             with Session(app, package, uid, session_id) as session:
-                return launch_session(package, app, metadata, emu, no_jit, window_plugin, frames,
-                                      emu_args, timeout, trace_apk, trace_after, trace_duration, session)
+                status = launch_session(package, app, metadata, emu, no_jit, window_plugin, frames,
+                                        emu_args, timeout, trace_apk, trace_after, trace_duration, session)
         except LaunchStopped:
             print(f"{package} was stopped before it opened", flush=True)
             return 143
+    try: share_images(state)     # after the session, and without the app's lock: it can be started again meanwhile
+    except OSError as error: print(f"Sharing the runtime images failed: {error}", file=sys.stderr)
+    return status
 
 
 def launch_session(package, app, metadata, emu, no_jit, window_plugin, frames,
@@ -718,6 +743,7 @@ def launch_session(package, app, metadata, emu, no_jit, window_plugin, frames,
         # A provisioned system app (microG) runs from its priv-app directory in the managed root.
         code, root = (metadata["guest_code"], None) if metadata.get("system") \
             else verify_installed(package, app, metadata, session.check)
+        metadata = remove_unused_code(app, metadata)
         from android_managed import launch_managed
         return launch_managed(app, metadata, code, root, emu, no_jit,
                               window_plugin, emu_args, timeout, trace_apk, trace_after, trace_duration, session)

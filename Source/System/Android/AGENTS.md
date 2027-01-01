@@ -566,7 +566,9 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   below those partitions in a root: a per-app change replaces the file (unlink, then write) or belongs in the image's
   build. The same holds in the image's build (a new image links the last one's files) and in a realm's media root (it links the
   installed framework's). Wrap a step that links or unlinks such files in `file_digests.relinking`, and don't `chmod` one that has
-  its mode already, or the next launches hash 1 GB again. A rebuild leaves `KEPT_DATA` in place (`replace_runtime`): a new
+  its mode already, or the next launches hash 1 GB again. The app's code in a root is links as
+  well (`link_code`): start every process of an app with `APP_ENVIRONMENT`, which protects it, and only the image's own tools with
+  `READONLY_ENVIRONMENT`. A rebuild leaves `KEPT_DATA` in place (`replace_runtime`): a new
   place where the guest keeps data belongs in that list, or an update deletes it. Per-app settings stay outside the partitions
   (`debug_ramdisk/adb_debug.prop`, `/data`). An image no `runtime.json` names is pruned after a rebuild. `test_app_runtimes_link_one_read_only_image_and_keep_their_own_settings` covers it,
   `test_a_framework_without_host_codecs_keeps_its_runtime_whatever_mask_is_requested` the mask key.

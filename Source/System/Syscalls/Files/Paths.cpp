@@ -42,9 +42,10 @@ static int access_guest_path(int hfd, const std::string& guest, int mode, int fl
         if (Yggdrasil::android_folder_denies(target.fd, mode)) return -EACCES;
         // W_OK on a read-only mount is EROFS (fs/open.c do_faccessat) for files, directories and symlinks.
         struct stat st {};
-        if ((mode & W_OK) && Yggdrasil::readonly_fd(target.fd) && ::fstat(target.fd, &st) == 0 &&
+        const int refused = mode & W_OK ? Yggdrasil::readonly_fd(target.fd) : 0;
+        if (refused && ::fstat(target.fd, &st) == 0 &&
             (S_ISREG(st.st_mode) || S_ISDIR(st.st_mode) || S_ISLNK(st.st_mode)))
-            return -EROFS;
+            return -refused;
         return ::faccessat(AT_FDCWD, Yggdrasil::proc_fd_path(target.fd).c_str(), mode,
                            flags & AT_EACCESS) < 0 ? -errno : 0;
     }
@@ -62,11 +63,19 @@ static int access_guest_path(int hfd, const std::string& guest, int mode, int fl
     return ::faccessat(dir, path.c_str(), mode, flags) < 0 ? -errno : 0;
 }
 // Read-only partitions (Yggdrasil::readonly_entry) answer as Linux does on a read-only mount (fs/namei.c):
-// creating a name there is EEXIST when it exists (looked up first), else EROFS; removing or renaming is EROFS.
+// creating a name there is EEXIST when it exists (looked up first), else EROFS; removing or renaming is EROFS. In an app's
+// installed code it is EACCES instead.
 static int readonly_create_error(const Yggdrasil::ParentDir& pd) {
-    if (!Yggdrasil::readonly_entry(pd)) return Yggdrasil::android_create_error(pd);
+    const int error = Yggdrasil::readonly_entry(pd);
+    if (!error) return Yggdrasil::android_create_error(pd);
     struct stat st;
-    return ::fstatat(pd.fd, pd.base.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 ? EEXIST : EROFS;
+    return ::fstatat(pd.fd, pd.base.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 ? EEXIST : error;
+}
+// A read-only mount refuses to remove a name before it is looked up; elsewhere a missing one is the host's ENOENT.
+static int readonly_remove_error(const Yggdrasil::ParentDir& pd) {
+    const int error = Yggdrasil::readonly_entry(pd);
+    struct stat st;
+    return error == EACCES && ::fstatat(pd.fd, pd.base.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0 ? 0 : error;
 }
 // A folder with every app's data lets the app neither take a name out nor put one in.
 static bool rename_denied(const Yggdrasil::ParentDir& from, const Yggdrasil::ParentDir& to) {
@@ -74,8 +83,9 @@ static bool rename_denied(const Yggdrasil::ParentDir& from, const Yggdrasil::Par
 }
 // A rename or link between a read-only partition and anything else crosses mounts on Android: EXDEV.
 static int readonly_rename_error(const Yggdrasil::ParentDir& from, const Yggdrasil::ParentDir& to) {
-    const bool a = Yggdrasil::readonly_entry(from), b = Yggdrasil::readonly_entry(to);
-    return a != b ? EXDEV : a ? EROFS : 0;
+    const int a = readonly_remove_error(from), b = Yggdrasil::readonly_entry(to);
+    if ((a == EROFS) != (b == EROFS)) return EXDEV;
+    return a ? a : b;
 }
 // After a successful chdir/fchdir the guest cwd is the directory it really is, symlinks resolved
 // (getcwd(2) never returns a symlink path), in the guest's view. Recording the argument text made
@@ -250,7 +260,7 @@ int64_t syscall_fs_paths(Emulator& emu, CPU& cpu, uint64_t num) {
             auto pd = yggdrasil::Yggdrasil::open_parent(hfd, guest);
             if (!pd.valid()) { ret_errno(); return 0; }
             if (!(a2 & AT_REMOVEDIR) && slash_names_non_directory(pd)) { ret_err(ENOTDIR); return 0; }
-            if (Yggdrasil::readonly_entry(pd)) { ret_err(EROFS); return 0; }
+            if (int e = readonly_remove_error(pd)) { ret_err(e); return 0; }
             if (Yggdrasil::android_remove_denied(pd)) { ret_err(EACCES); return 0; }
             if (pd.dotdot && (a2 & AT_REMOVEDIR)) { ret_err(ENOTEMPTY); return 0; }
             int r = ::unlinkat(pd.fd, pd.base.c_str(), static_cast<int>(a2));
@@ -361,14 +371,16 @@ int64_t syscall_fs_paths(Emulator& emu, CPU& cpu, uint64_t num) {
             if (!new_pd.valid()) { ret_errno(); return 0; }
             if (new_pd.trailing_slash) { ret_err(slash_create_error(new_pd)); return 0; }  // a link is never a directory "x/"
             if (int e = readonly_create_error(new_pd)) { ret_err(e); return 0; }
-            // A new name for a read-only file elsewhere would let it change there: across mounts, EXDEV.
-            if (Yggdrasil::readonly_entry(old_pd)) { ret_err(EXDEV); return 0; }
+            // A new name for a read-only file elsewhere would let it change there: across mounts, EXDEV. For a file of the
+            // system that the app can't write, EPERM (fs.protected_hardlinks).
+            const auto link_error = [](int refused) { return refused == EROFS ? EXDEV : EPERM; };
+            if (int e = Yggdrasil::readonly_entry(old_pd)) { ret_err(link_error(e)); return 0; }
             int r;
             if (confined) {
                 // A followed source symlink must resolve inside the root, or
                 // the new hard link would expose an outside file. Link the
                 // resolved file through its /proc magic link (linkat(2)).
-                if (Yggdrasil::readonly_fd(source.fd)) { ret_err(EXDEV); return 0; }
+                if (int e = Yggdrasil::readonly_fd(source.fd)) { ret_err(link_error(e)); return 0; }
                 r = ::linkat(AT_FDCWD, yggdrasil::Yggdrasil::proc_fd_path(source.fd).c_str(),
                              new_pd.fd, new_pd.base.c_str(), AT_SYMLINK_FOLLOW);
             } else {
@@ -639,7 +651,7 @@ int64_t syscall_fs_paths(Emulator& emu, CPU& cpu, uint64_t num) {
             int r;
             if (yggdrasil::Yggdrasil::path_confined(AT_FDCWD, guest)) {
                 ScopedHostFd target(yggdrasil::Yggdrasil::open_confined_path(AT_FDCWD, guest, true));
-                if (target.fd >= 0 && Yggdrasil::readonly_fd(target.fd)) { ret_err(EROFS); return 0; }
+                if (int e = target.fd >= 0 ? Yggdrasil::readonly_fd(target.fd) : 0) { ret_err(e); return 0; }
                 r = target.fd < 0 ? -1
                     : ::truncate(yggdrasil::Yggdrasil::proc_fd_path(target.fd).c_str(), (off_t)a1);
             } else {
