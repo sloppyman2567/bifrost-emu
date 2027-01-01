@@ -20,7 +20,7 @@ FROST_TEST_OBJECTS := $(OBJDIR)/$(FROST_PREFIX)Tests/Unit/frost_cpu_api.o
 DEPS += $(FROST_LIB_OBJECTS:.o=.d) $(FROST_TEST_OBJECTS:.o=.d)
 
 .PHONY: frostlib lib-frost test-frost-cpu core-include-check frost-run test-frost-run frost-fixtures \
-        test-native-simd-helpers test-frostinst frostinst-update opgen opgen-check opgen-fpfixed opgen-fpfixed-check nativegen nativegen-check \
+        test-native-simd-helpers test-frostinst frostinst-update frostinst-show frostinst-race opgen opgen-check opgen-fpfixed opgen-fpfixed-check nativegen nativegen-check \
         nativegen-expect frost-generated-check
 
 # ── libfrostjit.a ─────────────────────────────────────────────────────────
@@ -136,6 +136,12 @@ test-frostinst: $(OBJDIR)/frostinst
 	@python3 $(FROST_PREFIX)Scripts/Testing/frostinst.py check $< $(FROST_INST).txt
 frostinst-update: $(OBJDIR)/frostinst
 	@python3 $(FROST_PREFIX)Scripts/Testing/frostinst.py update $< $(FROST_INST).txt $(MUSL_CC)
+# The same for any code: make frostinst-show CODE='subs x0, x0, #1; b.ne .-4' GIVEN='x0 = 6' TIER=app
+frostinst-show: $(OBJDIR)/frostinst
+	@python3 $(FROST_PREFIX)Scripts/Testing/frostinst.py show $< $(MUSL_CC)
+# Times its loops beside an older version's: make frostinst-race OLD=commit ROUNDS=9
+frostinst-race: $(OBJDIR)/frostinst
+	@python3 $(FROST_PREFIX)Scripts/Testing/frostinst.py race $< $(FROST_INST).txt $(OBJDIR)
 
 # ── Generated tables ──────────────────────────────────────────────────────
 # The headers are committed, so a plain build never runs these; run the generator target after editing a spec.

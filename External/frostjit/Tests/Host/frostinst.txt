@@ -3,7 +3,7 @@
 # here, so a commit's diff shows what a change to the JIT costs or saves.
 #
 # To add an entry, write its title and, for more than one instruction, the instructions below it, and run the update. If it needs
-# certain values to take the usual way, such as a loop's count, add a `given` line. The format is in Scripts/Testing/frostinst.py.
+# certain values to take the usual way, such as a loop's count, add a `given` line, and a `race` line if a loop should be timed. The format is in Scripts/Testing/frostinst.py.
 # Most single instructions are here because they are common in the code of Android games.
 #
 # In the listings rbx is the guest's CPU state and r10 its memory. Vectors are at [rbx+0xc0] and up, the flags at [rbx-0x74], the pc
@@ -11212,6 +11212,7 @@ app: 33, 4 reads, 5 writes, 178 bytes (the same)
     subs w0, w0, #1
     b.ne .-4
 given x0 = 6
+race 128 passes: x0 = 128
 words 71000400 54ffffe1
 new: 11 a pass, 0 before, 2 after, 3 reads, 3 writes, 80 bytes
     each pass:
@@ -11264,6 +11265,7 @@ app: 5 a pass, 3 before, 4 after, 1 reads, 0 writes, 243 bytes
     add w2, w8, w2
     b.ne .-12
 given x1 = 6
+race 128 passes: x1 = 128
 words b8404408 71000421 0b020102 54ffffa1
 new: 22 a pass, 0 before, 2 after, 7 reads, 6 writes, 133 bytes
     each pass:
@@ -11534,6 +11536,7 @@ app: 7 a pass, 4 before, 5 after, 2 reads, 0 writes, 229 bytes
     strb w8, [x0], #1
     b.ne .-12
 given x2 = 6
+race 128 passes: x2 = 128
 words 38401428 f1000442 38001408 54ffffa1
 new: 29 a pass, 0 before, 2 after, 9 reads, 7 writes, 164 bytes
     each pass:
@@ -11629,6 +11632,7 @@ app: 9 a pass, 6 before, 7 after, 2 reads, 1 writes, 302 bytes
     stp q0, q1, [x0], #32
     b.hi .-12
 given x2 = 192
+race 128 passes: x1 = 0x628000, x2 = 4096
 words acc10420 f1008042 ac810400 54ffffa8
 new: 34 a pass, 0 before, 2 after, 12 reads, 9 writes, 201 bytes
     each pass:
@@ -11758,6 +11762,7 @@ app: 14 a pass, 9 before, 11 after, 3 reads, 2 writes, 306 bytes
     subs x2, x2, #32
     b.hi .-8
 given x2 = 192
+race 128 passes: x2 = 4096
 words ac810000 f1008042 54ffffc8
 new: 21 a pass, 0 before, 2 after, 7 reads, 6 writes, 138 bytes
     each pass:
@@ -11873,6 +11878,7 @@ app: 26 a pass, 7 before, 8 after, 4 reads, 4 writes, 389 bytes
     subs x2, x2, #1
     b.ne .-16
 given x2 = 6
+race 128 passes: x2 = 128
 words 38401408 4a080021 1b037c21 f1000442 54ffff81
 new: 26 a pass, 0 before, 2 after, 8 reads, 6 writes, 147 bytes
     each pass:
@@ -11969,6 +11975,7 @@ app: 11 a pass, 7 before, 7 after, 2 reads, 0 writes, 306 bytes
     str q1, [x0], #16
     b.ne .-16
 given x2 = 24
+race 128 passes: x2 = 512
 words 3dc00001 f1001042 4f809021 3c810401 54ffff81
 new: 37 a pass, 0 before, 4 after, 12 reads, 8 writes, 464 bytes
     each pass:
@@ -12092,6 +12099,7 @@ app: 17 a pass, 8 before, 7 after, 2 reads, 1 writes, 381 bytes
     fmla v0.4s, v1.4s, v2.4s
     b.ne .-16
 given x2 = 24
+race 128 passes: x1 = 0x628000, x2 = 512
 words 3cc10401 3cc10422 f1001042 4e22cc20 54ffff81
 new: 41 a pass, 0 before, 4 after, 14 reads, 9 writes, 460 bytes
     each pass:
@@ -12231,6 +12239,7 @@ app: 18 a pass, 10 before, 10 after, 3 reads, 0 writes, 470 bytes
     subs x1, x1, #1
     b.ne .-16
 given x1 = 6
+race 128 passes: x1 = 128
 words bc404401 1e202020 1e20cc20 f1000421 54ffff81
 new: 38 a pass, 0 before, 2 after, 11 reads, 8 writes, 216 bytes
     each pass:
@@ -12350,6 +12359,7 @@ app: 15 a pass, 8 before, 8 after, 2 reads, 1 writes, 266 bytes
     str q0, [x0], #16
     b.ne .-20
 given x2 = 48
+race 128 passes: x1 = 0x628000, x2 = 1024
 words 3dc00000 3cc10421 f1002042 4e610c00 3c810400 54ffff61
 new: 45 a pass, 0 before, 4 after, 15 reads, 10 writes, 464 bytes
     each pass:

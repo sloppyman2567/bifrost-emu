@@ -7,6 +7,8 @@
 #                             JIT makes and the fixtures on frost-run with the JIT and the interpreter, and the check of what
 #                             each emitter writes where Capstone is installed
 #   make frostinst-update     a new listing after a change to the code the JIT makes (needs MUSL_CC)
+#   make frostinst-show       the x86 code of any ARM64 code: CODE='add x0, x1, #16' (needs MUSL_CC)
+#   make frostinst-race       the time of the listing's loops, beside an older version's (OLD=commit)
 
 BUILD_PROFILE ?= release
 BUILD_DIR ?= build/$(BUILD_PROFILE)

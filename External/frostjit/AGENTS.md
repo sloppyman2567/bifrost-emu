@@ -50,7 +50,7 @@ is written relative to this folder.
   Bifrost checkout.
 - Work on the speed of generated code starts at FrostInst (`Tests/Host/frostinst.txt`): find the hot ARM code in a profile of a real program, add its
   usual path as an entry, and change the JIT until instructions, reads and writes go down there. Then measure the time, which the listing
-  doesn't show. Write entries yourself in the shape of the real code; don't copy code whose license is stricter than 0BSD.
+  doesn't show: give a loop a `race` line and run `make frostinst-race`. `make frostinst-show CODE='...'` answers what a piece of code compiles to. Write entries yourself in the shape of the real code; don't copy code whose license is stricter than 0BSD.
 - Update the docs after the change: the guide says how things work now, history goes to `Docs/archive/`. Sweep for
   stale text before committing: grep every removed or renamed op, function, switch and file, read the comments around
   each edited declaration, and recheck the guide's section, the history and the nearest `AGENTS.md`.

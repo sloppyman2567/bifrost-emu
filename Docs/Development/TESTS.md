@@ -639,6 +639,8 @@ make core-include-check    # the CPU core compiles with its own headers only (pa
 make test-frost-run        # the JIT fixtures on frost-run, the core's own runner, with and without the JIT (part of make verify)
 make test-frostinst        # FrostInst: the x86 instructions that run for about 300 common pieces of ARM64 code, against their listing (part of make verify)
 make frostinst-update      # writes a new listing, after a change that is meant to alter that code
+make frostinst-show CODE='subs x0, x0, #1; b.ne .-4' GIVEN='x0 = 6'  # the x86 code of any ARM64 code
+make frostinst-race        # times the listing's loops beside the version before your change, or OLD=commit
 
 bash Scripts/Testing/run_tests.sh --unit                 # focused JIT regressions
 bash Scripts/Testing/run_tests.sh --unit --strict        # fail if a selected fixture is missing

@@ -529,6 +529,14 @@ alter it, run `make frostinst-update` and commit the listing with the change. It
 regions, C functions that the code calls and, except for its size, code that did not run. The answers are for a CPU with AVX2, FMA, BMI2, AES and SHA; without
 them the check is skipped.
 
+`make frostinst-show CODE='subs x0, x0, #1; b.ne .-4' GIVEN='x0 = 6' TIER=app` prints the same for any code and changes no file. Without `CODE` it reads
+stdin, and without `TIER` it prints all three. x0 to x15 point at memory that holds zeros.
+
+`make frostinst-race` times the loops that have a `race` line beside an older version, in turns on a quiet core, and prints the time next to the
+instructions. The older version is the last commit if `Source/` has changes, else the one before the last change to it; `OLD=commit` picks another.
+The first race builds it into the build folder. It names a difference only from 1% up and where the middle halves of the runs are apart. A loop of a few
+instructions says little about a whole game.
+
 Check the shared decoder and interpreter before changing native lowering. Use the typed IR
 factories. What the interpreter steps is the translator's decision: the block splitter and the loop scans ask it
 (`instr_will_call_interp`) and keep no list of their own.

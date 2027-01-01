@@ -1,7 +1,7 @@
 // frostinst.cpp — prints the x86-64 code that FrostJIT makes of short pieces of ARM64 code, and which of it runs, for
 // Scripts/Testing/frostinst.py.
 //
-//     frostinst [app]     "app": as in an Android app, with threads, tagged addresses and no checks before plain accesses
+//     frostinst [app] [time]     "app": as in an Android app, with threads, tagged addresses and no checks before plain accesses
 //
 // stdin has one piece a line: its instruction words in hex, then what it starts with, as "x2=40" or "610008=610200" (a 64-bit word of
 // memory). For each one this prints "piece N", then "block PC BYTES" for every block that was translated inside the piece, in the order
@@ -11,10 +11,15 @@
 // runs once, which translates it and links its blocks, and then again with the processor's trap flag set, which raises SIGTRAP after
 // each instruction. The blocks come from the map for perf (BIFROST_PERF_MAP), whose addresses are this process's own memory; the other
 // BIFROST_* switches choose the tier.
+//
+// With "time" every piece has "runs=N" too. A loop of ARM64 code around it sets x0 to x15 and runs it N times, and this prints
+// "time NS HASH": the best time of a run of the piece in nanoseconds, and a hash of the registers at the end.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/FrostCPU.hpp"
 #include "FrostJIT/Runtime/Host/EmulatorBridge.hpp"
 #include "System/Memory/Memory.hpp"
+#include <algorithm>
+#include <chrono>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
@@ -27,7 +32,7 @@
 #include <vector>
 
 namespace {
-constexpr uint64_t kCode = 0x400000, kGlobals = 0x405000, kStop = 0x500000, kData = 0x600000, kDataSize = 0x40000;
+constexpr uint64_t kCode = 0x400000, kGlobals = 0x405000, kDriver = 0x410000, kStop = 0x500000, kData = 0x600000, kDataSize = 0x40000;
 constexpr uint32_t kHalt = 0xd4400000, kIsb = 0xd5033fdf;
 bool app = false;
 
@@ -36,6 +41,7 @@ struct Piece {
     std::vector<uint32_t> words;
     std::vector<std::pair<unsigned, uint64_t>> registers;
     std::vector<std::pair<uint64_t, uint64_t>> memory;
+    uint64_t runs = 0;
 };
 
 // What the trap handler reads and writes: the piece's blocks and the instructions of them that ran.
@@ -59,8 +65,7 @@ void trap_flag(bool on) {
                  : : "r"(on ? 0x100ull : 0ull) : "cc", "memory");
 }
 
-// A branch from `from` to the page that stops the CPU.
-uint32_t branch_to_stop(uint64_t from) { return 0x14000000u | (static_cast<uint32_t>((kStop - from) / 4) & 0x3ffffffu); }
+uint32_t branch(uint64_t from, uint64_t to) { return 0x14000000u | (static_cast<uint32_t>((to - from) / 4) & 0x3ffffffu); }
 
 // The blocks inside the piece that the JIT has written to the map since the last call.
 bool find_blocks(uint64_t end) {
@@ -96,15 +101,60 @@ bool start(frost::CPU& cpu, const Piece& piece) {
     return ok;
 }
 
+// Puts the piece in memory, with what follows it: a way to `next`.
+bool load(frost::CPU& cpu, const Piece& piece, uint64_t next) {
+    std::vector<uint32_t> code = piece.words;
+    code.push_back(kIsb);  // every tier ends a block here, so none goes on into what follows
+    code.push_back(branch(kCode + code.size() * 4, next));
+    return cpu.map(kCode, 0x1000) && cpu.map(kGlobals, 0x1000) && cpu.map(kStop, 0x1000) && cpu.map(kData, kDataSize) &&
+           cpu.write(kCode, code.data(), code.size() * 4) && cpu.write(kStop, &kHalt, 4) &&
+           cpu.protect(kCode, 0x1000, frost::ReadExec) && cpu.protect(kStop, 0x1000, frost::ReadExec);
+}
+
+// The loop around a timed piece: x27 counts, and x28 points at the values of x0 to x15, in the data's last page.
+const char* time_piece(const Piece& piece) {
+    constexpr uint64_t kValues = kData + kDataSize - 0x1000;
+    frost::CPU cpu;
+    std::vector<uint32_t> driver;
+    for (uint32_t r = 0; r < 16; r += 2) driver.push_back(0xa9400000u | r << 15 | (r + 1) << 10 | 28 << 5 | r);  // ldp xR, xR+1, [x28, #8*R]
+    driver.push_back(branch(kDriver + driver.size() * 4, kCode));
+    const uint64_t back = kDriver + driver.size() * 4;
+    driver.push_back(0xf100077bu);                                                                     // subs x27, x27, #1
+    driver.push_back(0x54000001u | (static_cast<uint32_t>(-static_cast<int32_t>(driver.size())) & 0x7ffffu) << 5);  // b.ne kDriver
+    driver.push_back(branch(kDriver + driver.size() * 4, kStop));
+    if (!load(cpu, piece, back) || !cpu.map(kDriver, 0x1000) || !cpu.write(kDriver, driver.data(), driver.size() * 4) ||
+        !cpu.protect(kDriver, 0x1000, frost::ReadExec)) return "no memory for it";
+    const auto sibling = app ? cpu.create_vcpu() : nullptr;
+    double best = 1e18;
+    uint64_t hash = 0;
+    for (int sample = 0; sample < 6; ++sample) {  // the first one translates it
+        if (!start(cpu, piece)) return "wrong start values";
+        frost::CpuState state;
+        cpu.get_state(state);
+        if (!cpu.write(kValues, state.x, 16 * 8)) return "no memory for it";
+        state.x[27] = piece.runs;
+        state.x[28] = kValues;
+        state.x[30] = back;
+        state.pc = kDriver;
+        cpu.set_state(state);
+        const auto before = std::chrono::steady_clock::now();
+        cpu.run();
+        const std::chrono::duration<double, std::nano> took = std::chrono::steady_clock::now() - before;
+        cpu.get_state(state);
+        if (state.x[27]) return "it did not run to its end";
+        if (sample) best = std::min(best, took.count() / static_cast<double>(piece.runs));
+        hash = 0;
+        for (const uint64_t x : state.x) hash = (hash ^ x) * 0x100000001b3;
+        for (const auto& v : state.v) hash = ((hash ^ v[0]) * 0x100000001b3 ^ v[1]) * 0x100000001b3;
+    }
+    std::printf("time %.4f %llx\n", best, static_cast<unsigned long long>(hash));
+    return nullptr;
+}
+
 const char* run_piece(const Piece& piece) {
     frost::CPU cpu;
     const uint64_t end = kCode + piece.words.size() * 4;
-    std::vector<uint32_t> code = piece.words;
-    code.push_back(kIsb);  // every tier ends a block here, so none goes on into what follows
-    code.push_back(branch_to_stop(end + 4));
-    if (!cpu.map(kCode, 0x1000) || !cpu.map(kGlobals, 0x1000) || !cpu.map(kStop, 0x1000) || !cpu.map(kData, kDataSize) ||
-        !cpu.write(kCode, code.data(), code.size() * 4) || !cpu.write(kStop, &kHalt, 4) ||
-        !cpu.protect(kCode, 0x1000, frost::ReadExec) || !cpu.protect(kStop, 0x1000, frost::ReadExec)) return "no memory for it";
+    if (!load(cpu, piece, kStop)) return "no memory for it";
     const auto sibling = app ? cpu.create_vcpu() : nullptr;  // from here on the JIT expects threads
     if (!start(cpu, piece)) return "wrong start values";
     cpu.run();
@@ -155,7 +205,8 @@ FrostJITPtr wrap_make_standalone_jit(Memory& memory) {
 }  // namespace arm64emu
 
 int main(int argc, char** argv) {
-    app = argc > 1 && std::string(argv[1]) == "app";
+    bool timed = false;
+    for (int i = 1; i < argc; ++i) (std::string(argv[i]) == "app" ? app : timed) = true;
     struct sigaction action{};
     action.sa_sigaction = on_step;
     action.sa_flags = SA_SIGINFO | SA_RESTART;
@@ -167,12 +218,13 @@ int main(int argc, char** argv) {
         for (std::string part; in >> part;) {
             const size_t equals = part.find('=');
             if (equals == std::string::npos) piece.words.push_back(static_cast<uint32_t>(std::stoul(part, nullptr, 16)));
-            else if (const uint64_t value = std::stoull(part.substr(equals + 1), nullptr, 16); part[0] == 'x')
+            else if (const uint64_t value = std::stoull(part.substr(equals + 1), nullptr, 16); part[0] == 'r') piece.runs = value;
+            else if (part[0] == 'x')
                 piece.registers.emplace_back(std::stoul(part.substr(1, equals - 1)), value);
             else piece.memory.emplace_back(std::stoull(part.substr(0, equals), nullptr, 16), value);
         }
         std::printf("piece %u\n", number);
-        if (const char* error = run_piece(piece)) {
+        if (const char* error = timed ? time_piece(piece) : run_piece(piece)) {
             std::fprintf(stderr, "frostinst: piece %u: %s\n", number, error);
             return 1;
         }
