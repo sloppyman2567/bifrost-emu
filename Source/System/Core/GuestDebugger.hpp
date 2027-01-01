@@ -32,6 +32,7 @@ public:
     void exited(CPU& cpu, int code, int signo = 0, bool group = false);
     void exec(CPU& cpu);
     void set_dumpable(int value);
+    void renamed(int tid, const std::string& name);
     bool traced(const CPU& cpu) const;  // a thread of this process
     // Robust locks (RobustList.cpp): whether the thread has a list to walk when it ends, and what became of a lock's owner.
     void set_robust(const CPU& cpu, bool robust);

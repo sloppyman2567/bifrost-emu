@@ -850,6 +850,7 @@ bool Emulator::set_task_comm(int tid, const std::string& requested) {
             it->second = name;
         }
     }
+    if (debugger_) debugger_->renamed(tid, name);
     // Host thread name: SDL threads and a leader without a run() thread
     // keep theirs; the guest-visible name above is authoritative.
     if (leader) {
