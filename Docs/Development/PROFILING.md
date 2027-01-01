@@ -38,7 +38,10 @@ the average frame. A frame is slow when it took half as long again as the usual 
 slow frames have more of.
 
 - **running**: the thread ran the app's code, or Bifrost's own. The tables below say which code.
-- **translating code**, **waiting to translate code**: the JIT was at work for that thread.
+- **translating code**, **waiting to translate code**: the JIT was at work for that thread, or was busy with another one.
+- **translating: ...**: the thread was held up in the middle of it. The name says by what: the **code table** and the **memory map** are shared by
+  all threads, and the **saved code** is the JIT's disk cache. **in the kernel** is mostly new memory. **stopped, not seen why** means that it
+  didn't run and none of the others explains it. The last two are told apart from 0.2 ms up, and the kernel's share is an estimate.
 - **in NAME**: inside a graphics, sound or system call, working or waiting. Time in `eglSwapBuffers` or `vkQueuePresentKHR` in normal
   frames is mostly the wait for the screen: time the game has to spare.
 - **off the processor**: it wanted to run and didn't. Another program had the processor, or memory came from the disk. This is the least it can be.
@@ -177,7 +180,7 @@ The percentages are shares of the thread's lifetime, counted from its first sysc
 (Binder transactions are ioctls), **thunk** (the GL, EGL, SDL and audio thunks, where a buffer swap waits for the display) and
 **other** are time inside the call, work and waiting together, so they overlap the CPU share. A thread whose CPU share and
 blocked shares are both low is waiting somewhere the report does not see: another lock in the emulator, or being scheduled out.
-**translating** is the thread's own translation and publication (CPU time too), **waiting** its wait for the compiler and the block
+**translating** is the thread's own translation and publication (CPU time too, and waits in the middle of it), **waiting** its wait for the compiler and the block
 table, and **longest** its longest such wait. Waiting is for the table lock, for a free compiler, or for another thread that is translating the same block.
 **Stall lines.** A freeze is one long wait, which totals hide. Any single call that takes a second or more on a *busy* thread (one
 that spent at least 5% of its lifetime on the CPU, so not a pool worker that sleeps until it is needed) prints one line when it ends,

@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <linux/futex.h>
+#include <mutex>
 #include <pthread.h>
 #include <string>
 #include <sys/syscall.h>
@@ -53,15 +54,44 @@ double figure(const std::string &json, const std::string &thread, const std::str
   const auto at = json.find(std::string("\"") + key + "\": ", row);
   return atof(json.c_str() + at + std::string(key).size() + 4);
 }
+// A lock that another thread holds counts once, for the outermost wait, and only while a translation is timed.
+void waits() {
+  std::mutex held;
+  const auto locked_late = [&] {
+    std::atomic<bool> has{false};
+    std::thread other([&] { std::lock_guard<std::mutex> lock(held); has = true; std::this_thread::sleep_for(std::chrono::milliseconds(20)); });
+    while (!has) std::this_thread::yield();
+    { const auto lock = lock_for_translation<std::unique_lock<std::mutex>>(held, TranslationPart::SavedCode); assert(lock.owns_lock()); }
+    other.join();
+  };
+  const auto at = [](const TranslationTimes &times, TranslationPart part) { return times[size_t(part)]; };
+  locked_late();  // nobody asks
+  TranslationTimes times{};
+  translation_times = &times;
+  locked_late();
+  assert(at(times, TranslationPart::SavedCode) > 10 * ms && translation_times == &times);
+  const uint64_t before = at(times, TranslationPart::SavedCode);
+  { const TranslationWait turn(TranslationPart::Turn); locked_late(); }
+  assert(at(times, TranslationPart::SavedCode) == before && at(times, TranslationPart::Turn) > 10 * ms);
+  translation_times = nullptr;
+}
 void made_up() {
   // Thread 1 presents at 100. It waited from 20 to 90 for thread 2, which worked from 40 to 88 and woke it. Thread 2 slept before.
   detail::History h;
   h.threads[1].waits = {{20 * ms, 90 * ms, 98, 0x1000}, {95 * ms, 101 * ms, 0x1000, 0, "eglSwapBuffers"}};
   h.threads[2].waits = {{10 * ms, 40 * ms, 101}};
-  h.threads[2].translations = {{50 * ms, 8 * ms, 2 * ms}};
+  h.threads[2].translations = {{50 * ms, TranslationPart::Work, 8 * ms}, {50 * ms, TranslationPart::Turn, 2 * ms}};
   h.wakes[0x1000] = {{30 * ms, 31 * ms, 0x1000, 0, 3}, {88 * ms, 89 * ms, 0x1000, 0, 2}, {97 * ms, 98 * ms, 0x1000, 0, 3}};
   expect(detail::explain(h, 1, 0, 100 * ms), "1 in eglSwapBuffers 5; 1 running 5; 1 waking up 2; 2 running 48; 2 translating code 8; "
                                               "2 waiting to translate code 2; 2 sleeping 30; ");
+  // What held a translation up in the middle has a name of its own.
+  auto stopped = h;
+  stopped.threads[2].translations = {{50 * ms, TranslationPart::Work, 1 * ms}, {50 * ms, TranslationPart::Table, 2 * ms},
+    {60 * ms, TranslationPart::GuestMemory, 3 * ms}, {60 * ms, TranslationPart::SavedCode, 4 * ms}, {60 * ms, TranslationPart::SavedFile, 5 * ms},
+    {60 * ms, TranslationPart::Kernel, 6 * ms}, {60 * ms, TranslationPart::Unknown, 7 * ms}};
+  expect(detail::explain(stopped, 1, 0, 100 * ms), "1 in eglSwapBuffers 5; 1 running 5; 1 waking up 2; 2 running 30; 2 translating code 1; "
+    "2 translating: waiting for the code table 2; 2 translating: waiting for the memory map 3; 2 translating: waiting for the saved code 4; "
+    "2 translating: reading the saved code 5; 2 translating: in the kernel 6; 2 translating: stopped, not seen why 7; 2 sleeping 30; ");
   // No part reaches before the frame, and a thread nobody knows was running.
   expect(detail::explain(h, 1, 60 * ms, 100 * ms), "1 in eglSwapBuffers 5; 1 running 5; 1 waking up 2; 2 running 28; ");
   expect(detail::explain(h, 9, 60 * ms, 100 * ms), "9 running 40; ");
@@ -136,6 +166,7 @@ void forked() {
 }  // namespace
 int main() {
   made_up();
+  waits();
   real_threads();
   forked();
   puts("window_stats frames: PASS");

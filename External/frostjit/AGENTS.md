@@ -29,6 +29,8 @@ is written relative to this folder.
   four link-time hooks in `Runtime/Host/HostHooks.hpp` (`report_crash`, `fault_trace_block_pc`,
   `wait_prof_times_translations`, `wait_prof_note_translation`), which a host defines and `Source/FrostCPU/` defines for the standalone library; a new
   hook needs both. Core messages print `[frostjit]`.
+- A lock, file read or other wait that a guest thread can meet while it translates gets a part in `Source/System/Core/TranslationTimes.hpp`
+  (`lock_for_translation`, `TranslationWait`), or a profile shows it as "stopped, not seen why". Never put one around work.
 - Diagnostic switches the core reads go in `Source/System/Core/CoreDebugFlags.hpp` (`dbg()`), not repeated `getenv`
   calls. The JIT disk cache is keyed by the quoted `BIFROST_*` names there, in `FROST_SWITCH_HEADERS` (Bifrost adds
   its `DebugFlags.hpp`) and in `getenv` calls under `Source/FrostJIT`.

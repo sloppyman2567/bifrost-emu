@@ -14,6 +14,7 @@
 #include "System/Memory/MemoryInternal.hpp"
 #include "System/Core/CoreDebugFlags.hpp"
 #include "System/Core/HostPagePolicy.hpp"
+#include "System/Core/TranslationTimes.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cpuid.h>
@@ -544,7 +545,7 @@ bool Memory::check_access(uint64_t addr, size_t size, uint8_t access) const {
             uint8_t prot = 0;
             bool mapped;
             {
-                std::shared_lock<std::shared_mutex> g(mu_);
+                const auto g = lock_for_translation<std::shared_lock<std::shared_mutex>>(mu_, TranslationPart::GuestMemory);
                 flags = direct_page_flags_[p].load(std::memory_order_acquire);
                 mapped = mapping_prot_at_locked(at, prot);
             }
@@ -685,7 +686,7 @@ static uint64_t path_hash(const std::string& path) {
     return h > 1 ? h : h + 2;
 }
 bool Memory::code_origin(uint64_t addr, CodeOrigin& out) const {
-    std::shared_lock<std::shared_mutex> lock(mu_);
+    const auto lock = lock_for_translation<std::shared_lock<std::shared_mutex>>(mu_, TranslationPart::GuestMemory);
     if (const FilePage* page = file_page_locked(addr)) {
         const FileBacking* backing = page->backing.get();
         if (!backing || backing->shared || backing->fd < 0) return false;

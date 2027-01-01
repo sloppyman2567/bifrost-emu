@@ -5,6 +5,7 @@
 // System/Core (CrashReport.cpp, Signals.cpp, WaitProfile.cpp), the standalone library in Source/FrostCPU
 // (FrostCrashReport.cpp, FrostFaultTrace.cpp). A new hook needs both definitions.
 #pragma once
+#include "System/Core/TranslationTimes.hpp"
 #include <cstdint>
 
 namespace arm64emu {
@@ -23,9 +24,9 @@ void report_crash(const CPU& cpu, const Memory& mem, const char* reason,
 // (0 otherwise), so a fault line can name the block that was left mid-way. A per-host-thread slot.
 uint64_t& fault_trace_block_pc();
 
-// Adds one translation to the calling thread: the time it translated (and published) and the time it waited for its turn.
+// Adds one translation to the calling thread: the work (publishing included), what it waited for, and the kernel's share.
 // Called only for a translation that wait_prof_times_translations() was true for.
-void wait_prof_note_translation(uint64_t translate_ns, uint64_t wait_ns);
+void wait_prof_note_translation(const TranslationTimes& times);
 // Whether the host wants translations timed now. Asked once for each; a host without a report says no.
 bool wait_prof_times_translations();
 

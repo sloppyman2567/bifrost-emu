@@ -3,6 +3,7 @@
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "FrostJIT/Runtime/Host/ExecutionContext.hpp"
 #include "FrostJIT/Runtime/DiskCache/PersistentCache.hpp"
+#include "System/Core/TranslationTimes.hpp"
 #include "System/Memory/Memory.hpp"
 #include <algorithm>
 #include <atomic>
@@ -184,7 +185,7 @@ struct CacheRecorderThread {
 void CacheRecorder::want(FrostJIT& core, ExecutionContext& emu, PersistentCache& cache, uint64_t pc,
                          uint64_t file_key, uint64_t file_offset, bool mt) {
     State& s = state();
-    std::lock_guard<std::mutex> lock(s.mu);
+    const auto lock = lock_for_translation<std::unique_lock<std::mutex>>(s.mu, TranslationPart::SavedCode);
     if (s.stopping || s.queue.size() >= kMaxQueued || !CacheRecorderThread::adopt(s, core, emu, cache)) return;
     if (!s.seen) s.seen = std::make_unique<uint32_t[]>(kSeen);
     const uint64_t key = PersistentCache::index_key(file_key, file_offset, mt);

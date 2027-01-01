@@ -22,6 +22,7 @@
 // writable by nobody else and support flock.
 #include "FrostJIT/Runtime/DiskCache/PersistentCache.hpp"
 #include "FrostJIT/Runtime/DiskCache/CacheRecorder.hpp"
+#include "System/Core/TranslationTimes.hpp"
 #include <algorithm>
 #include <array>
 #include <nmmintrin.h>
@@ -575,6 +576,7 @@ static const uint8_t* read_file(uint64_t input_id, int fd, uint64_t offset, uint
         window = {};
         if (buffer.size() < want) buffer.resize(want);
         size_t done = 0;
+        const TranslationWait reading(TranslationPart::SavedFile);
         while (done < bytes) {
             const ssize_t n = pread(fd, buffer.data() + done, want - done, static_cast<off_t>(offset + done));
             if (n < 0 && errno == EINTR) continue;
@@ -662,7 +664,7 @@ void PersistentCache::submit(std::vector<uint8_t> record) {
 // and harmless; no per-process set of used records is kept.
 void PersistentCache::note_use(const CacheRecordHeader* used) {
     if (!used->generation || used->generation >= main_generation_) return;
-    std::lock_guard<std::mutex> lock(mu_);
+    const auto lock = lock_for_translation<std::unique_lock<std::mutex>>(mu_, TranslationPart::SavedCode);
     TouchEntry t{used->file_key, used->file_offset, used->mt, {}};
     const auto* p = reinterpret_cast<const uint8_t*>(&t);
     pending_touches_.insert(pending_touches_.end(), p, p + sizeof t);

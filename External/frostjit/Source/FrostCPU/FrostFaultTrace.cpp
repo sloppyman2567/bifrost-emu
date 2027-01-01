@@ -4,7 +4,7 @@
 #include <cstdint>
 
 namespace arm64emu {
-void wait_prof_note_translation(uint64_t, uint64_t) {}
+void wait_prof_note_translation(const TranslationTimes&) {}
 bool wait_prof_times_translations() { return false; }
 
 uint64_t& fault_trace_block_pc() {

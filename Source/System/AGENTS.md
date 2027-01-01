@@ -37,8 +37,8 @@ devices, `Android/` Android host integration, and `Graphics/`/`Audio/` host APIs
   (`wait_prof_set_describers`) are try-locked and retried for at most 50 ms, never waited for (a fork child may inherit a lock
   held); a busy or full site table prints a few lines and no more. A descriptor is named through the `FdTable` node
   (`describe_fd_node` in `Core/Emulator/ElfLoading.cpp`), never by treating a guest fd number as a host fd.
-  `compile_entry` adds each translation's time and its wait for the compiler (`wait_prof_note_translation`, timed under
-  `BIFROST_PROF` and during a profile). `test_wait_profile` and `test_wait_stall` cover it.
+  `compile_entry` adds each translation's time by part (`TranslationTimes`, `wait_prof_note_translation`; timed under `BIFROST_PROF` and during a
+  profile). This report shows its wait for the compiler and the sum of the rest, `FrameTrace` every part (`kTranslationNames`). `test_wait_profile` and `test_wait_stall` cover it.
 - `Core/FrameTrace.*` explains the frames of a profile (Shift and F9; a plain benchmark starts none of this): which thread, and what it did, each one was held up by. A
   `frame_trace::Call` stands beside every `WaitTimer`, so a new path that runs guest syscalls needs both. Waits, wakes and
   translations go into a ring of the thread's own; only its collector thread reads them and walks a frame back from its present

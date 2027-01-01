@@ -8,6 +8,7 @@
 //
 // Without a recording a guest call costs one flag test. Nothing here reads guest memory.
 #pragma once
+#include "System/Core/TranslationTimes.hpp"
 #include <atomic>
 #include <cstdint>
 #include <map>
@@ -35,8 +36,8 @@ private:
 };
 // Names the thunk call the thread is in. `name` must stay valid while the process runs.
 void name_call(const char* name);
-// The thread just translated for `translate_ns`, after waiting `wait_ns` for its turn.
-void translated(uint64_t translate_ns, uint64_t wait_ns);
+// The thread just translated a block; `times` says where the time went.
+void translated(const TranslationTimes& times);
 
 void begin();
 // Ends the recording and explains the frames that are left.
@@ -56,7 +57,7 @@ struct Wait {
     bool timed_out = false;
 };
 struct Wake { uint64_t start = 0, end = 0, address = 0, moved_to = 0; int tid = 0; };
-struct Translation { uint64_t end = 0, translate = 0, wait = 0; };
+struct Translation { uint64_t end = 0; TranslationPart part{}; uint64_t ns = 0; };
 struct Thread { std::vector<Wait> waits; std::vector<Translation> translations; };  // both in the order they ended
 struct History {
     std::map<int, Thread> threads;                         // by host thread id

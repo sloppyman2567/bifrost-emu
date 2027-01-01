@@ -39,6 +39,7 @@
 #pragma once
 #include "Interpreter/Decoder/Decoder.hpp"
 #include "System/Memory/Memory.hpp"
+#include "System/Core/TranslationTimes.hpp"
 #include "FrostJIT/IR/IR.hpp"
 #include "FrostJIT/Backend/CpuFeatures.hpp"
 #include "FrostJIT/Backend/HostRegisters.hpp"
@@ -783,6 +784,7 @@ private:
     void yield_to_table_waiters();
     bool table_wanted() const;
     template <class Lock> void wait_for_table(Lock&& lock) {
+        const TranslationWait wait(TranslationPart::Table);
         table_waiters_.fetch_add(1, std::memory_order_relaxed);
         lock();
         table_waiters_.fetch_sub(1, std::memory_order_relaxed);

@@ -16,6 +16,7 @@
 #include <ctime>
 #include <string>
 #include <mutex>
+#include <numeric>
 #include <thread>
 #include <pthread.h>
 
@@ -252,12 +253,14 @@ void wait_prof_set_describers(std::function<std::string(int)> thread_name, std::
 
 bool wait_prof_times_translations() { return dbg().cpu_profile || frame_trace::active(); }
 
-void wait_prof_note_translation(uint64_t translate_ns, uint64_t wait_ns) {
-    frame_trace::translated(translate_ns, wait_ns);
+void wait_prof_note_translation(const TranslationTimes& times) {
+    frame_trace::translated(times);
     // A thread is counted from its first syscall, like the rest of its line; translations before it (the dynamic linker's
     // first blocks) are not.
     Record* r = local().record;
     if (!r) return;
+    const uint64_t wait_ns = times[static_cast<size_t>(TranslationPart::Turn)];
+    const uint64_t translate_ns = std::accumulate(times.begin(), times.end(), uint64_t{0}) - wait_ns;
     r->translate_ns.fetch_add(translate_ns, std::memory_order_relaxed);
     r->translate_wait_ns.fetch_add(wait_ns, std::memory_order_relaxed);
     // Only this thread writes its record's maximum.

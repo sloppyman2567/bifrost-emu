@@ -112,7 +112,7 @@ struct Local {
     Ring* ring = nullptr;
     unsigned depth = 0;
     const char* name = nullptr;
-    uint64_t translate = 0, wait = 0;  // short ones, added up
+    TranslationTimes translation{};  // short ones, added up
     ~Local() { if (ring) ring->ended.store(true, std::memory_order_release); }
 };
 Local& local() {
@@ -163,6 +163,11 @@ double off_processor(const Thread& thread, size_t next) {
     return outside > 0 ? std::clamp((outside - used) / outside, 0.0, 1.0) : 0;
 }
 
+constexpr std::array<const char*, static_cast<size_t>(TranslationPart::Count)> kTranslationNames = {
+    "translating code", "waiting to translate code", "translating: waiting for the code table", "translating: waiting for the memory map",
+    "translating: waiting for the saved code", "translating: reading the saved code", "translating: in the kernel",
+    "translating: stopped, not seen why"};
+
 void add(std::vector<Part>& parts, int tid, std::string what, uint64_t ns) {
     if (!ns) return;
     for (size_t i = parts.size(); i > 0 && parts[i - 1].tid == tid; --i)  // the thread's stretch: its kinds are added up
@@ -170,24 +175,28 @@ void add(std::vector<Part>& parts, int tid, std::string what, uint64_t ns) {
     parts.push_back({tid, std::move(what), ns});
 }
 void add_running(std::vector<Part>& parts, int tid, const Thread* thread, size_t next, uint64_t from, uint64_t to) {
-    uint64_t left = to - from, translate = 0, wait = 0;
+    uint64_t left = to - from;
+    TranslationTimes translation{};
     if (thread) {
         const auto& all = thread->translations;
         for (auto it = std::upper_bound(all.begin(), all.end(), from, [](uint64_t t, const Translation& x) { return t < x.end; });
              it != all.end() && it->end <= to; ++it) {
-            translate += it->translate;
-            wait += it->wait;
+            translation[static_cast<size_t>(it->part)] += it->ns;
         }
-        translate = std::min(translate, left); left -= translate;
-        wait = std::min(wait, left); left -= wait;
+        uint64_t stopped = 0;
+        for (size_t i = 0; i < translation.size(); ++i) {
+            translation[i] = std::min(translation[i], left);
+            left -= translation[i];
+            const auto part = static_cast<TranslationPart>(i);
+            if (part != TranslationPart::Work && part != TranslationPart::Kernel) stopped += translation[i];
+        }
         const auto off = static_cast<uint64_t>(off_processor(*thread, next) * static_cast<double>(to - from));
-        const uint64_t idle = std::min(off > wait ? off - wait : 0, left);
+        const uint64_t idle = std::min(off > stopped ? off - stopped : 0, left);
         left -= idle;
         add(parts, tid, "off the processor", idle);
     }
     add(parts, tid, "running", left);
-    add(parts, tid, "translating code", translate);
-    add(parts, tid, "waiting to translate code", wait);
+    for (size_t i = 0; i < translation.size(); ++i) add(parts, tid, kTranslationNames[i], translation[i]);
 }
 
 // The wake that ended `wait`: the latest one on its address, or on the one its waiters were moved to.
@@ -265,7 +274,7 @@ void collect(Recorder& r) {
                                              static_cast<Kind>(e[0]) == Kind::TimedOut});
                     break;
                 case Kind::Wake: r.history.wakes[e[3]].push_back({e[1], e[2], e[3], e[4], ring->tid}); break;
-                case Kind::Translation: thread->translations.push_back({e[2], e[3], e[4]}); break;
+                case Kind::Translation: thread->translations.push_back({e[2], static_cast<TranslationPart>(e[3]), e[4]}); break;
             }
         });
         if (!ended) continue;
@@ -410,15 +419,16 @@ void name_call(const char* name) {
     Local& l = local();
     if (l.depth == 1) l.name = name;
 }
-void translated(uint64_t translate_ns, uint64_t wait_ns) {
+void translated(const TranslationTimes& times) {
     if (!active()) return;
     Local& l = local();
-    l.translate += translate_ns;
-    l.wait += wait_ns;
-    if (l.translate + l.wait < kShortest) return;
+    uint64_t all = 0;
+    for (size_t i = 0; i < times.size(); ++i) all += l.translation[i] += times[i];
+    if (all < kShortest) return;
     const uint64_t now = now_ns();
-    push(l, {static_cast<uint64_t>(Kind::Translation), now, now, l.translate, l.wait, 0, 0});
-    l.translate = l.wait = 0;
+    for (size_t i = 0; i < times.size(); ++i)
+        if (l.translation[i]) push(l, {static_cast<uint64_t>(Kind::Translation), now, now, i, l.translation[i], 0, 0});
+    l.translation = {};
 }
 
 void begin() {
