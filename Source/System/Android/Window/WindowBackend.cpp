@@ -488,7 +488,7 @@ public:
                size_t(copy.width()), rgba_stride != 0, opaque);
     target->stale = {};
     for (auto &buffer : buffers_)
-      if (&buffer != target) buffer.stale.unite(change);
+      if (&buffer != target) buffer.stale.missed(change, w, h, buffer.w, buffer.h);
     target->busy = true;
     std::lock_guard lock(g_layer_geometry_mu);
     held_w_ = w; held_h_ = h;

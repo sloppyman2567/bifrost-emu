@@ -32,5 +32,11 @@ struct PixelBox {
     PixelBox box{std::max(x0, 0), std::max(y0, 0), std::min(x1, w), std::min(y1, h)};
     return box.empty() ? PixelBox{} : box;
   }
+  // As what a w x h buffer lacks: `change` of a frame_w x frame_h frame was shown from another buffer. All of it when the frame has
+  // another size, never a part outside this buffer.
+  void missed(const PixelBox &change, int32_t frame_w, int32_t frame_h, int32_t w, int32_t h) {
+    if (frame_w == w && frame_h == h) unite(change);
+    else *this = of(0, 0, w, h);
+  }
 };
 }  // namespace frost

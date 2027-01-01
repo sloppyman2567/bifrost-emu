@@ -149,6 +149,7 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   from 1), drawn through the locked `show_popup`: translucent, never an input target, at most four updates a second,
   and asked once of a backend that returns `-ENOTSUP`. Test with the recording backend in
   `Tests/Unit/android_window_backend_host.cpp`.
+  Its size changes. A Wayland layer's two buffers can differ in size, so what one misses goes through `PixelBox::missed`.
 - The SDL window declares its own bounds (`declare_window_geometry`, from an SDL event watch so a new size shares the
   commit that acknowledges it). SDL declares none on a compositor with `wp_viewporter`, and then the window is its
   surface plus every subsurface: a video or popup layer reaching past the edge grew or moved it (KWin pushed a maximised

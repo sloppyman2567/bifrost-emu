@@ -536,6 +536,18 @@ int main() {
     CHECK(PixelBox::of(10, 10, 5, 5).clipped(8, 8).empty());
     CHECK(PixelBox::of(INT64_MAX, INT64_MIN, INT64_MAX, INT64_MAX).clipped(100, 100).empty());
     CHECK(PixelBox::of(INT64_MIN, 0, INT64_MAX, 1).clipped(100, 100).width() == 0);
+    // Two buffers take turns. A small one is used again after a bigger frame: it is copied whole, and nothing past its end
+    // (this was a write behind the buffer, when the stats overlay grew and shrank).
+    PixelBox small, same = PixelBox::of(1, 1, 2, 2);
+    small.missed(PixelBox::of(0, 0, 100, 90), 100, 90, 100, 50);
+    CHECK(small.x0 == 0 && small.y0 == 0 && small.width() == 100 && small.height() == 50);
+    small.missed(PixelBox::of(5, 5, 1, 1), 40, 90, 100, 50);
+    CHECK(small.width() == 100 && small.height() == 50);
+    same.missed(PixelBox::of(5, 5, 1, 1), 100, 50, 100, 50);
+    CHECK(same.x0 == 1 && same.y0 == 1 && same.x1 == 6 && same.y1 == 6);
+    PixelBox unused;
+    unused.missed(PixelBox::of(0, 0, 9, 9), 9, 9, 0, 0);
+    CHECK(unused.empty());
     PixelBox stale;
     stale.unite(PixelBox::of(1, 1, 2, 2));
     stale.unite(PixelBox{});
