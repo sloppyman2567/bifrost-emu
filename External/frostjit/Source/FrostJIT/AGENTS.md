@@ -629,8 +629,8 @@ A new history section can make an older "not measured" or "next section" line wr
   anything new that replay needs from a block must be recorded there too. Clearing a 4096-entry table per block is a cost, and so is a hash
   node per vreg: `optimize_ir` keeps its per-block state in thread-local `EpochTable`s (O(1) clear, no allocation), so a new per-block map
   keyed by vreg or ARM register belongs there, not in an `unordered_map`.
-- A change to the code the JIT makes changes `Tests/Host/emitted_code.txt` too: read what `make test-emitted-code` says got longer,
-  run `make emitted-code-update` and commit the listing in the same commit. An entry stands for code that programs really run;
+- A change to the code the JIT makes changes `Tests/Host/frostinst.txt` too: read what `make test-frostinst` says got longer,
+  run `make frostinst-update` and commit the listing in the same commit. An entry stands for code that programs really run;
   add one with a new lowering that matters, and give it start values (`given`) with which it takes the usual way. It proves neither
   correctness nor speed, and shows code that did not run only by its size.
 - Run `make verify` and relevant guest regressions after behavior changes. A

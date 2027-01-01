@@ -88,8 +88,8 @@ make check
 
 `make check` runs the API test, the include check, the native SIMD helper test, the generated-table check, and every
 fixture on `frost-run` with the JIT and with the interpreter. It also compares the x86 instructions that run for about 300 common
-pieces of ARM64 code with [the listing](Tests/Host/emitted_code.txt). If you meant to change that code, run
-`make emitted-code-update` and commit the listing: its diff shows what got longer or shorter. Add `BUILD_PROFILE=debug` for an ASan and UBSan build.
+pieces of ARM64 code with [FrostInst](Tests/Host/frostinst.txt), the listing of what FrostJIT makes of them. If you meant to change that code, run
+`make frostinst-update` and commit the listing: its diff shows what got longer or shorter. Add `BUILD_PROFILE=debug` for an ASan and UBSan build.
 
 ## Docs
 

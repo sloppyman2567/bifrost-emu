@@ -637,8 +637,8 @@ make ci                    # guest-correctness gate including sandbox and glibc 
 make verify                # strict JIT/interpreter differential gate
 make core-include-check    # the CPU core compiles with its own headers only (part of make verify)
 make test-frost-run        # the JIT fixtures on frost-run, the core's own runner, with and without the JIT (part of make verify)
-make test-emitted-code     # the x86 instructions that run for about 300 common pieces of ARM64 code, against their listing (part of make verify)
-make emitted-code-update   # writes a new listing, after a change that is meant to alter that code
+make test-frostinst        # FrostInst: the x86 instructions that run for about 300 common pieces of ARM64 code, against their listing (part of make verify)
+make frostinst-update      # writes a new listing, after a change that is meant to alter that code
 
 bash Scripts/Testing/run_tests.sh --unit                 # focused JIT regressions
 bash Scripts/Testing/run_tests.sh --unit --strict        # fail if a selected fixture is missing

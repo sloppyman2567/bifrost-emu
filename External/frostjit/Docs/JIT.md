@@ -520,12 +520,12 @@ The CL fallback, allocator setup, guard decisions and recovery code stay
 outside the check. Use fault tests and differential runs for memory
 effects and guest behavior. Normal builds have no Capstone dependency.
 
-`make test-emitted-code` (in `make check` and Bifrost's `make verify`) steps through about 300 common instructions and
-short pieces of code, compares the x86 instructions that ran with [`emitted_code.txt`](../Tests/Host/emitted_code.txt), and names what got
+FrostInst is the listing of the x86 code that FrostJIT makes. `make test-frostinst` (in `make check` and Bifrost's `make verify`) steps through about 300 common instructions and
+short pieces of code, compares the x86 instructions that ran with [`frostinst.txt`](../Tests/Host/frostinst.txt), and names what got
 longer or shorter. Each has the code of a new block (quick start, or Lean), of a hot one (Carry), and of a hot one as in an Android app:
 with threads, tagged addresses and no checks before plain accesses. It also counts the instructions that read and write memory: what goes
 beyond the ARM code's own loads and stores is mostly guest registers, flags and the pc. Of a loop it shows one pass. After a change that is meant to
-alter it, run `make emitted-code-update` and commit the listing with the change. It shows neither speed nor correctness, and leaves out
+alter it, run `make frostinst-update` and commit the listing with the change. It shows neither speed nor correctness, and leaves out
 regions, C functions that the code calls and, except for its size, code that did not run. The answers are for a CPU with AVX2, FMA, BMI2, AES and SHA; without
 them the check is skipped.
 

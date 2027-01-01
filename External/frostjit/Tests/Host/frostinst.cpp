@@ -1,7 +1,7 @@
-// emitted_code.cpp — prints the x86-64 code that FrostJIT makes of short pieces of ARM64 code, and which of it runs, for
-// Scripts/Testing/emitted_code.py.
+// frostinst.cpp — prints the x86-64 code that FrostJIT makes of short pieces of ARM64 code, and which of it runs, for
+// Scripts/Testing/frostinst.py.
 //
-//     emitted_code [app]     "app": as in an Android app, with threads, tagged addresses and no checks before plain accesses
+//     frostinst [app]     "app": as in an Android app, with threads, tagged addresses and no checks before plain accesses
 //
 // stdin has one piece a line: its instruction words in hex, then what it starts with, as "x2=40" or "610008=610200" (a 64-bit word of
 // memory). For each one this prints "piece N", then "block PC BYTES" for every block that was translated inside the piece, in the order
@@ -173,7 +173,7 @@ int main(int argc, char** argv) {
         }
         std::printf("piece %u\n", number);
         if (const char* error = run_piece(piece)) {
-            std::fprintf(stderr, "emitted_code: piece %u: %s\n", number, error);
+            std::fprintf(stderr, "frostinst: piece %u: %s\n", number, error);
             return 1;
         }
     }

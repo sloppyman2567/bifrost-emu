@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-"""emitted_code.py — the x86-64 code that FrostJIT runs for common ARM64 code, compared with the code it ran before.
+"""frostinst.py — FrostInst, the x86-64 code that FrostJIT runs for common ARM64 code, compared with the code it ran before.
 
-    emitted_code.py check  TOOL FILE            fails when the JIT makes other code than FILE says
-    emitted_code.py update TOOL FILE ASSEMBLER  writes what it makes now into FILE
+    frostinst.py check  TOOL FILE            fails when the JIT makes other code than FILE says
+    frostinst.py update TOOL FILE ASSEMBLER  writes what it makes now into FILE
 
-FILE (Tests/Host/emitted_code.txt) holds both the ARM64 code and the answers. People write the first part of an entry:
+FILE (Tests/Host/frostinst.txt) holds both the ARM64 code and the answers. People write the first part of an entry:
 
     == add x0, x1, #16          one instruction, or a name and then the instructions, each on a line of its own
         ldr x0, [x1]            that starts with four spaces; a comment starts with #
     given x2 = 6, [x0+8] = x1   what it starts with, if it needs more than the usual (see TOOL): registers, 64-bit words of memory
 
-and `make emitted-code-update` fills in the rest: the instruction words, and the x86-64 code of
+and `make frostinst-update` fills in the rest: the instruction words, and the x86-64 code of
 
     new     a new block (quick start, or Lean for what quick start doesn't cover)
     hot     a hot one (Carry)
     app     a hot one in an Android app: several threads, tagged addresses, no checks before plain accesses
 
-TOOL (Tests/Host/emitted_code.cpp) steps through the code, so a listing has the instructions that ran, in order, and the number in front
+TOOL (Tests/Host/frostinst.cpp) steps through the code, so a listing has the instructions that ran, in order, and the number in front
 counts them. Behind it is how many of them read and write memory: the ARM64 code's own loads and stores, and the guest registers that
 the JIT keeps there. Of a loop it has one pass. "bytes" is the size of all the code, with what did not run: faults, counters, the other side
 of a branch. A jump that was not taken is marked "no". Left out is what changes without the JIT: padding, addresses inside the process
@@ -278,7 +278,7 @@ def main():
     with open("/proc/cpuinfo") as file:
         flags = set(next((line for line in file if line.startswith("flags")), "").split())
     if missing := FEATURES - flags:
-        print(f"emitted-code: skipped, the answers are for a CPU that also has {', '.join(sorted(missing))}")
+        print(f"frostinst: skipped, the answers are for a CPU that also has {', '.join(sorted(missing))}")
         return
     entries = read(path)
     if mode == "update":
@@ -286,20 +286,20 @@ def main():
     else:
         words = [lines[0].split()[1:] if lines and lines[0].startswith("words ") else [] for _, _, lines, *_ in entries]
         if new := [entry[0] for entry, code in zip(entries, words) if not code]:
-            sys.exit(f"{path}: {len(new)} entries have no answers yet, the first is {new[0]}; run `make emitted-code-update`")
+            sys.exit(f"{path}: {len(new)} entries have no answers yet, the first is {new[0]}; run `make frostinst-update`")
     pieces = [f"{' '.join(code)} {start_values(entry[0], entry[4])}" for entry, code in zip(entries, words)]
     now = [written(code, answer) for code, answer in zip(words, answers(tool, pieces))]
     changes = report(entries, now)
     if mode == "check":
         if changes:
-            sys.exit("The JIT makes other code than Tests/Host/emitted_code.txt says. If that is meant, run "
-                     "`make emitted-code-update` and commit the file.")
-        print(f"emitted-code: {len(entries)} entries, as before")
+            sys.exit("The JIT makes other code than Tests/Host/frostinst.txt says. If that is meant, run "
+                     "`make frostinst-update` and commit the file.")
+        print(f"frostinst: {len(entries)} entries, as before")
         return
     with open(path, "w") as file:
         file.write("\n".join("\n".join([*comment, f"== {title}", *("    " + line for line in arm), *([given] if given else []), *lines]) + "\n"
                              for (title, arm, _, comment, given), lines in zip(entries, now)))
-    print(f"emitted-code: wrote {len(entries)} entries")
+    print(f"frostinst: wrote {len(entries)} entries")
 
 
 if __name__ == "__main__":

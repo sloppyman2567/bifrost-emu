@@ -6,7 +6,7 @@
 #   make check                the include check, the API and helper tests, the generated-table check, the listing of the code the
 #                             JIT makes and the fixtures on frost-run with the JIT and the interpreter, and the check of what
 #                             each emitter writes where Capstone is installed
-#   make emitted-code-update  a new listing after a change to the code the JIT makes (needs MUSL_CC)
+#   make frostinst-update     a new listing after a change to the code the JIT makes (needs MUSL_CC)
 
 BUILD_PROFILE ?= release
 BUILD_DIR ?= build/$(BUILD_PROFILE)
@@ -26,7 +26,7 @@ all: frostlib frost-run
 
 include frostjit.mk
 
-check: core-include-check test-frost-cpu test-native-simd-helpers test-emitted-code frost-generated-check test-frost-run test-frost-effects-if-capstone
+check: core-include-check test-frost-cpu test-native-simd-helpers test-frostinst frost-generated-check test-frost-run test-frost-effects-if-capstone
 
 $(OBJDIR)/%.o: %.cpp
 	@mkdir -p $(dir $@)

@@ -1,9 +1,9 @@
-# What FrostJIT makes of common ARM64 code: the x86-64 instructions that run, for a new block, for a hot one and for a hot one in an
-# Android app. `make test-emitted-code` compares it with what the JIT makes now, and `make emitted-code-update` writes the new code
+# FrostInst: what FrostJIT makes of common ARM64 code, the x86-64 instructions that run, for a new block, for a hot one and for a hot one in an
+# Android app. `make test-frostinst` compares it with what the JIT makes now, and `make frostinst-update` writes the new code
 # here, so a commit's diff shows what a change to the JIT costs or saves.
 #
 # To add an entry, write its title and, for more than one instruction, the instructions below it, and run the update. If it needs
-# certain values to take the usual way, such as a loop's count, add a `given` line. The format is in Scripts/Testing/emitted_code.py.
+# certain values to take the usual way, such as a loop's count, add a `given` line. The format is in Scripts/Testing/frostinst.py.
 # Most single instructions are here because they are common in the code of Android games.
 #
 # In the listings rbx is the guest's CPU state and r10 its memory. Vectors are at [rbx+0xc0] and up, the flags at [rbx-0x74], the pc
