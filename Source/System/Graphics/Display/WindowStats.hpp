@@ -70,6 +70,8 @@ std::string update_native(void *key, const WindowInfo &info);
 // is newer than the last one handed out (it changes at most four times a second). The window owner draws it in the window,
 // or takes the panel away when `image` is empty.
 bool overlay_native(void *key, OverlayImage &image);
+// Shows or hides the stats panel of a native window while it runs. It starts as BIFROST_WINDOW_STATS_OVERLAY says.
+void toggle_overlay(void *key);
 // Starts recording a native window's frame times, or ends the recording, shows what it says and saves it (Benchmark.hpp).
 // `profile` starts one that also says what held its frames up; either way it ends the recording that runs.
 void toggle_benchmark(void *key, bool profile = false);

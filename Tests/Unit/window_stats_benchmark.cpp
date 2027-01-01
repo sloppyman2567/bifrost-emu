@@ -90,6 +90,15 @@ int main(int argc, char **argv) {
   note_present(&key, "Test");
   update_native(&key, info);
   assert(!overlay_native(&key, image));  // the statistics are off
+  // They can be shown and hidden while the game runs, at once.
+  toggle_overlay(&key);
+  update_native(&key, info);
+  assert(overlay_native(&key, image) && image.w > 100);
+  toggle_overlay(&key);
+  update_native(&key, info);
+  assert(overlay_native(&key, image) && !image.w);
+  update_native(&key, info);
+  assert(!overlay_native(&key, image));
   toggle_benchmark(&key);
   update_native(&key, info);
   assert(overlay_native(&key, image) && image.w > 0);  // "REC"

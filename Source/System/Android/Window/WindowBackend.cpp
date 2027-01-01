@@ -1054,6 +1054,7 @@ public:
   }
 #if defined(BIFROST_USE_SDL3)
   BenchmarkKey take_benchmark_key() override { return std::exchange(benchmark_key_, kNoBenchmarkKey); }
+  bool take_overlay_key() override { return std::exchange(overlay_key_, false); }
 #endif
   int set_fixed_size(int32_t w, int32_t h) override {
 #if defined(BIFROST_USE_SDL3)
@@ -1698,6 +1699,12 @@ private:
       if ((e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) && e.key.windowID == id &&
           e.key.scancode == SDL_SCANCODE_F9) {
         if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) press_benchmark_key(e.key.mod & SDL_KMOD_SHIFT ? kProfileKey : kBenchmarkKey);
+        continue;
+      }
+      // F10 shows or hides the performance figures (Graphics/Display/WindowStats.hpp); the window host's as well.
+      if ((e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) && e.key.windowID == id &&
+          e.key.scancode == SDL_SCANCODE_F10) {
+        if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) overlay_key_ = !overlay_key_;  // twice is not at all
         continue;
       }
       if ((e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) && e.key.windowID == id) {
@@ -2367,6 +2374,7 @@ private:
   unsigned traced_moves_ = 0;  // trace_pointer: moves since the last press,
   int64_t traced_move_ms_ = 0;  // and when one was last shown
   bool visible_ = true;        // the last BIFROST_WINDOW_VISIBILITY state reported
+  bool overlay_key_ = false;  // F10 since the last take_overlay_key
   BenchmarkKey benchmark_key_ = kNoBenchmarkKey;  // F9, or Select and the right stick, since the last take_benchmark_key
   void press_benchmark_key(BenchmarkKey key) { benchmark_key_ = benchmark_key_ ? kNoBenchmarkKey : key; }  // twice is not at all
   bool dark_ = false;          // the colour scheme last reported (BIFROST_WINDOW_THEME), or at open

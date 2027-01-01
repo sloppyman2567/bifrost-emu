@@ -59,6 +59,11 @@ You don't need to clear game data.
 
 ## See how a game runs
 
+Press **F10** in the game to show or hide the performance figures, such as the frame rate. To have them on from the start, turn
+them on in the game's settings.
+
+To record how a game runs:
+
 1. Press **F9** in the game. On a controller, hold **Select** and click the **right stick**. A small timer shows that it's recording.
 2. Play for a minute or two, then do the same again. The result stays on screen for 20 seconds.
    If the game closes or crashes first, the recording is kept, up to its last few seconds.

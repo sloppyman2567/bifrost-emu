@@ -205,6 +205,7 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   (`test_android_framework.py`, `ManagedServiceBatch`) cover it; no test reaches a real desktop notification service.
 - The emulator passes no `BIFROST_*` variable on to a guest: a switch the Java launcher reads is added to the guest
   environment in `android_managed.launch_managed`.
+- F10 is the host's too (`take_overlay_key`): it shows or hides the performance figures (`window_stats::toggle_overlay`).
 - F11 in a game window is the host's fullscreen key: the SDL3 backend takes the press, repeat and release, so it never
   reaches an app. A window that closed maximised is created maximised (landscape only; a portrait one is maximised on the first
   poll), so the app never sees a second size. Any other remembered size (`BIFROST_ANDROID_WINDOW_STATE`,

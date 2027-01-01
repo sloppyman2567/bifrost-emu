@@ -112,6 +112,8 @@ records and the result for 20 seconds, above the statistics or alone while they 
 
 ## In-window overlay
 
+**F10** in an Android window shows or hides the panel while the game runs, whatever the settings below say at its start.
+
 On an **Android window** the overlay is a small half-transparent panel in the window's top-left corner, drawn inside
 the window on both Wayland and X11. It uses the window backend's popup layer (the one framework dialogs use,
 reserved id `0xFFFF0001`): software-rendered ARGB pixels in a separate layer above every surface that never takes

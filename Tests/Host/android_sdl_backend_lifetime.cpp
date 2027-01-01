@@ -626,6 +626,10 @@ int main() {
     CHECK(key("once:f9-down#5") == 0 && ev.type == 0 && key("once:f9-repeat#6") == 0 && key("once:f9-up#7") == 0);
     CHECK(fs->take_benchmark_key() == fs->kBenchmarkKey && !fs->take_benchmark_key());
     CHECK(key("once:f9-shift#8") == 0 && ev.type == 0 && fs->take_benchmark_key() == fs->kProfileKey);
+    // So is F10, which shows or hides the performance figures.
+    CHECK(!fs->take_overlay_key());
+    CHECK(key("once:f10-down#9") == 0 && ev.type == 0 && key("once:f10-repeat#10") == 0 && key("once:f10-up#11") == 0);
+    CHECK(fs->take_overlay_key() && !fs->take_overlay_key() && !fs->take_benchmark_key());
     unsetenv("BIFROST_TEST_SDL_EVENT");
     fs.reset();
   }

@@ -147,6 +147,8 @@ public:
   // benchmark. The app never sees the key or the click.
   enum BenchmarkKey { kNoBenchmarkKey, kBenchmarkKey, kProfileKey };
   virtual BenchmarkKey take_benchmark_key() { return kNoBenchmarkKey; }
+  // Whether F10 was pressed since the last call: it shows or hides the performance figures. The app never sees the key.
+  virtual bool take_overlay_key() { return false; }
   // An open window's buffer size in host pixels. open() takes the window's
   // size in desktop coordinates; on a scaled display the two differ.
   virtual bool pixel_size(int32_t &, int32_t &) { return false; }

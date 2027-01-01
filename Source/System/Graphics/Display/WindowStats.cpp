@@ -505,6 +505,7 @@ struct State {
   void *last_egl_display = nullptr, *probed_egl_display = nullptr;
   detail::NvidiaTarget nvidia_egl, nvidia_vulkan;
   uint64_t nvidia_vulkan_ns = 0;
+  bool show_overlay = sys_dbg().window_stats_overlay;
   OverlayImage overlay;
   uint64_t overlay_seq = 0, overlay_taken = 0;
   std::unique_ptr<Benchmark> benchmark;
@@ -700,7 +701,7 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
   if (state.benchmark && state.benchmark->elapsed(now) >= Benchmark::kLongestNs) finish_benchmark(state, now);
   if (state.result_until && now >= state.result_until) state.result_until = 0;
   // An overlay that is still up goes away with one more update.
-  if (!(enabled() || state.showing_benchmark() || state.overlay.w) || !state.clock.frames ||
+  if (!(enabled() || state.show_overlay || state.showing_benchmark() || state.overlay.w) || !state.clock.frames ||
       (state.update_ns && now - state.update_ns < 250000000ULL))
     return {};
   state.update_ns = now;
@@ -797,11 +798,11 @@ static std::string update(State &state, const WindowInfo &info, uint64_t now) {
     state.benchmark->sample(stats);
     if (!state.benchmark->recording()) { state.benchmark->begin(now_ns(), sys_dbg().benchmark_dir); ++recordings; if (state.benchmark->profile() && !profiles++) frame_trace::begin(); }
   }
-  if (state.native && (sys_dbg().window_stats_overlay || state.showing_benchmark())) {
+  if (state.native && (state.show_overlay || state.showing_benchmark())) {
     std::vector<OverlayRow> rows;
     if (state.benchmark) rows = recording_rows(state.benchmark->elapsed(now) / 1000000000ULL, state.benchmark->profile());
     else if (state.result_until) rows = benchmark_rows(state.result);
-    if (sys_dbg().window_stats_overlay) {
+    if (state.show_overlay) {
       const auto figures = overlay_rows(stats);
       rows.insert(rows.end(), figures.begin(), figures.end());
     }
@@ -866,6 +867,14 @@ bool overlay_native(void *key, OverlayImage &image) {
   return true;
 }
 
+void toggle_overlay(void *key) {
+  if (!key) return;
+  std::lock_guard<std::mutex> lock(mu);
+  auto it = windows.find(key);
+  if (it == windows.end()) return;  // nothing drawn yet
+  it->second.show_overlay = !it->second.show_overlay;
+  it->second.update_ns = 0;  // with the next update
+}
 void toggle_benchmark(void *key, bool profile) {
   if (!key) return;
   std::lock_guard<std::mutex> lock(mu);

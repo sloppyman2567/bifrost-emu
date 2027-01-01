@@ -1716,6 +1716,7 @@ void AndroidSurfaceManager::pump_host_events(CPU* cpu) {
     if (window_open_ && window_backend_->window_info(info)) {
         if (const auto key = window_backend_->take_benchmark_key())
             arm64emu::window_stats::toggle_benchmark(window_backend_.get(), key == AndroidWindowBackend::kProfileKey);
+        if (window_backend_->take_overlay_key()) arm64emu::window_stats::toggle_overlay(window_backend_.get());
         auto title = arm64emu::window_stats::update_native(window_backend_.get(), info);
         if (!title.empty()) window_backend_->set_title(title.c_str());
         // The in-window stats panel is a reserved popup layer (guest popup ids count up from 1): translucent,
