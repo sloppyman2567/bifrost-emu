@@ -121,6 +121,12 @@ static void thread_counts(long *stat_threads, long *task_threads, long *status_t
     }
 }
 
+// Linux wakes pthread_join before it takes the finished thread off the list, so a joined thread can be listed a moment longer.
+static void wait_for_one_task(void) {
+    int a, b;
+    for (int i = 0; i < 2000 && list_tasks(0, 0, &a, &b) != 1; i++) usleep(1000);
+}
+
 static void* tagged_ctrl_worker(void* out) {
     *(int*)out = prctl(PR_GET_TAGGED_ADDR_CTRL, 0, 0, 0, 0);
     return NULL;
@@ -226,6 +232,7 @@ int main(int argc, char** argv) {
         pthread_barrier_wait(&names_barrier);
         pthread_join(thread, NULL);
         CHECK(strcmp(worker_renamed, "renamed") == 0, "a task comm write renames that thread");
+        wait_for_one_task();
         CHECK(list_tasks(leader_tid, worker_tid, &has_leader, &has_worker) == 1 && has_leader && !has_worker,
               "/proc/self/task drops a joined thread");
         thread_counts(&stat_threads, &task_threads, &status_threads);
