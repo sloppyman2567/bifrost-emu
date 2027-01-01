@@ -158,6 +158,8 @@ def main():
     parser.add_argument("--no-shrink", action="store_true", help="show whole transcripts")
     parser.add_argument("--keep", type=Path, metavar="FOLDER", help="build here and leave the programs, to run one by hand")
     args = parser.parse_args()
+    # The programs inherit what is ignored here, as under nohup, and then wait for a process that such a signal should have ended.
+    for ignored in (signal.SIGHUP, signal.SIGINT, signal.SIGQUIT): signal.signal(ignored, signal.SIG_DFL)
     cc = os.environ.get("AARCH64_MUSL_CC") or str(ROOT / "Tools/aarch64-linux-musl-cross/bin/aarch64-linux-musl-gcc")
     if not shutil.which(cc) or not shutil.which("bwrap") or subprocess.run(
             ["bwrap", "--ro-bind", "/", "/", "--unshare-pid", "--proc", "/proc", "true"], capture_output=True).returncode:
