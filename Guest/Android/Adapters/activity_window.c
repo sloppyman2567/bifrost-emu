@@ -609,3 +609,42 @@ JNIEXPORT jboolean JNICALL Java_ActivityProbe_00024EglProbe_attached(JNIEnv *env
     (void)env; (void)type;
     return bifrost_window(17, (long)window, 0) > 0;
 }
+// FrameworkMagnifier: makes a method of the framework do nothing, by giving it the native code of one that does.
+// ArtMethod of the pinned image (Android 15, 64-bit): the class, the access flags, two indexes, then the native
+// function and the entry point. A wrong guess must change nothing, so the function that RegisterNatives stores and the
+// Java modifiers of both methods have to be where this expects them.
+struct art_method {
+    uint32_t declaring_class, access_flags, dex_method_index;
+    uint16_t method_index, hotness;
+    void *data, *entry_point;
+};
+_Static_assert(sizeof(struct art_method) == 32, "ArtMethod layout");
+static void magnifier_stays_away(JNIEnv *env, jobject self, jfloat a, jfloat b, jfloat c, jfloat d) {
+    (void)env; (void)self; (void)a; (void)b; (void)c; (void)d;
+}
+static jint java_modifiers(JNIEnv *env, jobject method) {
+    jclass type = (*env)->GetObjectClass(env, method);
+    jmethodID get = (*env)->GetMethodID(env, type, "getModifiers", "()I");
+    return get ? (*env)->CallIntMethod(env, method, get) : -1;
+}
+JNIEXPORT jboolean JNICALL Java_FrameworkMagnifier_replace(JNIEnv *env, jclass type, jobject replacement,
+                                                           jlong replacement_method, jobject method, jlong art_method) {
+    enum { NATIVE = 0x100, MODIFIERS = 0xffff, HIDDEN_API = 0x30000000 };
+    const JNINativeMethod nothing = {"stayAway", "(FFFF)V", (void *)magnifier_stays_away};
+    if ((*env)->RegisterNatives(env, type, &nothing, 1)) return JNI_FALSE;
+    struct art_method *from = (struct art_method *)replacement_method, *to = (struct art_method *)art_method;
+    jint from_modifiers = java_modifiers(env, replacement), to_modifiers = java_modifiers(env, method);
+    if ((*env)->ExceptionCheck(env)) return JNI_FALSE;
+    if (!from || !to || from->data != (void *)magnifier_stays_away || !from->entry_point || !to->entry_point ||
+        (jint)(from->access_flags & MODIFIERS) != from_modifiers || !(from_modifiers & NATIVE) ||
+        (jint)(to->access_flags & MODIFIERS) != to_modifiers || (to_modifiers & NATIVE))
+        return JNI_FALSE;
+    // The bits above the Java modifiers mean other things for a native method (one says @FastNative), so they come from
+    // the native one, except for whether an app may see the method.
+    uint32_t flags = (to->access_flags & (MODIFIERS | HIDDEN_API)) | NATIVE |
+                     (from->access_flags & ~(uint32_t)(MODIFIERS | HIDDEN_API));
+    to->data = from->data;
+    to->access_flags = flags;
+    __atomic_store_n(&to->entry_point, from->entry_point, __ATOMIC_RELEASE);
+    return JNI_TRUE;
+}

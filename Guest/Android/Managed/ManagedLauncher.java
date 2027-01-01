@@ -2309,7 +2309,11 @@ public final class ManagedLauncher {
         broadcasts.processes(serviceRuntime.processes());
         // Only the session's supervisor capability can start provider processes.
         if (!serviceChild) content.processes(serviceRuntime.processes());
-        if (!inventory) reportProcessState(serviceChild ? 10 : 19);
+        if (!inventory) {
+            reportProcessState(serviceChild ? 10 : 19);
+            loadActivityLibrary();
+            FrameworkMagnifier.disable();
+        }
         if (gralloc) {
             ActivityProbe.GrallocProbe.checkDeclarations();
             int line = ActivityProbe.GrallocProbe.check();
