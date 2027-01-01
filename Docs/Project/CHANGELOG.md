@@ -77,7 +77,9 @@ What's new:
   answer.
 - **When an app crashes, its log names the library it crashed in,** so a crash report tells us more.
 - **Linux programs that use an empty pointer now get the error a real PC gives.** Bifrost let them read zeros and carry on with wrong data.
+- **The statistics over a game write its name right.** Honkai: Star Rail showed up as `Honkai:?Star?Rail`.
 - A build without SDL2 has OpenGL again.
+- **Updating downloads 326 MB of Android files once,** because of the shell commands. Your games aren't downloaded again.
 
 ## [2.7.0] — Faster sound, picture and encryption code, games with data files, and time played (2026-12-30)
 

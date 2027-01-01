@@ -38,6 +38,7 @@ bifrost-emu (2.8.0) UNRELEASED; urgency=medium
   * Answer an interrupted Binder call with what it has done.
   * Record a profile with Shift and F9: what held up slow frames, and which
     code ran.
+  * Draw special spaces in an app's name as spaces in the statistics overlay.
   * Build OpenGL without SDL2.
 
  -- sloppyman2567 <sloppyman2567@users.noreply.github.com>  Thu, 31 Dec 2026 16:32:48 -0500
