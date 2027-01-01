@@ -274,7 +274,26 @@ it with GCC 11, which writes much slower pixel code than Clang, so don't compare
 
 ## Game-style kernels
 
-Nine kernels rebuilt from engine shapes (hash, a VM loop, an audio mixer, collision, particles, culling, animation blending,
-skinning and 4x4 matrix multiplication) take about 3.9 times as long as an x86-64 build of the same source, as a geometric
-mean. The worst is culling at about 13 times. They are a reconstruction that isn't in the tree, so they can't be re-run from a
-checkout. Details: [the 2026-12-04 checkpoint](../../External/frostjit/Docs/archive/JIT-history.md#common-neon-forms-out-of-the-interpreter-2026-12-04).
+Nine small loops in the shape of game engine code. This is how many times as long they take as a native x86-64 build of the same source, so lower
+is better. One core of a Ryzen 7 5800X3D, January 1, 2027, medians of 21 runs taking turns:
+
+| Kernel | Bifrost 2.0.0 | Bifrost 2.7.0 | Bifrost 2.8.1 (FrostJIT 1.5.6) |
+|---|---:|---:|---:|
+| Animation blending | 8.4 | 8.2 | 7.5 |
+| Culling | 11.0 | 6.7 | 6.7 |
+| Audio mixer | 6.4 | 5.8 | 5.8 |
+| Collision | 4.2 | 4.5 | 4.5 |
+| Particles | 3.2 | 2.7 | 2.8 |
+| Skinning | 3.0 | 2.7 | 2.7 |
+| 4×4 matrices | 3.3 | 2.1 | 2.1 |
+| Hash | 1.6 | 1.5 | 1.5 |
+| VM loop | 0.6 | 0.6 | 0.6 |
+| **Geometric mean** | **3.5** | **3.0** | **3.0** |
+
+The gains came before 2.8: between 2.7.0 and 2.8.1 the differences are within the noise, also for animation blending, whose runs vary by 13%. With JIT regions
+on, the mean is 2.9. On December 4 it was 3.9, with culling the worst at 13.
+
+Clang 23.1.7 built both sides with `-O3 -ffp-contract=off`, the native one for x86-64-v3, which has AVX2. Without AVX2, native animation blending takes as long
+as FrostJIT does. Each loop runs 50 frames to warm up and is then timed for 300, so translating isn't included, and all results are equal. They aren't real
+games and say nothing about FPS. The source isn't in the project, so you can't run them from a checkout. How they were made:
+[the 2026-12-03 measurement](../../External/frostjit/Docs/archive/JIT-history.md#the-nine-game-style-kernels-rebuilt-and-re-measured-2026-12-03).
