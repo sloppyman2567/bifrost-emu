@@ -157,7 +157,7 @@ bool FrostJIT::compile_simd_moves_(const IRInst& inst) {
             const int subop = static_cast<int>(sp.subop);
             // PADDSB EC/W ED, PADDUSB DC/W DD, PSUBSB E8/W E9, PSUBUSB D8/W D9
             static constexpr uint8_t kOp[4] = {0xEC, 0xDC, 0xE8, 0xD8};
-            clobber_flags();
+            clobber_flags(false, /*preserve_gprs=*/true);
             const int n = vec_source(0, static_cast<int>(inst.src1)), m = vec_source(1, static_cast<int>(inst.src2));
             // A lane that differs from the wrapped result saturated, which sets FPSR.QC.
             vec_op(subop >= 2 ? lane_sub(esize) : lane_add(esize), 2, n, m);

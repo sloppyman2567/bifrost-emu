@@ -623,6 +623,7 @@ void FrostJIT::emit_fp_step_stub() {
 // and dirty flags are left untouched. With the shared stub that is a call and a StateRecord; a JIT without
 // cold stubs carries the whole sequence.
 size_t FrostJIT::emit_fp_interp_step(const IRInst& inst) {
+    emit_pending_nzcv();  // the step can leave the block
     if (cold_stubs_ready_ && !(inst.arm_pc & ~StateRecord::kPcMask)) {
         emit_stub(0xE8, fp_step_stub_);
         const size_t done = emit_jmp_rel32_placeholder();  // ahead of the record: the CPU predicts a return to behind the call
@@ -751,6 +752,10 @@ void FrostJIT::emit_fmov_helper(int dir, int fp_field, uint16_t idx,
 }
 // ── emit_call_interp ───────────────────────────────────────────────────
 void FrostJIT::emit_call_interp(uint64_t arm_pc, bool ends_block) {
+    if (!flags_in_host_ && pending_nzcv()) {  // vector code without a native form here; the loop's branch finds the flags in memory
+        emit_pending_nzcv();
+        nzcv_lazy_.active = false;
+    }
     // Write dirty guest registers back before handing control to the interpreter.
     flush_all_vregs();
     // Materialize host flags to pstate if valid.

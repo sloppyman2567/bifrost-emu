@@ -132,9 +132,9 @@ void FrostJIT::emit_selfloop_exit(uint64_t target_pc) {
     flush_all_vregs_keep();
     vec_cache_writeback_all(false);
     emit_store(CPU_REG, PC_OFF, RAX);
-    if (loop_nzcv_.active) {
+    if (loop_nzcv_.active || late_nzcv_.active) {
         const NzcvRecompute saved = nzcv_lazy_;
-        nzcv_lazy_ = loop_nzcv_;
+        nzcv_lazy_ = late_nzcv_.active ? late_nzcv_ : loop_nzcv_;
         emit_nzcv_recompute(true);
         nzcv_lazy_ = saved;
         emit_mov_imm_to_rax(target_pc);
@@ -509,6 +509,7 @@ int FrostJIT::compile_ir_branch(const IRInst& inst) {
         case IROp::BRCOND: {
             if (inst.aux == 1) return compile_cond_side_exit(inst);  // a mid-block exit (SideExit.cpp)
             const BrCondParams bp = inst.brcond_params();
+            if (nzcv_lazy_.active) emit_late_flags(bp.cond);
             // Test stored NZCV directly for single flags and HI/LS.
             // The stored C bit is x86 CF, the inverse of ARM C.
             bool direct_taken_if_set = false;

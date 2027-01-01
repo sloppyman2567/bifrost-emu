@@ -263,6 +263,8 @@ after an addition. A direct unguarded load or store of an integer or a Q registe
 those flags for a nearby select or branch, also when it moves its pointer. Its fault exit
 recomputes them from the compare's inputs, or a copy is saved first when those are gone. A loop that starts with a load or store
 does the same for the flags of the pass before, if a counter tells it which pass it is in.
+Float and vector code overwrites the host's flags. A loop with such code between its compare and its branch compares again at the branch, and saves
+the flags only where it leaves.
 See [the integer emitters](../Source/FrostJIT/CodeGen/Integer/) and the source contracts
 for the supported paths.
 

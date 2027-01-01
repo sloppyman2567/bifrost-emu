@@ -614,6 +614,10 @@ bool FrostJIT::scan_loop_carried_flags(const std::vector<IRInst>& insts) {
 // those accesses. Their fault exits then have to know whether a pass came before, because on the first one memory holds the right flags:
 // a pinned register that every pass moves by a constant is written to cpu.regs[] only when the loop is left, so it still equals its copy
 // there on the first pass and never again. The exits that resume at the head store the flags too (emit_selfloop_exit).
+//
+// Vector code behind the setter overwrites RFLAGS before the loop's branch. The branch then compares again (late_nzcv_, emit_late_flags).
+// An interpreter step for a NaN writes the pins to cpu.regs[] too, so from then on the moving register can equal its copy at the head.
+// Memory has the right flags in that case, as the step stored them, but only if no other setter follows it: such a loop has one setter.
 
 // A pin whose value at the end of a pass is its value at the start plus a constant, and which nothing writes before the head's last
 // access; -1 if there is none. Only the callee-saved hosts: inline code can flush the others.
@@ -668,42 +672,57 @@ int FrostJIT::loop_moving_pin(const std::vector<IRInst>& insts, size_t last_head
 
 void FrostJIT::plan_loop_nzcv(const BlockBuild& b) {
     const std::vector<IRInst>& insts = b.ir_block.insts;
-    if (!flags_loop_carried_ || !b.loop_block || !keep_store_dest_ || b.has_brcond_skip || countdown_pin_ >= 0 || rp_entry_ ||
+    if (!b.loop_block || !keep_store_dest_ || b.has_brcond_skip || countdown_pin_ >= 0 || rp_entry_ ||
         rp_mirrors_ || recording_ || !inlined_ranges_.empty() || dbg().no_selfloop || dbg().no_chain || dbg().jit_verify ||
         dbg().jit_slow_stores || dbg().need_store_pc()) return;
     const IRInst& last = insts.back();
     if (last.op != IROp::BRCOND || last.aux || last.branch_target() != current_start_pc_) return;
-    size_t head = SIZE_MAX, access = SIZE_MAX;  // the first setter, and the last access before it
+    size_t head = SIZE_MAX, access = SIZE_MAX;  // the first setter, and the last op before it that can show the flags
+    size_t setter = 0, setters = 0;             // the last one, and how many
+    bool steps = false, straight = true;        // vector code, and nothing but that, integer code and accesses behind the last setter
     for (size_t i = 0; i + 1 < insts.size(); ++i) {
         const IRInst& op = insts[i];
         const bool set = head != SIZE_MAX;
         if (op.op == IROp::ADDS || op.op == IROp::SUBS || op.op == IROp::TST) {
             if (!set) head = i;
+            setter = i;
+            ++setters;
+            straight = true;
         } else if (nzcv_lazy_safe_op(op)) {
             if (set || !has_trait(op.op, kFaults)) continue;
             if ((op.op != IROp::LOAD_MEM && op.op != IROp::STORE_MEM) || !guards_scalar_access(op)) return;
             access = i;
-        } else if (flag_neutral_vector_access(op)) {
+        } else if (nzcv_window_vector(op)) {
+            steps |= op_info(op.op).kind == OpKind::Vector;
             if (!set) access = i;
         } else if (op.op == IROp::CSEL) {
             if (!set) return;
+            straight = false;
         } else if (op.op == IROp::BRCOND || op.op == IROp::BRCOND_ZERO || op.op == IROp::BRCOND_BIT) {
             // Exits that go on in the block. Before the first setter one may leave only where the flags are dead.
             if (op.aux != 1 || op.branch_target() == current_start_pc_ ||
                 (!set && (op.op == IROp::BRCOND || !exit_flags_dead(op.branch_target())))) return;
+            straight = false;
         } else {
             return;  // it may leave, call out or write the pins back
         }
     }
-    if (head == SIZE_MAX || access == SIZE_MAX) return;
+    if (head == SIZE_MAX || (steps && setters > 1)) return;
     NzcvRecompute recipe;
     if (!nzcv_recipe(insts, insts.size() - 1, recipe)) return;
+    recipe.active = true;
+    if (straight && recipe.kind != 3) late_from_ = setter;
+    else if (!flags_loop_carried_) return;
+    if (access == SIZE_MAX) {  // nothing at the head shows the flags
+        late_nzcv_ = recipe;
+        return;
+    }
     for (size_t i = 0; i < access; ++i)
         for (const int input : {int(recipe.a), int(recipe.b)})
             if (input >= 0 && insts[i].dest == input && (insts[i].op == IROp::STORE_REG || insts[i].writes_gpr_directly())) return;
     const int moving = loop_moving_pin(insts, access);
     if (moving < 0) return;
-    recipe.active = true;
+    if (straight && recipe.kind != 3) late_nzcv_ = recipe;
     recipe.moving = static_cast<int8_t>(moving);
     loop_nzcv_ = recipe;
     loop_nzcv_head_ = head;

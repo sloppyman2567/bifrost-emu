@@ -11229,7 +11229,7 @@ new: 11 a pass, 0 before, 2 after, 3 reads, 3 writes, 80 bytes
     leaving it:
     jne no
     jmp exit
-hot: 4 a pass, 1 before, 5 after, 1 reads, 0 writes, 99 bytes
+hot: 4 a pass, 1 before, 5 after, 1 reads, 0 writes, 128 bytes
     mov r12,QWORD PTR [rbx-0x60]
     each pass:
     sub r12d,0x1
@@ -11242,7 +11242,7 @@ hot: 4 a pass, 1 before, 5 after, 1 reads, 0 writes, 99 bytes
     jmp
     mov QWORD PTR [rbx-0x60],r12
     jmp exit
-app: 5 a pass, 3 before, 4 after, 1 reads, 0 writes, 214 bytes
+app: 5 a pass, 3 before, 4 after, 1 reads, 0 writes, 243 bytes
     mov r12,QWORD PTR [rbx-0x60]
     cmp QWORD PTR [rbx+0xa0],0x400000
     jne
@@ -11569,7 +11569,7 @@ new: 29 a pass, 0 before, 2 after, 9 reads, 7 writes, 164 bytes
     leaving it:
     jne no
     jmp exit
-hot: 16 a pass, 4 before, 7 after, 5 reads, 2 writes, 324 bytes
+hot: 13 a pass, 4 before, 8 after, 4 reads, 1 writes, 345 bytes
     mov r12,QWORD PTR [rbx-0x60]
     mov r13,QWORD PTR [rbx-0x58]
     mov r14,QWORD PTR [rbx-0x50]
@@ -11580,19 +11580,17 @@ hot: 16 a pass, 4 before, 7 after, 5 reads, 2 writes, 324 bytes
     movzx r15d,BYTE PTR [r10+r13*1]
     add r13,0x1
     sub r14,0x1
-    lahf
-    seto al
-    mov DWORD PTR [rbx-0x74],eax
     cmp r12,QWORD PTR [r10-0x40000210]
     jae no
     mov BYTE PTR [r10+r12*1],r15b
     add r12,0x1
-    test DWORD PTR [rbx-0x74],0x4000
-    je
+    test r14,r14
+    jne
     mov eax,DWORD PTR [HOST]
     jmp
     leaving it:
-    je no
+    jne no
+    mov DWORD PTR [rbx-0x74],0x4000
     jmp
     mov QWORD PTR [rbx-0x60],r12
     mov QWORD PTR [rbx-0x58],r13
@@ -11671,7 +11669,7 @@ new: 34 a pass, 0 before, 2 after, 12 reads, 9 writes, 201 bytes
     leaving it:
     ja no
     jmp exit
-hot: 28 a pass, 7 before, 8 after, 9 reads, 4 writes, 655 bytes
+hot: 25 a pass, 7 before, 11 after, 7 reads, 2 writes, 813 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
     movups xmm3,XMMWORD PTR [rbx+0xc0]
@@ -11691,11 +11689,6 @@ hot: 28 a pass, 7 before, 8 after, 9 reads, 4 writes, 655 bytes
     add r13,0x20
     sub r14,0x20
     mov rax,r12
-    push rax
-    lahf
-    seto al
-    mov DWORD PTR [rbx-0x74],eax
-    pop rax
     cmp rax,QWORD PTR [r10-0x40000198]
     jae no
     movupd XMMWORD PTR [r10+rax*1],xmm3
@@ -11704,12 +11697,17 @@ hot: 28 a pass, 7 before, 8 after, 9 reads, 4 writes, 655 bytes
     jae no
     movupd XMMWORD PTR [r10+rcx*1],xmm4
     add r12,0x20
-    test DWORD PTR [rbx-0x74],0x4100
-    je
+    mov rax,r14
+    lea rax,[rax+0x20]
+    cmp rax,0x20
+    ja
     mov eax,DWORD PTR [HOST]
     jmp
     leaving it:
-    je no
+    ja no
+    lahf
+    seto al
+    mov DWORD PTR [rbx-0x74],eax
     jmp
     mov QWORD PTR [rbx-0x60],r12
     mov QWORD PTR [rbx-0x58],r13
@@ -12016,7 +12014,7 @@ new: 37 a pass, 0 before, 4 after, 12 reads, 8 writes, 464 bytes
     jmp
     movups XMMWORD PTR [rbx+0xd0],xmm3
     jmp exit
-hot: 26 a pass, 6 before, 6 after, 7 reads, 4 writes, 456 bytes
+hot: 19 a pass, 6 before, 7 after, 4 reads, 1 writes, 566 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
     movups xmm3,XMMWORD PTR [rbx+0xd0]
@@ -12029,35 +12027,29 @@ hot: 26 a pass, 6 before, 6 after, 7 reads, 4 writes, 456 bytes
     jae no
     movupd xmm3,XMMWORD PTR [r10+rax*1]
     sub r13,0x4
-    mov QWORD PTR [rbp-0x8],rax
-    push rax
-    lahf
-    seto al
-    mov DWORD PTR [rbx-0x74],eax
-    pop rax
     vpshufd xmm2,xmm4,0x0
     vmulps xmm0,xmm3,xmm2
     vcmpunordps xmm1,xmm0,xmm0
     ptest xmm1,xmm1
     jne no
     vmovaps xmm3,xmm0
-    mov rax,QWORD PTR [rbp-0x8]
     cmp rax,QWORD PTR [r10-0x40000198]
     jae no
     movupd XMMWORD PTR [r10+rax*1],xmm3
     add r12,0x10
-    test DWORD PTR [rbx-0x74],0x4000
-    je
+    test r13,r13
+    jne
     mov eax,DWORD PTR [HOST]
     jmp
     leaving it:
-    je no
+    jne no
+    mov DWORD PTR [rbx-0x74],0x4000
     jmp
     mov QWORD PTR [rbx-0x60],r12
     mov QWORD PTR [rbx-0x50],r13
     movups XMMWORD PTR [rbx+0xd0],xmm3
     jmp exit
-app: 24 a pass, 8 before, 6 after, 5 reads, 4 writes, 331 bytes
+app: 17 a pass, 8 before, 7 after, 2 reads, 1 writes, 381 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
     movups xmm3,XMMWORD PTR [rbx+0xd0]
@@ -12070,29 +12062,23 @@ app: 24 a pass, 8 before, 6 after, 5 reads, 4 writes, 331 bytes
     mov rax,r12
     movupd xmm3,XMMWORD PTR [r10+rax*1]
     sub r13,0x4
-    mov QWORD PTR [rbp-0x8],rax
-    push rax
-    lahf
-    seto al
-    mov DWORD PTR [rbx-0x74],eax
-    pop rax
     vpshufd xmm2,xmm4,0x0
     vmulps xmm0,xmm3,xmm2
     vcmpunordps xmm1,xmm0,xmm0
     ptest xmm1,xmm1
     jne no
     vmovaps xmm3,xmm0
-    mov rax,QWORD PTR [rbp-0x8]
     movupd XMMWORD PTR [r10+rax*1],xmm3
     add r12,0x10
-    test DWORD PTR [rbx-0x74],0x4000
-    je
+    test r13,r13
+    jne
     movabs eax,ds:HOST
     cmp eax,DWORD PTR [rbx-0x78]
     jne no
     jmp
     leaving it:
-    je no
+    jne no
+    mov DWORD PTR [rbx-0x74],0x4000
     jmp
     mov QWORD PTR [rbx-0x60],r12
     mov QWORD PTR [rbx-0x50],r13
@@ -12155,7 +12141,7 @@ new: 41 a pass, 0 before, 4 after, 14 reads, 9 writes, 460 bytes
     jmp
     movups XMMWORD PTR [rbx+0xc0],xmm3
     jmp exit
-hot: 23 a pass, 8 before, 9 after, 6 reads, 1 writes, 579 bytes
+hot: 20 a pass, 8 before, 10 after, 5 reads, 0 writes, 709 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
     movups xmm3,XMMWORD PTR [rbx+0xd0]
@@ -12178,18 +12164,16 @@ hot: 23 a pass, 8 before, 9 after, 6 reads, 1 writes, 579 bytes
     sub r14,0x4
     vmovaps xmm1,xmm5
     vfmadd231ps xmm5,xmm3,xmm4
-    lahf
-    seto al
-    mov DWORD PTR [rbx-0x74],eax
     vcmpunordps xmm0,xmm5,xmm5
     ptest xmm0,xmm0
     jne no
-    test DWORD PTR [rbx-0x74],0x4000
-    je
+    test r14,r14
+    jne
     mov eax,DWORD PTR [HOST]
     jmp
     leaving it:
-    je no
+    jne no
+    mov DWORD PTR [rbx-0x74],0x4000
     jmp
     mov QWORD PTR [rbx-0x60],r12
     mov QWORD PTR [rbx-0x58],r13
@@ -12198,7 +12182,7 @@ hot: 23 a pass, 8 before, 9 after, 6 reads, 1 writes, 579 bytes
     movups XMMWORD PTR [rbx+0xe0],xmm4
     movups XMMWORD PTR [rbx+0xc0],xmm5
     jmp exit
-app: 21 a pass, 10 before, 9 after, 4 reads, 1 writes, 407 bytes
+app: 18 a pass, 10 before, 10 after, 3 reads, 0 writes, 470 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
     movups xmm3,XMMWORD PTR [rbx+0xd0]
@@ -12219,20 +12203,18 @@ app: 21 a pass, 10 before, 9 after, 4 reads, 1 writes, 407 bytes
     sub r14,0x4
     vmovaps xmm1,xmm5
     vfmadd231ps xmm5,xmm3,xmm4
-    lahf
-    seto al
-    mov DWORD PTR [rbx-0x74],eax
     vcmpunordps xmm0,xmm5,xmm5
     ptest xmm0,xmm0
     jne no
-    test DWORD PTR [rbx-0x74],0x4000
-    je
+    test r14,r14
+    jne
     movabs eax,ds:HOST
     cmp eax,DWORD PTR [rbx-0x78]
     jne no
     jmp
     leaving it:
-    je no
+    jne no
+    mov DWORD PTR [rbx-0x74],0x4000
     jmp
     mov QWORD PTR [rbx-0x60],r12
     mov QWORD PTR [rbx-0x58],r13
@@ -12421,7 +12403,7 @@ new: 45 a pass, 0 before, 4 after, 15 reads, 10 writes, 464 bytes
     jmp
     movups XMMWORD PTR [rbx+0xc0],xmm3
     jmp exit
-hot: 31 a pass, 7 before, 8 after, 9 reads, 4 writes, 578 bytes
+hot: 24 a pass, 7 before, 9 after, 6 reads, 1 writes, 689 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
     movups xmm3,XMMWORD PTR [rbx+0xc0]
@@ -12440,29 +12422,23 @@ hot: 31 a pass, 7 before, 8 after, 9 reads, 4 writes, 578 bytes
     movupd xmm4,XMMWORD PTR [r10+rcx*1]
     add r13,0x10
     sub r14,0x8
-    mov QWORD PTR [rbp-0x8],rax
-    push rax
-    lahf
-    seto al
-    mov DWORD PTR [rbx-0x74],eax
-    pop rax
     vpaddw xmm2,xmm3,xmm4
     vpaddsw xmm0,xmm3,xmm4
     vpxor xmm2,xmm2,xmm0
     ptest xmm2,xmm2
     je
     movdqa xmm3,xmm0
-    mov rax,QWORD PTR [rbp-0x8]
     cmp rax,QWORD PTR [r10-0x40000198]
     jae no
     movupd XMMWORD PTR [r10+rax*1],xmm3
     add r12,0x10
-    test DWORD PTR [rbx-0x74],0x4000
-    je
+    test r14,r14
+    jne
     mov eax,DWORD PTR [HOST]
     jmp
     leaving it:
-    je no
+    jne no
+    mov DWORD PTR [rbx-0x74],0x4000
     jmp
     mov QWORD PTR [rbx-0x60],r12
     mov QWORD PTR [rbx-0x58],r13
@@ -12470,7 +12446,7 @@ hot: 31 a pass, 7 before, 8 after, 9 reads, 4 writes, 578 bytes
     movups XMMWORD PTR [rbx+0xc0],xmm3
     movups XMMWORD PTR [rbx+0xd0],xmm4
     jmp exit
-app: 27 a pass, 9 before, 8 after, 6 reads, 4 writes, 322 bytes
+app: 20 a pass, 9 before, 9 after, 3 reads, 1 writes, 338 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
     movups xmm3,XMMWORD PTR [rbx+0xc0]
@@ -12487,29 +12463,23 @@ app: 27 a pass, 9 before, 8 after, 6 reads, 4 writes, 322 bytes
     movupd xmm4,XMMWORD PTR [r10+rcx*1]
     add r13,0x10
     sub r14,0x8
-    mov QWORD PTR [rbp-0x8],rax
-    push rax
-    lahf
-    seto al
-    mov DWORD PTR [rbx-0x74],eax
-    pop rax
     vpaddw xmm2,xmm3,xmm4
     vpaddsw xmm0,xmm3,xmm4
     vpxor xmm2,xmm2,xmm0
     ptest xmm2,xmm2
     je
     movdqa xmm3,xmm0
-    mov rax,QWORD PTR [rbp-0x8]
     movupd XMMWORD PTR [r10+rax*1],xmm3
     add r12,0x10
-    test DWORD PTR [rbx-0x74],0x4000
-    je
+    test r14,r14
+    jne
     movabs eax,ds:HOST
     cmp eax,DWORD PTR [rbx-0x78]
     jne no
     jmp
     leaving it:
-    je no
+    jne no
+    mov DWORD PTR [rbx-0x74],0x4000
     jmp
     mov QWORD PTR [rbx-0x60],r12
     mov QWORD PTR [rbx-0x58],r13

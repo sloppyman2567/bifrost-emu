@@ -90,6 +90,7 @@ void FrostJIT::emit_flag_op(SystemOp op) {
 // from the setter's inputs, guest registers or constants that nothing writes before the last such access (nzcv_lazy_). The window
 // holds only the ops nzcv_lazy_safe_op allows, so no exit, call or interpreter step runs while the flags are out of memory; anything
 // else that gets compiled meanwhile stores them first (resolve_nzcv_lazy).
+// The branch that ends a loop can close the window instead of a setter: it compares again (late_nzcv_, emit_late_flags).
 bool FrostJIT::nzcv_lazy_safe_op(const IRInst& inst) {
     return has_trait(inst.op, kInline) && op_info(inst.op).nzcv == NzcvUse::Keeps;
 }
@@ -146,7 +147,7 @@ bool FrostJIT::nzcv_recipe(const std::vector<IRInst>& insts, size_t at, NzcvReco
         // Ops that leave NZCV alone: the straight-line ones, and readers that go on in the block.
         const bool reader = x.op == IROp::CSEL ||
             ((x.op == IROp::BRCOND || x.op == IROp::BRCOND_ZERO || x.op == IROp::BRCOND_BIT) && x.aux == 1);
-        if (!nzcv_lazy_safe_op(x) && !reader && !flag_neutral_vector_access(x)) return false;
+        if (!nzcv_lazy_safe_op(x) && !reader && !nzcv_window_vector(x)) return false;
         if (s == 0) return false;
     }
     if (s >= at) return false;
@@ -195,8 +196,21 @@ bool FrostJIT::nzcv_recipe(const std::vector<IRInst>& insts, size_t at, NzcvReco
     return true;
 }
 
+// Vector code between a setter and a reader: it can't write NZCV, and what of it can leave the block (a fault, an interpreter step)
+// stores NZCV first (emit_memory_fault_exit, emit_pending_nzcv).
+bool FrostJIT::nzcv_window_vector(const IRInst& inst) const {
+    if (inst.op == IROp::SIMD_LD16 || inst.op == IROp::SIMD_ST16) return guards_vector_access(inst);
+    const OpInfo& info = op_info(inst.op);
+    return info.kind == OpKind::Vector && info.nzcv == NzcvUse::Keeps && !(info.traits & (kAnyGpr | kFaults));
+}
+
 bool FrostJIT::nzcv_flags_dead_ahead() {
     if (!nzcv_scan_ok_ || !cur_insts_ || !defer_guards_ || nzcv_lazy_.active) return false;
+    if (late_nzcv_.active && cur_op_index_ > late_from_) {  // only the loop's branch reads them, and it compares again
+        nzcv_lazy_ = late_nzcv_;
+        nzcv_lazy_until_ = cur_insts_->size() - 1;
+        return true;
+    }
     const std::vector<IRInst>& insts = *cur_insts_;
     const size_t at = cur_op_index_;
     NzcvRecompute r;
@@ -234,9 +248,13 @@ bool FrostJIT::nzcv_flags_dead_ahead() {
 // in a fault exit, where every guest register is in cpu.regs; inline (resolve_nzcv_lazy) a register the allocator holds outside
 // RAX/RCX/RDX is read there, the others from cpu.regs (those three were flushed).
 void FrostJIT::emit_nzcv_recompute(bool from_memory) {
-    const NzcvRecompute& r = nzcv_lazy_;
     if (from_memory) core_->nzcv_recompute_exits.fetch_add(1, std::memory_order_relaxed);
-    if (r.kind == 3) { emit_store_nzcv_image(static_cast<int>(r.a_imm)); return; }
+    if (nzcv_lazy_.kind == 3) { emit_store_nzcv_image(static_cast<int>(nzcv_lazy_.a_imm)); return; }
+    emit_nzcv_compare(from_memory);
+    emit_materialize_flags(nzcv_lazy_.kind == 0, false);
+}
+void FrostJIT::emit_nzcv_compare(bool from_memory) {
+    const NzcvRecompute& r = nzcv_lazy_;
     auto home = [&](int g) {
         if (from_memory || g < 0) return -1;
         const int h = vreg_home_[g];
@@ -272,7 +290,75 @@ void FrostJIT::emit_nzcv_recompute(bool from_memory) {
         emit_byte(kRegOp[r.kind]);
         emit_modrm_disp(RAX, CPU_REG, reg_off(r.b));
     }
+}
+
+// The head of a loop has the flags of the pass before (loop_nzcv_), the rest those of the setter in front of it.
+const FrostJIT::NzcvRecompute* FrostJIT::pending_nzcv() const {
+    if (nzcv_lazy_.active) return &nzcv_lazy_;
+    return loop_nzcv_.active && cur_op_index_ < loop_nzcv_head_ ? &loop_nzcv_ : nullptr;
+}
+
+void FrostJIT::emit_pending_nzcv() {
+    const NzcvRecompute* const pending = pending_nzcv();
+    if (!pending) return;
+    const NzcvRecompute r = *pending;
+    if (r.kind == 3) { emit_store_nzcv_image(static_cast<int>(r.a_imm)); return; }
+    emit_push(RAX);
+    emit_push(RCX);
+    size_t first_pass = 0;
+    if (r.moving >= 0) {  // as in emit_memory_fault_exit: equal on a loop's first pass, when memory has the flags
+        const int pin = arch_pin_[r.moving];
+        emit_byte(rex(true, pin >= 8, false, false));
+        emit_byte(0x39); emit_modrm_disp(pin & 7, CPU_REG, reg_off(r.moving));
+        first_pass = emit_jcc_rel32_placeholder(4);
+    }
+    // Both inputs from where the allocator has them, the second one first. What RCX held is at [rsp] then.
+    if (r.b < 0) emit_mov_imm64(RCX, static_cast<uint64_t>(r.b_imm));
+    else if (const int h = vreg_home_[r.b]; h < 0) emit_load(RCX, CPU_REG, reg_off(r.b));
+    else if (h != RCX) emit_mov_reg(RCX, h);
+    if (r.a < 0) emit_mov_imm64(RAX, static_cast<uint64_t>(r.a_imm));
+    else if (const int h = vreg_home_[r.a]; h < 0) emit_load(RAX, CPU_REG, reg_off(r.a));
+    else if (h == RCX) emit_load(RAX, RSP, 0);
+    else if (h != RAX) emit_mov_reg(RAX, h);
+    if (r.a >= 0 && r.a_imm) {
+        emit_byte(0x48); emit_byte(0x8D); emit_byte(0x80); emit_u32(static_cast<uint32_t>(r.a_imm));  // lea rax, [rax + disp32]
+    }
+    static constexpr uint8_t kRegOp[3] = {0x3B, 0x03, 0x85};  // cmp, add, test
+    if (r.w64) emit_byte(0x48);
+    emit_byte(kRegOp[r.kind]); emit_byte(modrm(3, RAX, RCX));
     emit_materialize_flags(r.kind == 0, false);
+    if (first_pass) patch_jcc_rel32(first_pass, static_cast<int32_t>(code_buf_used_ - (first_pass + 6)));
+    emit_pop(RCX);
+    emit_pop(RAX);
+}
+
+// The setter's comparison once more, for the branch that ends the loop, with the registers the loop has anyway where it can. After a SUBS
+// of a constant into its own source a B.NE back to the head needs only to know whether the result is zero: the way out then has
+// known flags, and the next pass recomputes its own.
+void FrostJIT::emit_late_flags(uint8_t cond) {
+    const NzcvRecompute r = nzcv_lazy_;
+    const int a = r.a < 0 ? -1 : vreg_home_[r.a], b = r.b < 0 ? -1 : vreg_home_[r.b];
+    const auto with = [&](uint8_t opcode, int reg, int rm) {
+        if (const uint8_t prefix = rex(r.w64, reg >= 8, false, rm >= 8); prefix != 0x40) emit_byte(prefix);
+        emit_byte(opcode); emit_byte(modrm(3, reg & 7, rm & 7));
+    };
+    if (r.kind == 0 && a >= 0 && r.a_imm && cond == 1 && selfloop_pins_in_place()) {
+        with(0x85, a, a);                          // test a, a
+    } else if (r.kind != 1 && a >= 0 && !r.a_imm && b >= 0) {
+        with(r.kind ? 0x85 : 0x39, b, a);          // test or cmp a, b
+    } else if (!r.kind && a >= 0 && !r.a_imm && r.b < 0 && r.b_imm == static_cast<int8_t>(r.b_imm)) {
+        with(0x83, 7, a); emit_byte(static_cast<uint8_t>(r.b_imm));  // cmp a, imm8
+    } else {
+        constexpr uint16_t scratch = (1u << RAX) | (1u << RCX) | (1u << RDX);
+        flush_dirty_host_regs(scratch);
+        flush_scratch_host_regs(scratch);
+        emit_nzcv_compare(false);
+        invalidate_host_regs(scratch);
+    }
+    flags_in_host_ = true;
+    flags_match_pstate_ = false;
+    flags_from_sub_ = r.kind == 0;
+    nzcv_lazy_.active = false;
 }
 
 void FrostJIT::resolve_nzcv_lazy() {

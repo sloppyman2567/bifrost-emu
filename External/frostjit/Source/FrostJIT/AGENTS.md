@@ -353,8 +353,15 @@ A new history section can make an older "not measured" or "next section" line wr
 - A loop that starts with an access keeps its flags out of memory too (`plan_loop_nzcv`, LeanPrescan.cpp): the fault exits in front of the first
   setter recompute them, unless a pinned register that every pass moves by a constant still equals its copy in `cpu.regs[]` (the first pass:
   memory holds the entry's flags). So nothing in such a loop may write that pin back or leave without the flags; `emit_selfloop_exit` stores
-  them. Loops without such a register, with FP or vector arithmetic, or being recorded for the disk cache store them every pass. `jit_nzcv_fault` faults on
+  them. Loops without such a register, or being recorded for the disk cache, store them every pass. `jit_nzcv_fault` faults on
   the first and later passes and stops a loop with a timer.
+- Code behind a loop's last setter that overwrites RFLAGS (vector code, a gate compare) leaves NZCV out of memory as well, and the loop's branch compares again
+  (`late_nzcv_`, `emit_late_flags`). `plan_loop_nzcv` has to prove the way from the setter to the branch: integer code, guarded accesses and `nzcv_window_vector`
+  ops, no exit, and no write to the compare's inputs. What can leave the block on the way stores NZCV first: a fault exit, and `emit_pending_nzcv` in front of an
+  interpreter step (`emit_fp_interp_step`, `emit_call_interp`). A new way for vector code to leave needs that call too; the replay of a float run can't leave.
+  A step also writes the pins to `cpu.regs[]`, so at the next head the moving register can equal its copy: memory must have the last setter's flags by then, which
+  is why such a loop may have only one setter. `test a, a` stands for an in-place SUBS only in front of a B.NE back to the head. `jit_nzcv_fault` (`FLOAT_FAULT`,
+  `tick_float`) covers it; only FMAX, FMIN and their kind take the step for an ordinary NaN, so a case for the step has to use one of them.
 - An unguarded access keeps RFLAGS for the select or branch after it (`flags_wanted_after_access`), also one that moves its pointer, whose ADD is
   then a LEA, and one of a Q register (`flag_neutral_vector_access`), which is emitted as a plain MOVUPD. So nothing that `compile_guarded_vector` emits for
   an unguarded access may write RFLAGS. A Q access keeps them only with a recipe for its fault exit; a scalar one stores NZCV first if it has none.

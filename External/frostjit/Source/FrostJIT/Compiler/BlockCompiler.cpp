@@ -51,6 +51,7 @@ void FrostJIT::reset_block_state() {
     fp_run_last_ = SIZE_MAX;
     nzcv_lazy_ = NzcvRecompute{};
     loop_nzcv_ = NzcvRecompute{};
+    late_nzcv_ = NzcvRecompute{};
     nzcv_scan_ok_ = false;
     chain_target_pc_ = 0;
     unchainable_end_ = false;
@@ -287,7 +288,9 @@ void FrostJIT::compile_block_ops(const BlockBuild& b) {
         cur_op_index_ = i;
         if (fp_select_end_ && i > fp_select_end_) close_fp_select();
         // NZCV left out of memory (Flags.cpp): only the ops of its window may run before the next setter; anything else stores it first.
-        if (nzcv_lazy_.active && !nzcv_lazy_safe_op(inst) && inst.op != IROp::ADDS && inst.op != IROp::SUBS && inst.op != IROp::TST)
+        // In a loop whose branch compares again (late_nzcv_) the window goes on to that branch and holds vector code too.
+        if (nzcv_lazy_.active && !nzcv_lazy_safe_op(inst) && inst.op != IROp::ADDS && inst.op != IROp::SUBS && inst.op != IROp::TST &&
+            !(late_nzcv_.active && (nzcv_window_vector(inst) || i + 1 == b.ir_block.insts.size())))
             resolve_nzcv_lazy();
         // Patch pending BRCOND_SKIP forward jumps: when the op AFTER the
         // skip region is reached, its code starts at the current offset, so

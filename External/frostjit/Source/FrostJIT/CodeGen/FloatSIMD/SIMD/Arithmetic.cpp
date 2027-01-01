@@ -144,10 +144,10 @@ bool FrostJIT::compile_simd_arithmetic_(const IRInst& inst) {
                 emit_call_interp(inst.arm_pc, false);
                 return true;
             }
-            clobber_flags();
             // SIMD_ARITH touches no GPRs (XMM half-loop / VEX vec-cache
             // only; unsupported cases above already returned via
             // emit_call_interp, which self-flushes). No GPR flush.
+            clobber_flags(false, /*preserve_gprs=*/true);
             // SSE2 opcodes (with 66 0F prefix):
             //   paddb/h/w/d/q  = FC/FD/FE/D8
             //   psubb/h/w/d/q  = F8/F9/FA/EB

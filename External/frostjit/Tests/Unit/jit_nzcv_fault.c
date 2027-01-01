@@ -3,7 +3,7 @@
 // and its fault exit recomputes them from the compare's inputs. The handler checks the NZCV and registers the signal frame shows and
 // skips the access. A second set checks carry and overflow at a branch after a native load. Forms: 64 and 32 bits, register and immediate operands, all four flags, a load that overwrites a compare input,
 // a store, a fault on the second access, a branch that settles the flags, and a control whose input is rewritten before the access. Loops that copy memory meet a closed
-// page at the load or at the store of every pass. All of it runs again after a second thread has started. QEMU is an oracle.
+// page at the load or at the store of every pass, and so do loops of float operations, with and without a NaN. All of it runs again after a second thread has started. QEMU is an oracle.
 #define _GNU_SOURCE
 #include <pthread.h>
 #include <signal.h>
@@ -253,6 +253,71 @@ static void copy_faults(void) {
     sigaction(SIGSEGV, &old, NULL);
 }
 
+// Loops that compute: a load, an operation on floats that overwrites the host's flags, a store, and the setter in front of the operation
+// (`late` 0) or behind the store (1). `early` is 1 if x10 moves in front of the operation too, as x11 and x19 do: the step then writes back
+// what the next pass begins with. The branch compares again (emit_late_flags). A signalling NaN in pass `nan` is repaired
+// in place by FMUL and FMLA, but FMAX, FMAXNM and FMIN leave it to the interpreter's step, which also writes the loop's registers back, and a later fault must still show the flags of the pass before. The factor is 1, and no
+// value is below it.
+#define FLOAT_FAULT(BODY, size, late, early, count, step, limit, FLAGS) \
+    for (int nan = -1; nan < PASSES; ++nan) \
+    for (int store = 0; store < 2; ++store) \
+        for (int at = 0; at < PASSES; ++at) { \
+            const int seen = faults, set = store && !(late); \
+            char *const near = edge - at * (size), *const from = store ? copied + 128 : near, *const to = store ? near : copied + 128; \
+            uint64_t left, dst = (uint64_t)to, src = (uint64_t)from, at_end; \
+            uint32_t value[PASSES * (size) / 4]; \
+            for (int i = 0; i < PASSES * (size) / 4; ++i) value[i] = 0x3f800000u + (uint32_t)(i * 77 + at); \
+            if (nan >= 0) value[nan * (size) / 4] = 0x7fa00000u + (uint32_t)at; \
+            memcpy(from, value, sizeof value); \
+            memset(to, 0, sizeof value); \
+            if (nan >= 0) value[nan * (size) / 4] |= 0x00400000u; \
+            want_x10 = dst + (uint64_t)(at + (store && (early))) * (size); \
+            want_x11 = src + (uint64_t)(at + store) * (size); \
+            expected_x19 = (uint64_t)(count) + (uint64_t)(at + set) * (uint64_t)(int64_t)(step); \
+            const uint64_t first_dst = dst; \
+            expected_nzcv = set || at ? FLAGS(at - !set) : 0xb0000000u; \
+            if (mprotect(edge, 4096, PROT_NONE)) _exit(94); \
+            __asm__ volatile( \
+                "adr x9, 1f\n\tadr x12, 2f\n\tcmp %[store], #0\n\tcsel x9, x9, x12, eq\n\tstr x9, [%[epc]]\n\t" \
+                "mov x19, %[n]\n\tmov x10, %[dst]\n\tmov x11, %[src]\n\tmov x13, %[last]\n\tfmov v2.4s, #1.0\n\tmovi v3.4s, #0\n\t" \
+                "mov x9, #0xb0000000\n\tmsr nzcv, x9\n\tb 1f\n\t" BODY "\n\tmrs %[left], nzcv\n\tmov %[dst], x10\n\tmov %[end], x19" \
+                : [dst] "+&r"(dst), [left] "=&r"(left), [end] "=&r"(at_end) \
+                : [epc] "r"(&expected_pc), [n] "r"((uint64_t)(count)), [src] "r"(src), [last] "r"((uint64_t)(limit)), [store] "r"((uint64_t)store) \
+                : "x9", "x10", "x11", "x12", "x13", "x19", "v0", "v1", "v2", "v3", "cc", "memory"); \
+            if (faults != seen + 1 || memcmp(value, to, sizeof value) || left != FLAGS(PASSES - 1) || \
+                dst != first_dst + PASSES * (size) || at_end != (uint64_t)(count) + (uint64_t)PASSES * (uint64_t)(int64_t)(step)) { \
+                if (bad < 8) printf("FAIL: floats, %s of pass %d, NaN in %d: %s\n", store ? "store" : "load", at, nan, BODY); \
+                ++bad; \
+            } \
+        }
+
+static void float_faults(void) {
+    struct sigaction sa, old;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = open_edge;
+    sa.sa_flags = SA_SIGINFO;
+    sigaction(SIGSEGV, &sa, &old);
+#define DOWN_4(p) flags_of(SUB, 1, 4 * (PASSES - (uint64_t)(p)), 4)
+#define DOWN_4W(p) flags_of(SUB, 0, 4 * (PASSES - (uint64_t)(p)), 4)
+#define UP_NEG(p) flags_of(ADD, 1, (uint64_t)(p) - PASSES, 1)
+    FLOAT_FAULT("1: ldr q0, [x11], #16\n\tsubs x19, x19, #4\n\tfmul v0.4s, v0.4s, v2.s[0]\n\t2: str q0, [x10], #16\n\tb.ne 1b", 16, 0, 0, 4 * PASSES, -4, 0, DOWN_4)
+    FLOAT_FAULT("1: ldr q0, [x11], #16\n\tfmul v0.4s, v0.4s, v2.4s\n\t2: str q0, [x10], #16\n\tsubs x19, x19, #4\n\tb.ne 1b", 16, 1, 0, 4 * PASSES, -4, 0, DOWN_4)
+    FLOAT_FAULT("1: ldr q0, [x11], #16\n\tsubs w19, w19, #4\n\tfmul v0.4s, v0.4s, v2.4s\n\t2: str q0, [x10], #16\n\tb.gt 1b", 16, 0, 0, 4 * PASSES, -4, 0, DOWN_4W)
+    FLOAT_FAULT("1: ldr q0, [x11], #16\n\tsubs x19, x19, #4\n\tfmla v3.4s, v0.4s, v2.4s\n\tfmul v0.4s, v0.4s, v2.4s\n\t2: str q0, [x10], #16\n\tb.hi 1b", 16, 0, 0, 4 * PASSES, -4, 0, DOWN_4)
+    FLOAT_FAULT("1: ldr q0, [x11], #16\n\tadd x19, x19, #1\n\tcmp x19, x13\n\tfmul v0.4s, v0.4s, v2.4s\n\t2: str q0, [x10], #16\n\tb.ne 1b", 16, 0, 0, 0, 1, PASSES, UP)
+    FLOAT_FAULT("1: ldr q0, [x11], #16\n\tadds x19, x19, #1\n\tfmul v0.4s, v0.4s, v2.4s\n\t2: str q0, [x10], #16\n\tb.ne 1b", 16, 0, 0, -PASSES, 1, 0, UP_NEG)
+    FLOAT_FAULT("1: ldr s0, [x11], #4\n\tsubs x19, x19, #1\n\tfmul s0, s0, s2\n\t2: str s0, [x10], #4\n\tb.ne 1b", 4, 0, 0, PASSES, -1, 0, DOWN)
+    FLOAT_FAULT("1: ldr s0, [x11], #4\n\tfmadd s3, s0, s2, s3\n\tfmul s0, s0, s2\n\t2: str s0, [x10], #4\n\tadd x19, x19, #1\n\tcmp x19, x13\n\tb.lo 1b", 4, 1, 0, 0, 1, PASSES, UP)
+    FLOAT_FAULT("1: ldr q0, [x11], #16\n\tadd x10, x10, #16\n\tsubs x19, x19, #4\n\tfmax v0.4s, v0.4s, v2.4s\n\t2: stur q0, [x10, #-16]\n\tb.ne 1b", 16, 0, 1, 4 * PASSES, -4, 0, DOWN_4)
+    FLOAT_FAULT("1: ldr s0, [x11], #4\n\tadd x10, x10, #4\n\tadd x19, x19, #1\n\tcmp x19, x13\n\tfmaxnm s0, s0, s2\n\t2: stur s0, [x10, #-4]\n\tb.ne 1b", 4, 0, 1, 0, 1, PASSES, UP)
+    FLOAT_FAULT("1: ldr q0, [x11], #16\n\tadd x10, x10, #16\n\tadds x19, x19, #1\n\tfmin v1.4s, v0.4s, v2.4s\n\tfmul v0.4s, v0.4s, v1.4s\n\t2: stur q0, [x10, #-16]\n\tb.ne 1b", 16, 0, 1, -PASSES, 1, 0, UP_NEG)
+    // The last pass takes more than is left, so C and N at the end are not those of zero.
+#define PAST_4(p) flags_of(SUB, 1, 4 * (PASSES - (uint64_t)(p)) - 2, 4)
+    FLOAT_FAULT("1: ldr q0, [x11], #16\n\tsubs x19, x19, #4\n\tfmul v0.4s, v0.4s, v2.4s\n\t2: str q0, [x10], #16\n\tb.hi 1b", 16, 0, 0, 4 * PASSES - 2, -4, 0, PAST_4)
+    FLOAT_FAULT("1: ldr q0, [x11], #16\n\tsubs x19, x19, #4\n\tfmul v0.4s, v0.4s, v2.4s\n\t2: str q0, [x10], #16\n\tb.gt 1b", 16, 0, 0, 4 * PASSES - 2, -4, 0, PAST_4)
+    sigaction(SIGSEGV, &old, NULL);
+}
+
 // A timer signal that stops the loop at its head sees the flags of the compare that ended the pass before.
 static volatile uintptr_t tick_pc;
 static uint64_t tick_limit;
@@ -290,10 +355,18 @@ static void tick_copy_q(uint64_t passes) {
     TICK_LOOP("1: ldr q0, [x11], #0\n\tadd x19, x19, #1\n\tcmp x19, x10\n\tstr q0, [x14], #0\n\tb.ne 1b", passes);
 }
 
+static void tick_float(uint64_t passes) {
+    TICK_LOOP("1: ldr q0, [x11], #0\n\tadd x19, x19, #1\n\tcmp x19, x10\n\tfmul v0.4s, v0.4s, v0.4s\n\tstr q0, [x14], #0\n\tb.ne 1b", passes);
+}
+// No access, so nothing but the signal can show the flags.
+static void tick_float_only(uint64_t passes) {
+    TICK_LOOP("fmov v0.4s, #1.0\n\tb 1f\n\t1: add x19, x19, #1\n\tcmp x19, x10\n\tfmul v0.4s, v0.4s, v0.4s\n\tb.ne 1b", passes);
+}
+
 // Short runs first, so that the long one starts in optimized code.
 static void tick_rounds(void) {
-    static void (*const loops[])(uint64_t) = {tick_loop, tick_copy, tick_copy_q};
-    for (int l = 0; l < 3; ++l) {
+    static void (*const loops[])(uint64_t) = {tick_loop, tick_copy, tick_copy_q, tick_float, tick_float_only};
+    for (int l = 0; l < 5; ++l) {
         for (int i = 0; i < 3000; ++i) loops[l](3);
         loops[l](20000000);
     }
@@ -489,6 +562,7 @@ int main(void) {
         for (int i = 0; i < (round ? 100 : 1000) && !bad; ++i) header_fault(keys[i % 5]);
         for (int i = 0; i < 3000 && !bad; ++i) loop_fault(i % 6);
         for (int i = 0; i < 200 && !bad; ++i) copy_faults();
+        for (int i = 0; i < 30 && !bad; ++i) float_faults();
         if (!bad) tick_rounds();
     }
     printf("jit_nzcv_fault: %d faults, %d timer signals at a loop head\n", (int)faults, (int)head_ticks);

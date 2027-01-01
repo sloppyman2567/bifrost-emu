@@ -2,6 +2,33 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Float loops compare again instead of saving the flags (2027-01-01)
+
+The listing's loops with vector arithmetic (scale floats, dot product, mix sound) packed NZCV into memory on every pass, because the NaN test overwrites RFLAGS between the
+counter's SUBS and the branch. The counter is still in its register, so the branch now compares again: one `test` for a SUBS in place with B.NE, the compare
+itself otherwise. Faults, interpreter steps and a stopped loop recompute NZCV. The same holds for loops whose access has a gate compare, so copy loops in plain programs
+save no flags either. Packed arithmetic also no longer evicts RAX, RCX and RDX when flags are pending; it uses none of them.
+
+Instructions a pass in the listing with an app's settings: scale floats 24 to 17, mix sound 27 to 20, dot product 21 to 18; for a plain program 26 to 19, 31 to 24 and 23 to 20,
+copy bytes 16 to 13, copy 32 bytes 28 to 25. None of the 305 entries got longer.
+
+Nanoseconds a pass, medians of 9 runs in turns on one core of a 5800X3D, a browser open:
+
+| Loop | Plain program | | App settings | |
+|---|---:|---:|---:|---:|
+| | Before | After | Before | After |
+| Scale floats | 1.035 | 0.976 | 1.265 | 0.995 |
+| Dot product | 1.017 | 0.980 | 1.033 | 0.987 |
+| Mix sound | 1.440 | 0.992 | 1.312 | 1.025 |
+| Scale floats, SUBS behind the store | 0.749 | 0.752 | 0.980 | 0.769 |
+| Copy 16 bytes | 0.732 | 0.734 | 0.753 | 0.750 |
+
+No game was measured.
+
+`jit_nzcv_fault` has 13 float loops: every pass faults at its load or its store, with a signalling NaN in each pass or in none, and two more loops are stopped by a timer. The first version
+missed three of four mistakes put into the code on purpose. FMUL and FMLA repair a NaN without the interpreter and never reached its step, and every counter ended at
+zero. Now there are loops with FMAX and FMIN and counters that end below zero.
+
 ## Fewer writes around branches and returns (2027-01-01)
 
 Found in the listing's `Allocate memory` entry, where 13 of the 16 memory writes were the JIT's own. Three causes, all general:

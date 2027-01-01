@@ -214,7 +214,7 @@ bool FrostJIT::compile_simd_floating_point_(const IRInst& inst) {
                 if (p.subop == 2) {
                     // NaN lanes (Arm NaN processing, +qNaN for negative
                     // inputs, FPCR.DN) take the ARM-semantic step.
-                    clobber_flags();
+                    clobber_flags(false, /*preserve_gprs=*/true);
                     emit_vex3(1, false, 0, p.esize == 8 ? 1 : 0,
                               0, xs, true, 0x51); // vsqrtps/pd xmm0 (reserved vvvv)
                     const SimdFpGuard special_done = emit_simd_fp_nan_guard(inst, p.esize, p.q);
@@ -289,7 +289,7 @@ bool FrostJIT::compile_simd_floating_point_(const IRInst& inst) {
                 case 5: case 7: opcode = 0x5D; break;
                 default: emit_call_interp(inst.arm_pc, false); return true;
             }
-            clobber_flags();
+            clobber_flags(false, /*preserve_gprs=*/true);  // XMM scratch only, as SIMD_FP_FMA
             const int xd = vec_xmm(inst.dest), xn = vec_xmm(inst.src1), xm = vec_xmm(inst.src2);
             const bool cached = xd >= 0 && xn >= 0 && xm >= 0;
             int a = xn, b = xm;

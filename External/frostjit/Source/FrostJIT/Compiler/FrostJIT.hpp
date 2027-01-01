@@ -608,6 +608,11 @@ private:
     static bool nzcv_lazy_safe_op(const IRInst& inst);
     bool flag_neutral_vector_access(const IRInst& inst) const;                        // CodeGen/Integer/Memory.cpp, as the next
     bool flags_wanted_after_access(const IRInst& inst, NzcvRecompute& fault) const;
+    bool nzcv_window_vector(const IRInst& inst) const;  // vector code that leaves NZCV alone and may run while it is out of memory
+    const NzcvRecompute* pending_nzcv() const;   // how to get NZCV at the op being compiled, or null if memory has it
+    void emit_pending_nzcv();                    // stores it in front of a call that can leave; keeps every register, not RFLAGS
+    void emit_late_flags(uint8_t cond);          // for the loop's branch
+    void emit_nzcv_compare(bool from_memory);    // emit_nzcv_recompute without the pack
     void emit_nzcv_recompute(bool from_memory);  // flags from the recipe into RFLAGS, then the pack; RAX, RCX, RDX clobbered
     void resolve_nzcv_lazy();                    // store NZCV now and forget the recipe
     // One copy per JIT of what each block's cold tail would otherwise repeat:
@@ -1747,6 +1752,9 @@ private:
     NzcvRecompute loop_nzcv_;
     size_t loop_nzcv_head_ = 0;
     void plan_loop_nzcv(const BlockBuild& b);
+    // The flags at the loop's end, where its branch can compare again (emit_late_flags) instead of reading what was saved.
+    NzcvRecompute late_nzcv_;
+    size_t late_from_ = 0;  // the loop's last setter
     int loop_moving_pin(const std::vector<IRInst>& insts, size_t last_head_access) const;
     int countdown_pin_ = -1;
     int32_t countdown_slot_ = 0;

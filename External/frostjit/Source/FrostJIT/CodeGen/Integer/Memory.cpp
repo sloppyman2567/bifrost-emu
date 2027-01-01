@@ -665,7 +665,7 @@ FrostJIT::GuardState FrostJIT::capture_guard_state() const {
     for (int r = 0; r < 16; ++r) state.reg_vreg[r] = reg_vreg_[r];
     state.op_index = cur_op_index_;
     state.dirty_mask = dirty_host_regs_;
-    state.nzcv = nzcv_lazy_;
+    if (const NzcvRecompute* pending = pending_nzcv()) state.nzcv = *pending;
     std::memcpy(state.vec_dirty, vec_dirty_, sizeof(state.vec_dirty));
     std::memcpy(state.vec_valid, vec_valid_, sizeof(state.vec_valid));
     std::memcpy(state.vec_cache, vec_cache_, sizeof(state.vec_cache));
@@ -676,7 +676,8 @@ FrostJIT::GuardState FrostJIT::capture_guard_state() const {
     return state;
 }
 void FrostJIT::swap_guard_state(GuardState& state) {
-    const GuardState live = capture_guard_state();
+    GuardState live = capture_guard_state();
+    live.nzcv = nzcv_lazy_;
     for (int r = 0; r < 16; ++r) {
         if (reg_vreg_[r] < 0) continue;
         vreg_home_[reg_vreg_[r]] = -1;
