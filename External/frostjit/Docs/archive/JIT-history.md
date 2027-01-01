@@ -2,6 +2,36 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## FrostJIT 1.5.6 on frost-run (2027-01-01)
+
+The tables in the README, with the programs, arguments and pinning of [December 29](#coremark-on-frost-run-in-several-threads-2026-12-29). Ryzen 7 5800X3D, governor and energy
+preference on `performance`, the desktop idle: other programs took 0.2 to 0.6 CPUs. Three CoreMark rounds, taking turns, each run 11 to 17 seconds, all validated.
+
+| Threads | Native | FrostJIT | With `BIFROST_REGIONS=1` | QEMU 11.2.0 |
+|---|---|---|---|---|
+| 1 | 38,544 / 38,575 / 38,725 | 21,341 / 21,362 / 21,393 | 21,599 / 21,663 / 21,702 | 9,472 / 9,519 / 9,544 |
+| 4 | 151,989 / 152,014 / 152,737 | 59,224 / 83,710 / 84,717 | 84,877 / 85,141 / 85,218 | 37,922 / 38,015 / 38,339 |
+| 8 | 296,696 / 301,061 / 301,913 | 161,158 / 162,037 / 163,225 | 156,694 / 165,115 / 166,558 | 71,963 / 73,514 / 73,568 |
+| 16 | 398,567 / 409,152 / 411,107 | 176,316 / 181,147 / 181,534 | 182,754 / 183,655 / 186,336 | 80,319 / 80,460 / 81,101 |
+
+The 59,224 with 4 threads has no explanation; other programs took 0.3 CPUs then. Don't read a gain over 1.5.4 into the table: native rose too, by 1% with one thread and
+12% with 16, and the versions were not run in turns.
+
+`bench_game`, five rounds of 3,000 frames on CPU 3, microseconds a frame, medians, the same checksum everywhere:
+
+| Part | Native | FrostJIT | Regions on | QEMU 11.2.0 |
+|---|---:|---:|---:|---:|
+| Objects | 33.1 | 78.8 | 78.7 | 370.6 |
+| Collisions | 141.3 | 337.0 | 337.2 | 2,066.1 |
+| Animation | 31.2 | 94.3 | 94.5 | 3,483.1 |
+| Script | 62.2 | 132.7 | 126.6 | 1,080.6 |
+| Draw list | 61.0 | 139.2 | 136.4 | 278.8 |
+| Sound and pixels | 17.9 | 42.6 | 46.3 | 568.4 |
+| All | 346.4 | 825.0 | 819.6 | 7,857.3 |
+| First frame | 328.5 | 3,084.7 | 3,099.8 | 8,538.5 |
+
+Runner SHA-256 `dbacd98ea9364d779fc9ed191013d74729cb771288a83542cf44fccab8522110`.
+
 ## Copy loops keep their flags in the processor (2026-12-30)
 
 A loop that copies memory has its counter's SUBS before the store and the branch after it. An unguarded store could already keep RFLAGS for a branch, but not one that moves its

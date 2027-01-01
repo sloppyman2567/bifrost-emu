@@ -25,28 +25,28 @@ New code starts in quick start or Lean, so a piece of code goes through three of
 
 ## Performance
 
-CoreMark on a Ryzen 7 5800X3D (8 cores, 16 threads), FrostJIT 1.5.4 on its own runner (`frost-run`), December 29, 2026. Iterations per
+CoreMark on a Ryzen 7 5800X3D (8 cores, 16 threads), FrostJIT 1.5.6 on its own runner (`frost-run`), January 1, 2027. Iterations per
 second of all threads together:
 
 | Threads | Native x86-64 | FrostJIT | FrostJIT, regions on | QEMU 11.2.0 | FrostJIT's share of native |
 |---:|---:|---:|---:|---:|---:|
-| 1 | 38,026 | 20,618 | 21,666 | 9,286 | 54% |
-| 4 | 150,477 | 82,163 | 83,635 | 37,356 | 55% |
-| 8 | 285,066 | 151,903 | 153,893 | 68,232 | 53% |
-| 16 | 364,217 | 167,858 | 171,446 | 73,384 | 46% |
+| 1 | 38,575 | 21,362 | 21,663 | 9,519 | 55% |
+| 4 | 152,014 | 83,710 | 85,141 | 38,015 | 55% |
+| 8 | 301,061 | 162,037 | 165,115 | 73,514 | 54% |
+| 16 | 409,152 | 181,147 | 183,655 | 80,460 | 44% |
 
-That's 2.2 to 2.3 times QEMU. The [JIT history](Docs/archive/JIT-history.md#coremark-on-frost-run-in-several-threads-2026-12-29) says how
+That's 2.2 to 2.3 times QEMU. The [JIT history](Docs/archive/JIT-history.md#frostjit-156-on-frost-run-2027-01-01) says how
 this was run.
 
-Android CoreMark on the same PC, one thread, against the ARM translator in Waydroid (`libndk_translation`). This is FrostJIT 1.5.5 in Bifrost
-2.7.0, December 30, 2026:
+Android CoreMark on the same PC, one thread, against the ARM translator in Waydroid (`libndk_translation`). This is FrostJIT 1.5.6 in Bifrost
+2.8.1, January 1, 2027:
 
 | | Iterations per second | Share of native |
 |---|---:|---:|
-| Native x86-64 | 32,633 | 100% |
-| FrostJIT | 21,865 | 67% |
-| FrostJIT, regions on | 21,185 | 65% |
-| Waydroid | 18,521 | 57% |
+| Native x86-64 | 33,519 | 100% |
+| FrostJIT | 22,002 | 66% |
+| FrostJIT, regions on | 22,373 | 67% |
+| Waydroid | 19,239 | 57% |
 
 This is CoreMark built for Android, and the first table is CoreMark built for Linux. Each was made with a different compiler, and that alone changes the
 score. So compare the rows inside a table, not one table with the other.
@@ -55,18 +55,18 @@ Three C programs built for Android, in milliseconds (lower is better), from the 
 
 | | Native x86-64 | FrostJIT | Waydroid | FrostJIT's share of native | Waydroid's |
 |---|---:|---:|---:|---:|---:|
-| Mixed: hashing, memory, floating point and vectors | 39.8 | **105.1** | 315.6 | 38% | 13% |
-| 64×64 matrix products | 87.3 | **182.5** | 230.4 | 48% | 38% |
-| 128×128 matrix products | 95.3 | **148.3** | 160.1 | 64% | 60% |
+| Mixed: hashing, memory, floating point and vectors | 39.8 | **103.8** | 308.1 | 38% | 13% |
+| 64×64 matrix products | 87.3 | **179.6** | 224.9 | 49% | 39% |
+| 128×128 matrix products | 95.3 | **145.2** | 155.2 | 66% | 61% |
 
 Frames of a tiny made-up game, with floating point, integers, NEON, a script, memory work and hot loops
-([source](https://github.com/sloppyman2567/bifrost-emu/blob/main/Tests/Apps/bench_game.c)). FrostJIT 1.5.5,
-December 30, 2026. Microseconds a frame (lower is better) and the share of native speed:
+([source](https://github.com/sloppyman2567/bifrost-emu/blob/main/Tests/Apps/bench_game.c)). FrostJIT 1.5.6,
+January 1, 2027. Microseconds a frame (lower is better) and the share of native speed:
 
 | | Native x86-64 | FrostJIT | The other one |
 |---|---:|---:|---:|
-| Built for Linux, against QEMU 11.2.0 | 345.2 | **846.7** (41%) | 7,747.7 (4%) |
-| Built for Android, in Bifrost, against Waydroid | 353.5 | **753.4** (47%) | 1,150.7 (31%) |
+| Built for Linux, against QEMU 11.2.0 | 346.4 | **825.0** (42%) | 7,857.3 (4%) |
+| Built for Android, in Bifrost, against Waydroid | 343.3 | **738.1** (47%) | 1,114.6 (31%) |
 
 Bifrost's [performance page](https://github.com/sloppyman2567/bifrost-emu/blob/main/Docs/Development/PERFORMANCE.md) has more tests.
 
