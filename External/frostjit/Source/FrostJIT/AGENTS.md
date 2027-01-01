@@ -909,6 +909,9 @@ A new history section can make an older "not measured" or "next section" line wr
     inheriting an active round at fork. Reset the idle thread and condition variable in the child; never join a
     vanished parent thread. Join before reaping, destruction and exec, without compiler, table or lease locks.
     Only final teardown may stop a migration early; the reaper drops both banks in that case.
+  - The same worker writes to the code buffer's next huge pages (`prepare_code_pages`), since the kernel can take over 100 ms to make one. It does that with
+    no lock and without `recycler_busy_`, so neither a compile nor a fork waits for it, and only through an atomic that keeps the byte: a compiler
+    may own the page already. Never populate with `madvise` there. ST code and a JIT that doesn't recycle still meet the pages themselves.
   - Each slice locks the core compiler before the table, then the lease if needed. A serialized compiler must not
     span a bank flip or a moved edge slot. Give table, compiler and lease waiters a turn outside all three locks. Recheck
     each candidate under the table lock; invalidation or retranslation may have replaced it. While the batch is

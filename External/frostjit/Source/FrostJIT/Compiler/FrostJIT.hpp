@@ -781,6 +781,9 @@ private:
     // ── Code chunk recycling (Runtime/CodeCache/CodeRecycling.cpp; state in CodeRecycling.hpp) ──
     void run_recycler();
     void run_recycle_round();
+    void prepare_code_pages();
+    // A quarter of what is in use, so a small program takes little memory for nothing.
+    static size_t code_pages_ahead(size_t used) { return std::clamp(used / 4, kHugePage, 8 * kHugePage); }
     void yield_to_table_waiters();
     bool table_wanted() const;
     template <class Lock> void wait_for_table(Lock&& lock) {
@@ -818,6 +821,7 @@ public:
     void recycle_code_chunks();
     void stop_recycler();  // reaping, destruction or exec; never an unquiesced fork child
     bool recycle_wanted() const { return recycles_code_ && recycle_wanted_.load(std::memory_order_relaxed); }
+    bool recycler_wanted() const { return recycle_wanted() || code_pages_wanted_.load(std::memory_order_relaxed); }
 private:
     std::atomic<uint64_t> lean_budgeted{0};    // budgets made, on the core
     std::unordered_set<uint64_t> carry_hot_;   // under blocks_mutex_: block pcs translated with Carry from now on

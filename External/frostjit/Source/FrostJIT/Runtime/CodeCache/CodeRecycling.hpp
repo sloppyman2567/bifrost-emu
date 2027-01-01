@@ -44,8 +44,13 @@ struct CodeRecyclingState {
     // does, and then the old path (interpreter fallback, renewal) is cheaper than failing compile after compile.
     static constexpr std::chrono::milliseconds kDrainPatience{100};
     bool lease_waiting_ = false;  // this compiler's last lease failed temporarily, not a shared snapshot
+    // The buffer asks for huge pages, and the kernel may move memory about for over 100 ms to make one, at the first write to it. So the
+    // worker below writes to them first (prepare_code_pages), as far ahead of the leases as code_pages_ahead says.
+    static constexpr size_t kHugePage = 2 * 1024 * 1024;
+    std::atomic<bool> code_pages_wanted_{false};
+    std::atomic<size_t> code_pages_ready_{0};  // the huge pages that start before this offset have been written to
     // One lazily created worker per shared MT instance. It never runs generated code or registers
-    // as a guest. Idle workers wait for a low-water request; no polling or work at ordinary dispatch.
+    // as a guest. Idle workers wait for a low-water request or for pages to prepare; no polling or work at ordinary dispatch.
     std::mutex recycler_mutex_;
     std::condition_variable recycler_wake_;
     pthread_t recycler_thread_{};

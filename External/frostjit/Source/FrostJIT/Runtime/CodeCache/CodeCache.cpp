@@ -107,7 +107,7 @@ bool FrostJIT::staged_entry_invalidated(uint64_t pc) {
 // Emulator::renew_jit retires this instance.
 bool FrostJIT::translate_entry(ExecutionContext& emu, uint64_t pc, BlockEntry& out) {
     const bool found = compile_entry(emu, pc, out);
-    if (recycle_wanted()) recycle_code_chunks();
+    if (recycler_wanted()) recycle_code_chunks();
     if (renewal_wanted()) emu.renew_jit(this, "code cache full");
     return found;
 }

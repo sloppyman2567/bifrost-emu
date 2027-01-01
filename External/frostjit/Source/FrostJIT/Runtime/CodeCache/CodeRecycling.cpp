@@ -199,7 +199,7 @@ void FrostJIT::yield_to_table_waiters() {
 // its post-fence metadata pass. ST (W^X) and a failed thread creation keep the synchronous path.
 void FrostJIT::recycle_code_chunks() {
     std::unique_lock<std::mutex> lock(recycler_mutex_);
-    if (recycler_stop_ || retired() || !recycle_wanted()) return;
+    if (recycler_stop_ || retired() || !recycler_wanted()) return;
     if (mt_active() && !recycler_started_ && !recycler_busy_) {
         pthread_attr_t attr;
         if (pthread_attr_init(&attr) == 0) {
@@ -225,7 +225,8 @@ void FrostJIT::recycle_code_chunks() {
         recycler_wake_.notify_one();
         return;
     }
-    if (recycler_busy_) return;
+    code_pages_wanted_.store(false, std::memory_order_relaxed);  // without a worker the compilers meet the pages themselves
+    if (recycler_busy_ || !recycle_wanted()) return;
     recycler_busy_ = true;
     lock.unlock();
     run_recycle_round();
@@ -234,11 +235,32 @@ void FrostJIT::recycle_code_chunks() {
     recycler_wake_.notify_all();
 }
 
+// Writes to the next huge pages. Nothing is locked: a compiler may be writing there too, so the byte keeps its value, and a fork
+// needs no page that is missing. Not MADV_POPULATE_WRITE, which can hold the address space's lock all that time.
+void FrostJIT::prepare_code_pages() {
+    const auto base = reinterpret_cast<uintptr_t>(code_buf_);
+    while (!recycler_stop_) {
+        const size_t used = code_next_lease_.load(std::memory_order_relaxed);
+        const size_t ready = code_pages_ready_.load(std::memory_order_relaxed);
+        if (ready >= std::min(code_buf_limit_, used + code_pages_ahead(used))) return;
+        const size_t page = ((base + ready + kHugePage - 1) & ~(kHugePage - 1)) - base;
+        if (page < code_buf_limit_) std::atomic_ref<uint8_t>(code_buf_[page]).fetch_or(0, std::memory_order_relaxed);
+        code_pages_ready_.store(page + kHugePage, std::memory_order_relaxed);
+    }
+}
+
 void FrostJIT::run_recycler() {
     std::unique_lock<std::mutex> lock(recycler_mutex_);
     for (;;) {
-        recycler_wake_.wait(lock, [&] { return recycler_stop_ || recycle_wanted(); });
+        recycler_wake_.wait(lock, [&] { return recycler_stop_ || recycler_wanted(); });
         if (recycler_stop_ || retired()) return;
+        if (!recycle_wanted()) {
+            code_pages_wanted_.store(false, std::memory_order_relaxed);
+            lock.unlock();  // and not busy: a fork doesn't wait for it, and stop_recycler joins this thread before the buffer goes
+            prepare_code_pages();
+            lock.lock();
+            continue;
+        }
         recycler_busy_ = true;
         lock.unlock();
         run_recycle_round();

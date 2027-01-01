@@ -2,6 +2,18 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Huge pages of the code buffer are made ahead of time (2027-01-01)
+
+The code buffer has asked for huge pages since 2026-12-24. Where the kernel has none free, the first write to such a page makes it move memory about until it has one, or
+gives up. With `defrag` set to `madvise` that happens only for memory that asked for it, such as ours. In a profile of Umamusume, single frames lost 164 and 57 ms of the main thread to
+it inside a translation, and 87% of such attempts since the PC was started had failed.
+
+The worker that recycles code chunks now writes to the next huge pages before a compiler gets there: a quarter of the code in use ahead, at least 2 and at most 16 MiB.
+
+A program with two threads that calls 60,000 new functions (86 MB of code), while another one holds the free huge pages; five runs in turns on a 5800X3D with 32 GB,
+longest call in ms: 336, 23, 13, 61 and 42 before, 0.4, 0.3, 27, 0.4 and 0.6 after. With huge pages to spare both builds are equally fast. What the 27 ms were is not known.
+The pages come early, so a program with threads uses up to 2 MiB more at first, and at most 16 MiB more.
+
 ## Float loops compare again instead of saving the flags (2027-01-01)
 
 The listing's loops with vector arithmetic (scale floats, dot product, mix sound) packed NZCV into memory on every pass, because the NaN test overwrites RFLAGS between the

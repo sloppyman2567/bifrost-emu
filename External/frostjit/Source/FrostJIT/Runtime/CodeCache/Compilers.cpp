@@ -112,6 +112,8 @@ bool FrostJIT::lease_code_chunk(size_t& start, size_t previous_end, bool* waitin
             code_capacity_ = std::min(code_buf_limit_, std::max(next, code_capacity_ * 2));
             code_cache_growths.fetch_add(1, std::memory_order_relaxed);
         }
+        if (recycles_code_ && mt_active() && code_pages_ready_.load(std::memory_order_relaxed) < std::min(code_buf_limit_, next + code_pages_ahead(next)))
+            code_pages_wanted_.store(true, std::memory_order_relaxed);
     } else if (!recycles_code_ || !reuse_code_chunk_locked(start)) {
         if (recycles_code_) {
             const bool pending = recycling_now_ ||
