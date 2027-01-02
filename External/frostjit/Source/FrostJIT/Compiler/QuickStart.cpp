@@ -1207,6 +1207,18 @@ void FrostJIT::QuickCompiler::tail(size_t begin, uint8_t* promote) {
     leave(kQuickPromote);
 }
 
+// The same call and data for a Lean block that counts in quick_budgets_ (emit_carry_trip_stub).
+bool FrostJIT::emit_near_trip(uint64_t start_pc) {
+    const size_t data = code_buf_used_ + 7, granules = data / kQuickGranule - near_budget_at_ / kQuickGranule;
+    if (granules > UINT8_MAX) return false;
+    emit_byte(0xB0); emit_byte(kQuickPromote);  // mov al
+    emit_byte(0xE8); emit_u32(core_->quick_tail_ - static_cast<uint32_t>(data));
+    emit_byte(static_cast<uint8_t>(granules));
+    emit_u64(start_pc);
+    while (code_buf_used_ - near_budget_at_ < kQuickGranule && !code_buf_overflow_) emit_byte(0xCC);
+    return true;
+}
+
 bool FrostJIT::QuickCompiler::run() {
     // More than 64 of the longest instructions, their exits and the block's own can take.
     if (!jit.ensure_code_space(8192)) return false;

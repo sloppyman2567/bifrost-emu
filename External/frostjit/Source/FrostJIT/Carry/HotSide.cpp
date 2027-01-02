@@ -33,11 +33,26 @@ extern "C" void jit_carry_trip(FrostJIT* jit, CarryProfile* profile) { jit->carr
 extern "C" void jit_carry_promote(FrostJIT* jit, int32_t* budget, uint64_t pc) { jit->carry_promote(budget, pc); }
 
 // The entry budget, an exit profile's or a Lean block's (a block has one or the other): `sub dword [rax], 1; jle trip`. RAX is free at an entry.
+// A Lean block counts where quick start's blocks do, if they are on: `sub dword [rip + budget], 1`, and its trip is a call to their stub.
 // A self-loop's back edge spends an exit profile's budget too (emit_selfloop_backedge, Branch.cpp), since it skips the entry.
 void FrostJIT::emit_carry_budget_check() {
-    int32_t* const budget = carry_profile_ ? &carry_profile_->budget : lean_budget_;
-    if (!budget) return;
-    emit_mov_imm64(RAX, reinterpret_cast<uint64_t>(budget));
+    if (!carry_profile_ && !lean_counts_) return;
+    if (!carry_profile_ && core_->quick_tail_ && shared_entry() && code_lease_end_ - code_buf_used_ >= kQuickGranule) {
+        near_budget_at_ = code_buf_used_;
+        int32_t* const near = core_->quick_budgets_ + near_budget_at_ / kQuickGranule;
+        *near = lean_entries_;
+        core_->lean_near.fetch_add(1, std::memory_order_relaxed);
+        emit_byte(0x83); emit_byte(0x2D);
+        emit_u32(static_cast<uint32_t>(reinterpret_cast<uint8_t*>(near) - (code_buf_ + near_budget_at_ + 7)));
+        emit_byte(0x01);
+        carry_trip_jcc_ = emit_jcc_rel32_placeholder(0xE);
+        return;
+    }
+    if (!carry_profile_) {
+        lean_budget_ = new_lean_budget();
+        *lean_budget_ = lean_entries_;
+    }
+    emit_mov_imm64(RAX, reinterpret_cast<uint64_t>(carry_profile_ ? &carry_profile_->budget : lean_budget_));
     emit_byte(0x83); emit_byte(0x28); emit_byte(0x01);
     carry_trip_jcc_ = emit_jcc_rel32_placeholder(0xE);
     if (carry_profile_ && (carry_profile_->flipped & kLoopLengthProfile)) {  // add dword [rax+taken],1: an entry
@@ -51,13 +66,15 @@ void FrostJIT::emit_carry_budget_check() {
 void FrostJIT::emit_carry_trip_stub(uint64_t start_pc) {
     if (carry_trip_jcc_ == SIZE_MAX) return;
     patch_jcc_rel32(carry_trip_jcc_, static_cast<int32_t>(code_buf_used_ - (carry_trip_jcc_ + 6)));
+    if (near_budget_at_ != SIZE_MAX && emit_near_trip(start_pc)) return;
+    const int32_t* const budget = near_budget_at_ != SIZE_MAX ? core_->quick_budgets_ + near_budget_at_ / kQuickGranule : lean_budget_;
     const bool calls_out = block_calls_out_;  // the helpers read no cpu.pc: no entry of this block needs to store it
     emit_mov_imm64(RDI, reinterpret_cast<uint64_t>(core_));
     if (carry_profile_) {
         emit_mov_imm64(RSI, reinterpret_cast<uint64_t>(carry_profile_));
         emit_call_aligned(reinterpret_cast<void*>(&jit_carry_trip), 0, false);
     } else {
-        emit_mov_imm64(RSI, reinterpret_cast<uint64_t>(lean_budget_));
+        emit_mov_imm64(RSI, reinterpret_cast<uint64_t>(budget));
         emit_mov_imm64(RDX, start_pc);
         emit_call_aligned(reinterpret_cast<void*>(&jit_carry_promote), 0, false);
     }

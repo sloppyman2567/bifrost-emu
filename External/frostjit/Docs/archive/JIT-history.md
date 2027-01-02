@@ -2,6 +2,20 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## A short entry count for Lean blocks and blocks from the disk cache (2027-01-01)
+
+A block loaded from the disk cache took twice the memory of a new one: 227 bytes against 125 in a program with 40,000 functions. Of these, 92 were the count of its entries
+and the exit for when it runs out: the addresses of the JIT, the count, the block and the function, each loaded whole. They now work as in quick start's blocks: the count is
+a word beside the code buffer, one instruction of 7 bytes, and the exit is a call of a shared stub with the block's pc behind it, 16 bytes. New Lean blocks have it too: of the
+309 entries in the FrostInst listing 103 got shorter and none longer.
+
+That program, loaded from the cache with 8 threads on a Ryzen 7 5800X3D: 59 MB of code instead of 80. Blocks that Firefox and Umamusume had saved take about 170 bytes
+without the count, so the same share is to be expected there; neither was run.
+
+The cache itself no longer saves time where quick start covers the code. Android 15's `dex2oat64` compiling okhttp.jar, one core, medians of 12 in turns: 281 ms of CPU time
+without the cache and 284 with a full one, at most 209 and 231 MB resident. The program with 40,000 functions takes 341 ms new and 558 loaded. Loading still makes better
+code than quick start, and code that quick start leaves to Lean, such as vectors, costs more to make; no game was measured.
+
 ## Smaller records for each block, side by side (2027-01-01)
 
 Firefox used 6.3 GB in ten processes a minute after its start: 2.3 GB in malloc's arenas, 0.7 in `[heap]` and 0.9 of generated code. A program with

@@ -140,8 +140,10 @@ A new history section can make an older "not measured" or "next section" line wr
   range of `loop_copied_` instructions; as two ranges every `mprotect` over it would retire it. `BlockEntry::instr_count` is that range, not the copies.
   `jit_loop_copy`, `jit_mt_publication` and `sequence_fuzz.py --programs` with `BIFROST_LOOP_COPY_AFTER=0` cover it.
 - Lean first, Carry when hot (`BIFROST_CARRY_AFTER`, `carry_promote` in `Carry/HotSide.cpp`): a Lean block that Carry would translate differently gets a
-  budget (one `int32_t` in `lean_budgets_`, never a `CarryProfile`: a JIT holds ~700k blocks) through the same check and trip stub, so it has a budget or
-  an exit profile, never both. `carry_promote` takes the spent budget with an exchange before the table lock, so entries that race it leave without
+  budget (never a `CarryProfile`: a JIT holds ~700k blocks) through the same check and trip stub, so it has a budget or
+  an exit profile, never both. The budget is the word of its check's granule in `quick_budgets_` and the trip a call of quick start's tail (`emit_near_trip`): from the
+  check to its end such a block must take `kQuickGranule` bytes, or two share a word. Without quick start or the shared entry it is one `int32_t` in `lean_budgets_`.
+  `carry_promote` takes the spent budget with an exchange before the table lock, so entries that race it leave without
   queueing on the lock, then adds the pc to `carry_hot_` and retires the block like `carry_trip` (`retire_for_retranslation_locked` keeps
   `back_refs_[pc]`). A hot block compiles with `merge_known`: splitting at known starts there stops at the Lean blocks around it and gave CoreMark +3.5%
   cycles. Recording and verification never count. For every disk hit whose first relocation is the window load, `install_cached`

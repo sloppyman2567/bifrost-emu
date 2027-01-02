@@ -325,7 +325,7 @@ void FrostJIT::dump_code_cache_stats() {
             (unsigned long long)accumulator_retries.load(std::memory_order_relaxed));
     fprintf(stderr, "[JIT] NZCV recomputed by fault exits: %llu\n", (unsigned long long)nzcv_recompute_exits.load(std::memory_order_relaxed));
     if (dbg().carry && dbg().carry_after)
-        fprintf(stderr, "[JIT] carry when hot: Lean blocks counted=%llu, given Carry=%llu\n", (unsigned long long)lean_budgeted.load(std::memory_order_relaxed),
+        fprintf(stderr, "[JIT] carry when hot: Lean blocks counted=%llu, given Carry=%llu\n", (unsigned long long)lean_budgeted.load(std::memory_order_relaxed) + lean_near.load(),
                 (unsigned long long)carry_promotions.load());
     if (dbg().quick_start)
         fprintf(stderr, "[JIT] quick start: blocks=%llu, guest instructions %llu, bytes %llu\n", (unsigned long long)quick_blocks.load(std::memory_order_relaxed),

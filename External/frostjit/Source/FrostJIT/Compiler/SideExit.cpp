@@ -166,7 +166,7 @@ int FrostJIT::compile_cond_side_exit(const IRInst& inst) {
     // sentinel poisons the lease when it names the header. Commit all
     // non-pins before clobbering RAX, and all pins on expiration.
     bool repeat = bp.target == current_start_pc_ && selfloop_stop_hoisted_ &&
-        keep_store_dest_ && !carry_profile_ && !lean_budget_ && !block_stats_ &&
+        keep_store_dest_ && !carry_profile_ && !lean_counts_ && !block_stats_ &&
         !vec_allocator_active_ && !vec_cache_active_ && !fp_cache_active_ &&
         !rp_mirrors_ && !carry_holds_sources_ && data_tbi();
     if (repeat) {

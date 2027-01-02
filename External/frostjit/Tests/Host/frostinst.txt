@@ -802,9 +802,8 @@ app: 16, 2 reads, 1 writes, 93 bytes (the same)
 
 == adc x0, x1, x2
 words 9a020020
-new: 12, 4 reads, 2 writes, 135 bytes
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+new: 11, 4 reads, 2 writes, 81 bytes
+    sub DWORD PTR [HOST],0x1
     jle no
     mov rax,QWORD PTR [rbx-0x58]
     mov rcx,QWORD PTR [rbx-0x50]
@@ -4017,11 +4016,10 @@ app: 20, 7 reads, 4 writes, 105 bytes
 == System call
     svc #0
 words d4000001
-new: 20, 6 reads, 8 writes, 150 bytes
+new: 19, 6 reads, 8 writes, 96 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     push r10
     push rax
@@ -5066,11 +5064,10 @@ app: 9, 3 reads, 2 writes, 99 bytes
 
 == stlr x0, [x1]
 words c89ffc20
-new: 30, 9 reads, 7 writes, 385 bytes
+new: 29, 9 reads, 7 writes, 331 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     mov rax,QWORD PTR [rbx-0x58]
     mov rcx,QWORD PTR [rbx-0x60]
@@ -5157,11 +5154,10 @@ app: 30, 5 reads, 4 writes, 310 bytes
 
 == ldaddal w0, w1, [x2]
 words b8e00041
-new: 21, 8 reads, 6 writes, 294 bytes
+new: 20, 8 reads, 6 writes, 240 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     mov rax,QWORD PTR [rbx-0x50]
     mov rcx,QWORD PTR [rbx-0x60]
@@ -5220,11 +5216,10 @@ app: 20, 4 reads, 3 writes, 218 bytes
 
 == ldadd x0, x1, [x2]
 words f8200041
-new: 21, 8 reads, 6 writes, 295 bytes
+new: 20, 8 reads, 6 writes, 241 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     mov rax,QWORD PTR [rbx-0x50]
     mov rcx,QWORD PTR [rbx-0x60]
@@ -5283,11 +5278,10 @@ app: 20, 4 reads, 3 writes, 218 bytes
 
 == swpal w0, w1, [x2]
 words b8e08041
-new: 21, 8 reads, 6 writes, 293 bytes
+new: 20, 8 reads, 6 writes, 239 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     mov rax,QWORD PTR [rbx-0x50]
     mov rcx,QWORD PTR [rbx-0x60]
@@ -5347,11 +5341,10 @@ app: 20, 4 reads, 3 writes, 218 bytes
 == casal w0, w1, [x2]
 given x0 = 0
 words 88e0fc41
-new: 25, 10 reads, 6 writes, 308 bytes
+new: 24, 10 reads, 6 writes, 254 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     mov rax,QWORD PTR [rbx-0x50]
     mov rcx,QWORD PTR [rbx-0x60]
@@ -5422,11 +5415,10 @@ app: 24, 6 reads, 3 writes, 230 bytes
 
 == ldaxr w0, [x1]
 words 885ffc20
-new: 31, 7 reads, 9 writes, 357 bytes
+new: 30, 7 reads, 9 writes, 303 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     mov rax,QWORD PTR [rbx-0x58]
     mov QWORD PTR [rbp-0x8],rax
@@ -5519,11 +5511,10 @@ app: 32, 4 reads, 7 writes, 290 bytes
 # On its own it has no reservation and fails early; "Atomic add with exclusives" has one that succeeds.
 == stlxr w0, w1, [x2]
 words 8800fc41
-new: 23, 8 reads, 6 writes, 477 bytes
+new: 22, 8 reads, 6 writes, 423 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     mov rax,QWORD PTR [rbx-0x50]
     mov rcx,QWORD PTR [rbx-0x58]
@@ -5600,14 +5591,13 @@ app: 2, 1 reads, 1 writes, 27 bytes (the same)
     mov w8, #1
     ldadd w8, w8, [x0]
 words 52800028 b8280008
-new: 24, 9 reads, 7 writes, 358 bytes
+new: 23, 9 reads, 7 writes, 304 bytes
     sub DWORD PTR [HOST],0x1
     jle no
     mov esi,0x1
     mov QWORD PTR [rbx-0x20],rsi
     jmp exit
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     mov rax,QWORD PTR [rbx-0x60]
     mov rcx,QWORD PTR [rbx-0x20]
@@ -5674,11 +5664,10 @@ app: 22, 5 reads, 5 writes, 229 bytes
     stlxr w10, w9, [x0]
     cbnz w10, .-12
 words 885ffc08 11000509 880afc09 35ffffaa
-new: 47, 8 reads, 10 writes, 399 bytes
+new: 46, 8 reads, 10 writes, 345 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     mov rax,QWORD PTR [rbx-0x60]
     mov QWORD PTR [rbp-0x8],rax
@@ -5822,11 +5811,10 @@ app: 47, 5 reads, 8 writes, 326 bytes
     stlxr w10, w9, [x1]
     cbnz w10, .-12
 words 885f7c28 51000509 880afc29 35ffffaa
-new: 47, 8 reads, 10 writes, 401 bytes
+new: 46, 8 reads, 10 writes, 347 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     mov rax,QWORD PTR [rbx-0x58]
     mov QWORD PTR [rbp-0x8],rax
@@ -5969,11 +5957,10 @@ app: 47, 5 reads, 8 writes, 330 bytes
     stxr w9, x8, [x1]
     cbnz w9, .-12
 words c85f7c28 aa020108 c8097c28 35ffffa9
-new: 52, 12 reads, 10 writes, 420 bytes
+new: 51, 12 reads, 10 writes, 366 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     mov rax,QWORD PTR [rbx-0x58]
     mov rcx,QWORD PTR [rbx-0x50]
@@ -6126,11 +6113,10 @@ app: 50, 7 reads, 7 writes, 338 bytes
     stlxr w9, x2, [x1]
     cbnz w9, .-8
 words c85ffc28 c809fc22 35ffffc9
-new: 46, 10 reads, 10 writes, 396 bytes
+new: 45, 10 reads, 10 writes, 342 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     mov rax,QWORD PTR [rbx-0x58]
     mov rcx,QWORD PTR [rbx-0x50]
@@ -6536,14 +6522,13 @@ app: 85, 17 reads, 14 writes, 754 bytes
     stxr w10, w8, [x0]
     cbnz w10, .+8
 words 52800028 885ffc09 35000089 880a7c08 3500004a
-new: 88, 25 reads, 18 writes, 962 bytes
+new: 86, 25 reads, 18 writes, 854 bytes
     sub DWORD PTR [HOST],0x1
     jle no
     mov esi,0x1
     mov QWORD PTR [rbx-0x20],rsi
     jmp exit
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     mov rax,QWORD PTR [rbx-0x60]
     mov QWORD PTR [rbp-0x8],rax
@@ -6574,8 +6559,7 @@ new: 88, 25 reads, 18 writes, 962 bytes
     jne no
     jmp
     jmp exit
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     mov rax,QWORD PTR [rbx-0x60]
     mov rcx,QWORD PTR [rbx-0x20]
@@ -7000,11 +6984,10 @@ app: 11, 2 reads, 2 writes, 104 bytes (the same)
 
 == fmul s0, s1, v2.s[1]
 words 5fa29020
-new: 16, 4 reads, 3 writes, 192 bytes
+new: 15, 4 reads, 3 writes, 138 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     movups xmm4,XMMWORD PTR [rbx+0xd0]
@@ -7085,11 +7068,10 @@ app: 10, 1 reads, 2 writes, 99 bytes (the same)
 
 == fmadd s0, s1, s2, s3
 words 1f020c20
-new: 16, 4 reads, 3 writes, 200 bytes
+new: 15, 4 reads, 3 writes, 146 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -7120,11 +7102,10 @@ app: 13, 3 reads, 2 writes, 117 bytes (the same)
 
 == fmadd d0, d1, d2, d3
 words 1f420c20
-new: 15, 4 reads, 3 writes, 198 bytes
+new: 14, 4 reads, 3 writes, 144 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -7153,11 +7134,10 @@ app: 12, 3 reads, 2 writes, 117 bytes (the same)
 
 == fmsub s0, s1, s2, s3
 words 1f028c20
-new: 16, 4 reads, 3 writes, 200 bytes
+new: 15, 4 reads, 3 writes, 146 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -7232,11 +7212,10 @@ app: 8, 1 reads, 2 writes, 58 bytes (the same)
 
 == fmaxnm s0, s1, s2
 words 1e226820
-new: 19, 5 reads, 3 writes, 228 bytes
+new: 18, 5 reads, 3 writes, 174 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     movups xmm4,XMMWORD PTR [rbx+0xd0]
@@ -7415,11 +7394,10 @@ app: 9, 2 reads, 2 writes, 58 bytes (the same)
 
 == ucvtf s0, x1
 words 9e230020
-new: 14, 3 reads, 3 writes, 178 bytes
+new: 13, 3 reads, 3 writes, 124 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     mov rax,QWORD PTR [rbx-0x58]
@@ -7470,11 +7448,10 @@ app: 9, 1 reads, 2 writes, 92 bytes (the same)
 
 == frintm s0, s1
 words 1e254020
-new: 14, 3 reads, 3 writes, 180 bytes
+new: 13, 3 reads, 3 writes, 126 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     movups xmm4,XMMWORD PTR [rbx+0xd0]
@@ -7779,7 +7756,7 @@ app: 22, 2 reads, 5 writes, 147 bytes (the same)
     fmadd s0, s2, s2, s0
     fsqrt s0, s0
 words 1e200800 1f010020 1f020040 1e21c000
-new: 26, 7 reads, 4 writes, 303 bytes
+new: 25, 7 reads, 4 writes, 249 bytes
     sub DWORD PTR [HOST],0x1
     jle no
     movss xmm0,DWORD PTR [rbx+0xc0]
@@ -7789,8 +7766,7 @@ new: 26, 7 reads, 4 writes, 303 bytes
     jp no
     movups XMMWORD PTR [rbx+0xc0],xmm0
     jmp exit
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     movups xmm4,XMMWORD PTR [rbx+0xd0]
@@ -7831,7 +7807,7 @@ app: 16, 3 reads, 2 writes, 144 bytes (the same)
     fmadd s1, s2, s0, s1
     str s1, [x0, #16]
 words bd401001 bd401402 1f000441 bd001001
-new: 34, 12 reads, 6 writes, 372 bytes
+new: 33, 12 reads, 6 writes, 318 bytes
     sub DWORD PTR [HOST],0x1
     jle no
     mov rsi,QWORD PTR [rbx-0x60]
@@ -7846,8 +7822,7 @@ new: 34, 12 reads, 6 writes, 372 bytes
     movss xmm0,DWORD PTR [r10+rax*1]
     movups XMMWORD PTR [rbx+0xe0],xmm0
     jmp exit
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xc0]
@@ -7910,7 +7885,7 @@ app: 14, 4 reads, 4 writes, 178 bytes
     fsub s1, s1, s0
     fmadd s0, s1, s2, s0
 words 1e203821 1f020020
-new: 24, 7 reads, 4 writes, 285 bytes
+new: 23, 7 reads, 4 writes, 231 bytes
     sub DWORD PTR [HOST],0x1
     jle no
     movss xmm0,DWORD PTR [rbx+0xd0]
@@ -7920,8 +7895,7 @@ new: 24, 7 reads, 4 writes, 285 bytes
     jp no
     movups XMMWORD PTR [rbx+0xd0],xmm0
     jmp exit
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     movups xmm4,XMMWORD PTR [rbx+0xd0]
@@ -8115,11 +8089,10 @@ app: 13, 1 reads, 2 writes, 70 bytes (the same)
 
 == dup v0.4s, v1.s[1]
 words 4e0c0420
-new: 9, 2 reads, 3 writes, 131 bytes
+new: 8, 2 reads, 3 writes, 77 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     vpshufd xmm4,xmm3,0x55
@@ -8136,11 +8109,10 @@ app: 6, 1 reads, 2 writes, 50 bytes (the same)
 
 == mov v0.s[1], v1.s[1]
 words 6e0c2420
-new: 10, 3 reads, 3 writes, 138 bytes
+new: 9, 3 reads, 3 writes, 84 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     movups xmm4,XMMWORD PTR [rbx+0xd0]
@@ -8159,11 +8131,10 @@ app: 7, 2 reads, 2 writes, 58 bytes (the same)
 
 == mov v0.s[1], w1
 words 4e0c1c20
-new: 10, 3 reads, 3 writes, 135 bytes
+new: 9, 3 reads, 3 writes, 81 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     mov rax,QWORD PTR [rbx-0x58]
@@ -8199,11 +8170,10 @@ app: 6, 1 reads, 2 writes, 45 bytes (the same)
 
 == mov s0, v1.s[1]
 words 5e0c0420
-new: 9, 2 reads, 3 writes, 131 bytes
+new: 8, 2 reads, 3 writes, 77 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     vinsertps xmm4,xmm3,xmm3,0x4e
@@ -8220,11 +8190,10 @@ app: 6, 1 reads, 2 writes, 50 bytes (the same)
 
 == ext v0.16b, v1.16b, v2.16b, #8
 words 6e024020
-new: 10, 3 reads, 3 writes, 138 bytes
+new: 9, 3 reads, 3 writes, 84 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -8243,11 +8212,10 @@ app: 7, 2 reads, 2 writes, 58 bytes (the same)
 
 == zip1 v0.4s, v1.4s, v2.4s
 words 4e823820
-new: 10, 3 reads, 3 writes, 137 bytes
+new: 9, 3 reads, 3 writes, 83 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -8266,11 +8234,10 @@ app: 7, 2 reads, 2 writes, 54 bytes (the same)
 
 == uzp1 v0.4s, v1.4s, v2.4s
 words 4e821820
-new: 10, 3 reads, 3 writes, 138 bytes
+new: 9, 3 reads, 3 writes, 84 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -8289,11 +8256,10 @@ app: 7, 2 reads, 2 writes, 58 bytes (the same)
 
 == trn1 v0.4s, v1.4s, v2.4s
 words 4e822820
-new: 11, 3 reads, 3 writes, 144 bytes
+new: 10, 3 reads, 3 writes, 90 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -8314,11 +8280,10 @@ app: 8, 2 reads, 2 writes, 61 bytes (the same)
 
 == rev64 v0.4s, v1.4s
 words 4ea00820
-new: 11, 2 reads, 3 writes, 138 bytes
+new: 10, 2 reads, 3 writes, 84 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movdqa xmm0,xmm3
@@ -8339,11 +8304,10 @@ app: 8, 1 reads, 2 writes, 58 bytes (the same)
 
 == tbl v0.16b, {v1.16b}, v2.16b
 words 4e020020
-new: 14, 3 reads, 3 writes, 161 bytes
+new: 13, 3 reads, 3 writes, 107 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -8370,11 +8334,10 @@ app: 11, 2 reads, 2 writes, 78 bytes (the same)
 
 == fadd v0.4s, v1.4s, v2.4s
 words 4e22d420
-new: 14, 3 reads, 3 writes, 207 bytes
+new: 13, 3 reads, 3 writes, 153 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -8401,11 +8364,10 @@ app: 11, 2 reads, 2 writes, 124 bytes (the same)
 
 == fadd v0.2s, v1.2s, v2.2s
 words 0e22d420
-new: 16, 3 reads, 3 writes, 216 bytes
+new: 15, 3 reads, 3 writes, 162 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -8436,11 +8398,10 @@ app: 13, 2 reads, 2 writes, 133 bytes (the same)
 
 == fsub v0.4s, v1.4s, v2.4s
 words 4ea2d420
-new: 14, 3 reads, 3 writes, 207 bytes
+new: 13, 3 reads, 3 writes, 153 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -8467,11 +8428,10 @@ app: 11, 2 reads, 2 writes, 124 bytes (the same)
 
 == fmul v0.4s, v1.4s, v2.4s
 words 6e22dc20
-new: 14, 3 reads, 3 writes, 207 bytes
+new: 13, 3 reads, 3 writes, 153 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -8498,11 +8458,10 @@ app: 11, 2 reads, 2 writes, 124 bytes (the same)
 
 == fmul v0.2s, v1.2s, v2.2s
 words 2e22dc20
-new: 16, 3 reads, 3 writes, 216 bytes
+new: 15, 3 reads, 3 writes, 162 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -8533,11 +8492,10 @@ app: 13, 2 reads, 2 writes, 133 bytes (the same)
 
 == fmul v0.4s, v1.4s, v2.s[1]
 words 4fa29020
-new: 15, 3 reads, 3 writes, 213 bytes
+new: 14, 3 reads, 3 writes, 159 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -8566,11 +8524,10 @@ app: 12, 2 reads, 2 writes, 130 bytes (the same)
 
 == fmla v0.4s, v1.4s, v2.4s
 words 4e22cc20
-new: 15, 4 reads, 3 writes, 261 bytes
+new: 14, 4 reads, 3 writes, 207 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     movups xmm4,XMMWORD PTR [rbx+0xd0]
@@ -8599,11 +8556,10 @@ app: 12, 3 reads, 2 writes, 178 bytes (the same)
 
 == fmla v0.4s, v1.4s, v2.s[1]
 words 4fa21020
-new: 16, 4 reads, 3 writes, 274 bytes
+new: 15, 4 reads, 3 writes, 220 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     movups xmm4,XMMWORD PTR [rbx+0xd0]
@@ -8634,11 +8590,10 @@ app: 13, 3 reads, 2 writes, 192 bytes (the same)
 
 == fmls v0.4s, v1.4s, v2.4s
 words 4ea2cc20
-new: 15, 4 reads, 3 writes, 277 bytes
+new: 14, 4 reads, 3 writes, 223 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     movups xmm4,XMMWORD PTR [rbx+0xd0]
@@ -8667,11 +8622,10 @@ app: 12, 3 reads, 2 writes, 194 bytes (the same)
 
 == fdiv v0.4s, v1.4s, v2.4s
 words 6e22fc20
-new: 14, 3 reads, 3 writes, 207 bytes
+new: 13, 3 reads, 3 writes, 153 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -8698,11 +8652,10 @@ app: 11, 2 reads, 2 writes, 124 bytes (the same)
 
 == faddp v0.2s, v1.2s, v2.2s
 words 2e22d420
-new: 19, 3 reads, 3 writes, 205 bytes
+new: 18, 3 reads, 3 writes, 151 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -8739,11 +8692,10 @@ app: 16, 2 reads, 2 writes, 125 bytes (the same)
 
 == fmax v0.4s, v1.4s, v2.4s
 words 4e22f420
-new: 19, 4 reads, 3 writes, 235 bytes
+new: 18, 4 reads, 3 writes, 181 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -8780,11 +8732,10 @@ app: 16, 3 reads, 2 writes, 152 bytes (the same)
 
 == fmaxnm v0.4s, v1.4s, v2.4s
 words 4e22c420
-new: 19, 4 reads, 3 writes, 235 bytes
+new: 18, 4 reads, 3 writes, 181 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -8821,11 +8772,10 @@ app: 16, 3 reads, 2 writes, 152 bytes (the same)
 
 == frsqrte v0.4s, v1.4s
 words 6ea1d820
-new: 31, 2 reads, 3 writes, 278 bytes
+new: 30, 2 reads, 3 writes, 224 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     mov eax,0x8000
@@ -8886,11 +8836,10 @@ app: 28, 1 reads, 2 writes, 195 bytes (the same)
 
 == frecps v0.2s, v1.2s, v2.2s
 words 0e22fc20
-new: 25, 4 reads, 4 writes, 243 bytes
+new: 24, 4 reads, 4 writes, 189 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -8939,11 +8888,10 @@ app: 22, 3 reads, 3 writes, 161 bytes (the same)
 
 == fcmgt v0.4s, v1.4s, v2.4s
 words 6ea2e420
-new: 13, 3 reads, 3 writes, 148 bytes
+new: 12, 3 reads, 3 writes, 94 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -8968,11 +8916,10 @@ app: 10, 2 reads, 2 writes, 66 bytes (the same)
 
 == scvtf v0.4s, v1.4s
 words 4e21d820
-new: 9, 2 reads, 3 writes, 128 bytes
+new: 8, 2 reads, 3 writes, 74 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     cvtdq2ps xmm4,xmm3
@@ -8989,11 +8936,10 @@ app: 6, 1 reads, 2 writes, 45 bytes (the same)
 
 == fcvtzs v0.4s, v1.4s
 words 4ea1b820
-new: 15, 2 reads, 3 writes, 158 bytes
+new: 14, 2 reads, 3 writes, 104 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     cvttps2dq xmm0,xmm3
@@ -9062,11 +9008,10 @@ app: 7, 2 reads, 2 writes, 54 bytes (the same)
 
 == mul v0.4s, v1.4s, v2.4s
 words 4ea29c20
-new: 10, 3 reads, 3 writes, 137 bytes
+new: 9, 3 reads, 3 writes, 83 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -9085,11 +9030,10 @@ app: 7, 2 reads, 2 writes, 54 bytes (the same)
 
 == mla v0.4s, v1.4s, v2.4s
 words 4ea29420
-new: 12, 4 reads, 3 writes, 149 bytes
+new: 11, 4 reads, 3 writes, 95 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     movups xmm4,XMMWORD PTR [rbx+0xd0]
@@ -9152,11 +9096,10 @@ app: 7, 2 reads, 2 writes, 54 bytes (the same)
 
 == bsl v0.16b, v1.16b, v2.16b
 words 6e621c20
-new: 13, 4 reads, 3 writes, 154 bytes
+new: 12, 4 reads, 3 writes, 100 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     movups xmm4,XMMWORD PTR [rbx+0xd0]
@@ -9181,11 +9124,10 @@ app: 10, 3 reads, 2 writes, 74 bytes (the same)
 
 == shl v0.4s, v1.4s, #5
 words 4f255420
-new: 9, 2 reads, 3 writes, 131 bytes
+new: 8, 2 reads, 3 writes, 77 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     vpslld xmm4,xmm3,0x5
@@ -9202,11 +9144,10 @@ app: 6, 1 reads, 2 writes, 50 bytes (the same)
 
 == ushr v0.4s, v1.4s, #16
 words 6f300420
-new: 9, 2 reads, 3 writes, 131 bytes
+new: 8, 2 reads, 3 writes, 77 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     vpsrld xmm4,xmm3,0x10
@@ -9223,11 +9164,10 @@ app: 6, 1 reads, 2 writes, 50 bytes (the same)
 
 == sshr v0.8h, v1.8h, #3
 words 4f1d0420
-new: 9, 2 reads, 3 writes, 131 bytes
+new: 8, 2 reads, 3 writes, 77 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     vpsraw xmm4,xmm3,0x3
@@ -9264,11 +9204,10 @@ app: 7, 2 reads, 2 writes, 54 bytes (the same)
 
 == cmgt v0.4s, v1.4s, v2.4s
 words 4ea23420
-new: 10, 3 reads, 3 writes, 137 bytes
+new: 9, 3 reads, 3 writes, 83 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -9287,11 +9226,10 @@ app: 7, 2 reads, 2 writes, 54 bytes (the same)
 
 == umaxv b0, v1.16b
 words 6e30a820
-new: 18, 2 reads, 3 writes, 181 bytes
+new: 17, 2 reads, 3 writes, 127 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     vpsrldq xmm1,xmm3,0x8
@@ -9326,11 +9264,10 @@ app: 15, 1 reads, 2 writes, 98 bytes (the same)
 
 == addv s0, v1.4s
 words 4eb1b820
-new: 18, 2 reads, 3 writes, 169 bytes
+new: 17, 2 reads, 3 writes, 115 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movdqa xmm0,xmm3
@@ -9365,11 +9302,10 @@ app: 15, 1 reads, 2 writes, 86 bytes (the same)
 
 == uaddlv h0, v1.8b
 words 2e303820
-new: 11, 2 reads, 3 writes, 140 bytes
+new: 10, 2 reads, 3 writes, 86 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     vpxor xmm1,xmm1,xmm1
@@ -9390,11 +9326,10 @@ app: 8, 1 reads, 2 writes, 58 bytes (the same)
 
 == cnt v0.8b, v1.8b
 words 0e205820
-new: 22, 2 reads, 3 writes, 212 bytes
+new: 21, 2 reads, 3 writes, 158 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movabs rax,0xf0f0f0f0f0f0f0f
@@ -9437,11 +9372,10 @@ app: 19, 1 reads, 2 writes, 130 bytes (the same)
 
 == smull v0.4s, v1.4h, v2.4h
 words 0e62c020
-new: 12, 3 reads, 3 writes, 147 bytes
+new: 11, 3 reads, 3 writes, 93 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -9464,11 +9398,10 @@ app: 9, 2 reads, 2 writes, 66 bytes (the same)
 
 == umlal v0.8h, v1.8b, v2.8b
 words 2e228020
-new: 14, 4 reads, 3 writes, 159 bytes
+new: 13, 4 reads, 3 writes, 105 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     movups xmm4,XMMWORD PTR [rbx+0xd0]
@@ -9495,11 +9428,10 @@ app: 11, 3 reads, 2 writes, 76 bytes (the same)
 
 == uxtl v0.8h, v1.8b
 words 2f08a420
-new: 9, 2 reads, 3 writes, 130 bytes
+new: 8, 2 reads, 3 writes, 76 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     vpmovzxbw xmm4,xmm3
@@ -9516,11 +9448,10 @@ app: 6, 1 reads, 2 writes, 50 bytes (the same)
 
 == xtn v0.4h, v1.4s
 words 0e612820
-new: 13, 2 reads, 3 writes, 148 bytes
+new: 12, 2 reads, 3 writes, 94 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movdqa xmm0,xmm3
@@ -9545,11 +9476,10 @@ app: 10, 1 reads, 2 writes, 66 bytes (the same)
 
 == sqxtn v0.4h, v1.4s
 words 0e614820
-new: 20, 3 reads, 4 writes, 181 bytes
+new: 19, 3 reads, 4 writes, 127 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movdqa xmm0,xmm3
@@ -9588,11 +9518,10 @@ app: 17, 2 reads, 3 writes, 98 bytes (the same)
 
 == sqxtun v0.8b, v1.8h
 words 2e212820
-new: 19, 3 reads, 4 writes, 176 bytes
+new: 18, 3 reads, 4 writes, 122 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movdqa xmm0,xmm3
@@ -9629,11 +9558,10 @@ app: 16, 2 reads, 3 writes, 93 bytes (the same)
 
 == sqrshrn v0.4h, v1.4s, #15
 words 0f119c20
-new: 19, 2 reads, 3 writes, 191 bytes
+new: 18, 2 reads, 3 writes, 137 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     vpsrad xmm0,xmm3,0xf
@@ -9670,11 +9598,10 @@ app: 16, 1 reads, 2 writes, 108 bytes (the same)
 
 == rshrn v0.8b, v1.8h, #8
 words 0f088c20
-new: 21, 2 reads, 3 writes, 182 bytes
+new: 20, 2 reads, 3 writes, 128 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movdqa xmm0,xmm3
@@ -9715,11 +9642,10 @@ app: 18, 1 reads, 2 writes, 99 bytes (the same)
 
 == sqadd v0.8h, v1.8h, v2.8h
 words 4e620c20
-new: 15, 3 reads, 3 writes, 168 bytes
+new: 14, 3 reads, 3 writes, 114 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -9748,11 +9674,10 @@ app: 12, 2 reads, 2 writes, 85 bytes (the same)
 
 == sqdmulh v0.4s, v1.4s, v2.4s
 words 4ea2b420
-new: 26, 3 reads, 3 writes, 218 bytes
+new: 25, 3 reads, 3 writes, 164 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -9803,11 +9728,10 @@ app: 23, 2 reads, 2 writes, 138 bytes (the same)
 
 == uabd v0.16b, v1.16b, v2.16b
 words 6e227420
-new: 12, 3 reads, 3 writes, 147 bytes
+new: 11, 3 reads, 3 writes, 93 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -9830,11 +9754,10 @@ app: 9, 2 reads, 2 writes, 66 bytes (the same)
 
 == sdot v0.4s, v1.16b, v2.16b
 words 4e829420
-new: 26, 4 reads, 3 writes, 209 bytes
+new: 25, 4 reads, 3 writes, 155 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     movups xmm4,XMMWORD PTR [rbx+0xd0]
@@ -10053,11 +9976,10 @@ app: 8, 3 reads, 3 writes, 80 bytes
 
 == ld1 {v0.16b}, [x1], #16
 words 4cdf7020
-new: 13, 4 reads, 4 writes, 216 bytes
+new: 12, 4 reads, 4 writes, 162 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     mov rax,QWORD PTR [rbx-0x58]
     cmp rax,QWORD PTR [r10-0x40000198]
@@ -10090,11 +10012,10 @@ app: 8, 2 reads, 3 writes, 63 bytes
 
 == ld1 {v0.s}[1], [x1]
 words 0d409020
-new: 12, 5 reads, 3 writes, 178 bytes
+new: 11, 5 reads, 3 writes, 124 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     mov rax,QWORD PTR [rbx-0x58]
@@ -10124,11 +10045,10 @@ app: 7, 3 reads, 2 writes, 71 bytes
 
 == ld1r {v0.4s}, [x1]
 words 4d40c820
-new: 19, 4 reads, 3 writes, 191 bytes
+new: 18, 4 reads, 3 writes, 137 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     mov rax,QWORD PTR [rbx-0x58]
     cmp rax,QWORD PTR [r10-0x400001f8]
@@ -10180,11 +10100,10 @@ app: 14, 2 reads, 3 writes, 85 bytes
 
 == ld2 {v0.4s, v1.4s}, [x1]
 words 4c408820
-new: 32, 13 reads, 8 writes, 375 bytes
+new: 31, 13 reads, 8 writes, 321 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     mov rax,QWORD PTR [rbx-0x58]
     mov QWORD PTR [rbp-0x8],rax
@@ -10280,11 +10199,10 @@ app: 34, 9 reads, 6 writes, 309 bytes
 
 == ld3 {v0.8b, v1.8b, v2.8b}, [x1]
 words 0c404020
-new: 84, 13 reads, 12 writes, 721 bytes
+new: 83, 13 reads, 12 writes, 667 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     mov rax,QWORD PTR [rbx-0x58]
     mov QWORD PTR [rbp-0x8],rax
@@ -10536,11 +10454,10 @@ app: 86, 9 reads, 10 writes, 658 bytes
 
 == ld4 {v0.8b, v1.8b, v2.8b, v3.8b}, [x1]
 words 0c400020
-new: 53, 13 reads, 14 writes, 517 bytes
+new: 52, 13 reads, 14 writes, 463 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     mov rax,QWORD PTR [rbx-0x58]
     mov QWORD PTR [rbp-0x8],rax
@@ -10699,11 +10616,10 @@ app: 55, 9 reads, 12 writes, 451 bytes
 
 == st1 {v0.4s}, [x1]
 words 4c007820
-new: 11, 4 reads, 3 writes, 208 bytes
+new: 10, 4 reads, 3 writes, 154 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     mov rax,QWORD PTR [rbx-0x58]
@@ -10730,11 +10646,10 @@ app: 6, 2 reads, 2 writes, 55 bytes
 
 == st4 {v0.8b, v1.8b, v2.8b, v3.8b}, [x1]
 words 0c000020
-new: 52, 12 reads, 8 writes, 441 bytes
+new: 51, 12 reads, 8 writes, 387 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     mov rax,QWORD PTR [rbx-0x58]
     mov QWORD PTR [rbp-0x8],rax
@@ -10895,7 +10810,7 @@ app: 52, 9 reads, 6 writes, 368 bytes
     fmla v5.4s, v4.4s, v0.s[3]
     str q5, [x1]
 words ad400801 ad411003 4f809025 4fa01045 4f801865 4fa01885 3d800025
-new: 43, 16 reads, 8 writes, 823 bytes
+new: 42, 16 reads, 8 writes, 769 bytes
     sub DWORD PTR [HOST],0x1
     jle no
     mov rsi,QWORD PTR [rbx-0x60]
@@ -10914,8 +10829,7 @@ new: 43, 16 reads, 8 writes, 823 bytes
     movups XMMWORD PTR [rbx+0xf0],xmm0
     movups XMMWORD PTR [rbx+0x100],xmm1
     jmp exit
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     movups xmm4,XMMWORD PTR [rbx+0xd0]
@@ -11014,11 +10928,10 @@ app: 27, 7 reads, 7 writes, 683 bytes
     faddp v0.4s, v0.4s, v0.4s
     faddp s0, v0.2s
 words 6e21dc00 6e20d400 7e30d800
-new: 32, 3 reads, 3 writes, 343 bytes
+new: 31, 3 reads, 3 writes, 289 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     movups xmm4,XMMWORD PTR [rbx+0xd0]
@@ -11089,11 +11002,10 @@ app: 29, 2 reads, 2 writes, 261 bytes (the same)
     fmul s2, s2, s3
     fmul v0.4s, v0.4s, v2.s[0]
 words 6e20dc01 6e21d421 7e30d821 7ea1d822 1e220843 5ea3fc23 1e230842 4f829000
-new: 87, 16 reads, 18 writes, 725 bytes
+new: 86, 16 reads, 18 writes, 671 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     vmulps xmm0,xmm3,xmm3
@@ -11271,7 +11183,7 @@ app: 84, 15 reads, 17 writes, 642 bytes (the same)
     fmov w8, s0
     cbz w8, .+16
 words 3dc00000 6e218c00 6e30a800 1e260008 34000088
-new: 34, 8 reads, 6 writes, 330 bytes
+new: 33, 8 reads, 6 writes, 276 bytes
     sub DWORD PTR [HOST],0x1
     jle no
     mov rsi,QWORD PTR [rbx-0x60]
@@ -11285,8 +11197,7 @@ new: 34, 8 reads, 6 writes, 330 bytes
     pcmpeqb xmm0,xmm1
     movups XMMWORD PTR [rbx+0xc0],xmm0
     jmp exit
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     vpsrldq xmm1,xmm3,0x8
@@ -11360,11 +11271,10 @@ app: 22, 3 reads, 3 writes, 166 bytes
     umlal v3.8h, v1.8b, v4.8b
     rshrn v0.8b, v3.8h, #8
 words 2e22c003 2e248023 0f088c60
-new: 32, 5 reads, 4 writes, 245 bytes
+new: 31, 5 reads, 4 writes, 191 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -11431,7 +11341,7 @@ app: 29, 4 reads, 3 writes, 162 bytes (the same)
     sqadd v0.8h, v0.8h, v1.8h
     str q0, [x0]
 words 3dc00000 3dc00021 4e610c00 3d800000
-new: 32, 12 reads, 6 writes, 378 bytes
+new: 31, 12 reads, 6 writes, 324 bytes
     sub DWORD PTR [HOST],0x1
     jle no
     mov rsi,QWORD PTR [rbx-0x60]
@@ -11447,8 +11357,7 @@ new: 32, 12 reads, 6 writes, 378 bytes
     movups xmm0,XMMWORD PTR [r10+rax*1]
     movups XMMWORD PTR [rbx+0xd0],xmm0
     jmp exit
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     movups xmm4,XMMWORD PTR [rbx+0xd0]
@@ -11509,11 +11418,10 @@ app: 16, 4 reads, 4 writes, 161 bytes
 
 == crc32w w0, w1, w2
 words 1ac24820
-new: 23, 7 reads, 8 writes, 181 bytes
+new: 22, 7 reads, 8 writes, 127 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     mov rax,QWORD PTR [rbx-0x58]
     mov rcx,QWORD PTR [rbx-0x50]
@@ -11556,11 +11464,10 @@ app: 18, 4 reads, 5 writes, 90 bytes (the same)
 
 == crc32cx w0, w1, x2
 words 9ac25c20
-new: 10, 3 reads, 3 writes, 129 bytes
+new: 9, 3 reads, 3 writes, 75 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     mov rax,QWORD PTR [rbx-0x58]
     mov rcx,QWORD PTR [rbx-0x50]
@@ -11579,11 +11486,10 @@ app: 7, 2 reads, 2 writes, 46 bytes (the same)
 
 == aese v0.16b, v1.16b
 words 4e284820
-new: 12, 3 reads, 3 writes, 147 bytes
+new: 11, 3 reads, 3 writes, 93 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     movups xmm4,XMMWORD PTR [rbx+0xd0]
@@ -11606,11 +11512,10 @@ app: 9, 2 reads, 2 writes, 66 bytes (the same)
 
 == aesmc v0.16b, v1.16b
 words 4e286820
-new: 11, 2 reads, 3 writes, 140 bytes
+new: 10, 2 reads, 3 writes, 86 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     vpxor xmm1,xmm1,xmm1
@@ -11631,11 +11536,10 @@ app: 8, 1 reads, 2 writes, 58 bytes (the same)
 
 == pmull v0.1q, v1.1d, v2.1d
 words 0ee2e020
-new: 12, 3 reads, 3 writes, 146 bytes
+new: 11, 3 reads, 3 writes, 92 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xe0]
@@ -11658,11 +11562,10 @@ app: 9, 2 reads, 2 writes, 66 bytes (the same)
 
 == sha256h q0, q1, v2.4s
 words 5e024020
-new: 20, 4 reads, 3 writes, 180 bytes
+new: 19, 4 reads, 3 writes, 126 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     movups xmm4,XMMWORD PTR [rbx+0xd0]
@@ -11701,11 +11604,10 @@ app: 17, 3 reads, 2 writes, 98 bytes (the same)
 
 == sha256su0 v0.4s, v1.4s
 words 5e282820
-new: 12, 3 reads, 3 writes, 144 bytes
+new: 11, 3 reads, 3 writes, 90 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     movups xmm4,XMMWORD PTR [rbx+0xd0]
@@ -11728,11 +11630,10 @@ app: 9, 2 reads, 2 writes, 61 bytes (the same)
 
 == sha1c q0, s1, v2.4s
 words 5e020020
-new: 23, 4 reads, 3 writes, 202 bytes
+new: 22, 4 reads, 3 writes, 148 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     movups xmm4,XMMWORD PTR [rbx+0xd0]
@@ -11779,11 +11680,10 @@ app: 20, 3 reads, 2 writes, 122 bytes (the same)
     aese v0.16b, v1.16b
     aesmc v0.16b, v0.16b
 words 4e284820 4e286800
-new: 15, 3 reads, 3 writes, 162 bytes
+new: 14, 3 reads, 3 writes, 108 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     movups xmm4,XMMWORD PTR [rbx+0xd0]
@@ -11816,7 +11716,7 @@ app: 12, 2 reads, 2 writes, 82 bytes (the same)
     sha256h q0, q1, v3.4s
     sha256h2 q1, q5, v3.4s
 words 4ea48463 4ea01c05 5e034020 5e0350a1
-new: 41, 10 reads, 6 writes, 325 bytes
+new: 40, 10 reads, 6 writes, 271 bytes
     sub DWORD PTR [HOST],0x1
     jle no
     movups xmm0,XMMWORD PTR [rbx+0xf0]
@@ -11828,8 +11728,7 @@ new: 41, 10 reads, 6 writes, 325 bytes
     orps xmm0,xmm1
     movups XMMWORD PTR [rbx+0x110],xmm0
     jmp exit
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xf0]
@@ -12665,7 +12564,7 @@ app: 11 a pass, 7 before, 7 after, 2 reads, 0 writes, 306 bytes
 given x2 = 24
 race 128 passes: x2 = 512
 words 3dc00001 f1001042 4f809021 3c810401 54ffff81
-new: 37 a pass, 0 before, 4 after, 12 reads, 8 writes, 464 bytes
+new: 36 a pass, 0 before, 4 after, 12 reads, 8 writes, 410 bytes
     each pass:
     sub DWORD PTR [HOST],0x1
     jle no
@@ -12682,8 +12581,7 @@ new: 37 a pass, 0 before, 4 after, 12 reads, 8 writes, 464 bytes
     mov DWORD PTR [rbx-0x74],eax
     mov QWORD PTR [rbx-0x50],rdi
     jmp exit
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xd0]
     movups xmm4,XMMWORD PTR [rbx+0xc0]
@@ -12789,7 +12687,7 @@ app: 17 a pass, 8 before, 7 after, 2 reads, 1 writes, 381 bytes
 given x2 = 24
 race 128 passes: x1 = 0x628000, x2 = 512
 words 3cc10401 3cc10422 f1001042 4e22cc20 54ffff81
-new: 41 a pass, 0 before, 4 after, 14 reads, 9 writes, 460 bytes
+new: 40 a pass, 0 before, 4 after, 14 reads, 9 writes, 406 bytes
     each pass:
     sub DWORD PTR [HOST],0x1
     jle no
@@ -12816,8 +12714,7 @@ new: 41 a pass, 0 before, 4 after, 14 reads, 9 writes, 460 bytes
     mov DWORD PTR [rbx-0x74],eax
     mov QWORD PTR [rbx-0x50],r8
     jmp exit
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     movups xmm4,XMMWORD PTR [rbx+0xd0]
@@ -13049,7 +12946,7 @@ app: 15 a pass, 8 before, 8 after, 2 reads, 1 writes, 266 bytes
 given x2 = 48
 race 128 passes: x1 = 0x628000, x2 = 1024
 words 3dc00000 3cc10421 f1002042 4e610c00 3c810400 54ffff61
-new: 45 a pass, 0 before, 4 after, 15 reads, 10 writes, 464 bytes
+new: 44 a pass, 0 before, 4 after, 15 reads, 10 writes, 410 bytes
     each pass:
     sub DWORD PTR [HOST],0x1
     jle no
@@ -13074,8 +12971,7 @@ new: 45 a pass, 0 before, 4 after, 15 reads, 10 writes, 464 bytes
     mov DWORD PTR [rbx-0x74],eax
     mov QWORD PTR [rbx-0x50],r8
     jmp exit
-    movabs rax,HOST
-    sub DWORD PTR [rax],0x1
+    sub DWORD PTR [HOST],0x1
     jle no
     movups xmm3,XMMWORD PTR [rbx+0xc0]
     movups xmm4,XMMWORD PTR [rbx+0xd0]

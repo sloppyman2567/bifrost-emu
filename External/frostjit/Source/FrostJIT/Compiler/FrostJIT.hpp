@@ -725,7 +725,7 @@ public:
     std::atomic<uint64_t> carry_trips{0}, carry_flips{0};
     // ── Lean first, Carry when hot (BIFROST_CARRY_AFTER; Carry/HotSide.cpp) ──────────────────────────────────────
     // With Carry on, a new block gets an entry budget: a quick start block always (in quick_budgets_), a Lean block when Carry would
-    // translate it differently (one int32 in lean_budgets_). When the budget runs out the block leaves for the dispatcher before
+    // translate it differently (beside quick start's, or one int32 in lean_budgets_ without it). When the budget runs out the block leaves for the dispatcher before
     // running, carry_promote adds its pc to carry_hot_ and retires it, and the next translation is a Carry one (which may then profile its exits as above).
     // Called from a Lean block's trip stub or a quick start block's tail (jit_carry_promote).
     void carry_promote(int32_t* budget, uint64_t pc);
@@ -759,13 +759,18 @@ private:
     // carry_targets_ and carry_bias_.
     PcFilter<11> carry_tripped_;
     std::deque<int32_t> lean_budgets_;         // addressed by generated code: never freed before the JIT
-    int32_t* lean_budget_ = nullptr;           // this compile
+    int32_t* lean_budget_ = nullptr;           // this compile's, if it takes one of those
+    bool lean_counts_ = false;                 // this compile: the block counts its entries, and leaves after lean_entries_
+    int32_t lean_entries_ = 0;
+    size_t near_budget_at_ = SIZE_MAX;         // this compile: where its check is, if that counts in quick_budgets_
     int32_t* loop_ticks_ = nullptr;            // this compile: ticks left until a short loop's passes are counted (emit_selfloop_exit), in lean_budgets_ too
     CarryProfile* new_carry_profile();         // reused from a recycled chunk when one is free
     int32_t* new_lean_budget();
     // ── Quick start (Compiler/QuickStart.cpp). Read these through core_; 0 while it is off ──
     class QuickCompiler;
-    static constexpr size_t kQuickGranule = 64;  // bytes of code to one entry of quick_budgets_; no such block is shorter
+    // Bytes of code to one entry of quick_budgets_. No block that counts there is shorter, from its check to its end, so none shares one.
+    static constexpr size_t kQuickGranule = 64;
+    bool emit_near_trip(uint64_t start_pc);      // false: too far from the check
     int32_t* quick_budgets_ = nullptr;           // behind the code buffer and the poll page, in reach of RIP
     int32_t* quick_taken_ = nullptr;             // behind quick_budgets_: how often the forward branch that ends the block was taken (with regions a backward one too)
     // With regions: behind quick_taken_, the usual target of the indirect branch that ends the block, by majority vote (quick_vote_).
@@ -824,6 +829,7 @@ public:
     bool recycler_wanted() const { return recycle_wanted() || code_pages_wanted_.load(std::memory_order_relaxed); }
 private:
     std::atomic<uint64_t> lean_budgeted{0};    // budgets made, on the core
+    std::atomic<uint64_t> lean_near{0};        // blocks compiled or loaded that count in quick_budgets_ instead, on the core
     std::unordered_set<uint64_t> carry_hot_;   // under blocks_mutex_: block pcs translated with Carry from now on
     PcFilter<14> carry_hot_starts_;            // the pcs in carry_hot_
     PcFilter<16> tagged_accesses_;             // pcs of accesses that keep their gate (keep_access_gate), on the core

@@ -73,6 +73,8 @@ void FrostJIT::reset_block_state() {
     carry_exit_next_ = 0;
     carry_profile_ = nullptr;
     lean_budget_ = nullptr;
+    lean_counts_ = false;
+    near_budget_at_ = SIZE_MAX;
     loop_ticks_ = nullptr;
     carry_trip_jcc_ = SIZE_MAX;
     compiled_side_exits_.clear();

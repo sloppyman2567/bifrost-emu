@@ -916,6 +916,8 @@ FrostJIT::CachedBlock FrostJIT::install_record(const CacheRecordHeader* h, uint6
     make_writable();
     const size_t entry_start = code_buf_used_;
     lean_budget_ = nullptr;
+    lean_counts_ = count;
+    near_budget_at_ = SIZE_MAX;
     loop_ticks_ = nullptr;
     carry_profile_ = nullptr;
     code_buf_overflow_ = false;
@@ -931,8 +933,7 @@ FrostJIT::CachedBlock FrostJIT::install_record(const CacheRecordHeader* h, uint6
     const size_t check = code_buf_used_;
     if (count) {
         frame_return_off_ = SIZE_MAX;
-        lean_budget_ = new_lean_budget();
-        *lean_budget_ = explicit_after ? static_cast<int32_t>(dbg().carry_after) : 5120;
+        lean_entries_ = explicit_after ? static_cast<int32_t>(dbg().carry_after) : 5120;
         emit_carry_budget_check();
         if (code_buf_overflow_ || !ensure_code_space(body.code_bytes - prefix)) {
             rewind_codegen(entry_start);

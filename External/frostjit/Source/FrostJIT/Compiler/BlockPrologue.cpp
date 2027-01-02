@@ -50,8 +50,8 @@ void FrostJIT::plan_register_entry(BlockBuild& b) {
     // A Lean block that Carry would translate differently (a register entry, or formation outside a loop: a loop that stays one
     // block comes out the same) counts its entries towards its Carry translation (emit_carry_budget_check, carry_promote).
     if (b.lean_first && !b.carry_hot && (rp_eligible || (b.side_exits_allowed && !b.loop_block))) {
-        lean_budget_ = new_lean_budget();
-        *lean_budget_ = static_cast<int32_t>(dbg().carry_after);
+        lean_counts_ = true;
+        lean_entries_ = static_cast<int32_t>(dbg().carry_after);
     }
 }
 void FrostJIT::emit_entry_setup(uint32_t frame_bytes) {
@@ -281,7 +281,7 @@ void FrostJIT::emit_loop_entry(BlockBuild& b) {
     uint32_t preloaded = 0;
     if (b.loop_pass_allowed && dbg().carry && b.copy_pin < 0 && !dbg().jit_slow_stores &&
         !dbg().need_store_pc() && !vec_cache_active_ && !fp_cache_active_ &&
-        !block_stats_ && !lean_budget_ && code_buf_used_ == chain_entry_off_) {
+        !block_stats_ && !lean_counts_ && code_buf_used_ == chain_entry_off_) {
         for (int a = 0; a <= 30; ++a) {
             const int host = arch_pin_[a];
             if (host < 0 || rp_host_index(host) < 0) continue;
