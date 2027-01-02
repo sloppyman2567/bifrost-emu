@@ -220,6 +220,23 @@ public final class ManagedServiceBatch {
         System.out.println("MANAGED_SERVICES_AFTER_SHUTDOWN_OK");
     }
 
+    // The attached Activity becomes the one on screen, through FrameworkActivities' own resume.
+    private static void resumeRoot(FrameworkActivities activities, android.app.Activity root, IBinder token) throws Exception {
+        java.util.concurrent.FutureTask<Void> resumed = new java.util.concurrent.FutureTask<>(() -> {
+            new android.app.Instrumentation().callActivityOnCreate(root, null);
+            Method start = android.app.Activity.class.getDeclaredMethod("performStart", String.class);
+            start.setAccessible(true); start.invoke(root, "test");
+            Method find = FrameworkActivities.class.getDeclaredMethod("find", IBinder.class);
+            find.setAccessible(true);
+            Object record = find.invoke(activities, token);
+            Method resume = FrameworkActivities.class.getDeclaredMethod("resume", record.getClass());
+            resume.setAccessible(true); resume.invoke(activities, record);
+            return null;
+        });
+        new android.os.Handler(Looper.getMainLooper()).post(resumed);
+        resumed.get(5, TimeUnit.SECONDS);
+    }
+
     private static void pendingIntents(Context context, Object thread, Object loaded, FrameworkPackages packages) throws Exception {
         FrameworkBroadcasts broadcasts = (FrameworkBroadcasts) launcherField("broadcasts");
         broadcasts.attach(thread, NAME);
@@ -339,7 +356,12 @@ public final class ManagedServiceBatch {
         resultDelivery = new CountDownLatch(1);
         Object resultSender = invoke(activity, "getIntentSenderWithFeature", 3, NAME, null, token, null, 17, new Intent[] {new Intent("result")}, null, immutable, null, 0);
         check((Integer) invoke(activity, "sendIntentSender", null, resultSender, null, 23, null, null, null, null, null) == 0
-                && resultDelivery.await(5, TimeUnit.SECONDS) && "result".equals(resultIntent.getAction()), "Activity-result sender delivery failed");
+                && !resultDelivery.await(300, TimeUnit.MILLISECONDS), "an Activity that isn't resumed got a result");
+        resumeRoot(activities, root.get(), token);
+        check(resultDelivery.await(5, TimeUnit.SECONDS) && "result".equals(resultIntent.getAction()), "a result didn't wait for its Activity");
+        resultDelivery = new CountDownLatch(1);
+        check((Integer) invoke(activity, "sendIntentSender", null, resultSender, null, 23, null, null, null, null, null) == 0
+                && resultDelivery.await(5, TimeUnit.SECONDS), "Activity-result sender delivery failed");
         PendingIntent activitySender = PendingIntent.getActivity(context, 8, new Intent("unresolved"), immutable);
         check(activitySender.isActivity(), "Activity sender type lost");
         try { activitySender.send(); throw new AssertionError("Unresolved Activity send succeeded"); }

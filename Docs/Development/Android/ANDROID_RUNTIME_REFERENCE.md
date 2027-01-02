@@ -914,7 +914,8 @@ and death cleanup. It retains the virtual device's interactive/power-save
 profile; wake locks do not change host suspend policy.
 
 Build and run the focused real-framework clients (`java` and `javac` from an
-installed JDK must be on `PATH`):
+installed JDK must be on `PATH`). No test suite runs them, so do it after a change to the `Framework*` classes.
+The first takes about 90 seconds and the interpreter 150, 60 of them waiting for a repeating alarm:
 
 ```bash
 python3 - <<'PY'
