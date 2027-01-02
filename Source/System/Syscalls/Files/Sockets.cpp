@@ -13,6 +13,7 @@
 #include "System/Core/DebugFlags.hpp"
 #include "System/Syscalls/Syscalls.hpp"
 #include "System/Syscalls/Files/FilesInternal.hpp"
+#include "System/Syscalls/Files/SocketAddress.hpp"
 #include "System/Syscalls/Files/SocketPolicy.hpp"
 #include "System/VFS/Nodes/HostNode.hpp"
 #include <sys/syscall.h>
@@ -103,9 +104,10 @@ static inline socklen_t marshal_sockaddr_in(Memory& mem, uint64_t guest_addr,
 // writes the sockaddr, and writes back the (possibly clamped) length.
 static inline void marshal_sockaddr_out(Memory& mem, uint64_t guest_addr,
                                         uint64_t guest_len_ptr,
-                                        const struct sockaddr_storage* ss,
+                                        struct sockaddr_storage* ss,
                                         socklen_t actual_len) {
     if (!guest_addr || !guest_len_ptr) return;
+    actual_len = guest_socket_address(ss, actual_len);
     socklen_t guest_len = static_cast<socklen_t>(mem.load<uint32_t>(guest_len_ptr));
     mem.write(guest_addr, ss, std::min(guest_len, actual_len));
     mem.store<uint32_t>(guest_len_ptr, actual_len);  // the full length: a caller with a short buffer learns of it
@@ -172,7 +174,9 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
             const std::string path = socket_path(ss, len);
             int r;
             // A pathname socket is a file: with BIFROST_ROOT it belongs in the root, like any other the guest creates.
-            if (!path.empty() && path[0] == '/' && Yggdrasil::sandbox_inside_root() && Yggdrasil::path_confined(AT_FDCWD, path)) {
+            if (is_app_abstract(ss, len)) {
+                r = bind_abstract(hfd, ss, len);
+            } else if (!path.empty() && Yggdrasil::path_confined(AT_FDCWD, path)) {
                 auto pd = Yggdrasil::open_parent(AT_FDCWD, path);
                 if (!pd.valid()) { ret_errno(); return 0; }
                 struct sockaddr_un rooted = {};
@@ -231,30 +235,9 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
                 }
                 fprintf(stderr, "\n");
             }
-            // A pathname socket that exists inside BIFROST_ROOT (e.g. Android's
-            // /dev/socket/logdw provided by a test harness) is reached through
-            // the confined parent directory. Otherwise the guest path stays a
-            // host path: guest libX11 connects to the host's /tmp/.X11-unix.
-            struct sockaddr_un rooted = {};
-            const auto* un = reinterpret_cast<const struct sockaddr_un*>(&ss);
-            if (ss.ss_family == AF_UNIX && un->sun_path[0] == '/' &&
-                yggdrasil::Yggdrasil::sandbox_inside_root()) {
-                const std::string guest(un->sun_path,
-                    strnlen(un->sun_path, len - offsetof(struct sockaddr_un, sun_path)));
-                auto pd = yggdrasil::Yggdrasil::open_parent(-1, guest);
-                struct stat st;
-                if (pd.valid() &&
-                    ::fstatat(pd.fd, pd.base.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 &&
-                    S_ISSOCK(st.st_mode)) {
-                    if (const socklen_t rooted_len = rooted_socket_address(pd, &rooted)) {
-                        int r = static_cast<int>(blocking_syscall(SYS_connect, hfd, reinterpret_cast<struct sockaddr*>(&rooted), rooted_len));
-                        if (r < 0) { ret_errno(); return 0; }
-                        ret_host(0);
-                        return 0;
-                    }
-                }
-            }
-            int r = static_cast<int>(blocking_syscall(SYS_connect, hfd, reinterpret_cast<struct sockaddr*>(&ss), len));
+            SocketDestination to;
+            if (int e = to.set(&ss, len)) { ret_err(e); return 0; }
+            int r = static_cast<int>(blocking_syscall(SYS_connect, hfd, to.get(), to.size()));
             if (sys_dbg().xtrace) {
                 fprintf(stderr, "[XCONN] gfd=%llu hfd=%d res=%d ", (unsigned long long)a0, hfd, r);
                 if (r == 0) {
@@ -291,6 +274,7 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
             if (a1 && a2) {
                 // Read guest addrlen, clamp to our result.
                 try {
+                    sslen = guest_socket_address(&ss, sslen);
                     socklen_t guest_len = static_cast<socklen_t>(mem_.load<uint32_t>(a2));
                     if (guest_len > sslen) guest_len = sslen;
                     mem_.write(a1, &ss, guest_len);
@@ -362,17 +346,16 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
             if (len) mem_.read(a1, buf.data(), len);
             // Marshal dest_addr from guest memory if present.
             struct sockaddr_storage dest_ss;
-            struct sockaddr* dest_ptr = nullptr;
-            if (a4) {
-                socklen_t addrlen = static_cast<socklen_t>(a5);
-                if (addrlen > sizeof(dest_ss)) addrlen = sizeof(dest_ss);
+            SocketDestination to;
+            if (a4 && a5) {
+                const socklen_t addrlen = static_cast<socklen_t>(a5);
+                if (addrlen > sizeof(dest_ss)) { ret_err(EINVAL); return 0; }
                 mem_.read(a4, &dest_ss, addrlen);
                 if (socket_egress_blocked(&dest_ss, addrlen)) { ret_err(ENETUNREACH); return 0; }
-                dest_ptr = reinterpret_cast<struct sockaddr*>(&dest_ss);
+                if (int e = to.set(&dest_ss, addrlen)) { ret_err(e); return 0; }
             }
             ssize_t r = blocking_syscall(SYS_sendto, hfd, buf.data(), len,
-                                 static_cast<int>(a3), dest_ptr,
-                                 static_cast<socklen_t>(a5));
+                                 static_cast<int>(a3), to.size() ? to.get() : nullptr, to.size());
             if (r < 0) { ret_errno(); return 0; }
             ret_host(static_cast<uint64_t>(r));
             return 0;
@@ -473,11 +456,14 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
             uint64_t msg_iovlen = mem_.load<uint64_t>(a1 + 24);
             uint64_t msg_control = mem_.load<uint64_t>(a1 + 32);
             uint64_t msg_controllen = mem_.load<uint64_t>(a1 + 40);
+            SocketDestination to;
             if (msg_name && msg_namelen) {
                 struct sockaddr_storage target;
-                socklen_t n = std::min<socklen_t>(msg_namelen, sizeof(target));
+                if (static_cast<int32_t>(msg_namelen) < 0) { ret_err(EINVAL); return 0; }
+                const socklen_t n = std::min<socklen_t>(msg_namelen, sizeof(target));  // as Linux (copy_msghdr_from_user)
                 mem_.read(msg_name, &target, n);
                 if (socket_egress_blocked(&target, n)) { ret_err(ENETUNREACH); return 0; }
+                if (int e = to.set(&target, n)) { ret_err(e); return 0; }
             }
             // Marshal iovec array: each entry is (void* base, size_t len).
             if (msg_iovlen > 1024) msg_iovlen = 1024;  // sanity cap
@@ -492,12 +478,6 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
                 iovs[i].iov_base = iov_bufs[i].data();
                 iovs[i].iov_len = len;
             }
-            // Marshal msg_name.
-            std::vector<uint8_t> name_buf;
-            if (msg_name && msg_namelen) {
-                name_buf.resize(msg_namelen);
-                mem_.read(msg_name, name_buf.data(), msg_namelen);
-            }
             // Marshal msg_control (cmsg buffer).
             // LP64 cmsghdr layouts match, but SCM_RIGHTS numbers belong to
             // the guest descriptor table and must be translated individually.
@@ -509,8 +489,8 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
             }
             struct msghdr host_msg;
             memset(&host_msg, 0, sizeof(host_msg));
-            host_msg.msg_name = name_buf.empty() ? nullptr : name_buf.data();
-            host_msg.msg_namelen = msg_namelen;
+            host_msg.msg_name = to.size() ? to.get() : nullptr;
+            host_msg.msg_namelen = to.size();
             host_msg.msg_iov = iovs.data();
             host_msg.msg_iovlen = msg_iovlen;
             host_msg.msg_control = ctrl_buf.empty() ? nullptr : ctrl_buf.data();
@@ -570,7 +550,7 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
                 iovs[i].iov_len = len;
             }
             std::vector<uint8_t> name_buf;
-            if (msg_name && msg_namelen) name_buf.resize(msg_namelen);
+            if (msg_name && msg_namelen) name_buf.resize(sizeof(struct sockaddr_storage));
             // Allocate a control buffer for the host to write cmsgs into.
             std::vector<uint8_t> ctrl_buf;
             if (msg_control && msg_controllen) {
@@ -580,7 +560,7 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
             struct msghdr host_msg;
             memset(&host_msg, 0, sizeof(host_msg));
             host_msg.msg_name = name_buf.empty() ? nullptr : name_buf.data();
-            host_msg.msg_namelen = msg_namelen;
+            host_msg.msg_namelen = static_cast<socklen_t>(name_buf.size());
             host_msg.msg_iov = iovs.data();
             host_msg.msg_iovlen = msg_iovlen;
             host_msg.msg_control = ctrl_buf.empty() ? nullptr : ctrl_buf.data();
@@ -670,7 +650,7 @@ int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num) {
             }
             // Write source address back.
             if (msg_name && msg_namelen) {
-                socklen_t actual = static_cast<socklen_t>(host_msg.msg_namelen);
+                socklen_t actual = guest_socket_address(name_buf.data(), static_cast<socklen_t>(host_msg.msg_namelen));
                 if (actual > msg_namelen) actual = msg_namelen;
                 if (actual > 0) mem_.write(msg_name, name_buf.data(), actual);
                 mem_.store<uint32_t>(a1 + 8, actual);

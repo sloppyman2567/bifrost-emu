@@ -163,6 +163,7 @@ public:
         set_data_top_byte_ignore(enabled);
         mem_.set_low_hints_reserved(enabled);
         if (!enabled) return;
+        yggdrasil::Yggdrasil::set_android_guest();
         vfs_.enable_android_properties();
         // Android FIRST_APPLICATION_UID, user 0. Host IDs (often system UID
         // 1000 on Android) must not select privileged framework code paths.

@@ -10,10 +10,30 @@ A guest whose executable lives inside the root starts with its working
 directory inside it, so its relative paths stay there too. An executable
 loaded from outside the root keeps the host working directory.
 
+`/proc` and `/dev` are not in the root. The emulator answers for most of `/proc` itself. What it leaves to the host is reached under a
+name without `..`, links to folders and other processes, and a link in `/dev/shm` can't lead out of `/dev`.
+
 It is a VFS path boundary inside the emulator. It is not an operating-system
 security boundary and does not create Linux mount, PID, user, or network
 namespaces. With `BIFROST_ROOT` unset, some guest paths intentionally pass
 through to the host filesystem.
+
+## What an Android app reaches
+
+An app has its own root, and beyond its files:
+
+- **Devices:** `null`, `zero`, `full`, `random`, `urandom`, `tty`, and the pseudo-terminals it made itself. Sound, pictures and
+  gamepads go through Bifrost.
+- **Sockets:** those in its root, and abstract names, which are kept apart from the desktop's. It can't connect to the desktop's message bus,
+  sound server or X server.
+- **Processes:** signals go to processes of the same app only.
+- **Host libraries:** OpenGL, EGL, Vulkan and Bifrost's own Android and sound functions. Calls to SDL, X11, ALSA and the like are refused.
+- **Network:** everything you reach, including other devices at home and programs on your PC that listen on localhost. `asgard config APP
+  network offline` leaves localhost only.
+
+A Linux program in a root still connects to the desktop's sockets and opens `/dev`, because it needs them for its windows and sound.
+
+`Scripts/Testing/test_guest_confinement.sh` tries to get out of a root in both ways, in the JIT and the interpreter.
 
 ## Guest trust
 

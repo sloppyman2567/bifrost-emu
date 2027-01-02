@@ -189,6 +189,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     }
     auto [lib_idx, ent_idx] = impl_->id_to_idx_[local_id];
     const auto& entry = impl_->libs_[lib_idx].entries[ent_idx];
+    if (entry.spec && !allowed_for_guest(entry.spec->lib)) return -ENOSYS;
     // The target whose buffer the call before this one, on this thread, gave new storage without contents (glBufferData with NULL).
     static thread_local uint32_t orphaned_target = 0;
     const uint32_t orphaned = std::exchange(

@@ -4,6 +4,12 @@
   lexical `..` cleanup. Preserve the secure host-path resolution used by open,
   stat, access, readlink and mutation paths; do not replace it with string-prefix
   checks or host realpath followed by an unprotected open.
+- A path below `/proc` or `/dev` is the host's: it goes through `contained_path` (HostPaths.cpp), which walks `..` and procfs's links to folders
+  itself, and a device through `open_device`, which no link leaves. `path_confined` is true for them too. Never open a guest's string with a raw
+  host call, not even one that starts with `/dev/`: `/dev/pts/../..` was a way out. `/proc/self/fd/N` names the guest's descriptor.
+- An Android guest (`Yggdrasil::android_guest`) gets the device nodes listed in `contained_path`, sockets in its root (`SocketAddress.hpp`), signals
+  to processes of its root (`may_signal`) and the thunk families in `allowed_for_guest`. A new feature that needs more goes through the host side of
+  Bifrost, not through a wider list. `Scripts/Testing/test_guest_confinement.sh` covers all of it.
 - `open_parent` strips trailing slashes (`ParentDir::trailing_slash` records it) and
   treats "/" as the root itself (base "."); a direct child of "/" has parent "/", never "".
   Where Linux says `x/` must be a directory the caller enforces it (unlink, rename: ENOTDIR;
@@ -126,7 +132,7 @@
 
 - Raw TCGETS/TCSETS use the 36-byte kernel termios layout, never host libc struct termios (which can be larger). Preserve guest buffer bounds on both real and synthetic TTY paths.
   TCGETS2/TCSETS2/TCSETSW2/TCSETSF2 (44-byte `termios2`) are answered the same way, synthetic terminal included: glibc 2.42+ implements `isatty`, `tcgetattr` and `tcsetattr` with them, so leaving them unhandled makes every terminal "not a tty" and breaks raw mode. `test_termios2` covers the ABI.
-  A guest creates and drives its own pty through the host's `/dev/ptmx` and `/dev/pts/*` (plain `HostNode` passthrough): the master's setup requests
+  A guest creates and drives its own pty through the host's `/dev/ptmx` and `/dev/pts/*` (plain `HostNode` passthrough; an Android guest sees its own ones only, `OwnTerminals`): the master's setup requests
   (TIOCGPTN, TIOCSPTLCK, TIOCGPTLCK, and TIOCGPTPEER, which returns a new descriptor and so lives in `HostNode::ioctl_thread`) and the tty controls
   (TIOCSWINSZ, TCFLSH, TCSBRK/TCSBRKP, TCXONC, TIOCOUTQ, TIOCPKT, TIOCEXCL/TIOCNXCL/TIOCGEXCL) are marshalled like TCGETS. TCFLSH, TCSBRK, TCXONC,
   TCSBRKP, TIOCSCTTY, TIOCNOTTY and the exclusive requests take a *value*: a zero argument is valid, never EFAULT. TIOCNOTTY is never forwarded

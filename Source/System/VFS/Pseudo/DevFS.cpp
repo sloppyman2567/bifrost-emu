@@ -33,10 +33,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <stdexcept>
 namespace arm64emu::yggdrasil {
+OwnTerminals& own_terminals() { static OwnTerminals terminals; return terminals; }
 // /dev directory listing. Only the entries we actually handle.
 static std::vector<DirNode::Entry> dev_entries() {
     return {
@@ -195,14 +197,10 @@ std::unique_ptr<Node> Yggdrasil::open_devfs(const std::string& path,
     if (path == "/dev/ptmx") {
         int fd = ::openat(AT_FDCWD, "/dev/ptmx", flags, mode);
         if (fd < 0) { *err_out = -errno; return nullptr; }
+        if (int number = 0; ::ioctl(fd, TIOCGPTN, &number) == 0) own_terminals().insert(number);
         return std::make_unique<HostNode>(fd, flags);
     }
-    // /dev/pts/N → pseudo-terminal slaves (passthrough)
-    if (path.rfind("/dev/pts/", 0) == 0) {
-        int fd = ::openat(AT_FDCWD, path.c_str(), flags, mode);
-        if (fd < 0) { *err_out = -errno; return nullptr; }
-        return std::make_unique<HostNode>(fd, flags);
-    }
+    // /dev/pts/N, its other side, is opened like any device (open_device in HostPaths.cpp).
     *err_out = 0;
     return nullptr;  // not a /dev path we handle
 }

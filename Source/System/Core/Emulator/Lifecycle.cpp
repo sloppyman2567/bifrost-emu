@@ -54,6 +54,7 @@ Emulator::Emulator(uint64_t guest_window_max) : mem_(true, guest_window_max),
         native_inflate_.on_exec_mapping(mem_, native_libc_, addr, size, fd, offset);
     });
     mem_.set_file_close_hook([this](int fd) { fds_.close_mapped_file(fd); });
+    yggdrasil::Yggdrasil::set_guest_descriptors(&fds_);
     Rlimit64 limit;
     (void)get_rlimit(RLIMIT_NOFILE, limit);  // the first use also tells fds_
     vfs_.set_guest_window(mem_.direct_window(), mem_.window_size());
@@ -67,6 +68,7 @@ Emulator::~Emulator() {
     frame_trace::end();
     set_guest_code({});
     mem_.set_file_close_hook({});  // fds_ goes before mem_
+    yggdrasil::Yggdrasil::set_guest_descriptors(nullptr);
     timers_.stop();  // its thread queues signals on the CPUs torn down below
     debugger_->shutdown();
     // Clear the active-emu pointer so host signal handlers don't

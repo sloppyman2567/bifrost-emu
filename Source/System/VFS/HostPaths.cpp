@@ -1,9 +1,11 @@
 // HostPaths.cpp — host passthrough + BIFROST_ROOT path remap.
 //
 // If BIFROST_ROOT is set in the environment, guest absolute paths
-// starting with "/" (except /proc and /dev which are virtual) are
-// remapped to "$BIFROST_ROOT/<path>". This lets the user sandbox guest
-// file I/O to a specific directory.
+// starting with "/" (except /proc and /dev) are remapped to
+// "$BIFROST_ROOT/<path>". This lets the user sandbox guest file I/O to a
+// specific directory. What the emulator doesn't serve itself below /proc and
+// /dev is the host's, under a name that can't lead anywhere else
+// (contained_path, open_device).
 //
 // If BIFROST_ROOT is not set, the path is passed through to the host
 // openat() unchanged.
@@ -14,6 +16,8 @@
 #include "System/VFS/Nodes/InterfaceIoctls.hpp"
 #include "System/Memory/Memory.hpp"
 #include "System/Loader/RootfsDiscovery.hpp"
+#include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -21,6 +25,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <mutex>
+#include <string_view>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -37,6 +42,7 @@ namespace arm64emu::yggdrasil {
 static std::string sandbox_root_str();
 static bool have_openat2();
 static bool dirfd_confined(int host_dirfd);
+static std::string contained_path(const std::string& root, const std::string& guest_path);
 static int readonly_open(int host_dirfd, const std::string& path, int flags);
 // ── Sandboxed open (openat2 RESOLVE_IN_ROOT) ──────────────────────────
 // The lexical `..` normalization in map_guest_path stops "../.." walks,
@@ -126,14 +132,23 @@ static std::string sandbox_root_canonical() {
     }
     return cached_canon;
 }
+// Android apps don't talk to the X server, so for them this is a path like any other.
+static std::atomic<bool> g_android_guest{false};
+void Yggdrasil::set_android_guest() { g_android_guest.store(true, std::memory_order_relaxed); }
+bool Yggdrasil::android_guest() { return g_android_guest.load(std::memory_order_relaxed); }
+static bool is_xauthority(const std::string& guest_path) {
+    const char* xauth = getenv("XAUTHORITY");
+    return xauth && xauth[0] == '/' && guest_path == xauth && !Yggdrasil::android_guest();
+}
 // True when `guest_path` is subject to sandbox confinement under `root`:
 // the path is absolute and not one of the passthrough carve-outs (/proc,
 // /dev except /dev/socket, exact-$XAUTHORITY). Must stay in sync with
 // map_guest_path below.
 // Takes the root explicitly so callers snapshot getenv() once.
 static bool uses_sandbox(const std::string& root,
-                         const std::string& guest_path) {
+                         const std::string& requested) {
     if (root.empty()) return false;
+    const std::string guest_path = contained_path(root, requested);
     if (guest_path.empty() || guest_path[0] != '/') return false;
     auto is_under = [](const std::string& p, const char* base) {
         size_t n = std::strlen(base);
@@ -145,9 +160,7 @@ static bool uses_sandbox(const std::string& root,
     // they belong to the guest root, unlike host /dev devices.
     if (is_under(guest_path, "/dev") && !is_under(guest_path, "/dev/socket"))
         return false;
-    const char* xauth = getenv("XAUTHORITY");
-    if (xauth && xauth[0] == '/' && guest_path == xauth) return false;
-    return true;
+    return !is_xauthority(guest_path);
 }
 #ifdef SYS_openat2
 // openat's arguments as an openat2 request below a directory. openat ignores unknown flags, a mode without a file to
@@ -277,17 +290,120 @@ static std::string lexical_normalize(const std::string& guest_path) {
     }
     return norm;
 }
+static const FdTable* g_guest_descriptors = nullptr;
+void Yggdrasil::set_guest_descriptors(const FdTable* fds) { g_guest_descriptors = fds; }
+// A guest path below /proc or /dev is the host's own, so the name must not lead out again: this is the same path without ".." and
+// without procfs's links to a folder (root, cwd, a descriptor), as Linux walks them. It can end up anywhere in the guest's tree.
+// Empty where the guest has no such file. Any other path comes back as it is.
+static std::string contained_path(const std::string& root, const std::string& guest_path) {
+    if (root.empty() || (guest_path.compare(0, 5, "/proc") != 0 && guest_path.compare(0, 4, "/dev") != 0)) return guest_path;
+    std::vector<std::string> at;
+    const auto enter = [&at](const std::string& path) {
+        at.clear();
+        for (size_t i = 0, j; i < path.size(); i = j + 1) {
+            j = std::min(path.find('/', i), path.size());
+            if (j > i) at.push_back(path.substr(i, j - i));
+        }
+    };
+    for (size_t i = 0, j; i < guest_path.size(); i = j + 1) {
+        j = std::min(guest_path.find('/', i), guest_path.size());
+        const std::string name = guest_path.substr(i, j - i);
+        const bool last = guest_path.find_first_not_of('/', j) == std::string::npos;
+        if (name.empty() || name == ".") continue;
+        if (name == "..") { if (!at.empty()) at.pop_back(); continue; }
+        at.push_back(name);
+        if (at[0] == "dev" && at.size() == 2) {
+            static constexpr std::string_view kStandard[] = {"stdin", "stdout", "stderr"};
+            const auto standard = std::find(std::begin(kStandard), std::end(kStandard), name);
+            if (name == "fd") enter("/proc/self/fd");
+            else if (standard != std::end(kStandard)) enter("/proc/self/fd/" + std::to_string(standard - std::begin(kStandard)));
+        }
+        // /proc/self, /proc/thread-self and /proc/self/task/<tid> hold the same files.
+        const size_t files = at.size() < 3 || at[0] != "proc" || (at[1] != "self" && at[1] != "thread-self") ? 0
+                             : at.size() > 4 && at[2] == "task" ? 4 : 2;
+        if (!files || at.size() <= files) continue;
+        if (at[files] == "mem") return {};
+        if (at[files] == "root") { at.clear(); continue; }
+        if (at[files] == "cwd") {
+            char cwd[PATH_MAX];
+            if (!::getcwd(cwd, sizeof(cwd)) || !Yggdrasil::path_inside_root(cwd)) return {};
+            enter(Yggdrasil::guest_view_of_host_path(cwd));
+        } else if (at[files] == "fd" && at.size() == files + 2) {
+            // The number is the guest's.
+            const std::string& number = at.back();
+            if (number.size() > 9 || number.find_first_not_of("0123456789") != std::string::npos) return {};
+            const auto node = g_guest_descriptors ? g_guest_descriptors->get(std::stoi(number)) : nullptr;
+            if (!node || node->host_fd() < 0) return {};
+            if (last) return Yggdrasil::proc_fd_path(node->host_fd());
+            char folder[PATH_MAX];
+            const ssize_t size = ::readlink(Yggdrasil::proc_fd_path(node->host_fd()).c_str(), folder, sizeof(folder) - 1);
+            if (size <= 0) return {};
+            folder[size] = 0;
+            const std::string host = folder;
+            if (Yggdrasil::path_inside_root(folder)) enter(Yggdrasil::guest_view_of_host_path(host));
+            else if (host == "/dev" || host.compare(0, 5, "/dev/") == 0) enter(host);
+            else return {};
+        }
+    }
+    // An app reaches the PC's hardware through Bifrost alone. Any other device node, such as uinput, which types on the
+    // desktop, a camera or another program's shared memory, is not there for it.
+    if (Yggdrasil::android_guest() && at.size() > 1 && at[0] == "dev") {
+        static constexpr std::string_view kDevices[] = {"null", "zero", "full", "random", "urandom", "tty", "ptmx", "pts", "socket"};
+        if (std::find(std::begin(kDevices), std::end(kDevices), at[1]) == std::end(kDevices)) return {};
+        if (at[1] == "pts" && at.size() > 2) {
+            const bool number = at[2].size() < 5 && at[2].find_first_not_of("0123456789") == std::string::npos;
+            if (!number || !own_terminals().contains(std::stoi(at[2]))) return {};
+        }
+    }
+    std::string path;
+    for (const std::string& name : at) path += "/" + name;
+    return path.empty() ? "/" : path;
+}
+// Opens a host path below /dev. Anyone may put a link into /dev/shm, so the lookup stays below /dev.
+static int open_device(const std::string& path, int flags, mode_t mode) {
+#ifdef SYS_openat2
+    static const int dev = ::open("/dev", O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (dev >= 0 && have_openat2()) {
+        struct open_how how = rooted_open_how(flags, mode);
+        how.resolve = RESOLVE_BENEATH;
+        const int fd = open_in_root(dev, path.size() > 5 ? path.c_str() + 5 : ".", how);
+        if (fd < 0 && errno == EXDEV) errno = ENOENT;
+        return fd;
+    }
+#endif
+    return ::openat(AT_FDCWD, path.c_str(), flags, mode);
+}
+static int open_passthrough(const std::string& root, const std::string& host_path, int flags, mode_t mode) {
+    const bool device = host_path == "/dev" || host_path.compare(0, 5, "/dev/") == 0;
+    return !root.empty() && device ? open_device(host_path, flags, mode) : ::openat(AT_FDCWD, host_path.c_str(), flags, mode);
+}
+// A name below a descriptor of a folder in /dev or /proc, as an absolute path; empty for any other.
+static std::string anchored_path(int host_dirfd, const std::string& relative) {
+    if (host_dirfd < 0 || relative.empty() || relative[0] == '/' || sandbox_root_str().empty()) return {};
+    char folder[PATH_MAX];
+    const ssize_t size = ::readlink(Yggdrasil::proc_fd_path(host_dirfd).c_str(), folder, sizeof(folder) - 1);
+    if (size <= 0) return {};
+    folder[size] = 0;
+    std::string host = folder;
+    if (Yggdrasil::path_inside_root(folder)) return {};
+    for (const char* base : {"/dev", "/proc"})
+        if (const size_t n = std::strlen(base); host.compare(0, n, base) == 0 && (host.size() == n || host[n] == '/'))
+            return host + "/" + relative;
+    return {};
+}
 // Helper: remap a guest path to a host path using BIFROST_ROOT.
 // `root_override` ("" = read env): lets callers that already snapshotted
 // the root pass it explicitly so map and open can't disagree under a
 // concurrent host setenv (which in practice never happens — guest setenv
 // is invisible and the suite sets up-front — but the plumbing is free).
-std::string map_guest_path(const std::string& guest_path,
+std::string map_guest_path(const std::string& requested,
                            const char* root_override = nullptr) {
     const char* bifrost_root =
         root_override ? root_override : getenv("BIFROST_ROOT");
-    if (!bifrost_root || !bifrost_root[0]) return guest_path;
-    if (guest_path.empty() || guest_path[0] != '/') return guest_path;
+    if (!bifrost_root || !bifrost_root[0]) return requested;
+    if (requested.empty() || requested[0] != '/') return requested;
+    const std::string guest_path = contained_path(bifrost_root, requested);
+    if (guest_path.empty()) return guest_path;
     // Virtual filesystems are not remapped. Match on a path boundary so
     // "/procedure" and "/device" are NOT mistaken for /proc and /dev
     // (a substr prefix test used to let those bypass the sandbox).
@@ -302,9 +418,7 @@ std::string map_guest_path(const std::string& guest_path,
     // emulator's own memory. "" turns into ENOENT naturally downstream
     // (openat("") fails), so no call-site changes are needed. /proc/self/*
     // otherwise keeps host passthrough (compat: task/fd/mountinfo).
-    if (is_numeric_proc_pid(guest_path) || guest_path == "/proc/self/mem" ||
-        guest_path.compare(0, 15, "/proc/self/mem/") == 0)
-        return std::string();
+    if (is_numeric_proc_pid(guest_path)) return std::string();
     if (is_under(guest_path, "/proc")) return guest_path;
     // Keep in sync with uses_sandbox(): /dev/socket maps into the root.
     if (is_under(guest_path, "/dev") && !is_under(guest_path, "/dev/socket"))
@@ -314,8 +428,7 @@ std::string map_guest_path(const std::string& guest_path,
     // unchanged — it lives in the host session dir (e.g. /run/user/...),
     // outside the BIFROST_ROOT sandbox. Without this, xcb connects to the
     // X socket but the server rejects it with "Authorization required".
-    const char* xauth = getenv("XAUTHORITY");
-    if (xauth && xauth[0] == '/' && guest_path == xauth) return guest_path;
+    if (is_xauthority(guest_path)) return guest_path;
     std::string root(bifrost_root);
     while (root.size() > 1 && root.back() == '/') root.pop_back();
     return root + lexical_normalize(guest_path);  // empty for "/" (or all-"." paths)
@@ -414,7 +527,7 @@ int Yggdrasil::open_host_fd(const std::string& guest_path, int flags,
     if (confine) {
         fd = open_rooted(root, host_path, flags, mode);
     } else {
-        fd = ::openat(AT_FDCWD, host_path.c_str(), flags, mode);
+        fd = open_passthrough(root, host_path, flags, mode);
     }
     // on x86_64 hosts (the kernel rejects it). But on real AArch64 Linux,
     // O_DIRECT is silently ignored for directories. BusyBox's `ls` opens
@@ -426,7 +539,7 @@ int Yggdrasil::open_host_fd(const std::string& guest_path, int flags,
         if (confine) {
             fd = open_rooted(root, host_path, flags & ~O_DIRECT, mode);
         } else {
-            fd = ::openat(AT_FDCWD, host_path.c_str(), flags & ~O_DIRECT, mode);
+            fd = open_passthrough(root, host_path, flags & ~O_DIRECT, mode);
         }
     }
     return fd;
@@ -439,6 +552,8 @@ int Yggdrasil::open_host_at(int host_dirfd, const std::string& relpath,
     // Include AT_FDCWD once chdir has moved inside the root. Outside-root
     // cwd retains the existing host-relative game-asset behavior.
     if (host_dirfd == AT_FDCWD) return open_host_fd(relpath, flags, mode);
+    if (const std::string path = anchored_path(host_dirfd, relpath); !path.empty()) return open_host_fd(path, flags, mode);
+    if (android_guest() && !dirfd_confined(host_dirfd)) { errno = ENOENT; return -1; }  // a folder outside the app's root
     if (int e = readonly_open(host_dirfd, relpath, flags)) { errno = e; return -1; }
     if (dirfd_confined(host_dirfd) && have_openat2()) {
 #ifdef SYS_openat2
@@ -508,6 +623,7 @@ static Yggdrasil::ParentDir open_parent_stripped(int host_dirfd, const std::stri
     using ParentDir = Yggdrasil::ParentDir;
     ParentDir pd;
     if (guest_path.empty()) { errno = ENOENT; return pd; }
+    if (const std::string path = anchored_path(host_dirfd, guest_path); !path.empty()) return open_parent_stripped(AT_FDCWD, path);
     std::string root = sandbox_root_str();
     std::string dir, base;
     bool confine = false;
@@ -569,6 +685,13 @@ static Yggdrasil::ParentDir open_parent_stripped(int host_dirfd, const std::stri
             pd.base = base;
             return pd;
         }
+        if (!root.empty()) {  // below /dev or /proc
+            pd.fd = open_passthrough(root, parent, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+            if (pd.fd < 0) return ParentDir();  // errno set
+            pd.owned = true;
+            pd.base = base;
+            return pd;
+        }
         // No sandbox: plain parent open (identical to before), except "/" itself.
         if (host_path == "/") {
             int rootdir = ::open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -581,6 +704,7 @@ static Yggdrasil::ParentDir open_parent_stripped(int host_dirfd, const std::stri
         dir = parent;
     } else {
         // Relative path: split guest-side, resolve parent under dirfd.
+        if (Yggdrasil::android_guest() && !dirfd_confined(host_dirfd)) { errno = ENOENT; return pd; }
         size_t slash = guest_path.rfind('/');
         std::string reldir = (slash == std::string::npos)
                                  ? std::string()
@@ -634,8 +758,10 @@ static Yggdrasil::ParentDir open_parent_stripped(int host_dirfd, const std::stri
 }
 bool Yggdrasil::path_confined(int host_dirfd, const std::string& guest_path) {
     if (guest_path.empty()) return false;
-    if (guest_path[0] == '/') return uses_sandbox(sandbox_root_str(), guest_path);
-    return dirfd_confined(host_dirfd);
+    const std::string root = sandbox_root_str();
+    if (root.empty()) return false;
+    if (guest_path[0] == '/') return !is_xauthority(guest_path);
+    return android_guest() || dirfd_confined(host_dirfd) || !anchored_path(host_dirfd, guest_path).empty();
 }
 // Resolves the whole path (intermediate and, when following, trailing
 // symlinks) inside the root with the same policy as open(), so a symlink
@@ -747,6 +873,17 @@ bool Yggdrasil::sandbox_inside_root() {
 }
 std::string Yggdrasil::sandbox_root_path() {
     return sandbox_root_canonical();
+}
+bool Yggdrasil::runs_in_this_root(int id) {
+    const std::string process = "/proc/" + std::to_string(id);
+    struct stat own, other;
+    char cwd[PATH_MAX];
+    if (::stat("/proc/self/exe", &own) != 0 || ::stat((process + "/exe").c_str(), &other) != 0) return false;
+    if (own.st_ino != other.st_ino || own.st_dev != other.st_dev) return false;
+    const ssize_t size = ::readlink((process + "/cwd").c_str(), cwd, sizeof(cwd) - 1);
+    if (size <= 0) return false;
+    cwd[size] = 0;
+    return path_inside_root(cwd);
 }
 bool Yggdrasil::path_inside_root(const char* path) {
     if (!path || !path[0]) return false;

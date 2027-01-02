@@ -39,6 +39,7 @@ static bool fcntl_owner_exists(Emulator& emu, int32_t who) {
     const auto ids = emu.vfs().process_ids();
     const int p = who < 0 ? -who : who;
     if (p == ids.pid || p == static_cast<int>(::getpid()) || (who < 0 && p == ids.pgid)) return true;
+    if (Yggdrasil::android_guest() && (who < 0 || !may_signal(emu, who))) return false;
     return ::kill(who, 0) == 0 || errno == EPERM;
 }
 // Linux's checks of a readv/writev vector (import_iovec): 0 or an errno.

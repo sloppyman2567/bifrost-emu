@@ -16,6 +16,7 @@ int64_t DisplayThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
     }
     auto [lib_idx, ent_idx] = impl_->id_to_idx_[local_id];
     const auto& entry = impl_->libs_[lib_idx].entries[ent_idx];
+    if (entry.spec && !allowed_for_guest(entry.spec->lib)) return -ENOSYS;
     // A host fault in the driver or libc during this call names it
     // (`thunk=` in the fault report). The registered entry outlives the call.
     host_call::Scope thunk_scope(entry.spec ? entry.spec->name : entry.name.c_str());

@@ -132,6 +132,11 @@ static std::string bt_sym(Emulator& emu, uint64_t addr) {
              (unsigned long long)(addr - obj->base_addr));
     return std::string(buf);
 }
+bool may_signal(Emulator& emu, int id) {
+    // A child that ended can be signalled until its parent has waited for it.
+    return !yggdrasil::Yggdrasil::android_guest() || emu.debugger().is_guest_process(id) || emu.is_linux_guest_child(id) ||
+           yggdrasil::Yggdrasil::runs_in_this_root(id);
+}
 int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
     uint64_t a0 = cpu.regs[0], a1 = cpu.regs[1], a2 = cpu.regs[2];
     uint64_t a3 = cpu.regs[3], a4 = cpu.regs[4], a5 = cpu.regs[5];
@@ -912,7 +917,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
             // Any thread of this process. Linux also tells a tracer about other processes.
             const int tid = static_cast<int>(a0);
             const auto other = tid && tid != cpu.tid ? emu.find_cpu_by_tid(tid) : nullptr;
-            if (tid && tid != cpu.tid && !other) { ret_err(::kill(tid, 0) < 0 && errno == ESRCH ? ESRCH : EPERM); return 0; }
+            if (tid && tid != cpu.tid && !other) { ret_err(!may_signal(emu, tid) || (::kill(tid, 0) < 0 && errno == ESRCH) ? ESRCH : EPERM); return 0; }
             const CPU& of = other ? *other : cpu;
             if (a1 != 0) {
                 try { mem_.store<uint64_t>(a1, of.robust_list_head); }
@@ -940,6 +945,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                 if (own_process && !any_process) { ret_err(ESRCH); return 0; }
                 // A thread of another process: the ids are the kernel's, and it sends the signal there (host_linux_signal_handler).
                 if (tid == 1 || tgid == 1) { ret_err(EPERM); return 0; }  // the host's init, as kill()
+                if (!may_signal(emu, tid)) { ret_err(ESRCH); return 0; }
                 const long r = any_process ? ::syscall(SYS_tkill, tid, sig) : ::syscall(SYS_tgkill, tgid, tid, sig);
                 if (r < 0) ret_errno(); else ret_host(0);
                 return 0;
@@ -990,6 +996,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                 // Scripts poll `kill -0 $pid` to wait for a process to exit.
                 const int me = emu.vfs().process_ids().pid;
                 if (pid == me || pid == 0 || pid < 0 || pid == static_cast<int>(::getpid())) { ret_host(0); return 0; }
+                if (!may_signal(emu, pid)) { ret_err(ESRCH); return 0; }
                 if (::kill(pid, 0) < 0) { ret_errno(); return 0; }
                 ret_host(0);
                 return 0;
@@ -1016,6 +1023,7 @@ int64_t syscall_threads(Emulator& emu, CPU& cpu, uint64_t num) {
                 // host signal handler. This makes kill(child_pid, sig)
                 // work for inter-process signaling between forked
                 // children.
+                if (!may_signal(emu, pid)) { ret_err(ESRCH); return 0; }
                 int r = ::kill(pid, sig);
                 if (r < 0) {
                     ret_errno();  // ESRCH, or EPERM for a process that is not ours

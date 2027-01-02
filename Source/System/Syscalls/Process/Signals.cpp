@@ -86,6 +86,7 @@ int64_t syscall_signals(Emulator& emu, CPU& cpu, uint64_t num) {
             if (!own) {
                 if (pid <= 0) { ret_err(ESRCH); return 0; }
                 if (pid == 1) { ret_err(EPERM); return 0; }  // the host's init, as kill()
+                if (!may_signal(emu, pid)) { ret_err(ESRCH); return 0; }
                 // Another (forked) process: the host kernel queues it there.
                 if (::syscall(SYS_rt_sigqueueinfo, pid, sig, raw) < 0) { ret_errno(); return 0; }
                 ret_host(0);
@@ -111,6 +112,7 @@ int64_t syscall_signals(Emulator& emu, CPU& cpu, uint64_t num) {
             const int self = emu.vfs().process_ids().pid;
             if (tgid != self && tgid != static_cast<int>(::getpid())) {
                 if (tgid == 1) { ret_err(EPERM); return 0; }
+                if (!may_signal(emu, tid)) { ret_err(ESRCH); return 0; }
                 if (::syscall(SYS_rt_tgsigqueueinfo, tgid, tid, sig, raw) < 0) { ret_errno(); return 0; }
                 ret_host(0);
                 return 0;

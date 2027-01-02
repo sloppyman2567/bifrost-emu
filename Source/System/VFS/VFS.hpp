@@ -71,6 +71,18 @@ struct BinderDomain;
 // thread. Change the count here only; never per-file.
 inline constexpr int kGuestCpuCount = 8;
 // ── Yggdrasil: path → Node resolver ───────────────────────────────────
+// The pseudo-terminals this guest made, by number; a fork's child knows its parent's. The others in /dev/pts are the user's, and an
+// Android app must not read what is typed there. Linux allows 4,096 by default.
+class OwnTerminals {
+public:
+    void insert(int number) { if (fits(number)) bits_[number / 64].fetch_or(1ull << number % 64, std::memory_order_relaxed); }
+    bool contains(int number) const { return fits(number) && bits_[number / 64].load(std::memory_order_relaxed) >> number % 64 & 1; }
+private:
+    static bool fits(int number) { return number >= 0 && number < 4096; }
+    std::atomic<uint64_t> bits_[64]{};
+};
+OwnTerminals& own_terminals();
+class FdTable;
 class Yggdrasil {
 public:
     Yggdrasil();
@@ -175,9 +187,16 @@ public:
     };
     static ParentDir open_parent(int host_dirfd,
                                  const std::string& guest_path);
+    // The guest is an Android app: no device nodes, sockets or processes of the host but those Bifrost means it to have.
+    static void set_android_guest();
+    static bool android_guest();
+    // The table that /proc/self/fd/N names; null while there is none.
+    static void set_guest_descriptors(const FdTable* fds);
+    // True for a process or thread that Bifrost runs in this same root.
+    static bool runs_in_this_root(int id);
     // True when BIFROST_ROOT confinement applies to (host_dirfd,
-    // guest_path): an absolute sandboxed path, or a relative path under a
-    // dirfd/cwd inside the root. Metadata and attribute syscalls then use
+    // guest_path): any absolute path, or a relative path under a
+    // dirfd/cwd inside the root, /dev or /proc. Metadata and attribute syscalls then use
     // open_confined_path; otherwise they keep their direct host call.
     static bool path_confined(int host_dirfd, const std::string& guest_path);
     // O_PATH|O_CLOEXEC fd for a confined path, resolved with

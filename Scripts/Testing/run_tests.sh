@@ -588,6 +588,8 @@ UNIT_TESTS=(
     # File owners, and the folders with every app's data, as an Android app sees them.
     "test_android_owners|Scripts/Testing/test_android_owners.sh||20|test_android_owners: ALL PASS|HOST_JIT"
     "test_android_owners_no_jit|Scripts/Testing/test_android_owners.sh|--no-jit|20|test_android_owners: ALL PASS|HOST_JIT"
+    "test_guest_confinement|Scripts/Testing/test_guest_confinement.sh||30|test_guest_confinement: ALL PASS|HOST_JIT"
+    "test_guest_confinement_no_jit|Scripts/Testing/test_guest_confinement.sh|--no-jit|30|test_guest_confinement: ALL PASS|HOST_JIT"
     # SIOCGIFCONF lists the network interfaces (ifconfig).
     "test_interface_list|Tests/Unit/test_interface_list.elf||10|test_interface_list: ALL PASS"
     # Locks shared between processes, owners that end while they hold one, and thread ids and signals across processes.

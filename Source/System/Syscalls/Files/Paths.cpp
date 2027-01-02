@@ -464,6 +464,15 @@ int64_t syscall_fs_paths(Emulator& emu, CPU& cpu, uint64_t num) {
                     ret_host(count);
                     return 0;
                 }
+                if (const std::string link = vfs_.canonical_proc_path(proc_path); link == "/proc/self/cwd" || link == "/proc/self/root") {
+                    const std::string target = link == "/proc/self/cwd" ? vfs_.get_cwd() : "/";
+                    const size_t count = std::min<size_t>(a3, target.size());
+                    if (a3 == 0) { ret_err(EINVAL); return 0; }
+                    try { mem_.write(a2, target.data(), count); }
+                    catch (...) { ret_err(EFAULT); return 0; }
+                    ret_host(count);
+                    return 0;
+                }
                 if (const std::string link = vfs_.canonical_proc_path(proc_path); is_proc_exe_path(link)) {
                     if (a3 == 0) { ret_err(EINVAL); return 0; }
                     std::string program = elf_path_;

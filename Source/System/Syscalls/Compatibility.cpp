@@ -42,6 +42,7 @@
 #include "System/Core/CPU.hpp"
 #include "System/Syscalls/Syscalls.hpp"
 #include "System/Syscalls/Files/FilesInternal.hpp"
+#include "System/Syscalls/Files/SocketAddress.hpp"
 #include "System/Syscalls/Files/SocketPolicy.hpp"
 #include "System/VFS/Nodes/HostNode.hpp"
 #include "System/VFS/VFS.hpp"
@@ -603,16 +604,14 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
                     iovs_per[i][j].iov_base = bufs_per[i][j].data();
                     iovs_per[i][j].iov_len = len;
                 }
-                if (msg_name && msg_namelen) {
-                    name_per[i].resize(msg_namelen);
-                }
+                if (msg_name && msg_namelen) name_per[i].resize(sizeof(struct sockaddr_storage));
                 if (msg_control && msg_controllen) {
                     if (msg_controllen > 4096) msg_controllen = 4096;
                     ctrl_per[i].resize(msg_controllen);
                 }
                 memset(&mmsg[i].msg_hdr, 0, sizeof(struct msghdr));
                 mmsg[i].msg_hdr.msg_name = name_per[i].empty() ? nullptr : name_per[i].data();
-                mmsg[i].msg_hdr.msg_namelen = msg_namelen;
+                mmsg[i].msg_hdr.msg_namelen = static_cast<socklen_t>(name_per[i].size());
                 mmsg[i].msg_hdr.msg_iov = iovs_per[i].data();
                 mmsg[i].msg_hdr.msg_iovlen = msg_iovlen;
                 mmsg[i].msg_hdr.msg_control = ctrl_per[i].empty() ? nullptr : ctrl_per[i].data();
@@ -644,7 +643,7 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
                 }
                 // Write msg_name back.
                 uint32_t orig_namelen = mem_.load<uint32_t>(entry + 8);
-                socklen_t actual_name = static_cast<socklen_t>(mmsg[i].msg_hdr.msg_namelen);
+                socklen_t actual_name = guest_socket_address(name_per[i].data(), static_cast<socklen_t>(mmsg[i].msg_hdr.msg_namelen));
                 if (actual_name > orig_namelen) actual_name = orig_namelen;
                 uint64_t msg_name = mem_.load<uint64_t>(entry);
                 if (msg_name && actual_name > 0) {
@@ -675,7 +674,8 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
             auto node = emu.fds().get(static_cast<int>(a0));
             int hfd = node ? node->host_fd() : -1;
             if (hfd < 0) { ret_err(EBADF); return 0; }
-            // Offline policy: like Linux, the messages before the first refused one are still sent.
+            // An address that is refused: like Linux, the messages before it are still sent.
+            std::vector<SocketDestination> to(vlen);
             for (int i = 0; i < vlen; i++) {
                 uint64_t entry = a1 + static_cast<uint64_t>(i) * 64;
                 uint64_t msg_name = mem_.load<uint64_t>(entry);
@@ -684,20 +684,18 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
                 struct sockaddr_storage target;
                 socklen_t n = std::min<socklen_t>(msg_namelen, sizeof(target));
                 mem_.read(msg_name, &target, n);
-                if (!socket_egress_blocked(&target, n)) continue;
-                if (i == 0) { ret_err(ENETUNREACH); return 0; }
+                const int error = socket_egress_blocked(&target, n) ? ENETUNREACH : to[i].set(&target, n);
+                if (!error) continue;
+                if (i == 0) { ret_err(error); return 0; }
                 vlen = i;
                 break;
             }
             std::vector<struct mmsghdr> mmsg(vlen);
             std::vector<std::vector<iovec>> iovs_per(vlen);
             std::vector<std::vector<std::vector<uint8_t>>> bufs_per(vlen);
-            std::vector<std::vector<uint8_t>> name_per(vlen);
             std::vector<std::vector<uint8_t>> ctrl_per(vlen);
             for (int i = 0; i < vlen; i++) {
                 uint64_t entry = a1 + static_cast<uint64_t>(i) * 64;
-                uint64_t msg_name = mem_.load<uint64_t>(entry);
-                uint32_t msg_namelen = mem_.load<uint32_t>(entry + 8);
                 uint64_t msg_iov = mem_.load<uint64_t>(entry + 16);
                 uint64_t msg_iovlen = mem_.load<uint64_t>(entry + 24);
                 uint64_t msg_control = mem_.load<uint64_t>(entry + 32);
@@ -714,18 +712,14 @@ int64_t syscall_compatibility(Emulator& emu, CPU& cpu, uint64_t num) {
                     iovs_per[i][j].iov_base = bufs_per[i][j].data();
                     iovs_per[i][j].iov_len = len;
                 }
-                if (msg_name && msg_namelen) {
-                    name_per[i].resize(msg_namelen);
-                    mem_.read(msg_name, name_per[i].data(), msg_namelen);
-                }
                 if (msg_control && msg_controllen) {
                     if (msg_controllen > 4096) msg_controllen = 4096;
                     ctrl_per[i].resize(msg_controllen);
                     mem_.read(msg_control, ctrl_per[i].data(), msg_controllen);
                 }
                 memset(&mmsg[i].msg_hdr, 0, sizeof(struct msghdr));
-                mmsg[i].msg_hdr.msg_name = name_per[i].empty() ? nullptr : name_per[i].data();
-                mmsg[i].msg_hdr.msg_namelen = msg_namelen;
+                mmsg[i].msg_hdr.msg_name = to[i].size() ? to[i].get() : nullptr;
+                mmsg[i].msg_hdr.msg_namelen = to[i].size();
                 mmsg[i].msg_hdr.msg_iov = iovs_per[i].data();
                 mmsg[i].msg_hdr.msg_iovlen = msg_iovlen;
                 mmsg[i].msg_hdr.msg_control = ctrl_per[i].empty() ? nullptr : ctrl_per[i].data();

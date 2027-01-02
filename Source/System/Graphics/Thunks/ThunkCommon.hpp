@@ -26,6 +26,8 @@
 #include "SymbolIds.hpp"
 #include "System/Core/CPU.hpp"
 #include "System/Memory/Memory.hpp"
+#include "System/VFS/VFS.hpp"
+#include "Generated/ThunkTable.hpp"
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -41,6 +43,13 @@ namespace trampoline_enc {
     }
     constexpr uint32_t SVC_0 = 0xD4000001u;
     constexpr uint32_t RET   = 0xD65F03C0u;  // ret (return to x30 / LR)
+}
+// An Android app draws through EGL, OpenGL ES and Vulkan. It has no use for the desktop's own libraries, and SDL alone could open any
+// file or web page for it.
+inline bool allowed_for_guest(thunk::LibFamily library) {
+    using thunk::LibFamily;
+    return !yggdrasil::Yggdrasil::android_guest() || library == LibFamily::GL || library == LibFamily::GLES || library == LibFamily::EGL ||
+           library == LibFamily::VK || library == LibFamily::ANDROID;
 }
 // Common registry entry. All three thunks use this same shape.
 struct ThunkSymbolEntry {

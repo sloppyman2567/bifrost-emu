@@ -67,6 +67,8 @@ bool syscall_vdso_clock(Emulator& emu, CPU& cpu, uint64_t num);
 // prints top-N with per-second rates. Defined in Syscalls.cpp.
 void dump_syscall_histogram(double dt);
 // ── Further Linux syscall families (dispatched after syscall_ioctls) ───
+// False where a signal from this guest must not go to process or thread `id`: an Android app reaches its own processes only.
+bool may_signal(Emulator& emu, int id);
 int64_t syscall_signals(Emulator& emu, CPU& cpu, uint64_t num);  // Process/Signals.cpp: sigaction/sigreturn/...
 int64_t syscall_event_io(Emulator& emu, CPU& cpu, uint64_t num); // Files/EventIO.cpp: epoll/eventfd/timerfd/poll/inotify
 int64_t syscall_sockets(Emulator& emu, CPU& cpu, uint64_t num);  // Files/Sockets.cpp: socket/connect/sendmsg/...

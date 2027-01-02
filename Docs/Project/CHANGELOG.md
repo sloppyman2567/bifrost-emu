@@ -61,6 +61,8 @@ Thank you again to **frostlinuxdev**, who makes the Nadare launcher. These are t
 - **A game no longer turns blue after a key press.** Android tinted the whole picture to show where the keyboard was.
 - **Linux programs** see threads and debuggers in `/proc` as Linux shows them, and a program's memory can only run as code where it holds
   code.
+- **Apps stay in their own folder.** An app made for it could read and change your other files, and reach the desktop's services and devices. We found
+  this ourselves and know of no app that did it, but please update. Bifrost still isn't a full sandbox, so only install files you trust.
 - **A rare crash** when old translated code was thrown away is gone.
 
 ## [2.8.2] — Programs with several threads no longer get stuck in slow code (2027-01-01)
