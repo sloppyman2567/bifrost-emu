@@ -482,8 +482,13 @@ bool DynamicLinker::register_ld_linux_shim_() {
     dl_find_object_stub_ = code_base + OFF_DLFO;
     // Pad to page size.
     code.resize(4096, 0x1F);  // NOP-fill the rest (0xD503201F LE)
-    // Write the code page.
+    // Write the code page, then make it read+execute like the rest of the
+    // guest's code.
     mem_.write(code_base, code.data(), 4096);
+    if (!mem_.mprotect_guest(code_base, 4096, Memory::GUEST_PROT_READ | Memory::GUEST_PROT_EXEC)) {
+        error_ = "register_ld_linux_shim_: mprotect code page failed";
+        return false;
+    }
     // ── Populate the function pointer table in the data page ──────
     // _rtld_global_ro has fields at specific offsets that glibc reads
     // to find _dl_signal_error, _dl_catch_error, etc. Rather than

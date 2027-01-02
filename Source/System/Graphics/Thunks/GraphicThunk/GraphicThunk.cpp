@@ -196,9 +196,9 @@ bool GraphicThunk::init(Memory& mem) {
     if (impl_->initialized) return true;  // raced init: first one won
     impl_->mem = &mem;
     impl_->buffer_memory_ = std::make_shared<Memory*>(&mem);
-    // Allocate a 64 KiB page for trampolines. mmap_alloc returns a
-    // fresh, zeroed region. The page is mapped RWX in guest memory
-    // (the JIT will execute the trampolines directly).
+    // Allocate a 64 KiB page for trampolines. mmap_alloc returns a fresh,
+    // zeroed region. It is writable while the trampolines are installed and
+    // changed to read+execute before the guest can call it.
     impl_->trampoline_base = mem.mmap_alloc(GraphicThunkImpl::TRAMPOLINE_PAGE_SIZE);
     if (impl_->trampoline_base == 0) {
         fprintf(stderr, "[thunk] init: failed to allocate trampoline page\n");
@@ -212,6 +212,11 @@ bool GraphicThunk::init(Memory& mem) {
     impl_->string_cache_off = 0;
     // Register the known GL/EGL/SDL2 entry points.
     register_known_symbols_();
+    if (!mem.mprotect_guest(impl_->trampoline_base, GraphicThunkImpl::TRAMPOLINE_PAGE_SIZE,
+                            Memory::GUEST_PROT_READ | Memory::GUEST_PROT_EXEC)) {
+        fprintf(stderr, "[thunk] init: failed to protect trampoline page\n");
+        return false;
+    }
     impl_->initialized = true;
     // initialize GL state tracker.
     impl_->gl_state_tracker_ = std::make_unique<GLStateTracker>();

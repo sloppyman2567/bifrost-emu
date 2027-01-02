@@ -196,8 +196,14 @@ uint64_t DynamicLinker::load_library_from_data(CPU& cpu,
     obj.refcount = 1;
     obj.map_size = max_end;
     uint64_t entry;
-    map_segments(data, base, entry, file);
+    map_segments(data, base, entry, file, obj.protections);
     obj.entry = entry;
+    if (!protect_segments_(obj, Memory::GUEST_PROT_WRITE)) {
+        set_last_error("cannot set segment permissions of " + path);
+        error_ = "load_library: cannot set segment permissions";
+        mem_.untrack_allocation(base, max_end);
+        return 0;
+    }
     if (!parse_dynamic(data, base, obj)) {
         set_last_error("parse_dynamic failed");
         error_ = "load_library: parse_dynamic failed";
@@ -591,6 +597,12 @@ uint64_t DynamicLinker::load_library_from_data(CPU& cpu,
         } catch (...) {}
     }
     if (!tls_relocation_failure.empty()) {
+        rollback_failed_tls_load();
+        return 0;
+    }
+    if (!protect_segments_(nobj)) {
+        set_last_error("cannot restore segment permissions of " + path);
+        error_ = "load_library: cannot restore segment permissions";
         rollback_failed_tls_load();
         return 0;
     }

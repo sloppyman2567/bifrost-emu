@@ -386,6 +386,7 @@ UNIT_TESTS=(
     "userfaultfd_threads|Scripts/Testing/test_userfaultfd_threads.sh||60|userfaultfd_threads: ALL PASS|HOST_JIT"
     "late_tls|Scripts/Testing/test_late_tls.sh||60|late TLS regression: PASS|HOST_JIT"
     "missing_symbol|Scripts/Testing/test_missing_symbol.sh||120|missing_symbol: ALL PASS|HOST_JIT"
+    "text_relocations|Scripts/Testing/test_text_relocations.sh||120|text_relocations: ALL PASS|HOST_JIT"
     "rootfs_profile|Scripts/Testing/test_rootfs_profile.sh||60|PASS uninstall removes the profile|HOST_JIT"
     "linux_exec_linker|Scripts/Testing/test_linux_exec_linker.sh||90|linux_exec_linker: ALL PASS|HOST_JIT"
     "sdl_surface_format|Scripts/Testing/test_sdl_surface_format.sh||60|ALL PASS: copied SDL surface formats and palettes|HOST_JIT"

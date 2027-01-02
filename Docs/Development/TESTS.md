@@ -642,6 +642,7 @@ make test-astc-bc7-transcode                # ASTC LDR decoder (hand-built block
 ./Scripts/Testing/test_install_deps.py      # install-deps.sh per package manager, with fake managers (offline); tools/libraries found without their package, find-host-tools.sh, fetch-sdl3.py's window-system check
 ./Scripts/Testing/test_rootfs_library_fetch.py # the rootfs library fetchers and install-rootfs.sh --full against a broken or changed mirror, and libraries added for one program (offline)
 ./Scripts/Testing/test_missing_symbol.sh    # a missing library function is named when called (status 127); needs the glibc rootfs
+./Scripts/Testing/test_text_relocations.sh  # a library that stores an address in its own code; no memory is writable and executable; needs the glibc rootfs
 ./Scripts/Testing/test_late_tls.sh          # late GD/TLSDESC and rejected initial-exec
 ./Scripts/Testing/test_late_tls_pthread.sh  # existing/new threads, reuse, pointer/alignment/weak cases
 ./Scripts/Testing/run_thunk_compat.sh       # SDL/GL/Vulkan ABI probes in both modes

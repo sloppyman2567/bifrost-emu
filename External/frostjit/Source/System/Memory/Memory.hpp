@@ -214,8 +214,7 @@ public:
     // mu_, ignoring hints (Binder receive arenas).
     uint64_t mmap_alloc(uint64_t size, uint64_t hint = 0,
                         bool noreserve = false,
-                        uint8_t prot = GUEST_PROT_READ | GUEST_PROT_WRITE |
-                                       GUEST_PROT_EXEC,
+                        uint8_t prot = GUEST_PROT_READ | GUEST_PROT_WRITE,
                         bool direct_only = false);
     // Atomic MAP_FIXED_NOREPLACE: checks all guest mappings and reserves
     // the exact range under mu_. Returns UINT64_MAX for overlap, 0 for

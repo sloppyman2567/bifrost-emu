@@ -28,6 +28,11 @@ bool AudioThunk::init(Memory& mem) {
         return false;
     }
     register_known_symbols_();
+    if (!mem.mprotect_guest(impl_->trampoline_base, AudioThunkImpl::TRAMPOLINE_PAGE_SIZE,
+                            Memory::GUEST_PROT_READ | Memory::GUEST_PROT_EXEC)) {
+        fprintf(stderr, "[audio-thunk] init: failed to protect trampoline page\n");
+        return false;
+    }
     impl_->initialized = true;
     if (sys_dbg().thunk_trace) {
         fprintf(stderr, "[audio-thunk] init: %zu symbols registered, "

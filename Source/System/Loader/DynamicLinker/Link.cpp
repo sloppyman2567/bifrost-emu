@@ -535,6 +535,11 @@ bool DynamicLinker::link(CPU& cpu,
     // (e.g., libc's stdout variable before RELATIVE sets it to the
     // relocated _IO_2_1_stdout_ address).
     apply_pending_copies_();
+    for (const auto& obj : objects_) {
+        if (protect_segments_(obj)) continue;
+        error_ = "cannot restore segment permissions of " + obj.name;
+        return false;
+    }
     // ld-linux normally computes this from the final static TLS layout.
     // Our native linker bypasses that startup code, so publish the offset
     // for glibc's rseq initialization before libc's startup code runs.

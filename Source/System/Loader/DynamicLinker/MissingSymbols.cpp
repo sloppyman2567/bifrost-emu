@@ -60,17 +60,14 @@ uint64_t DynamicLinker::missing_function_stub_(const LoadedObject& obj, uint32_t
         movz(0, LOOKUP_ERROR_STATUS), movz(8, GUEST_SYS_EXIT_GROUP), SVC_0,
     };
     const uint64_t size = (sizeof(code) + line.size() + 15) & ~uint64_t{15};
-    if (missing_stub_next_ + size > missing_stub_end_) {
-        const uint64_t bytes = (std::max<uint64_t>(size, 4096) + 4095) & ~uint64_t{4095};
-        const uint64_t page = mem_.mmap_alloc(bytes);
-        if (page == 0) return 0;
-        missing_stub_next_ = page;
-        missing_stub_end_ = page + bytes;
-    }
-    const uint64_t stub = missing_stub_next_;
+    // Each stub gets its own page, made read+execute once the code and the
+    // message are in place: another thread may be running an earlier stub.
+    const uint64_t bytes = (size + 4095) & ~uint64_t{4095};
+    const uint64_t stub = mem_.mmap_alloc(bytes);
+    if (stub == 0) return 0;
     mem_.write(stub, code, sizeof(code));
     mem_.write(stub + sizeof(code), line.data(), line.size());
-    missing_stub_next_ += size;
+    if (!mem_.mprotect_guest(stub, bytes, Memory::GUEST_PROT_READ | Memory::GUEST_PROT_EXEC)) return 0;
     if (dynlink_trace_enabled())
         fprintf(stderr, "[dynlink] no definition of '%s' for '%s': stub at 0x%llx\n", name.c_str(), obj.name.c_str(),
                 static_cast<unsigned long long>(stub));

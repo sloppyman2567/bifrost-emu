@@ -46,6 +46,11 @@ bool DisplayThunk::init(Memory& mem) {
     impl_->proxy_->set_memory(&mem);
     if (impl_->wl_fd_publisher_) impl_->proxy_->set_fd_publisher(impl_->wl_fd_publisher_);
     register_known_symbols_();
+    if (!mem.mprotect_guest(impl_->trampoline_base, DisplayThunkImpl::TRAMPOLINE_PAGE_SIZE,
+                            Memory::GUEST_PROT_READ | Memory::GUEST_PROT_EXEC)) {
+        fprintf(stderr, "[display-thunk] init: failed to protect trampoline page\n");
+        return false;
+    }
     impl_->initialized = true;
     if (sys_dbg().thunk_trace) {
         fprintf(stderr, "[display-thunk] init: %zu symbols registered, "

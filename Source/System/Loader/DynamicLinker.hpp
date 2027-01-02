@@ -128,6 +128,10 @@ struct LoadedObject {
     // Used by find_object_by_addr to check if an address falls within
     // this object's mapping.
     uint64_t    map_size = 0;
+    // The PT_LOAD page ranges with the permissions their program headers ask for (see protect_segments_). Empty for the
+    // main binary, which ElfLoader protects, and for thunk libraries.
+    struct SegmentProtection { uint64_t addr, size; uint8_t prot; };
+    std::vector<SegmentProtection> protections;
     // Absolute guest address of this object's PT_GNU_EH_FRAME
     // (.eh_frame_hdr), or 0 if none. Populated by parse_eh_frame() and
     // returned to the guest via the _dl_find_object shim (syscall
@@ -613,10 +617,16 @@ private:
     // Map PT_LOAD segments from `data` at `base`, naming their file pages
     // after host file `file` in /proc/self/maps. Returns the highest
     // mapped address + 1 (i.e., the new end_addr). Sets `entry` to
-    // the absolute entry point.
+    // the absolute entry point and `protections` to what
+    // protect_segments_ applies.
     uint64_t map_segments(const std::vector<uint8_t>& data,
                           uint64_t base, uint64_t& entry,
-                          const std::string& file);
+                          const std::string& file,
+                          std::vector<LoadedObject::SegmentProtection>& protections);
+    // Give a library's segments their own permissions, plus `extra`. Relocations can target a read-only segment
+    // (DT_TEXTREL) and ifunc resolvers run between them, so the segments stay writable until the last relocation is in.
+    // glibc's _dl_relocate_object does the same for DT_TEXTREL objects.
+    bool protect_segments_(const LoadedObject& obj, uint8_t extra = 0);
     // Build the global symbol table from obj's .dynsym. Only exported
     // (SHN_UNDEF == 0, st_shndx != SHN_UNDEF) symbols are added.
     void index_symbols(CPU& cpu, const LoadedObject& obj,
@@ -723,7 +733,6 @@ private:
     // 127 when called, 0 for a weak or data reference (MissingSymbols.cpp). `plt_slot` is a JUMP_SLOT relocation.
     uint64_t missing_function_stub_(const LoadedObject& obj, uint32_t sym_idx, bool plt_slot);
     std::unordered_map<std::string, uint64_t> missing_stubs_;  // by the line each one prints
-    uint64_t missing_stub_next_ = 0, missing_stub_end_ = 0;
     // produces these by default; without them, libc's .init_array / .got /
     // .data.rel.ro relative pointers never get fixed up. RELR is a stream
     // of uint64_t words encoding R_AARCH64_RELATIVE relocations in a
