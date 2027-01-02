@@ -1696,6 +1696,18 @@ def managed_window(metadata, emu_args, environment):
     return android_settings.auxiliary_arguments(emu_args), env
 
 
+def start_picture(app):
+    """What the window shows until the app has drawn, or None: a start never fails over it."""
+    import android_desktop
+    from android_package import installed_apps
+    try:
+        return next((android_desktop.start_picture(listed, app.parent) for listed in
+                     installed_apps(app.parent, only=app.name, sessions=False)), None)
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        print(f"No start picture: {error}", file=sys.stderr)
+        return None
+
+
 def active_main(session):
     """Whether a pid is the running app's main process, which alone may open a desktop file window."""
     def allowed(pid):
@@ -1792,6 +1804,8 @@ def launch_managed(app, metadata, code, installed_root, emu, no_jit=False,
         if not metadata.get("system"):  # the window's application id: the entry of the same name gives its taskbar button the icon
             import android_desktop
             for name, value in android_desktop.window_environment(metadata["package"]).items(): environment.setdefault(name, value)
+            environment.pop("BIFROST_ANDROID_START_PICTURE", None)
+            if picture := start_picture(app): environment["BIFROST_ANDROID_START_PICTURE"] = picture
         if trace_apk and trace_apk != "activity":
             for flag in ("BIFROST_BINDER_TRACE", "BIFROST_FAULT_TRACE", "BIFROST_FRAME_TRACE"):
                 environment[flag] = "1"

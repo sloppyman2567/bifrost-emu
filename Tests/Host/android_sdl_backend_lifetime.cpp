@@ -1,3 +1,4 @@
+#include "System/Android/Window/StartPicture.hpp"
 #include "System/Android/Window/WindowBackend.hpp"
 #include "Bifrost/AndroidWindowPlugin.h"
 #include <cerrno>
@@ -17,11 +18,31 @@ static std::string contents(const char *path) {
   std::ifstream file(path);
   return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 }
+// The start picture: a 2x2 icon, half of it see-through, in the middle of its background; nothing from a file that is none or cut short.
+static int start_picture(const char *path) {
+  const uint32_t file[] = {0x31505342, 2, 0x102030, 0xFFFF0000, 0xFF00FF00, 0x80000080, 0x00000000};
+  std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char *>(file), sizeof file);
+  const auto picture = frost::StartPicture::load(path);
+  CHECK(picture);
+  std::vector<uint32_t> shown(10 * 8 + 1, 7);
+  picture->paint(shown.data(), 10, 8);  // a third of 8 is 2 pixels
+  auto at = [&](int x, int y) { return shown[size_t(y * 10 + x)]; };
+  CHECK(at(0, 0) == 0xFF102030 && at(9, 7) == 0xFF102030 && at(3, 3) == 0xFF102030 && at(6, 4) == 0xFF102030);
+  CHECK(at(4, 3) == 0xFFFF0000 && at(5, 3) == 0xFF00FF00 && at(4, 4) == 0xFF081098 && at(5, 4) == 0xFF102030);
+  picture->paint(shown.data(), 4, 4);  // one pixel: the mean of all four, over 3/8 of the background
+  CHECK(shown[1 * 4 + 1] == 0xFF464C32);
+  picture->paint(shown.data(), 1, 1);
+  CHECK(shown[0] == 0xFF102030 && shown[80] == 7);
+  CHECK(truncate(path, sizeof file - 1) == 0 && !frost::StartPicture::load(path));
+  CHECK(!frost::StartPicture::load(nullptr) && !frost::StartPicture::load("/nonexistent") && !frost::StartPicture::load("/dev/null"));
+  return 0;
+}
 int main() {
   char log[] = "/tmp/bifrost-wl-lifetime-XXXXXX";
   int fd = mkstemp(log);
   CHECK(fd >= 0); close(fd);
   struct Cleanup { const char *path; ~Cleanup() { unlink(path); } } cleanup{log};
+  CHECK(start_picture(log) == 0);
   setenv("BIFROST_TEST_WL_LOG", log, 1);
   auto first = frost::make_sdl_android_window_backend();
   auto second = frost::make_sdl_android_window_backend();

@@ -179,7 +179,7 @@ struct X11Layers::State {
     return PixelBox::of(std::lround(layer.x * scale + offset_x), std::lround(layer.y * scale + offset_y),
                         std::max(1L, std::lround(layer.w * scale)), std::max(1L, std::lround(layer.h * scale)));
   }
-  // An empty layer is left out: a new window shows black until its first frame.
+  // An empty layer is left out: a new window shows black, or its start picture, until its first frame.
   static bool showing(const Layer &layer) { return layer.shown && layer.picture && layer.used; }
   void touch(const Layer &layer) { if (showing(layer)) dirty.unite(shown_box(layer)); }
   void touch_all() { dirty = PixelBox::of(0, 0, host_w, host_h); }

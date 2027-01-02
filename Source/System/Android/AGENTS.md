@@ -347,6 +347,9 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   submitted after the present, because nothing else says when the present is over. The frame waits for `vulkan_deadline`
   before any lock is taken. Run it with the Khronos validation layer after a change. `make test-android-vulkan-window` (pixels
   read back on X11) and `test_managed_vulkan_frames_are_drawn_on_the_window` cover it; `BIFROST_VK_COPY_FRAMES=1` compares.
+- Until the app has drawn, the window shows its start picture (`Window/StartPicture.hpp`, made by `android_desktop.start_picture`, named in
+  `BIFROST_ANDROID_START_PICTURE`), painted below every layer: in the backdrop on Wayland, in a bottom layer on X11. Never put it above
+  one, or it can hide a dialog or a login page. Whatever presents a picture of the app calls `note_app_drew`; the window thread then goes back to black.
 - On X11 every layer is drawn by `Window/X11Layers` (Composite, Damage and Render), never by mapping a child window over the game: X
   neither scales nor blends one. Give a new kind of layer an `X11Layers::add()` and `place()` in app pixels, so it follows the fit as
   input does. Its lock comes after `g_layer_geometry_mu`; close it before SDL destroys the window. An EGL attribute a display does

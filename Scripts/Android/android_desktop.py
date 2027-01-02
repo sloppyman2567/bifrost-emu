@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import struct
 import sys
 import tempfile
 
@@ -156,6 +157,55 @@ def icon_file(app, state):
     with staging_file(target) as temporary:
         if not image.save(str(temporary), "PNG"):
             return None
+        temporary.replace(target)
+    return str(target)
+
+
+START_PICTURE_SIDE = 384
+
+
+def start_background(image):
+    """A dark shade of an icon's colours, the strong ones first: 0xRRGGBB."""
+    from qt_binding.QtCore import Qt
+    from qt_binding.QtGui import QColor
+    small = image.scaled(32, 32, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    total = [0.0, 0.0, 0.0, 1e-9]
+    for y in range(32):
+        for x in range(32):
+            color = small.pixelColor(x, y)
+            weight = color.alphaF() * (0.05 + color.hsvSaturationF() * color.valueF())
+            for channel, value in enumerate((color.redF(), color.greenF(), color.blueF(), 1)): total[channel] += value * weight
+    mean = QColor.fromRgbF(*(min(1.0, value / total[3]) for value in total[:3]))
+    return QColor.fromHsvF(max(0.0, mean.hsvHueF()), min(mean.hsvSaturationF(), 0.55), 0.16).rgb() & 0xFFFFFF
+
+
+def start_picture(app, state):
+    """The file with what the app's window shows until the app has drawn (StartPicture.hpp): its icon with round corners and a dark
+    background. Made beside the icon when that is newer. None without an icon or a Qt binding: the window is black then."""
+    icon = icon_file(app, state)
+    if not icon: return None
+    target = Path(state) / app["package"] / "start-picture.bin"
+    try:
+        if target.is_file() and target.stat().st_mtime >= Path(icon).stat().st_mtime: return str(target)
+        from qt_binding.QtCore import QRectF, Qt
+        from qt_binding.QtGui import QImage, QPainter, QPainterPath
+    except (ImportError, OSError):
+        return None
+    source, side = QImage(icon), START_PICTURE_SIDE
+    if source.isNull(): return None
+    image = QImage(side, side, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    painter.setRenderHints(QPainter.RenderHint.SmoothPixmapTransform | QPainter.RenderHint.Antialiasing)
+    corners = QPainterPath()
+    corners.addRoundedRect(QRectF(0, 0, side, side), side * 0.22, side * 0.22)
+    painter.setClipPath(corners)
+    painter.drawImage(QRectF(0, 0, side, side), source)
+    painter.end()
+    pixels = image.constBits()
+    if hasattr(pixels, "setsize"): pixels.setsize(image.sizeInBytes())  # PyQt6
+    with staging_file(target) as temporary:
+        temporary.write_bytes(b"BSP1" + struct.pack("<II", side, start_background(source)) + bytes(pixels))
         temporary.replace(target)
     return str(target)
 

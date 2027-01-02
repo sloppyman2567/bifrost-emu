@@ -5,6 +5,7 @@
 #include "System/Android/Window/PanelResolution.hpp"
 #include "System/Android/Window/PixelBox.hpp"
 #include "System/Android/Window/RememberedSize.hpp"
+#include "System/Android/Window/StartPicture.hpp"
 #include "System/Android/Window/WaylandEgl.hpp"
 #include "System/Android/Window/WheelGestures.hpp"
 #include "System/Android/Window/X11Layers.hpp"
@@ -575,7 +576,7 @@ private:
   int32_t last_x_ = 0, last_y_ = 0, last_w_ = 0, last_h_ = 0; // app pixels
   bool last_scaled_ = false;
 };
-// Opaque black content for a toplevel that nothing else draws into. A Wayland
+// Opaque content for a toplevel that nothing else draws into: black, or the start picture until the app has drawn. A Wayland
 // toplevel, and every subsurface below it, stays unmapped until a buffer is
 // committed to its own surface. SurfaceView layers are subsurfaces, so the
 // SDL window needs a backdrop whenever no EGL surface renders into it.
@@ -583,16 +584,20 @@ class WaylandBackdrop {
 public:
   ~WaylandBackdrop() { reset(); }
   // Sized in buffer pixels; SDL's viewport or buffer scale maps it to the window.
-  bool show(wl_display *display, wl_surface *surface, int32_t w, int32_t h) {
+  bool show(wl_display *display, wl_surface *surface, int32_t w, int32_t h, const StartPicture *picture) {
     if (w <= 0 || h <= 0 || w > 16384 || h > 16384) return false;
     if (surface_ && (surface_ != surface || display_ != display)) reset();
-    if (surface_ == surface && w_ == w && h_ == h) return true;
+    if (surface_ == surface && w_ == w && h_ == h && picture_ == picture) return true;
     if (!shm_ && !bind(display)) { reset(); return false; }
     const size_t size = size_t(w) * h * 4;
     int fd = memfd_create("bifrost-backdrop", MFD_CLOEXEC);
     if (fd < 0) return false;
     if (ftruncate(fd, off_t(size))) { ::close(fd); return false; }
-    wl_shm_pool *pool = wl_shm_create_pool(shm_, fd, int32_t(size));  // zero-filled: black
+    if (void *pixels = picture ? mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED; pixels != MAP_FAILED) {
+      picture->paint(static_cast<uint32_t *>(pixels), w, h);
+      munmap(pixels, size);
+    }
+    wl_shm_pool *pool = wl_shm_create_pool(shm_, fd, int32_t(size));  // zero-filled without a picture: black
     wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, w, h, w * 4, WL_SHM_FORMAT_XRGB8888);
     wl_shm_pool_destroy(pool);
     ::close(fd);
@@ -602,7 +607,7 @@ public:
     wl_surface_damage(surface, 0, 0, INT32_MAX, INT32_MAX);
     wl_surface_commit(surface);
     if (buffer_) wl_buffer_destroy(buffer_);
-    buffer_ = buffer; surface_ = surface; w_ = w; h_ = h;
+    buffer_ = buffer; surface_ = surface; w_ = w; h_ = h; picture_ = picture;
     wl_display_flush(display_);
     return true;
   }
@@ -623,7 +628,7 @@ public:
     if (display_) wl_display_flush(display_);
     if (queue_) wl_event_queue_destroy(queue_);
     buffer_ = nullptr; shm_ = nullptr; registry_ = nullptr; queue_ = nullptr;
-    display_ = nullptr; surface_ = nullptr; w_ = h_ = 0;
+    display_ = nullptr; surface_ = nullptr; w_ = h_ = 0; picture_ = nullptr;
   }
 private:
   bool bind(wl_display *display) {
@@ -650,6 +655,7 @@ private:
   wl_buffer *buffer_ = nullptr;
   wl_surface *surface_ = nullptr;
   int32_t w_ = 0, h_ = 0;
+  const StartPicture *picture_ = nullptr;  // what the buffer shows; only compared
 };
 // A layer X11Layers draws from pixels.
 class X11Pixels final : public PixelLayer {
@@ -1260,6 +1266,9 @@ public:
       if (maximize) { sdl_.SetWindowSize(window_, width, height); sdl_.SyncWindow(window_); update_ratio(width_, height_); }
       if (fit_new_window(width, height)) update_ratio(width_, height_);
     }
+    start_picture_ = StartPicture::load(std::getenv("BIFROST_ANDROID_START_PICTURE"));
+    start_layers_ms_ = 0;
+    if (start_picture_) show_start_picture();
     const char *rotation = std::getenv("BIFROST_ANDROID_ROTATION");
     reshape_on_rotation_ = rotation && !std::strcmp(rotation, "reshape");
     const char *background = std::getenv("BIFROST_ANDROID_RUN_IN_BACKGROUND");
@@ -1281,6 +1290,8 @@ public:
 #if defined(BIFROST_USE_SDL3)
     popups_.clear();
     backdrop_.reset();
+    start_picture_.reset();
+    start_layer_ = 0;
     clear_binding();
     if (x11_) x11_->close();
     x11_.reset();
@@ -1339,6 +1350,7 @@ public:
     if (x11_content_) x11_->place(x11_content_, 0, 0, width, height, width, height);
     width_ = width; height_ = height;
     if (window_ && backdrop_.active()) refresh_backdrop();
+    if (window_ && start_layer_) show_start_picture();
 #else
     (void)resize_host;
 #endif
@@ -1388,6 +1400,7 @@ public:
   std::unique_ptr<AndroidWindowBackend> create_surface(int32_t width, int32_t height) override {
 #if defined(BIFROST_USE_SDL3)
     if (!window_) return {};
+    if (!start_layers_ms_) start_layers_ms_ = monotonic_ms();
     // Window layers stay above SurfaceViews, including a surface created
     // after its window was already drawn.
     uintptr_t below = popups_.empty() ? 0 : popups_.begin()->second->native_layer();
@@ -1544,6 +1557,7 @@ public:
     gestures_.tick(static_cast<uint64_t>(monotonic_ms()), gesture_out_);
     pending_.insert(pending_.end(), gesture_out_.begin(), gesture_out_.end());
     tick_cursor(monotonic_ms());
+    follow_start_picture();
     // Synthetic fingers of a wheel gesture go out in order, ahead of the event that came after them.
     if (pending_.empty()) {
       const int result = poll_sdl(out);
@@ -2390,7 +2404,37 @@ private:
     auto surface = static_cast<wl_surface*>(sdl_.GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr));
     int pixel_w = 0, pixel_h = 0;
     if (display && surface && sdl_.GetWindowSizeInPixels(window_, &pixel_w, &pixel_h))
-      backdrop_.show(display, surface, pixel_w, pixel_h);
+      backdrop_.show(display, surface, pixel_w, pixel_h, start_picture_.get());
+  }
+  // On Wayland it is the backdrop's picture, on X11 a layer below all others.
+  void show_start_picture() {
+    const auto props = sdl_.GetWindowProperties(window_);
+    if (sdl_.GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr)) { refresh_backdrop(); return; }
+    int w = 0, h = 0;
+    if (!x11_layers() || !sdl_.GetWindowSizeInPixels(window_, &w, &h) || w <= 0 || h <= 0) return;
+    if (start_layer_ && w == start_w_ && h == start_h_) return;
+    if (!start_layer_) start_layer_ = x11_->add_bottom();
+    std::vector<uint32_t> pixels(size_t(w) * size_t(h));
+    start_picture_->paint(pixels.data(), w, h);
+    x11_->place(start_layer_, 0, 0, w, h, w, h);
+    x11_->put(start_layer_, PixelBox::of(0, 0, w, h), pixels.data());
+    start_w_ = w; start_h_ = h;
+  }
+  // Back to black, which the bands beside a fixed panel and a picture with holes show. An app made of Android views alone is never
+  // seen to draw: its windows cover the picture, and the bands follow a while after its first one.
+  void follow_start_picture() {
+    if (!start_picture_) return;
+    constexpr int64_t kViewsOnlyMs = 20000;
+    const bool drew = g_app_drew.load(std::memory_order_relaxed);
+    if (!drew && !(start_layers_ms_ && monotonic_ms() - start_layers_ms_ > kViewsOnlyMs)) {
+      if (start_layer_) show_start_picture();  // the window's size may be new
+      return;
+    }
+    start_picture_.reset();
+    if (start_layer_) { x11_->remove(start_layer_); start_layer_ = 0; }
+    if (!backdrop_.active()) return;
+    if (start_layers_ms_) refresh_backdrop();
+    else backdrop_.reset();  // the app draws into the window's own surface
   }
   // Host pointer keys: the two mouse fingers, then touchscreen fingers.
   // AndroidSurfaceManager assigns the Android pointer ids.
@@ -2561,6 +2605,10 @@ private:
   AndroidWindowBinding binding_;
   std::map<uint32_t, std::unique_ptr<PixelLayer>> popups_;
   WaylandBackdrop backdrop_;
+  std::unique_ptr<StartPicture> start_picture_;  // until the app has drawn
+  X11Layers::Id start_layer_ = 0;
+  int32_t start_w_ = 0, start_h_ = 0;
+  int64_t start_layers_ms_ = 0;  // when the app made its first layer
   std::shared_ptr<X11Layers> x11_;    // x11_layers()
   X11Layers::Id x11_content_ = 0;     // the main window's own content, once binding() asked for it
   PixelRatio ratio_ = std::make_shared<std::atomic<double>>(1.0);

@@ -4250,6 +4250,29 @@ class DesktopEntryTests(unittest.TestCase):
         Path(icon).unlink()
         self.assertIsNone(self.desktop.icon_file(broken, self.state))
 
+    def test_the_start_picture_is_the_icon_on_a_dark_shade_of_it(self):
+        try:
+            from qt_binding.QtGui import QImage
+        except ImportError:
+            self.skipTest("needs PySide6 or PyQt6")
+        app_dir = self.state / "org.example.game"; app_dir.mkdir()
+        icon = app_dir / "icon.png"
+        image = QImage(64, 64, QImage.Format.Format_RGB32); image.fill(0xff2040ff); image.save(str(icon))
+        app = self.app(icon=str(icon))
+        picture = Path(self.desktop.start_picture(app, self.state))
+        magic, side, background, *pixels = struct.unpack(f"<4sII{384 * 384}I", picture.read_bytes())
+        self.assertEqual((magic, side, pixels[0], pixels[192 * 384 + 192]), (b"BSP1", 384, 0, 0xff2040ff))  # a round corner
+        red, green, blue = background >> 16, background >> 8 & 255, background & 255
+        self.assertTrue(red < green < blue == 41, hex(background))
+        made = picture.stat().st_mtime_ns
+        self.assertEqual((self.desktop.start_picture(app, self.state), picture.stat().st_mtime_ns), (str(picture), made))
+        os.utime(icon, ns=(made + 10**9, made + 10**9))  # an update brought a new icon
+        self.desktop.start_picture(app, self.state)
+        self.assertNotEqual(picture.stat().st_mtime_ns, made)
+        icon.write_bytes(b"no picture"); os.utime(icon, ns=(made + 10**12, made + 10**12))
+        self.assertIsNone(self.desktop.start_picture(app, self.state))
+        self.assertIsNone(self.desktop.start_picture(self.app(icon=None), self.state))
+
     def test_a_webp_or_jpeg_icon_becomes_a_png_beside_the_app(self):
         try:
             from qt_binding.QtGui import QImage

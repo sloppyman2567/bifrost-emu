@@ -21,6 +21,7 @@
 #include "System/Android/Surface/Surface.hpp"
 #include "System/Android/Window/DisplayRefresh.hpp"
 #include "System/Android/Window/OffscreenWindow.hpp"
+#include "System/Android/Window/StartPicture.hpp"
 #include "System/Android/Window/VulkanWindow.hpp"
 
 #include "System/Memory/Memory.hpp"
@@ -261,7 +262,7 @@ int AndroidSurfaceManager::present_pixels(uint64_t handle, int32_t x, int32_t y,
     if (!found->second.backend) return -ENOTSUP;
     close_vulkan_locked(found->second);  // the layer takes buffers from one source at a time
     int result = found->second.backend->present_pixels(x, y, w, h, pixels);
-    if (!result) arm64emu::window_stats::note_present(window_backend_.get(), "Android Surface");
+    if (!result) { note_app_drew(); arm64emu::window_stats::note_present(window_backend_.get(), "Android Surface"); }
     return result;
 }
 int AndroidSurfaceManager::present_rgba(uint64_t handle, int32_t x, int32_t y, int32_t w, int32_t h,
@@ -275,7 +276,7 @@ int AndroidSurfaceManager::present_rgba(uint64_t handle, int32_t x, int32_t y, i
     close_vulkan_locked(found->second);  // as present_pixels
     int result = found->second.backend->present_rgba(x, y, w, h, reinterpret_cast<const uint32_t*>(rows),
                                                      static_cast<int32_t>(row_stride / 4), found->second.opaque);
-    if (!result) arm64emu::window_stats::note_present(window_backend_.get(), "Android Surface");
+    if (!result) { note_app_drew(); arm64emu::window_stats::note_present(window_backend_.get(), "Android Surface"); }
     return result;
 }
 int AndroidSurfaceManager::surface_geometry(uint64_t handle, int32_t x, int32_t y, int32_t w, int32_t h,
@@ -359,6 +360,7 @@ void AndroidSurfaceManager::register_egl_surface(uint64_t egl_surface, uint64_t 
 bool AndroidSurfaceManager::present_egl_surface(uint64_t egl_surface, uint64_t egl_display) {
     std::lock_guard<std::mutex> lock(surface_mu_);
     if (!window_open_ || !egl_surfaces_.count(egl_surface)) return false;
+    note_app_drew();
     arm64emu::window_stats::note_present(window_backend_.get(), "Android EGL", reinterpret_cast<void *>(egl_display));
     return true;
 }
@@ -409,6 +411,7 @@ int AndroidSurfaceManager::present_vulkan(uint64_t handle, const VulkanFrameDevi
     }
     // Not under the lock: a present can wait for the graphics card. release() closes the window under us if it has to.
     const int result = window->present(device, target, shown);
+    if (!result) note_app_drew();
     if (!result) arm64emu::window_stats::note_present(window_backend_.get(), "Android Vulkan", nullptr,
         {reinterpret_cast<void*>(device.instance_proc), device.instance, device.physical});
     return result;

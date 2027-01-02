@@ -1285,12 +1285,17 @@ emulated CPU instead of the host: video stays available, and is slower.
   for video inside a decorated window. A subsurface is shown only while its
   parent is mapped, and an xdg toplevel maps only once a buffer is committed
   to its own surface. SDL attaches none, and EGL renders into the
-  subsurface, so `create_surface` gives the SDL window an opaque black shm
+  subsurface, so `create_surface` (or `open`, with a start picture) gives the SDL window an opaque shm
   backdrop at its pixel size (`WaylandBackdrop`, refreshed on resize).
   Verified with `WAYLAND_DEBUG=client`: the toplevel received the backdrop
   buffer and `wl_surface.enter`; Unity's frames reached its subsurface; the
   window was visible on KDE Plasma. X11 needs no backdrop: `X11Layers` paints
   the window black wherever no layer shows ([X11 layers](#x11-layers)).
+- While the app starts, the backdrop shows the app's icon on a dark shade of its colours, as Android's starting window does. Umamusume opened its
+  window 5.3 seconds before its first picture, and on Wayland an unpainted window isn't shown at all, so it also appears sooner. Asgard
+  makes the picture from the icon (`start-picture.bin`, `android_desktop.start_picture`) and remakes it when an update brings a new one. It lies
+  below every layer, so a dialog or a web page is never hidden. After the app's first frame the backdrop is black again. An app made of
+  Android views alone isn't seen to draw, so there it changes 20 seconds after the first layer, which only the bands beside a fixed panel show.
 
 Verified (temporary realm probes, not regression gates):
 - Java MediaCodec under UIDs 10000/10001 sharing one realm: AVC, HEVC, VP8
