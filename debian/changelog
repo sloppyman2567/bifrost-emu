@@ -1,3 +1,16 @@
+bifrost-emu (2.9.0) UNRELEASED; urgency=medium
+
+  * Show an app's icon in its window until the app has drawn.
+  * Replace an app's runtime in place after an update, and keep one copy of
+    its files instead of several.
+  * Compile loops that add, subtract or swap atomically as one operation, and
+    use less memory for translated code.
+  * Fix OpenGL ES and Vulkan calls that differed from the host's driver.
+  * Scroll apps with the mouse wheel, and show the performance figures with F10.
+  * Don't end an app when text in a text field is highlighted.
+
+ -- sloppyman2567 <sloppyman2567@users.noreply.github.com>  Fri, 01 Jan 2027 23:25:00 -0500
+
 bifrost-emu (2.8.2) UNRELEASED; urgency=medium
 
   * Translate hot code of programs with several threads again when a thread
