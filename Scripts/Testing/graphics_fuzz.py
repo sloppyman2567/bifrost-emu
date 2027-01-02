@@ -62,7 +62,9 @@ class Runner:
         """The transcript's lines, with how the run ended as the last one."""
         environment = {k: v for k, v in os.environ.items() if not k.startswith("BIFROST_")}
         environment["BIFROST_JIT_DISK_CACHE_DIR"] = str(self.work / "cache")
-        environment["MESA_SHADER_CACHE_DIR"] = str(self.work / "shaders")    # random shaders would push out those of the user's games
+        for name in ("MESA_SHADER_CACHE_DIR", "__GL_SHADER_DISK_CACHE_PATH"):    # random shaders would push out those of the user's games
+            environment[name] = str(self.work / "shaders")
+        (self.work / "shaders").mkdir(exist_ok=True)
         environment.update(self.ways.get(where, {}))
         try:
             process = subprocess.run(self.command(where, seed, steps, skipped), stdin=subprocess.DEVNULL, capture_output=True,

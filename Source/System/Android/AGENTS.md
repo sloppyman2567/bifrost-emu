@@ -273,8 +273,9 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   pickers follow the same 5 s. Anything else
   stays `START_INTENT_NOT_RESOLVED`; keep apps' fallbacks working. Another app's
   package in the Intent is never mapped to the browser.
-- Compiled shaders: `android_settings.apply_to_launch` sets `MESA_SHADER_CACHE_DIR` to `shaders` in the app's folder (OpenGL and Vulkan, Mesa's
-  1 GB limit each), unless the user set one. Uninstalling removes it, clearing an app's data keeps it. NVIDIA's driver has its own cache, left as it is.
+- Compiled shaders: `android_settings.apply_to_launch` sets `MESA_SHADER_CACHE_DIR` and `__GL_SHADER_DISK_CACHE_PATH` to `shaders` in the app's folder (OpenGL and Vulkan, Mesa's
+  1 GB limit each), unless the user set one. Uninstalling removes it, clearing an app's data keeps it. Not run on NVIDIA's driver: its variable is from the README of 580.95.05,
+  which names it for OpenGL only.
 - Packages in the file manager (`android_file_type.py`): `install-asgard.py` writes the icon, the file types and a hidden desktop entry under
   `<prefix>/share`, and removes them. The entry runs `asgard launcher FILE...`; `offer_install` asks first, also in a library that is already
   open (`install [paths]` on its socket). It never sets a default program. The library test and `test_asgard_install.py` cover it.

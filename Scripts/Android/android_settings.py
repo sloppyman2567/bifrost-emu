@@ -335,7 +335,7 @@ def launch_changes(settings):
 WINDOW_ENVIRONMENT = ("BIFROST_ANDROID_WINDOW_STATE", "BIFROST_ANDROID_WINDOW_MODE", "BIFROST_ANDROID_RESOLUTION",
                       "BIFROST_ANDROID_ROTATION", "BIFROST_ANDROID_REFRESH", "BIFROST_ANDROID_CLIPBOARD",
                       "BIFROST_ANDROID_RUN_IN_BACKGROUND", "BIFROST_ANDROID_AMD_ETC2", "BIFROST_GPU_NAME", "BIFROST_ANDROID_NOTIFICATIONS",
-                      "BIFROST_ANDROID_START_PICTURE", "MESA_SHADER_CACHE_DIR")
+                      "BIFROST_ANDROID_START_PICTURE", "MESA_SHADER_CACHE_DIR", "__GL_SHADER_DISK_CACHE_PATH")
 
 
 SHADER_CACHE = "shaders"      # in the app's folder
@@ -401,8 +401,11 @@ def apply_to_launch(app, options, environment):
     env["BIFROST_ANDROID_WINDOW_STATE"] = str(app / WINDOW_STATE)
     env.update(benchmark_environment(app, settings))
     # Mesa keeps 1 GB of compiled shaders for all programs together and then throws old ones out, so another program could cost
-    # a game its shaders. Each app has a folder of its own, with that limit, which goes with the app.
-    if "MESA_GLSL_CACHE_DIR" not in environment: env["MESA_SHADER_CACHE_DIR"] = os.path.abspath(app / SHADER_CACHE)
+    # a game its shaders; NVIDIA's driver has one folder for all as well. Each app has its own, which goes with the app.
+    shaders = app / SHADER_CACHE
+    if app.is_dir(): shaders.mkdir(exist_ok=True)       # Mesa makes it itself; NVIDIA's manual doesn't say
+    env["__GL_SHADER_DISK_CACHE_PATH"] = os.path.abspath(shaders)
+    if "MESA_GLSL_CACHE_DIR" not in environment: env["MESA_SHADER_CACHE_DIR"] = os.path.abspath(shaders)
     if any(option.startswith(("--window-stats", "--no-window-stats")) for option in options):
         flags = []
     return list(options) + flags, {key: value for key, value in env.items() if key not in environment}
