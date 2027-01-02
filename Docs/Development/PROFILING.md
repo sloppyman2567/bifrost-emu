@@ -61,8 +61,9 @@ slow frames have more of.
 - **off the processor**: it wanted to run and didn't. Another program had the processor, or memory came from the disk. This is the least it can be.
 - **waking up**: from the wake until the thread ran again.
 - **waiting until a set time**, **sleeping**: it waited on purpose.
-- **waiting in NAME**, **waiting, not seen for whom**: nobody in the app was seen ending the wait. Messages from Android's services, network
-  data and wakes from another process look like this, and the trail ends there.
+- **waiting in NAME**, **waiting, not seen for whom**, **waiting for a Binder message**: nobody in the app was seen ending the wait. Messages
+  from Android's services, network data and wakes from another process look like this. It counts only from when another thread began to
+  wait for this one. Before that the trail goes on with the other thread, which was still busy with its own work.
 
 The file has up to 20 of the slowest frames with their steps in order, under `held_up`. Under each of the worst three, `asgard benchmark`
 lists the code that ran in it, by about a millisecond of processor time a sample. `events_lost` above 0 means that some threads had

@@ -3,7 +3,8 @@
 //
 // While a recording runs, every guest thread notes its waits, the threads it woke and its translations in a ring of its own.
 // A background thread follows each frame back from its present: what the presenting thread did last, and where it waited for
-// another thread, what that one did until it woke it, and so on to the present before. The parts add up to the frame's time.
+// another thread, what that one did until it woke it, and so on to the present before. Where the other thread had nothing to do
+// until it was asked, the trail goes back to the one that asked. The parts add up to the frame's time.
 // They are summed for normal and for slow frames apart: what slow frames have more of is what made them slow.
 //
 // Without a recording a guest call costs one flag test. Nothing here reads guest memory.
@@ -56,6 +57,7 @@ std::string report();
 void fork_child();
 
 namespace detail {
+constexpr uint64_t kBinderCall = 0x10000;  // a Wait's number for the ioctl that sends and waits for Binder messages
 struct Wait {
     uint64_t start = 0, end = 0, number = 0, address = 0;
     const char* name = nullptr;  // a thunk's

@@ -21,7 +21,8 @@ std::atomic<bool> g_active{false};
 
 namespace {
 using namespace detail;
-constexpr uint64_t kFutex = 98, kThunk = 0x1000;
+constexpr uint64_t kFutex = 98, kIoctl = 29, kThunk = 0x1000;
+constexpr uint32_t kBinderWriteRead = 0xc0306201;  // BINDER_WRITE_READ
 constexpr uint64_t kShortest = 20000;      // ns: a shorter wait counts as running
 constexpr uint64_t kCpuClockFrom = 50000;  // the thread's CPU clock takes half a microsecond to read, so only after a wait this long
 constexpr uint64_t kSettled = 250000000;   // a frame is explained this long after its present, when the calls around it have ended
@@ -137,7 +138,7 @@ void push(Local& l, const Event& event) {
 
 bool blocks(const Wait& wait) {  // no CPU time passes in it; any other call may work, wait or both
     switch (wait.number) {
-        case kFutex: case 73: case 72: case 22: case 441: case 260: case 95: case 137: case 101: case 115: return true;
+        case kBinderCall: case kFutex: case 73: case 72: case 22: case 441: case 260: case 95: case 137: case 101: case 115: return true;
         default: return false;
     }
 }
@@ -145,6 +146,7 @@ std::string describe(const Wait& wait) {
     if (wait.number == kThunk) return std::string("in ") + (wait.name ? wait.name : "a graphics or sound call");
     if (wait.number == kFutex) return wait.timed_out ? "waiting until a set time" : "waiting, not seen for whom";
     if (wait.number == 101 || wait.number == 115) return "sleeping";
+    if (wait.number == kBinderCall) return "waiting for a Binder message";
     const char* name = aarch64_syscall_name(wait.number);
     return std::string(blocks(wait) ? "waiting in " : "in ") + (name ? name : "syscall " + std::to_string(wait.number));
 }
@@ -222,6 +224,8 @@ const Wake* waker(const History& history, const Wait& wait, int tid) {
 
 std::vector<Part> detail::explain(const History& history, int tid, uint64_t from, uint64_t to) {
     std::vector<Part> parts;
+    struct Waiting { int tid; uint64_t since; };
+    std::vector<Waiting> waiting;  // the threads the trail left for the one that woke them
     for (unsigned steps = 0; to > from && steps < 100000; ++steps) {
         const auto found = history.threads.find(tid);
         const Thread* thread = found == history.threads.end() ? nullptr : &found->second;
@@ -251,11 +255,20 @@ std::vector<Part> detail::explain(const History& history, int tid, uint64_t from
         if (wake && wake->start < to) {
             add(parts, tid, "waking up", to - std::max(wake->start, from));
             to = wake->start;
+            waiting.push_back({tid, wait.start});
             tid = wake->tid;
             continue;
         }
-        add(parts, tid, describe(wait), to - std::max(wait.start, from));
-        to = wait.start;
+        // Nobody was seen ending this wait. Before the other thread began to wait for this one, this one's idle time held nothing
+        // up: a pool's thread can have slept for seconds. What the other did until then did.
+        const bool back = !waiting.empty() && blocks(wait) && waiting.back().since > wait.start;
+        const uint64_t start = back ? std::min(waiting.back().since, to) : wait.start;
+        add(parts, tid, describe(wait), to - std::max(start, from));
+        to = start;
+        if (back) {
+            tid = waiting.back().tid;
+            waiting.pop_back();
+        }
     }
     return parts;
 }
@@ -441,7 +454,8 @@ void Call::leave() {
     }
     if (!outermost || end - start_ < kShortest) return;
     const bool timed_out = number_ == kFutex && result == -ETIMEDOUT;
-    push(l, {static_cast<uint64_t>(timed_out ? Kind::TimedOut : Kind::Wait), start_, end, number_, address_,
+    const uint64_t number = number_ == kIoctl && static_cast<uint32_t>(operation_) == kBinderWriteRead ? detail::kBinderCall : number_;
+    push(l, {static_cast<uint64_t>(timed_out ? Kind::TimedOut : Kind::Wait), start_, end, number, address_,
              number_ == kThunk ? reinterpret_cast<uint64_t>(l.name) : 0, end - start_ >= kCpuClockFrom ? clock_ns(CLOCK_THREAD_CPUTIME_ID) : 0});
 }
 void name_call(const char* name) {

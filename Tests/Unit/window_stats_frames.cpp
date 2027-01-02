@@ -88,16 +88,16 @@ void made_up() {
   h.threads[2].waits = {{10 * ms, 40 * ms, 101}};
   h.threads[2].translations = {{50 * ms, TranslationPart::Work, 8 * ms}, {50 * ms, TranslationPart::Turn, 2 * ms}};
   h.wakes[0x1000] = {{30 * ms, 31 * ms, 0x1000, 0, 3}, {88 * ms, 89 * ms, 0x1000, 0, 2}, {97 * ms, 98 * ms, 0x1000, 0, 3}};
-  expect(detail::explain(h, 1, 0, 100 * ms), "1 in eglSwapBuffers 5; 1 running 5; 1 waking up 2; 2 running 48; 2 translating code 8; "
-                                              "2 waiting to translate code 2; 2 sleeping 30; ");
+  expect(detail::explain(h, 1, 0, 100 * ms), "1 in eglSwapBuffers 5; 1 running 5; 1 waking up 2; 2 running 38; 2 translating code 8; "
+                                              "2 waiting to translate code 2; 2 sleeping 20; 1 running 20; ");
   // What held a translation up in the middle has a name of its own.
   auto stopped = h;
   stopped.threads[2].translations = {{50 * ms, TranslationPart::Work, 1 * ms}, {50 * ms, TranslationPart::Table, 2 * ms},
     {60 * ms, TranslationPart::GuestMemory, 3 * ms}, {60 * ms, TranslationPart::SavedCode, 4 * ms}, {60 * ms, TranslationPart::SavedFile, 5 * ms},
     {60 * ms, TranslationPart::Kernel, 6 * ms}, {60 * ms, TranslationPart::Unknown, 7 * ms}};
-  expect(detail::explain(stopped, 1, 0, 100 * ms), "1 in eglSwapBuffers 5; 1 running 5; 1 waking up 2; 2 running 30; 2 translating code 1; "
+  expect(detail::explain(stopped, 1, 0, 100 * ms), "1 in eglSwapBuffers 5; 1 running 5; 1 waking up 2; 2 running 20; 2 translating code 1; "
     "2 translating: waiting for the code table 2; 2 translating: waiting for the memory map 3; 2 translating: waiting for the saved code 4; "
-    "2 translating: reading the saved code 5; 2 translating: in the kernel 6; 2 translating: stopped, not seen why 7; 2 sleeping 30; ");
+    "2 translating: reading the saved code 5; 2 translating: in the kernel 6; 2 translating: stopped, not seen why 7; 2 sleeping 20; 1 running 20; ");
   // No part reaches before the frame, and a thread nobody knows was running.
   expect(detail::explain(h, 1, 60 * ms, 100 * ms), "1 in eglSwapBuffers 5; 1 running 5; 1 waking up 2; 2 running 28; ");
   expect(detail::explain(h, 9, 60 * ms, 100 * ms), "9 running 40; ");
@@ -108,6 +108,20 @@ void made_up() {
   h.threads[1].waits[0].timed_out = false;
   h.wakes = {{0x1000, {{30 * ms, 31 * ms, 0x1000, 0x2000, 3}}}, {0x2000, {{70 * ms, 71 * ms, 0x2000, 0, 4}}}};
   expect(detail::explain(h, 1, 50 * ms, 90 * ms), "1 waking up 20; 4 running 20; ");
+  // A thread that idled long before it was asked: the time before that is the asking thread's own, also when the job came first.
+  detail::History pool;
+  pool.threads[1].waits = {{60 * ms, 90 * ms, 98, 0x1000}};
+  pool.threads[5].waits = {{5 * ms, 80 * ms, detail::kBinderCall}};
+  pool.wakes[0x1000] = {{88 * ms, 89 * ms, 0x1000, 0, 5}};
+  expect(detail::explain(pool, 1, 0, 90 * ms), "1 waking up 2; 5 running 8; 5 waiting for a Binder message 20; 1 running 60; ");
+  pool.threads[5].waits = {{5 * ms, 40 * ms, detail::kBinderCall}};
+  expect(detail::explain(pool, 1, 0, 90 * ms), "1 waking up 2; 5 running 48; 1 running 40; ");
+  // Two threads deep: the trail goes back one at a time. Work in a call is no idle time.
+  pool.threads[5].waits = {{5 * ms, 10 * ms, 63}, {20 * ms, 80 * ms, 98, 0x2000}};
+  pool.threads[6].waits = {{1 * ms, 70 * ms, 22}};
+  pool.wakes[0x2000] = {{76 * ms, 77 * ms, 0x2000, 0, 6}};
+  expect(detail::explain(pool, 1, 0, 90 * ms), "1 waking up 2; 5 running 8; 5 waking up 4; 6 running 6; 6 waiting in epoll_pwait 50; "
+                                               "5 running 15; 5 in read 5; ");
   // Before a thread was made, the time goes to the one that made it, inside the call it did that with.
   detail::History made;
   made.threads[1].waits = {{5 * ms, 15 * ms, 101}, {30 * ms, 41 * ms, 220}};
