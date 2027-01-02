@@ -13,8 +13,9 @@
 //         once when another CPU holds it (a spurious failure); the interpreter
 //         and the C++ helpers wait for it.
 //   STLR  locks the bucket, stores, unlocks with a version bump.
-//   An LDXR/ORR/STXR/CBNZ loop is one operation in the JIT: it holds the
-//         bucket and bumps like STLR, also when the bits are already set.
+//   An LDXR/STXR/CBNZ loop that sets bits, adds, subtracts or swaps is one
+//         operation in the JIT: it holds the bucket and bumps like STLR, also
+//         when the bits are already set.
 // A write is therefore visible before its bump, so a reader that sees a
 // version also sees every write that preceded it, and a store-exclusive can
 // neither interleave with another CPU's store-exclusive/store-release to the

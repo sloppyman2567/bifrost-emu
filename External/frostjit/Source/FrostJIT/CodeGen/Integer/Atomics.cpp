@@ -19,10 +19,11 @@
 // bucket (the lock is held there) and then continues to the generic recovery
 // stub, which steps the interpreter over the instruction under the same
 // protocol. A store-release that finds the bucket held calls jit_excl_lock_slow.
-//   kAtomExclusiveOr (a whole LDXR/ORR/STXR/CBNZ loop): holds the bucket as STLR does around a `lock cmpxchg` loop. It
-//           writes and bumps even when the bits are set: after a DMB ST, a CPU that then clears them must see the stores
-//           before the barrier. Its guard always checks the page's write permission, and a fault steps the LDXR: the rest
-//           of the loop then runs as single instructions and STXR faults at its own pc.
+//   kAtomExclusive* (a whole LDXR..STXR/CBNZ loop): holds the bucket as STLR does around one `lock xadd` or `xchg`, or a
+//           `lock cmpxchg` loop that sets bits. It writes and bumps even when the bits are set: after a DMB ST, a CPU that
+//           then clears them must see the stores before the barrier. The locked write keeps later loads behind it, which a
+//           STLXR needs. Its guard always checks the page's write permission, and a fault steps the LDXR: the rest of the
+//           loop then runs as single instructions and STXR faults at its own pc.
 #include "FrostJIT/Compiler/FrostJIT.hpp"
 #include "System/Core/CPU.hpp"
 #include "System/Core/ExclusiveMonitor.hpp"
@@ -122,7 +123,8 @@ bool FrostJIT::compile_llsc_native(const IRInst& inst) {
         patch_jmp_rel32(locked, static_cast<int32_t>(code_buf_used_ - (locked + 5)));
     };
 
-    if (inst.op == IROp::ATOMIC) {  // kAtomExclusiveOr
+    if (inst.op == IROp::ATOMIC) {  // kAtomExclusive*
+        const uint8_t atom_op = inst.atomic_params().atom_op;
         load_vreg_to_reg(RCX, inst.src2);
         if (w == 4) { emit_byte(0x89); emit_byte(0xC9); }             // mov ecx, ecx
         bucket_address();
@@ -130,18 +132,26 @@ bool FrostJIT::compile_llsc_native(const IRInst& inst) {
         emit_mov_reg(R11, RAX);                                      // the contended path is a call
         emit_untag_data_address(R11);
         memory_fault_stub_ = fault_stub;
-        emit_load_mem(RAX, R11, 0, w, false, true);
-        const size_t retry = code_buf_used_;
-        emit_mov_reg(RDX, RAX);
-        emit_or_reg(RDX, RCX);
-        register_memory_fault_site();
-        emit_byte(0xF0); emit_byte(w == 8 ? 0x4B : 0x43);            // lock cmpxchg [r10+r11], rdx
-        emit_byte(0x0F); emit_byte(0xB1); emit_byte(0x14); emit_byte(0x1A);
-        const size_t lost = emit_jcc_rel32_placeholder(5);           // a plain store or LSE atomic got in
-        patch_jcc_rel32(lost, static_cast<int32_t>(retry) - static_cast<int32_t>(lost + 6));
+        if (atom_op == kAtomExclusiveOr) {
+            emit_load_mem(RAX, R11, 0, w, false, true);
+            const size_t retry = code_buf_used_;
+            emit_mov_reg(RDX, RAX);
+            emit_or_reg(RDX, RCX);
+            register_memory_fault_site();
+            emit_byte(0xF0); emit_byte(w == 8 ? 0x4B : 0x43);        // lock cmpxchg [r10+r11], rdx
+            emit_byte(0x0F); emit_byte(0xB1); emit_byte(0x14); emit_byte(0x1A);
+            const size_t lost = emit_jcc_rel32_placeholder(5);       // a plain store or LSE atomic got in
+            patch_jcc_rel32(lost, static_cast<int32_t>(retry) - static_cast<int32_t>(lost + 6));
+            emit_mov_reg(RDX, RAX);
+        } else {
+            emit_mov_reg(RDX, RCX);
+            register_memory_fault_site();
+            emit_byte(0xF0); emit_byte(w == 8 ? 0x4B : 0x43);        // lock xadd / xchg [r10+r11], rdx: the old value, zero-extended
+            if (atom_op == kAtomExclusiveAdd) { emit_byte(0x0F); emit_byte(0xC1); } else emit_byte(0x87);
+            emit_byte(0x14); emit_byte(0x1A);
+        }
         memory_fault_stub_ = generic_stub;
         unlock_bump();
-        emit_mov_reg(RDX, RAX);
         mov_byte_cpu(kTagValid, 0);
         result = RDX;
     } else if (inst.op == IROp::LDXR_FAST) {

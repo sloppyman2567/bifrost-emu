@@ -331,11 +331,12 @@ A new history section can make an older "not measured" or "next section" line wr
   the load and `STORE_PAIR_HI` directly precede the store, since the upper word passes through `excl_value_hi`/`excl_store_hi`.
   The native store holds the CPU pointer in RSI while `cmpxchg16b` uses RBX. Nothing between the two moves may use `CPU_REG`,
   and the fault stub restores it before anything else. `jit_llsc_native` covers pairs.
-- `translate_exclusive_or` turns an LDXR/ORR/STXR/CBNZ loop into one `ATOMIC` (`kAtomExclusiveOr`). Keep three things: it writes and
+- `translate_exclusive_loop` turns an LDXR/STXR/CBNZ loop that sets bits, adds, subtracts or swaps (LDAXR and STLXR too) into one `ATOMIC`
+  (`kAtomExclusive*`). Keep four things: its write is a locked instruction (a later LDAR may not pass an STLXR), it writes and
   bumps the bucket even when the bits are set (a skipped or unbumped write loses the order a `DMB ST` before it gives, which
   `jit_memory_order` checks), its guard never takes the software-checks bypass, and it clears the
-  reservation. A fault steps the LDXR alone, so the STXR faults at its own pc. `jit_llsc_native` covers it. ADD, BIC and the
-  other loops still run as pairs.
+  reservation. A fault steps the LDXR alone, so the STXR faults at its own pc. `jit_llsc_native` and `jit_memory_order` cover it. BIC,
+  EOR, `subs`, compare-and-swap and byte loops still run as pairs.
 - NZCV out of memory (`nzcv_lazy_`, `Compiler/Flags.cpp`): `clobber_flags` skips the pack when the block's next ADDS/SUBS/TST comes first and only
   `nzcv_lazy_safe_op` ops sit between (dead, or recomputed by the fault exits of the guarded accesses there from the setter's guest registers or
   constants, which nothing may write before the last of them). It runs only while an op of `cur_insts_` compiles (`nzcv_scan_ok_`), never in the
@@ -649,7 +650,7 @@ A new history section can make an older "not measured" or "next section" line wr
   gave x8 the new x5 (zstd -12 crashed). `jit_fwd_direct_write` covers it.
 - An IR op that reads or writes `cpu.regs[]` by an index its fields don't name must have `kAnyGpr` in `Ops.def`, which makes it a barrier in
   `optimize_ir`'s forwarding pass and its dead-store pass (`SIMD_NATIVE_*`, `CALL_INTERP`, `SVC`, calls, `ATOMIC`). One that names it in `src1`
-  has `Gpr` there. An LSE `ATOMIC` also forces the block-wide forwarding veto (`kAtomExclusiveOr` names its registers as vregs and does not).
+  has `Gpr` there. An LSE `ATOMIC` also forces the block-wide forwarding veto (`kAtomExclusive*` names its registers as vregs and does not).
   `LDXR/STXR/STLR_FAST` use vregs and need neither; `jit_llsc_native` covers registers across them in one block.
 - The dead-store pass also clears at every op of kind `Vector`: its emitter may call `emit_call_interp`, and a stop request at that step leaves the
   block, so the rest runs from `cpu.regs[]`. An op of another kind that can step needs `kFaults` or `kAnyGpr`. `test_stop_between_two_writes`

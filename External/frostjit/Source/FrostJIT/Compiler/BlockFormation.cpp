@@ -86,7 +86,7 @@ private:
     bool follow_jump(const DecodedInst& d, uint32_t inst);
     bool copy_loop_body(const DecodedInst& d, uint64_t& follow_to);
     bool convert_vector_select(const DecodedInst& d, uint32_t inst);
-    bool fuse_exclusive_or(const DecodedInst& d, uint32_t inst);
+    bool fuse_exclusive_loop(const DecodedInst& d, uint32_t inst);
     bool may_side_exit(const DecodedInst& d, bool& carry_formed);
     bool leave_where_not_taken(IRInst& branch) const;
     void make_side_exit(const DecodedInst& d, bool carry_formed, uint64_t& follow_to);
@@ -407,22 +407,21 @@ bool FrostJIT::BlockFormer::convert_vector_select(const DecodedInst& d, uint32_t
     }
     return false;
 }
-// A loop that sets bits with LDXR/ORR/STXR/CBNZ becomes one op (translate_exclusive_or).
-bool FrostJIT::BlockFormer::fuse_exclusive_or(const DecodedInst& d, uint32_t inst) {
+// An LDXR/STXR/CBNZ loop that sets bits, adds, subtracts or swaps becomes one op (translate_exclusive_loop).
+bool FrostJIT::BlockFormer::fuse_exclusive_loop(const DecodedInst& d, uint32_t inst) {
     if ((d.cls == InstClass::LDXR || d.cls == InstClass::LDAXR) && instr_count + 4 <= block_cap &&
         jit.guest_memory_ && !dbg().need_store_pc() && !bifrost::CoreDebugFlags::in_ranges(dbg().block_trace, cur_pc)) {
         uint32_t w[4] = {inst};
-        bool readable = true;
         try {
             for (int j = 1; j < 4; ++j) w[j] = jit.fetch_code(cur_pc + 4 * j);
-        } catch (...) { readable = false; }
-        if (readable && translate_exclusive_or(ir_block, w, cur_pc)) {
+        } catch (...) {}  // a word that can't be read stays 0, which is in no such loop
+        if (const unsigned taken = translate_exclusive_loop(ir_block, w, cur_pc)) {
             lose_return_address();  // as after any op carry_preserves_lr does not know
-            for (uint32_t word : w) jit.block_words_.push_back(word);
-            instr_count += 4;
+            jit.block_words_.insert(jit.block_words_.end(), w, w + taken);
+            instr_count += static_cast<int>(taken);
             ir_block.count = instr_count;
-            if (followed_run) jit.inlined_ranges_.back().second += 4;
-            cur_pc += 16;
+            if (followed_run) jit.inlined_ranges_.back().second += taken;
+            cur_pc += 4 * taken;
             return true;
         }
     }
@@ -722,7 +721,7 @@ void FrostJIT::BlockFormer::run() {
         } catch (...) { jit.core_->block_profile.decode_fail++; break; }
         DecodedInst d;
         if (!decode(d, inst)) { jit.core_->block_profile.decode_fail++; break; }
-        if (inline_leaf(d) || follow_jump(d, inst) || convert_vector_select(d, inst) || fuse_exclusive_or(d, inst)) continue;
+        if (inline_leaf(d) || follow_jump(d, inst) || convert_vector_select(d, inst) || fuse_exclusive_loop(d, inst)) continue;
         if (call_interp_count >= MAX_CALL_INTERP_PER_BLOCK && instr_count > 0 && jit_analysis::instr_will_call_interp(d)) {
             // Split here — the next instruction starts a new block.
             jit.core_->block_profile.call_interp_cap++;

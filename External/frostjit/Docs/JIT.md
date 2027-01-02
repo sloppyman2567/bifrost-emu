@@ -234,9 +234,10 @@ has a locked instruction after its store: the one that unlocks its bucket. `jit_
 Guarded LDAR checks alignment directly in the low address byte before
 the memory check. Misaligned loads still go to the interpreter.
 
-A loop that sets bits with LDXR, ORR, STXR and CBNZ is compiled as one operation under one
-lock of the reservation bucket. It writes even when the bits are already set: after a `DMB ST`, a CPU that then clears
-them must see the stores before the barrier. Loops with STLXR keep the full sequence.
+An LDXR, STXR and CBNZ loop that sets bits, adds, subtracts or swaps is compiled as one operation under one
+lock of the reservation bucket: `lock xadd`, `xchg`, or a `lock cmpxchg` loop for bits. LDAXR and STLXR count too, since the
+locked write keeps the order they ask for. It writes even when the bits are already set: after a `DMB ST`, a CPU that then clears
+them must see the stores before the barrier. Other loops, such as a compare and swap, keep the full sequence.
 
 LDXP and STXP follow the same protocol. A pair of W registers is one 8-byte access. A pair of X registers is
 stored with one `lock cmpxchg16b`. The interpreter steps a store to a misaligned address, and every such store

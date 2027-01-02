@@ -462,41 +462,79 @@ bool translate_mem(IRBlock& block, const DecodedInst& d, uint64_t cur_pc) {
             return false;
     }
 }
-// The loop that sets bits in a word (a garbage collector's card table, fetch_or without LSE):
-//   ldxr/ldaxr t, [n];  orr d, t, m;  stxr s, d, [n];  cbnz s, <the load>
-// Only a plain STXR; loops with STLXR run as pairs. The registers must be distinct, so that a retry computes the same as the first pass.
-bool translate_exclusive_or(IRBlock& block, const uint32_t (&w)[4], uint64_t pc) {
+// What compilers make of fetch_or, fetch_add, fetch_sub and exchange without LSE:
+//   ldxr/ldaxr t, [n];  orr/add/sub d, t, m  (or add/sub d, t, #imm);  stxr/stlxr s, d, [n];  cbnz s, <the load>
+//   ldxr/ldaxr t, [n];  stxr/stlxr s, m, [n];  cbnz s, <the load>
+// The registers must be distinct, so that a retry computes the same as the first pass.
+unsigned translate_exclusive_loop(IRBlock& block, const uint32_t (&w)[4], uint64_t pc) {
     const bool x = (w[0] >> 30) & 1;
-    if ((w[0] & 0xBFFF7C00u) != 0x885F7C00u ||                                   // LDXR/LDAXR Wt/Xt
-        (w[1] & 0x7FE0FC00u) != 0x2A000000u || ((w[1] >> 31) & 1) != x ||         // ORR (register, no shift), same width
-        (w[2] & 0xBFE0FC00u) != 0x88007C00u || ((w[2] >> 30) & 1) != x ||         // STXR, same width
-        (w[3] & 0xFFFFFFE0u) != 0x35FFFFA0u) return false;                        // CBNZ Ws, .-12
+    if ((w[0] & 0xBFFF7C00u) != 0x885F7C00u) return 0;                            // LDXR/LDAXR Wt/Xt
+    const auto is_store = [&](uint32_t word) { return (word & 0xBFE07C00u) == 0x88007C00u && ((word >> 30) & 1) == x; };  // STXR/STLXR
+    const bool swap = is_store(w[1]);
+    const unsigned length = swap ? 3 : 4;
+    const uint32_t store = w[length - 2], retry = w[length - 1];
+    if (!is_store(store) || (retry & 0xFFFFFFE0u) != (swap ? 0x35FFFFC0u : 0x35FFFFA0u)) return 0;  // CBNZ Ws, the load
     const unsigned t = w[0] & 31, n = (w[0] >> 5) & 31;
-    const unsigned d = w[1] & 31, a = (w[1] >> 5) & 31, b = (w[1] >> 16) & 31;
-    const unsigned s = (w[2] >> 16) & 31;
-    if ((a == t) == (b == t)) return false;
-    const unsigned m = a == t ? b : a;
-    if ((w[2] & 31) != d || ((w[2] >> 5) & 31) != n || (w[3] & 31) != s) return false;
-    if (t == 31 || d == 31 || s == 31 || n == t || n == d || n == s || m == t || m == d || m == s || s == t || s == d) return false;
+    const unsigned d = store & 31, s = (store >> 16) & 31;
+    if (((store >> 5) & 31) != n || (retry & 31) != s) return 0;
+    if (t == 31 || s == 31 || n == t || n == s || s == t || s == d) return 0;
+    uint8_t atom_op = kAtomExclusiveSwap;
+    bool subtract = false, immediate = false;
+    unsigned m = d;  // the operand's register; a swap's is what it stores
+    uint64_t constant = 0;
+    if (swap) {
+        if (m == t) return 0;
+    } else {
+        const uint32_t op = w[1];
+        if (((op >> 31) & 1) != x || (op & 31) != d || d == 31 || n == d) return 0;
+        const unsigned a = (op >> 5) & 31, b = (op >> 16) & 31;
+        subtract = (op >> 30) & 1;
+        if ((op & 0x3F800000u) == 0x11000000u) {                                  // ADD/SUB (immediate)
+            if (a != t) return 0;
+            immediate = true;
+            constant = static_cast<uint64_t>((op >> 10) & 0xFFF) << ((op >> 22) & 1 ? 12 : 0);
+            atom_op = kAtomExclusiveAdd;
+        } else {
+            if ((op & 0x7FE0FC00u) == 0x2A000000u) atom_op = kAtomExclusiveOr;    // ORR (register, no shift)
+            else if ((op & 0x3FE0FC00u) == 0x0B000000u) atom_op = kAtomExclusiveAdd;  // ADD/SUB (register, no shift)
+            else return 0;
+            if (atom_op == kAtomExclusiveOr) subtract = false;
+            if ((a == t) == (b == t) || (subtract && a != t)) return 0;
+            m = a == t ? b : a;
+            if (m == d || m == s) return 0;
+        }
+    }
     const uint16_t base = load_arm_reg(block, n, true);
-    const uint16_t mask = load_arm_reg(block, m);
+    uint16_t operand;
+    if (immediate) {
+        operand = load_imm(block, subtract ? 0 - constant : constant);
+    } else {
+        operand = load_arm_reg(block, m);
+        if (subtract) {
+            const uint16_t zero = load_imm(block, 0), negated = g_alloc.alloc();
+            block.insts.push_back(IRInst::make(IROp::SUB, negated, zero, operand));
+            operand = negated;
+        }
+    }
     const uint16_t old = g_alloc.alloc();
     AtomicParams ap;
     ap.width = x ? 8 : 4;
-    ap.atom_op = kAtomExclusiveOr;
+    ap.atom_op = atom_op;
     ap.is_load = true;
     ap.reg_idx = static_cast<uint8_t>(t);
-    emit_atomic(block, old, base, mask, ap, pc);
-    uint16_t value = g_alloc.alloc();
-    block.insts.push_back(IRInst::make(IROp::OR, value, old, mask));
-    if (!x) {
-        const uint16_t wide = value;
-        value = g_alloc.alloc();
-        emit_zext(block, value, wide, 32);
+    emit_atomic(block, old, base, operand, ap, pc);
+    if (swap || t != d) store_arm_reg(block, t, old);
+    if (!swap) {
+        uint16_t value = g_alloc.alloc();
+        block.insts.push_back(IRInst::make(atom_op == kAtomExclusiveOr ? IROp::OR : IROp::ADD, value, old, operand));
+        if (!x) {
+            const uint16_t wide = value;
+            value = g_alloc.alloc();
+            emit_zext(block, value, wide, 32);
+        }
+        store_arm_reg(block, d, value);
     }
-    if (t != d) store_arm_reg(block, t, old);
-    store_arm_reg(block, d, value);
     store_arm_reg(block, s, load_imm(block, 0));
-    return true;
+    return length;
 }
 } // namespace arm64emu

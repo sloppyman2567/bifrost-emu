@@ -229,7 +229,7 @@ void optimize_ir(IRBlock& block) {
     bool repeated_store = false, has_zext = false, has_skip = false;
     for (const auto& inst : block.insts) {
         // A fused exclusive loop names all its registers as vregs; no register is read behind the pass.
-        block_has_atomics |= inst.op == IROp::ATOMIC && inst.atomic_params().atom_op != kAtomExclusiveOr;
+        block_has_atomics |= inst.op == IROp::ATOMIC && !is_exclusive_loop(inst.atomic_params().atom_op);
         has_zext |= inst.op == IROp::ZEXT;
         has_skip |= inst.op == IROp::BRCOND_SKIP;
         if (inst.op == IROp::STORE_REG) {

@@ -5674,14 +5674,618 @@ app: 22, 5 reads, 5 writes, 229 bytes
     stlxr w10, w9, [x0]
     cbnz w10, .-12
 words 885ffc08 11000509 880afc09 35ffffaa
-new: 76, 24 reads, 16 writes, 742 bytes
+new: 47, 8 reads, 10 writes, 399 bytes
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    mov r15,QWORD PTR [rbx-0x60]
-    mov r12,QWORD PTR [rbx-0x20]
-    mov r13,QWORD PTR [rbx-0x18]
-    mov r14,QWORD PTR [rbx-0x10]
-    mov rax,r15
+    movabs rax,HOST
+    sub DWORD PTR [rax],0x1
+    jle no
+    mov rax,QWORD PTR [rbx-0x60]
+    mov QWORD PTR [rbp-0x8],rax
+    mov rax,QWORD PTR [rbp-0x8]
+    movabs rcx,0x3ffffffffffc
+    cmp rax,rcx
+    ja no
+    mov rcx,rax
+    add rcx,0x3
+    shr rax,0xc
+    shr rcx,0xc
+    movabs rdx,HOST
+    add rdx,rax
+    movzx edx,BYTE PTR [rdx]
+    and rdx,0x93
+    cmp rdx,0x83
+    jne no
+    cmp rax,rcx
+    je
+    jmp
+    mov rax,QWORD PTR [rbp-0x8]
+    mov ecx,0x1
+    mov ecx,ecx
+    mov edx,eax
+    shr rdx,0x3
+    imul edx,edx,0x9e3779b1
+    shr rdx,0x15
+    shl rdx,0x6
+    movabs r9,HOST
+    add r9,rdx
+    jmp
+    lock bts QWORD PTR [r9],0x0
+    jb no
+    mov r11,rax
+    mov rdx,rcx
+    lock xadd DWORD PTR [r10+r11*1],edx
+    add QWORD PTR [r9],0x1
+    mov BYTE PTR [rbx+0x428],0x0
+    mov QWORD PTR [rbx-0x20],rdx
+    add edx,0x1
+    mov QWORD PTR [rbx-0x18],rdx
+    mov QWORD PTR [rbx-0x10],0x0
+    jmp exit
+hot: 43, 5 reads, 8 writes, 310 bytes
+    mov r12,QWORD PTR [rbx-0x60]
+    mov eax,0x400000
+    mov QWORD PTR [rbx-0x70],rax
+    mov rax,r12
+    movabs rcx,0x3ffffffffffc
+    cmp rax,rcx
+    ja no
+    mov rcx,rax
+    add rcx,0x3
+    shr rax,0xc
+    shr rcx,0xc
+    movabs rdx,HOST
+    add rdx,rax
+    movzx edx,BYTE PTR [rdx]
+    and rdx,0x93
+    cmp rdx,0x83
+    jne no
+    cmp rax,rcx
+    je
+    jmp
+    mov rax,r12
+    mov ecx,0x1
+    mov ecx,ecx
+    mov edx,eax
+    shr rdx,0x3
+    imul edx,edx,0x9e3779b1
+    shr rdx,0x15
+    shl rdx,0x6
+    movabs r9,HOST
+    add r9,rdx
+    jmp
+    lock bts QWORD PTR [r9],0x0
+    jb no
+    mov r11,rax
+    mov rdx,rcx
+    lock xadd DWORD PTR [r10+r11*1],edx
+    add QWORD PTR [r9],0x1
+    mov BYTE PTR [rbx+0x428],0x0
+    mov QWORD PTR [rbx-0x20],rdx
+    add edx,0x1
+    mov QWORD PTR [rbx-0x18],rdx
+    mov QWORD PTR [rbx-0x10],0x0
+    jmp exit
+app: 47, 5 reads, 8 writes, 326 bytes
+    mov r12,QWORD PTR [rbx-0x60]
+    mov eax,0x400000
+    mov QWORD PTR [rbx-0x70],rax
+    mov rax,r12
+    shl rax,0x8
+    shr rax,0x8
+    movabs rcx,0x3ffffffffffc
+    cmp rax,rcx
+    ja no
+    mov rcx,rax
+    add rcx,0x3
+    shr rax,0xc
+    shr rcx,0xc
+    movabs rdx,HOST
+    add rdx,rax
+    movzx edx,BYTE PTR [rdx]
+    and rdx,0x93
+    cmp rdx,0x83
+    jne no
+    cmp rax,rcx
+    je
+    jmp
+    mov rax,r12
+    mov ecx,0x1
+    mov ecx,ecx
+    mov edx,eax
+    shr rdx,0x3
+    imul edx,edx,0x9e3779b1
+    shr rdx,0x15
+    shl rdx,0x6
+    movabs r9,HOST
+    add r9,rdx
+    jmp
+    lock bts QWORD PTR [r9],0x0
+    jb no
+    mov r11,rax
+    shl r11,0x8
+    shr r11,0x8
+    mov rdx,rcx
+    lock xadd DWORD PTR [r10+r11*1],edx
+    add QWORD PTR [r9],0x1
+    mov BYTE PTR [rbx+0x428],0x0
+    mov QWORD PTR [rbx-0x20],rdx
+    add edx,0x1
+    mov QWORD PTR [rbx-0x18],rdx
+    mov QWORD PTR [rbx-0x10],0x0
+    jmp exit
+
+# What compilers make of a reference count, a flag and a hand-over without LSE: one operation in the JIT, as the atomic add above.
+== Drop a reference
+    ldxr w8, [x1]
+    sub w9, w8, #1
+    stlxr w10, w9, [x1]
+    cbnz w10, .-12
+words 885f7c28 51000509 880afc29 35ffffaa
+new: 47, 8 reads, 10 writes, 401 bytes
+    mov eax,0x400000
+    mov QWORD PTR [rbx-0x70],rax
+    movabs rax,HOST
+    sub DWORD PTR [rax],0x1
+    jle no
+    mov rax,QWORD PTR [rbx-0x58]
+    mov QWORD PTR [rbp-0x8],rax
+    mov rax,QWORD PTR [rbp-0x8]
+    movabs rcx,0x3ffffffffffc
+    cmp rax,rcx
+    ja no
+    mov rcx,rax
+    add rcx,0x3
+    shr rax,0xc
+    shr rcx,0xc
+    movabs rdx,HOST
+    add rdx,rax
+    movzx edx,BYTE PTR [rdx]
+    and rdx,0x93
+    cmp rdx,0x83
+    jne no
+    cmp rax,rcx
+    je
+    jmp
+    mov rax,QWORD PTR [rbp-0x8]
+    mov rcx,0xffffffffffffffff
+    mov ecx,ecx
+    mov edx,eax
+    shr rdx,0x3
+    imul edx,edx,0x9e3779b1
+    shr rdx,0x15
+    shl rdx,0x6
+    movabs r9,HOST
+    add r9,rdx
+    jmp
+    lock bts QWORD PTR [r9],0x0
+    jb no
+    mov r11,rax
+    mov rdx,rcx
+    lock xadd DWORD PTR [r10+r11*1],edx
+    add QWORD PTR [r9],0x1
+    mov BYTE PTR [rbx+0x428],0x0
+    mov QWORD PTR [rbx-0x20],rdx
+    add edx,0xffffffff
+    mov QWORD PTR [rbx-0x18],rdx
+    mov QWORD PTR [rbx-0x10],0x0
+    jmp exit
+hot: 43, 5 reads, 8 writes, 312 bytes
+    mov r13,QWORD PTR [rbx-0x58]
+    mov eax,0x400000
+    mov QWORD PTR [rbx-0x70],rax
+    mov rax,r13
+    movabs rcx,0x3ffffffffffc
+    cmp rax,rcx
+    ja no
+    mov rcx,rax
+    add rcx,0x3
+    shr rax,0xc
+    shr rcx,0xc
+    movabs rdx,HOST
+    add rdx,rax
+    movzx edx,BYTE PTR [rdx]
+    and rdx,0x93
+    cmp rdx,0x83
+    jne no
+    cmp rax,rcx
+    je
+    jmp
+    mov rax,r13
+    mov rcx,0xffffffffffffffff
+    mov ecx,ecx
+    mov edx,eax
+    shr rdx,0x3
+    imul edx,edx,0x9e3779b1
+    shr rdx,0x15
+    shl rdx,0x6
+    movabs r9,HOST
+    add r9,rdx
+    jmp
+    lock bts QWORD PTR [r9],0x0
+    jb no
+    mov r11,rax
+    mov rdx,rcx
+    lock xadd DWORD PTR [r10+r11*1],edx
+    add QWORD PTR [r9],0x1
+    mov BYTE PTR [rbx+0x428],0x0
+    mov QWORD PTR [rbx-0x20],rdx
+    add edx,0xffffffff
+    mov QWORD PTR [rbx-0x18],rdx
+    mov QWORD PTR [rbx-0x10],0x0
+    jmp exit
+app: 47, 5 reads, 8 writes, 330 bytes
+    mov r13,QWORD PTR [rbx-0x58]
+    mov eax,0x400000
+    mov QWORD PTR [rbx-0x70],rax
+    mov rax,r13
+    shl rax,0x8
+    shr rax,0x8
+    movabs rcx,0x3ffffffffffc
+    cmp rax,rcx
+    ja no
+    mov rcx,rax
+    add rcx,0x3
+    shr rax,0xc
+    shr rcx,0xc
+    movabs rdx,HOST
+    add rdx,rax
+    movzx edx,BYTE PTR [rdx]
+    and rdx,0x93
+    cmp rdx,0x83
+    jne no
+    cmp rax,rcx
+    je
+    jmp
+    mov rax,r13
+    mov rcx,0xffffffffffffffff
+    mov ecx,ecx
+    mov edx,eax
+    shr rdx,0x3
+    imul edx,edx,0x9e3779b1
+    shr rdx,0x15
+    shl rdx,0x6
+    movabs r9,HOST
+    add r9,rdx
+    jmp
+    lock bts QWORD PTR [r9],0x0
+    jb no
+    mov r11,rax
+    shl r11,0x8
+    shr r11,0x8
+    mov rdx,rcx
+    lock xadd DWORD PTR [r10+r11*1],edx
+    add QWORD PTR [r9],0x1
+    mov BYTE PTR [rbx+0x428],0x0
+    mov QWORD PTR [rbx-0x20],rdx
+    add edx,0xffffffff
+    mov QWORD PTR [rbx-0x18],rdx
+    mov QWORD PTR [rbx-0x10],0x0
+    jmp exit
+
+== Set a shared flag
+    ldxr x8, [x1]
+    orr x8, x8, x2
+    stxr w9, x8, [x1]
+    cbnz w9, .-12
+words c85f7c28 aa020108 c8097c28 35ffffa9
+new: 52, 12 reads, 10 writes, 420 bytes
+    mov eax,0x400000
+    mov QWORD PTR [rbx-0x70],rax
+    movabs rax,HOST
+    sub DWORD PTR [rax],0x1
+    jle no
+    mov rax,QWORD PTR [rbx-0x58]
+    mov rcx,QWORD PTR [rbx-0x50]
+    mov QWORD PTR [rbp-0x8],rax
+    mov QWORD PTR [rbp-0x10],rcx
+    mov rax,QWORD PTR [rbp-0x8]
+    movabs rcx,0x3ffffffffff8
+    cmp rax,rcx
+    ja no
+    mov rcx,rax
+    add rcx,0x7
+    shr rax,0xc
+    shr rcx,0xc
+    movabs rdx,HOST
+    add rdx,rax
+    movzx edx,BYTE PTR [rdx]
+    and rdx,0x93
+    cmp rdx,0x83
+    jne no
+    cmp rax,rcx
+    je
+    jmp
+    mov rax,QWORD PTR [rbp-0x8]
+    mov rcx,QWORD PTR [rbp-0x10]
+    mov edx,eax
+    shr rdx,0x3
+    imul edx,edx,0x9e3779b1
+    shr rdx,0x15
+    shl rdx,0x6
+    movabs r9,HOST
+    add r9,rdx
+    jmp
+    lock bts QWORD PTR [r9],0x0
+    jb no
+    mov r11,rax
+    mov rax,QWORD PTR [r10+r11*1]
+    mov rdx,rax
+    or rdx,rcx
+    lock cmpxchg QWORD PTR [r10+r11*1],rdx
+    jne no
+    mov rdx,rax
+    add QWORD PTR [r9],0x1
+    mov BYTE PTR [rbx+0x428],0x0
+    mov rax,QWORD PTR [rbp-0x10]
+    or rax,rdx
+    mov QWORD PTR [rbx-0x20],rax
+    mov QWORD PTR [rbx-0x18],0x0
+    jmp exit
+hot: 46, 7 reads, 7 writes, 322 bytes
+    mov r13,QWORD PTR [rbx-0x58]
+    mov r14,QWORD PTR [rbx-0x50]
+    mov eax,0x400000
+    mov QWORD PTR [rbx-0x70],rax
+    mov rax,r13
+    movabs rcx,0x3ffffffffff8
+    cmp rax,rcx
+    ja no
+    mov rcx,rax
+    add rcx,0x7
+    shr rax,0xc
+    shr rcx,0xc
+    movabs rdx,HOST
+    add rdx,rax
+    movzx edx,BYTE PTR [rdx]
+    and rdx,0x93
+    cmp rdx,0x83
+    jne no
+    cmp rax,rcx
+    je
+    jmp
+    mov rax,r13
+    mov rcx,r14
+    mov edx,eax
+    shr rdx,0x3
+    imul edx,edx,0x9e3779b1
+    shr rdx,0x15
+    shl rdx,0x6
+    movabs r9,HOST
+    add r9,rdx
+    jmp
+    lock bts QWORD PTR [r9],0x0
+    jb no
+    mov r11,rax
+    mov rax,QWORD PTR [r10+r11*1]
+    mov rdx,rax
+    or rdx,rcx
+    lock cmpxchg QWORD PTR [r10+r11*1],rdx
+    jne no
+    mov rdx,rax
+    add QWORD PTR [r9],0x1
+    mov BYTE PTR [rbx+0x428],0x0
+    or r14,rdx
+    mov QWORD PTR [rbx-0x20],r14
+    mov QWORD PTR [rbx-0x18],0x0
+    jmp exit
+app: 50, 7 reads, 7 writes, 338 bytes
+    mov r13,QWORD PTR [rbx-0x58]
+    mov r14,QWORD PTR [rbx-0x50]
+    mov eax,0x400000
+    mov QWORD PTR [rbx-0x70],rax
+    mov rax,r13
+    shl rax,0x8
+    shr rax,0x8
+    movabs rcx,0x3ffffffffff8
+    cmp rax,rcx
+    ja no
+    mov rcx,rax
+    add rcx,0x7
+    shr rax,0xc
+    shr rcx,0xc
+    movabs rdx,HOST
+    add rdx,rax
+    movzx edx,BYTE PTR [rdx]
+    and rdx,0x93
+    cmp rdx,0x83
+    jne no
+    cmp rax,rcx
+    je
+    jmp
+    mov rax,r13
+    mov rcx,r14
+    mov edx,eax
+    shr rdx,0x3
+    imul edx,edx,0x9e3779b1
+    shr rdx,0x15
+    shl rdx,0x6
+    movabs r9,HOST
+    add r9,rdx
+    jmp
+    lock bts QWORD PTR [r9],0x0
+    jb no
+    mov r11,rax
+    shl r11,0x8
+    shr r11,0x8
+    mov rax,QWORD PTR [r10+r11*1]
+    mov rdx,rax
+    or rdx,rcx
+    lock cmpxchg QWORD PTR [r10+r11*1],rdx
+    jne no
+    mov rdx,rax
+    add QWORD PTR [r9],0x1
+    mov BYTE PTR [rbx+0x428],0x0
+    or r14,rdx
+    mov QWORD PTR [rbx-0x20],r14
+    mov QWORD PTR [rbx-0x18],0x0
+    jmp exit
+
+== Swap a pointer that threads share
+    ldaxr x8, [x1]
+    stlxr w9, x2, [x1]
+    cbnz w9, .-8
+words c85ffc28 c809fc22 35ffffc9
+new: 46, 10 reads, 10 writes, 396 bytes
+    mov eax,0x400000
+    mov QWORD PTR [rbx-0x70],rax
+    movabs rax,HOST
+    sub DWORD PTR [rax],0x1
+    jle no
+    mov rax,QWORD PTR [rbx-0x58]
+    mov rcx,QWORD PTR [rbx-0x50]
+    mov QWORD PTR [rbp-0x8],rax
+    mov QWORD PTR [rbp-0x10],rcx
+    mov rax,QWORD PTR [rbp-0x8]
+    movabs rcx,0x3ffffffffff8
+    cmp rax,rcx
+    ja no
+    mov rcx,rax
+    add rcx,0x7
+    shr rax,0xc
+    shr rcx,0xc
+    movabs rdx,HOST
+    add rdx,rax
+    movzx edx,BYTE PTR [rdx]
+    and rdx,0x93
+    cmp rdx,0x83
+    jne no
+    cmp rax,rcx
+    je
+    jmp
+    mov rax,QWORD PTR [rbp-0x8]
+    mov rcx,QWORD PTR [rbp-0x10]
+    mov edx,eax
+    shr rdx,0x3
+    imul edx,edx,0x9e3779b1
+    shr rdx,0x15
+    shl rdx,0x6
+    movabs r9,HOST
+    add r9,rdx
+    jmp
+    lock bts QWORD PTR [r9],0x0
+    jb no
+    mov r11,rax
+    mov rdx,rcx
+    lock xchg QWORD PTR [r10+r11*1],rdx
+    add QWORD PTR [r9],0x1
+    mov BYTE PTR [rbx+0x428],0x0
+    mov QWORD PTR [rbx-0x20],rdx
+    mov QWORD PTR [rbx-0x18],0x0
+    jmp exit
+hot: 41, 6 reads, 7 writes, 302 bytes
+    mov r13,QWORD PTR [rbx-0x58]
+    mov r14,QWORD PTR [rbx-0x50]
+    mov eax,0x400000
+    mov QWORD PTR [rbx-0x70],rax
+    mov rax,r13
+    movabs rcx,0x3ffffffffff8
+    cmp rax,rcx
+    ja no
+    mov rcx,rax
+    add rcx,0x7
+    shr rax,0xc
+    shr rcx,0xc
+    movabs rdx,HOST
+    add rdx,rax
+    movzx edx,BYTE PTR [rdx]
+    and rdx,0x93
+    cmp rdx,0x83
+    jne no
+    cmp rax,rcx
+    je
+    jmp
+    mov rax,r13
+    mov rcx,r14
+    mov edx,eax
+    shr rdx,0x3
+    imul edx,edx,0x9e3779b1
+    shr rdx,0x15
+    shl rdx,0x6
+    movabs r9,HOST
+    add r9,rdx
+    jmp
+    lock bts QWORD PTR [r9],0x0
+    jb no
+    mov r11,rax
+    mov rdx,rcx
+    lock xchg QWORD PTR [r10+r11*1],rdx
+    add QWORD PTR [r9],0x1
+    mov BYTE PTR [rbx+0x428],0x0
+    mov QWORD PTR [rbx-0x20],rdx
+    mov QWORD PTR [rbx-0x18],0x0
+    jmp exit
+app: 45, 6 reads, 7 writes, 318 bytes
+    mov r13,QWORD PTR [rbx-0x58]
+    mov r14,QWORD PTR [rbx-0x50]
+    mov eax,0x400000
+    mov QWORD PTR [rbx-0x70],rax
+    mov rax,r13
+    shl rax,0x8
+    shr rax,0x8
+    movabs rcx,0x3ffffffffff8
+    cmp rax,rcx
+    ja no
+    mov rcx,rax
+    add rcx,0x7
+    shr rax,0xc
+    shr rcx,0xc
+    movabs rdx,HOST
+    add rdx,rax
+    movzx edx,BYTE PTR [rdx]
+    and rdx,0x93
+    cmp rdx,0x83
+    jne no
+    cmp rax,rcx
+    je
+    jmp
+    mov rax,r13
+    mov rcx,r14
+    mov edx,eax
+    shr rdx,0x3
+    imul edx,edx,0x9e3779b1
+    shr rdx,0x15
+    shl rdx,0x6
+    movabs r9,HOST
+    add r9,rdx
+    jmp
+    lock bts QWORD PTR [r9],0x0
+    jb no
+    mov r11,rax
+    shl r11,0x8
+    shr r11,0x8
+    mov rdx,rcx
+    lock xchg QWORD PTR [r10+r11*1],rdx
+    add QWORD PTR [r9],0x1
+    mov BYTE PTR [rbx+0x428],0x0
+    mov QWORD PTR [rbx-0x20],rdx
+    mov QWORD PTR [rbx-0x18],0x0
+    jmp exit
+
+# As a job queue takes an entry: the word must still be what was read before.
+== Compare and swap
+    ldr w8, [x1]
+    ldxr w9, [x1]
+    cmp w9, w8
+    b.ne .+16
+    stlxr w10, w2, [x1]
+    cbnz w10, .-16
+words b9400028 885f7c29 6b08013f 54000081 880afc22 35ffff8a
+new: 89, 28 reads, 16 writes, 890 bytes
+    sub DWORD PTR [HOST],0x1
+    jle no
+    mov rsi,QWORD PTR [rbx-0x58]
+    lea rax,[rsi]
+    cmp rax,QWORD PTR [r10-0x400001f8]
+    jae no
+    mov edi,DWORD PTR [r10+rax*1]
+    mov QWORD PTR [rbx-0x20],rdi
+    jmp exit
+    mov r14,QWORD PTR [rbx-0x58]
+    mov r15,QWORD PTR [rbx-0x50]
+    mov r12,QWORD PTR [rbx-0x18]
+    mov r13,QWORD PTR [rbx-0x10]
+    mov rax,r14
     mov QWORD PTR [rbp-0x8],rax
     mov rax,QWORD PTR [rbp-0x8]
     movabs rcx,0x3ffffffffffc
@@ -5697,7 +6301,6 @@ new: 76, 24 reads, 16 writes, 742 bytes
     shl rdx,0x6
     movabs r9,HOST
     add r9,rdx
-    mov QWORD PTR [rbp-0x50],r9
     mov rdx,QWORD PTR [r9]
     and rdx,0xfffffffffffffffe
     mov QWORD PTR [rbx+0x458],rdx
@@ -5707,9 +6310,11 @@ new: 76, 24 reads, 16 writes, 742 bytes
     mov DWORD PTR [rbx+0x438],0x4
     mov QWORD PTR [rbx+0x440],rcx
     mov r12,rcx
-    lea r13d,[rcx+0x1]
-    mov rax,r13
-    mov QWORD PTR [rbp-0x30],rax
+    cmp ecx,DWORD PTR [rbx-0x20]
+    jne no
+    mov rax,r15
+    mov QWORD PTR [rbp-0x38],rax
+    mov DWORD PTR [rbx-0x74],0x4000
     mov rax,QWORD PTR [rbp-0x8]
     movabs rcx,0x3ffffffffffc
     cmp rax,rcx
@@ -5717,14 +6322,20 @@ new: 76, 24 reads, 16 writes, 742 bytes
     cmp BYTE PTR [r10-0x40000008],0x0
     je
     mov rax,QWORD PTR [rbp-0x8]
-    mov rcx,QWORD PTR [rbp-0x30]
+    mov rcx,QWORD PTR [rbp-0x38]
     cmp BYTE PTR [rbx+0x428],0x0
     je no
     cmp rax,QWORD PTR [rbx+0x430]
     jne no
     cmp DWORD PTR [rbx+0x438],0x4
     jne no
-    mov r9,QWORD PTR [rbp-0x50]
+    mov edx,eax
+    shr rdx,0x3
+    imul edx,edx,0x9e3779b1
+    shr rdx,0x15
+    shl rdx,0x6
+    movabs r9,HOST
+    add r9,rdx
     mov rdx,QWORD PTR [r9]
     and rdx,0xfffffffffffffffe
     cmp rdx,QWORD PTR [rbx+0x458]
@@ -5743,35 +6354,29 @@ new: 76, 24 reads, 16 writes, 742 bytes
     mov edx,0x0
     mov BYTE PTR [rbx+0x428],0x0
     jmp
-    mov r14,rdx
+    mov r13,rdx
     test edx,edx
     jne no
     jmp
-    mov QWORD PTR [rbx-0x20],r12
-    mov QWORD PTR [rbx-0x18],r13
-    mov QWORD PTR [rbx-0x10],r14
+    mov QWORD PTR [rbx-0x18],r12
+    mov QWORD PTR [rbx-0x10],r13
     jmp exit
-hot: 76, 24 reads, 16 writes, 742 bytes (the same)
-app: 87, 25 reads, 16 writes, 834 bytes
+hot: 80, 19 reads, 15 writes, 742 bytes
+    mov r13,QWORD PTR [rbx-0x58]
     mov eax,0x400000
     mov QWORD PTR [rbx-0x70],rax
-    mov r15,QWORD PTR [rbx-0x60]
-    mov r12,QWORD PTR [rbx-0x20]
-    mov r13,QWORD PTR [rbx-0x18]
-    mov r14,QWORD PTR [rbx-0x10]
-    cmp QWORD PTR [rbx+0xa0],0x400000
-    jne
-    mov rax,r15
-    mov QWORD PTR [rbp-0x8],rax
-    mov rax,QWORD PTR [rbp-0x8]
-    shl rax,0x8
-    shr rax,0x8
+    cmp r13,QWORD PTR [r10-0x400001f8]
+    jae no
+    mov eax,DWORD PTR [r10+r13*1]
+    mov QWORD PTR [rbx-0x20],rax
+    mov QWORD PTR [rbp-0x10],rax
+    mov rax,r13
     movabs rcx,0x3ffffffffffc
     cmp rax,rcx
     ja no
     cmp BYTE PTR [r10-0x40000008],0x0
     je
-    mov rax,QWORD PTR [rbp-0x8]
+    mov rax,r13
     mov edx,eax
     shr rdx,0x3
     imul edx,edx,0x9e3779b1
@@ -5779,7 +6384,86 @@ app: 87, 25 reads, 16 writes, 834 bytes
     shl rdx,0x6
     movabs r9,HOST
     add r9,rdx
-    mov QWORD PTR [rbp-0x50],r9
+    mov rdx,QWORD PTR [r9]
+    and rdx,0xfffffffffffffffe
+    mov QWORD PTR [rbx+0x458],rdx
+    mov ecx,DWORD PTR [r10+rax*1]
+    mov BYTE PTR [rbx+0x428],0x1
+    mov QWORD PTR [rbx+0x430],rax
+    mov DWORD PTR [rbx+0x438],0x4
+    mov QWORD PTR [rbx+0x440],rcx
+    mov QWORD PTR [rbx-0x18],rcx
+    mov rax,QWORD PTR [rbp-0x10]
+    cmp ecx,eax
+    jne no
+    mov r14,QWORD PTR [rbx-0x50]
+    mov DWORD PTR [rbx-0x74],0x4000
+    mov rax,r13
+    movabs rcx,0x3ffffffffffc
+    cmp rax,rcx
+    ja no
+    cmp BYTE PTR [r10-0x40000008],0x0
+    je
+    mov rax,r13
+    mov rcx,r14
+    cmp BYTE PTR [rbx+0x428],0x0
+    je no
+    cmp rax,QWORD PTR [rbx+0x430]
+    jne no
+    cmp DWORD PTR [rbx+0x438],0x4
+    jne no
+    mov edx,eax
+    shr rdx,0x3
+    imul edx,edx,0x9e3779b1
+    shr rdx,0x15
+    shl rdx,0x6
+    movabs r9,HOST
+    add r9,rdx
+    mov rdx,QWORD PTR [r9]
+    and rdx,0xfffffffffffffffe
+    cmp rdx,QWORD PTR [rbx+0x458]
+    jne no
+    mov r11,rax
+    mov rax,QWORD PTR [rbx+0x458]
+    mov rdx,rax
+    add rdx,0x1
+    lock cmpxchg QWORD PTR [r9],rdx
+    jne no
+    jmp
+    mov rax,QWORD PTR [rbx+0x440]
+    lock cmpxchg DWORD PTR [r10+r11*1],ecx
+    jne no
+    add QWORD PTR [r9],0x1
+    mov edx,0x0
+    mov BYTE PTR [rbx+0x428],0x0
+    jmp
+    mov QWORD PTR [rbx-0x10],rdx
+    test edx,edx
+    jne no
+    jmp
+    jmp exit
+app: 85, 17 reads, 14 writes, 754 bytes
+    mov r13,QWORD PTR [rbx-0x58]
+    mov eax,0x400000
+    mov QWORD PTR [rbx-0x70],rax
+    mov r12d,DWORD PTR [r10+r13*1]
+    mov QWORD PTR [rbx-0x20],r12
+    mov rax,r13
+    shl rax,0x8
+    shr rax,0x8
+    movabs rcx,0x3ffffffffffc
+    cmp rax,rcx
+    ja no
+    cmp BYTE PTR [r10-0x40000008],0x0
+    je
+    mov rax,r13
+    mov edx,eax
+    shr rdx,0x3
+    imul edx,edx,0x9e3779b1
+    shr rdx,0x15
+    shl rdx,0x6
+    movabs r9,HOST
+    add r9,rdx
     mov rdx,QWORD PTR [r9]
     and rdx,0xfffffffffffffffe
     mov QWORD PTR [rbx+0x458],rdx
@@ -5791,11 +6475,12 @@ app: 87, 25 reads, 16 writes, 834 bytes
     mov QWORD PTR [rbx+0x430],rax
     mov DWORD PTR [rbx+0x438],0x4
     mov QWORD PTR [rbx+0x440],rcx
-    mov r12,rcx
-    lea r13d,[rcx+0x1]
+    mov QWORD PTR [rbx-0x18],rcx
+    cmp ecx,r12d
+    jne no
+    mov r14,QWORD PTR [rbx-0x50]
+    mov DWORD PTR [rbx-0x74],0x4000
     mov rax,r13
-    mov QWORD PTR [rbp-0x30],rax
-    mov rax,QWORD PTR [rbp-0x8]
     shl rax,0x8
     shr rax,0x8
     movabs rcx,0x3ffffffffffc
@@ -5803,15 +6488,21 @@ app: 87, 25 reads, 16 writes, 834 bytes
     ja no
     cmp BYTE PTR [r10-0x40000008],0x0
     je
-    mov rax,QWORD PTR [rbp-0x8]
-    mov rcx,QWORD PTR [rbp-0x30]
+    mov rax,r13
+    mov rcx,r14
     cmp BYTE PTR [rbx+0x428],0x0
     je no
     cmp rax,QWORD PTR [rbx+0x430]
     jne no
     cmp DWORD PTR [rbx+0x438],0x4
     jne no
-    mov r9,QWORD PTR [rbp-0x50]
+    mov edx,eax
+    shr rdx,0x3
+    imul edx,edx,0x9e3779b1
+    shr rdx,0x15
+    shl rdx,0x6
+    movabs r9,HOST
+    add r9,rdx
     mov rdx,QWORD PTR [r9]
     and rdx,0xfffffffffffffffe
     cmp rdx,QWORD PTR [rbx+0x458]
@@ -5832,13 +6523,10 @@ app: 87, 25 reads, 16 writes, 834 bytes
     mov edx,0x0
     mov BYTE PTR [rbx+0x428],0x0
     jmp
-    mov r14,rdx
+    mov QWORD PTR [rbx-0x10],rdx
     test edx,edx
     jne no
     jmp
-    mov QWORD PTR [rbx-0x20],r12
-    mov QWORD PTR [rbx-0x18],r13
-    mov QWORD PTR [rbx-0x10],r14
     jmp exit
 
 == Take a free lock

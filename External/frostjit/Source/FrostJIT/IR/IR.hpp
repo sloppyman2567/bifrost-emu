@@ -375,8 +375,9 @@ struct IRBlock {
 // Appends 1+ IRInst to `block->insts`. Returns true if the instruction
 // ends the block (branch/ret/svc).
 bool translate_to_ir(IRBlock& block, const DecodedInst& d, uint64_t cur_pc);
-// Emits the four instructions at pc as one ATOMIC (kAtomExclusiveOr) when they are an LDXR/ORR/STXR/CBNZ loop.
-bool translate_exclusive_or(IRBlock& block, const uint32_t (&w)[4], uint64_t pc);
+// Emits the instructions at pc as one ATOMIC (kAtomExclusive*) when they are an LDXR/STXR/CBNZ loop that sets bits, adds, subtracts
+// or swaps. Returns how many it took, 0 for any other code.
+unsigned translate_exclusive_loop(IRBlock& block, const uint32_t (&w)[4], uint64_t pc);
 // Reset the per-block vreg allocator. Call at the start of each block.
 void ir_reset_vreg_alloc();
 // Optimize an IR block in place. Performs:

@@ -15,7 +15,10 @@
 // 5. The LDXR/ORR/STXR/CBNZ loop, which the JIT compiles as one operation: results and registers with the bits set and
 //    clear, both widths and operand orders, no reservation left behind, no lost update between four CPUs, and the
 //    fault of its STXR on a read-only page, also when the bits are already set and nothing would change.
-// 6. Pairs (LDXP/LDAXP/STXP/STLXP) of X and W registers: element order, XZR and repeated registers, a base that is also
+// 6. The loops that add, subtract and swap, which are one operation too: every form against C, no reservation left behind,
+//    exact sums between four CPUs of which some use loops the JIT keeps as pairs, a store-exclusive that must fail after
+//    an addition and its undoing, and faults.
+// 7. Pairs (LDXP/LDAXP/STXP/STLXP) of X and W registers: element order, XZR and repeated registers, a base that is also
 //    loaded, a store to either half in between, a 16-byte counter and whole reads of it between four CPUs, and faults.
 #define _GNU_SOURCE
 #include <pthread.h>
@@ -388,6 +391,134 @@ static void registers_across_exclusives(void) {
     }
 }
 
+// ── adding, subtracting and swapping with an exclusive loop ──────────────
+#define OP_LOOP(name, type, r, ll, op, sc) static inline __attribute__((always_inline)) uint32_t name(volatile void* p, type m, type* old, type* now) { \
+    uint64_t o = 0x5555, d = 0x6666, s = 0x7777; \
+    __asm__ volatile("1: " ll " %" r "[o], [%[p]]\n " op "\n " sc " %w[s], %" r "[d], [%[p]]\n cbnz %w[s], 1b" \
+                     : [o]"+&r"(o), [d]"+&r"(d), [s]"+&r"(s) : [p]"r"(p), [m]"r"(m) : "memory"); \
+    *old = (type)o; *now = (type)d; return (uint32_t)s | (uint32_t)((o | d) >> 32 && sizeof(type) == 4); }
+OP_LOOP(add_x, uint64_t, "x", "ldxr", "add %x[d], %x[o], %x[m]", "stxr")
+OP_LOOP(add_x_swapped, uint64_t, "x", "ldaxr", "add %x[d], %x[m], %x[o]", "stlxr")
+OP_LOOP(sub_x, uint64_t, "x", "ldxr", "sub %x[d], %x[o], %x[m]", "stlxr")
+OP_LOOP(reverse_sub_x, uint64_t, "x", "ldxr", "sub %x[d], %x[m], %x[o]", "stxr")  // no subtraction from the word: runs as a pair
+OP_LOOP(add_one_x, uint64_t, "x", "ldaxr", "add %x[d], %x[o], #1", "stxr")
+OP_LOOP(sub_page_x, uint64_t, "x", "ldxr", "sub %x[d], %x[o], #3, lsl #12", "stxr")
+OP_LOOP(or_release_x, uint64_t, "x", "ldxr", "orr %x[d], %x[o], %x[m]", "stlxr")
+OP_LOOP(add_w, uint32_t, "w", "ldxr", "add %w[d], %w[o], %w[m]", "stxr")
+OP_LOOP(sub_w, uint32_t, "w", "ldaxr", "sub %w[d], %w[o], %w[m]", "stlxr")
+OP_LOOP(sub_one_w, uint32_t, "w", "ldxr", "sub %w[d], %w[o], #1", "stxr")
+OP_LOOP(add_most_w, uint32_t, "w", "ldxr", "add %w[d], %w[o], #4095", "stlxr")
+static inline __attribute__((always_inline)) uint64_t add_same_reg(volatile void* p, uint64_t m) {
+    uint64_t v; uint32_t s;
+    __asm__ volatile("1: ldaxr %0, [%2]\n add %0, %0, %3\n stlxr %w1, %0, [%2]\n cbnz %w1, 1b" : "=&r"(v), "=&r"(s) : "r"(p), "r"(m) : "memory");
+    return v + s;
+}
+static inline __attribute__((always_inline)) uint64_t swap_x(volatile void* p, uint64_t v) {
+    uint64_t o; uint32_t s;
+    __asm__ volatile("1: ldaxr %0, [%2]\n stlxr %w1, %3, [%2]\n cbnz %w1, 1b" : "=&r"(o), "=&r"(s) : "r"(p), "r"(v) : "memory");
+    return o + s;
+}
+static inline __attribute__((always_inline)) uint64_t swap_w(volatile void* p, uint64_t v) {
+    uint64_t o = ~0ull; uint32_t s;
+    __asm__ volatile("1: ldxr %w0, [%2]\n stxr %w1, %w3, [%2]\n cbnz %w1, 1b" : "+&r"(o), "=&r"(s) : "r"(p), "r"(v) : "memory");
+    return o + s;
+}
+static inline __attribute__((always_inline)) uint64_t swap_zero(volatile void* p) {
+    uint64_t o; uint32_t s;
+    __asm__ volatile("1: ldxr %0, [%2]\n stlxr %w1, xzr, [%2]\n cbnz %w1, 1b" : "=&r"(o), "=&r"(s) : "r"(p) : "memory");
+    return o + s;
+}
+static inline __attribute__((always_inline)) uint64_t swap_own_address(volatile void* p) {  // the stored register is the base
+    uint64_t o; uint32_t s;
+    __asm__ volatile("1: ldxr %0, [%2]\n stxr %w1, %2, [%2]\n cbnz %w1, 1b" : "=&r"(o), "=&r"(s) : "r"(p) : "memory");
+    return o + s;
+}
+static void op_loop_values(void) {
+    static volatile uint64_t cell[2], other;
+    static const uint64_t values[] = {0, 1, 0xfff, 0x7fffffffull, 0x80000000ull, 0xffffffffull, 0x8000000000000000ull, 0x123456789abcdef0ull, ~0ull};
+    enum { N = sizeof values / sizeof *values };
+    for (int i = 0; i < N; ++i) for (int j = 0; j < N; ++j) {
+        const uint64_t was = values[i], m = values[j];
+        uint64_t o, d; uint32_t ow, dw;
+#define X_FORM(f, want) cell[0] = was; cell[1] = 7; CHECK(f(cell, m, &o, &d) == 0 && o == was && d == (want) && cell[0] == (want) && cell[1] == 7, #f, d, cell[0])
+#define W_FORM(f, want) cell[0] = was; CHECK(f(cell, (uint32_t)m, &ow, &dw) == 0 && ow == (uint32_t)was && dw == (uint32_t)(want) && \
+                                             cell[0] == ((was & ~0xffffffffull) | (uint32_t)(want)), #f, dw, cell[0])
+        X_FORM(add_x, was + m); X_FORM(add_x_swapped, was + m); X_FORM(sub_x, was - m); X_FORM(reverse_sub_x, m - was);
+        X_FORM(add_one_x, was + 1); X_FORM(sub_page_x, was - 0x3000); X_FORM(or_release_x, was | m);
+        W_FORM(add_w, was + m); W_FORM(sub_w, was - m); W_FORM(sub_one_w, was - 1); W_FORM(add_most_w, was + 4095);
+        cell[0] = was; CHECK(add_same_reg(cell, m) == was + m && cell[0] == was + m, "add same register", cell[0], was + m);
+        cell[0] = was; CHECK(swap_x(cell, m) == was && cell[0] == m, "swap x", cell[0], m);
+        cell[0] = was; CHECK(swap_w(cell, m) == (uint32_t)was && cell[0] == ((was & ~0xffffffffull) | (uint32_t)m), "swap w", cell[0], m);
+        cell[0] = was; CHECK(swap_zero(cell) == was && cell[0] == 0, "swap with xzr", cell[0], was);
+        cell[0] = was; CHECK(swap_own_address(cell) == was && cell[0] == (uint64_t)cell, "swap with the base", cell[0], was);
+        other = 9;
+        uint64_t r = ldxrx(&other); add_same_reg(cell, 1);
+        CHECK(stxrx(&other, r + 1) == 1 && other == 9, "reservation after add", other, 9);
+        r = ldxrx(&other); swap_x(cell, 1);
+        CHECK(stxrx(&other, r + 1) == 1 && other == 9, "reservation after swap", other, 9);
+    }
+}
+static inline __attribute__((always_inline)) void add_as_pair(volatile void* p, uint64_t m) {  // the NOP keeps it out of the one operation
+    uint64_t v; uint32_t s;
+    __asm__ volatile("1: ldxr %0, [%2]\n add %0, %0, %3\n nop\n stxr %w1, %0, [%2]\n cbnz %w1, 1b" : "=&r"(v), "=&r"(s) : "r"(p), "r"(m) : "memory");
+}
+// Each CPU adds 5 a round, and swaps its token against whichever is in the cell: none may get lost or double.
+static volatile uint64_t sum, token_cell;
+static void* op_worker(void* arg) {
+    const int me = (int)(intptr_t)arg;
+    uint64_t token = 1ull << (16 * me), o, d;
+    for (int i = 0; i < 100000; ++i) {
+        if (me & 1) add_as_pair(&sum, 5);
+        else { add_same_reg(&sum, 7); sub_x(&sum, 2, &o, &d); }
+        token = swap_x(&token_cell, token);
+    }
+    return (void*)token;
+}
+// Another CPU adds one and takes it away again between a load-exclusive and its store: the value is the same, the store must fail.
+static volatile uint64_t undone;
+static volatile uint32_t undo_turn;
+static void* undo_worker(void* unused) {
+    uint64_t o, d;
+    (void)unused;
+    for (uint32_t round = 1; round < 2000; round += 2) {
+        while (__atomic_load_n(&undo_turn, __ATOMIC_ACQUIRE) != round) sched_yield();
+        if (round & 2) { add_one_x(&undone, 0, &o, &d); sub_x(&undone, 1, &o, &d); }
+        else swap_x(&undone, swap_x(&undone, 77));
+        __atomic_store_n(&undo_turn, round + 1, __ATOMIC_RELEASE);
+    }
+    return 0;
+}
+static void op_loop_contention(void) {
+    pthread_t t[THREADS];
+    uint64_t tokens = 0;
+    for (int i = 0; i < THREADS; ++i) pthread_create(&t[i], 0, op_worker, (void*)(intptr_t)i);
+    for (int i = 0; i < THREADS; ++i) { void* token; pthread_join(t[i], &token); tokens += (uint64_t)token; }
+    tokens += token_cell;
+    CHECK(tokens == 0x0001000100010001ull, "tokens swapped", tokens, token_cell);
+    CHECK(sum == THREADS * 100000ull * 5, "sum of additions", sum, THREADS * 100000ull * 5);
+    pthread_create(&t[0], 0, undo_worker, 0);
+    uint32_t stored = 0;
+    for (uint32_t round = 1; round < 2000; round += 2) {
+        const uint64_t v = ldxrx(&undone);
+        __atomic_store_n(&undo_turn, round, __ATOMIC_RELEASE);
+        while (__atomic_load_n(&undo_turn, __ATOMIC_ACQUIRE) != round + 1) sched_yield();
+        stored += stxrx(&undone, v) == 0;
+    }
+    pthread_join(t[0], 0);
+    CHECK(stored == 0, "stores after an undone write", stored, undone);
+}
+static void op_loop_faults(void) {  // on_segv_insn is still installed
+    for (int i = 0; i < 12; ++i) {
+        volatile uint64_t* word = (volatile uint64_t*)(page + 1536 + 64 * i);
+        const int prot = i % 3 == 0 ? PROT_NONE : PROT_READ, swap = i & 1;
+        *word = 40;
+        mprotect(page, 4096, prot);
+        segv_count = 0;
+        const uint64_t v = swap ? swap_x(word, 42) : add_same_reg(word, 2);
+        CHECK(segv_count == 1 && segv_addr == (uint64_t)word && ((segv_insn >> 22) & 1) == (prot == PROT_NONE), "add or swap loop fault", segv_count, segv_insn);
+        CHECK(v == (swap ? 40 : 42) && *word == 42, "add or swap loop after the fault", v, *word);
+    }
+}
 // ── pairs ────────────────────────────────────────────────────────────────
 static volatile uint64_t cell[2] __attribute__((aligned(16)));
 static volatile uint32_t wcell[2] __attribute__((aligned(8)));
@@ -471,6 +602,9 @@ int main(void) {
     bit_set_values();
     bit_set_contention();
     bit_set_faults();
+    op_loop_values();
+    op_loop_contention();
+    op_loop_faults();
     pair_values();
     pair_contention();
     pair_faults();

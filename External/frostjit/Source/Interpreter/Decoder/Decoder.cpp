@@ -876,7 +876,7 @@ bool decode(DecodedInst& d, uint32_t inst) {
                 d.is_load = (inst >> 22) & 1;
                 d.rs      = (inst >> 16) & 0x1F;
                 // o3:opc: LDADD to LDUMIN are 0-7 and SWP is 8. The rest belong to other features (FEAT_THE's RCWCLR
-                // is 9, kAtomExclusiveOr in the IR).
+                // is 9, one of kAtomExclusive* in the IR).
                 d.atom_op = (inst >> 12) & 0xF;
                 if (d.atom_op > 8) return false;
                 d.rn      = (inst >> 5) & 0x1F;

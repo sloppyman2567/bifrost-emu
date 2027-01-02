@@ -1,7 +1,8 @@
 // jit_memory_order.c — orders between two CPUs that Arm promises and x86 or a shortcut in the JIT could break (aarch64.cat).
 // 1. A load-acquire after a store-release (bob: [W & L]; po; [R & A]): when two CPUs each store to their own cell with STLR
 //    and then read the other's with LDAR, at least one sees the other's store. x86 lets a load pass an earlier store, so
-//    the JIT needs a locked instruction between them. Every width, with the cells in different buckets of the monitor.
+//    the JIT needs a locked instruction between them. Every width, with the cells in different buckets of the monitor, and
+//    with the store made by a loop that the JIT compiles as one operation (LDXR/STLXR/CBNZ, with and without an ADD).
 // 2. A write after DMB ISHST, made by an LDXR/ORR/STXR/CBNZ loop whose bits are already set (bob: [W]; po; [dmb.st]; po;
 //    [W]): a CPU that clears the word after it must see the store before the barrier, whether it clears with a plain store
 //    or between LDAXR and STXR, whose reservation the loop's write must end.
@@ -41,6 +42,17 @@ RELEASE_THEN_ACQUIRE(release_b, "stlrb", "ldarb", "w")
 RELEASE_THEN_ACQUIRE(release_h, "stlrh", "ldarh", "w")
 RELEASE_THEN_ACQUIRE(release_w, "stlr", "ldar", "w")
 RELEASE_THEN_ACQUIRE(release_x, "stlr", "ldar", "x")
+// The loops reset the cell by themselves: they store the round's value whatever was there.
+#define LOOP_THEN_ACQUIRE(name, loop) static void name(int me) { \
+    for (int i = 0; i < ROUNDS; ++i) { \
+        const uint64_t now = 1 + (i & 1), step = i ? (i & 1 ? 1 : -1ull) : 1; uint64_t got; \
+        meet(me, i + 1); \
+        __asm__ volatile("1: ldxr x9, [%2]\n" loop "cbnz w10, 1b\n ldar %0, [%3]" : "=&r"(got) \
+                         : "r"(now), "r"(&data[me].value), "r"(&data[!me].value), "r"(step) : "x9", "x10", "memory"); \
+        missed[me][i] = got != now; \
+    } }
+LOOP_THEN_ACQUIRE(release_swap, "stlxr w10, %1, [%2]\n ")
+LOOP_THEN_ACQUIRE(release_add, "add x9, x9, %4\n stlxr w10, x9, [%2]\n ")
 
 // ── 2. DMB ISHST, then a loop that sets bits ─────────────────────────────
 // CPU 0 stores and sets the bits, CPU 1 clears them and reads. If the word ends up clear, the clearing write came after the
@@ -89,6 +101,7 @@ BARRIER_THEN_BITS(bits_acquire_w_exclusive, set_acquire_w, clear_exclusive)
 typedef struct { const char* name; void (*run)(int); } Case;
 static const Case cases[] = {
     {"STLRB, LDARB", release_b}, {"STLRH, LDARH", release_h}, {"STLR, LDAR of W", release_w}, {"STLR, LDAR of X", release_x},
+    {"swap loop with STLXR, LDAR", release_swap}, {"add loop with STLXR, LDAR", release_add},
     {"bits of W, plain clear", bits_w_plain}, {"bits of X, plain clear", bits_x_plain},
     {"bits of W by LDAXR, plain clear", bits_acquire_w_plain}, {"bits of W, exclusive clear", bits_w_exclusive},
     {"bits of X, exclusive clear", bits_x_exclusive}, {"bits of W by LDAXR, exclusive clear", bits_acquire_w_exclusive},

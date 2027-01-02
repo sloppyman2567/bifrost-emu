@@ -2,6 +2,33 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Loops that add, subtract or swap safely are one operation (2027-01-01)
+
+Found with a profile of Umamusume's lobby (88 s, 997 samples a second): the hottest function with a name is in `libunity.so`, its job
+queue, with 3.0% of all samples. It is mostly LDXR/STXR loops. FrostInst showed 87 x86 instructions for `ldaxr; add; stlxr; cbnz` in an app.
+Of the 2,335 such loops in that `libunity.so`, 1,361 add or subtract, 109 swap, and about 500 compare first.
+
+`translate_exclusive_loop` is the earlier `translate_exclusive_or` for more forms: ADD and SUB with a register or an immediate, a plain swap, and
+STLXR. STLXR had been left out because the first version skipped the write when no bit changed. It always writes since, with a locked
+instruction, which also keeps a later LDAR behind it.
+
+A loop in C on a Ryzen 7 5800X3D, 2 million passes, the best of 5, ns a pass, the desktop in use:
+
+| | One thread before | after | 4 threads, one word, before | after |
+|---|---|---|---|---|
+| add a register | 6.41 | 3.64 | 684 | 217 |
+| add 1 | 5.58 | 3.68 | 674 | 215 |
+| add 1, LDAXR/STLXR | 5.83 | 3.75 | 666 | 212 |
+| set bits (one operation before too) | 3.97 | 3.80 | 235 | 229 |
+| compare and swap (not changed) | 5.96 | 6.34 | 187 | 192 |
+
+With 4 threads each on a word of its own, adding 1 took 5.74 and takes 4.26.
+
+Tests: `jit_llsc_native` and `jit_memory_order` have new parts. Five planted mistakes were each caught by one of them: no version bump, no lock
+prefix, a subtraction that adds, `m - old` taken for `old - m`, and a reservation left behind. QEMU 11.2.0 can't judge the
+part with an undone write: it compares values only, and fails the older check for recycled nodes too. How much of the 3.0% in the game goes
+away was not measured.
+
 ## Huge pages of the code buffer are made ahead of time (2027-01-01)
 
 The code buffer has asked for huge pages since 2026-12-24. Where the kernel has none free, the first write to such a page makes it move memory about until it has one, or

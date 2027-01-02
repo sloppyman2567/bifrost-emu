@@ -174,14 +174,15 @@ struct MemParams {
     uint8_t width = 8;    // access size in bytes: 1, 2, 4, 8 (width)
     uint64_t offset = 0;  // byte offset added to base (imm)
 };
-// AtomicParams::atom_op of a fused LDXR/ORR/STXR/CBNZ loop (translate_exclusive_or). FEAT_THE's RCWCLR encodes 9 too:
-// decode() refuses every o3:opc above SWP's 8, so no guest instruction brings it here.
-inline constexpr uint8_t kAtomExclusiveOr = 0x9;
+// AtomicParams::atom_op of a whole LDXR..STXR/CBNZ loop (translate_exclusive_loop): one that sets bits, adds or swaps. FEAT_THE's
+// RCWCLR, RCWSWP and RCWSET encode 9 to 11 too: decode() refuses every o3:opc above SWP's 8, so no guest instruction brings them here.
+inline constexpr uint8_t kAtomExclusiveOr = 0x9, kAtomExclusiveAdd = 0xA, kAtomExclusiveSwap = 0xB;
+constexpr bool is_exclusive_loop(uint8_t atom_op) { return atom_op >= kAtomExclusiveOr && atom_op <= kAtomExclusiveSwap; }
 // LSE atomics: width=1/2/4/8 bytes, cond=atom op, flags=is_load,
 // imm=ARM reg index (rt, or rs for CAS).
 struct AtomicParams {
     uint8_t width = 8;    // access size in bytes: 1, 2, 4, 8 (width)
-    uint8_t atom_op = 0;  // 0=LDADD..8=SWP, 9=kAtomExclusiveOr, 0xC-0xF=CAS (cond)
+    uint8_t atom_op = 0;  // 0=LDADD..8=SWP, 9-0xB=kAtomExclusive*, 0xC-0xF=CAS (cond)
     bool is_load = true;  // return old value (flags_op)
     uint8_t reg_idx = 0;  // ARM reg: rt (rs for CAS) (imm)
 };

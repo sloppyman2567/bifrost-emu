@@ -151,7 +151,7 @@ void FrostJIT::emit_memory_guard(const IRInst& inst) {
     // Accesses without a recovery stub of their own touch both ends of the span first (below). That read faults on a page the
     // guest can't read, so a load needs the page flags no more than an access with a stub does. It proves nothing for a store.
     const bool probed = !recoverable && fault_sites_ && inst.arm_pc && !struct_stores_have_sites(inst);
-    const bool host_faults = recoverable ? !(inst.op == IROp::ATOMIC && inst.atomic_params().atom_op == kAtomExclusiveOr)
+    const bool host_faults = recoverable ? !(inst.op == IROp::ATOMIC && is_exclusive_loop(inst.atomic_params().atom_op))
                                          : probed && access == Memory::GUEST_PROT_READ;
     size_t bypass_pages = 0;
     if (host_faults) {

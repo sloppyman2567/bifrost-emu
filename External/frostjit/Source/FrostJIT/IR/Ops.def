@@ -131,7 +131,7 @@ IR_OP(MSR,                None,       Value,  None,  Varies,      Other,  kKeeps
 // LSE atomic on mem[src1], through x86 lock-prefixed instructions.
 //   src1 = base address; src2 = operand (rs; the desired value rt for CAS); dest = the old value (0 if store-only)
 //   width = 1/2/4/8; flags_op = is_load (1 = return the old value, 0 = store-only)
-//   cond = atom_op (0=LDADD, 1=LDCLR, 2=LDEOR, 3=LDSET, 4=SMAX, 5=SMIN, 6=UMAX, 7=UMIN, 8=SWP, 9=kAtomExclusiveOr, 0xC-0xF=CAS)
+//   cond = atom_op (0=LDADD, 1=LDCLR, 2=LDEOR, 3=LDSET, 4=SMAX, 5=SMIN, 6=UMAX, 7=UMIN, 8=SWP, 9-0xB=kAtomExclusive*, 0xC-0xF=CAS)
 //   imm = guest register for the slow path's result (rt; rs for CAS, which also reads its expected value from it)
 IR_OP(ATOMIC,             Value,      Value,  Value, Keeps,       Memory, kAnyGpr | kFaults)
 // Exclusives and store-release on mem[src1]; width = 1/2/4/8. LDXR: dest = the value, and marks the reservation (a load-acquire
