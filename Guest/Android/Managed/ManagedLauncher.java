@@ -159,6 +159,15 @@ public final class ManagedLauncher {
     private static boolean isGame(ApplicationInfo app) {
         return app.category == ApplicationInfo.CATEGORY_GAME || (app.flags & ApplicationInfo.FLAG_IS_GAME) != 0;
     }
+    // A key that types or navigates ends touch mode, and a view that gets the focus after it is tinted
+    // (View.switchDefaultFocusHighlight). A game is often one view that keeps the focus, so its whole picture was tinted and
+    // no click took it off. View's first constructor reads the setting, for every later view.
+    private static void hideFocusHighlight(Context context) throws ReflectiveOperationException {
+        new View(context);
+        Field enabled = View.class.getDeclaredField("sUseDefaultFocusHighlight");
+        enabled.setAccessible(true);
+        enabled.setBoolean(null, false);
+    }
     // A phone turns its screen off when nobody touches it, unless an app keeps it on. The desktop does not see a gamepad as
     // somebody there, so a game keeps it on by itself; any other app does so when it asks for it, as for a video. None does in
     // the background, where Android too ignores a screen wake lock (PowerManagerService.setWakeLockDisabledStateLocked).
@@ -1888,6 +1897,7 @@ public final class ManagedLauncher {
         content.installProviders(thread, application, packageInfo);
         startApplication(instrumentation, application);
         System.out.println("APP_APPLICATION_STARTED");
+        if (isGame(app)) hideFocusHighlight(application);
 
         Binder token = new Binder();
         orientations.put(token, activity.screenOrientation);

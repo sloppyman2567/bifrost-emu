@@ -2897,6 +2897,10 @@ added in the current mode. Before, input went straight to `View.dispatch*`: a Na
 after the views' turn was decided, a key never left touch mode, and a pad button's fallback never fired while any window
 had focus (`dispatchKey` reported every key handled).
 
+Out of touch mode, Android tints a view that gets the focus and has no focused look of its own. In a game that is the whole
+picture, and a click doesn't remove it, because the view keeps the focus. So the tint is off in apps whose manifest says they
+are games (`ManagedLauncher.hideFocusHighlight`). Other apps keep it: there it shows which button the keyboard is on.
+
 The launcher compiles against the public SDK, so `Guest/Android/Managed/Stubs/` declares the two hidden classes it names
 (`InputChannel`, `InputEventSender`); they are a source path only (`javac -implicit:none`) and never in the dex.
 Limits: the Activity still gets an event directly when no window takes it (no window focused, or a gesture whose

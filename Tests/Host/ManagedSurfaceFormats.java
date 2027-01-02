@@ -28,6 +28,10 @@ public final class ManagedSurfaceFormats extends Activity {
         super.onCreate(state);
         System.out.println("SURFACE_FORMATS_MAX_HEAP " + Runtime.getRuntime().maxMemory() / 1048576);
         SurfaceView view = new SurfaceView(this);
+        // View's own switch for the tint over a focused view: ManagedLauncher turns it off in games only.
+        try {
+            System.out.println("SURFACE_FORMATS_FOCUS_TINT " + android.view.View.class.getMethod("isDefaultFocusHighlightEnabled").invoke(null));
+        } catch (ReflectiveOperationException error) { throw new AssertionError(error); }
         view.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override public void surfaceCreated(SurfaceHolder holder) {
                 System.out.println("SURFACE_FORMATS_CREATED");

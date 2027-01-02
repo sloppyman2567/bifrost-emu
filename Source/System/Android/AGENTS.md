@@ -435,6 +435,8 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   and Select held with a click of the right stick is the benchmark key (`take_benchmark_key`, as F9). Turning the cursor on releases A and X and centres the stick and triggers for the game. Its events are a mouse's
   (`kMouseFinger`, `kMouseSecondFinger`) in app pixels, and they hide the desktop pointer like any pad use
   (`pad_hides_pointer`). Run `make test-android-pad-cursor` and `make test-android-sdl-backend`.
+- Android tints the focused view once a typing or navigation key has ended touch mode (`View.switchDefaultFocusHighlight`), and only a focus
+  change takes the tint off. `ManagedLauncher.hideFocusHighlight` turns it off in games, whose one view keeps the focus; other apps keep it.
 - The mouse wheel scrolls, zooms or drags (`wheel_now` in the SDL3 backend; `ManagedLauncher.isGame` picks for `auto` through op 44). A scroll is
   `BIFROST_WINDOW_SCROLL`, op 3's words 28 and 29, and never a touch. A zooming wheel, trackpad pinch and middle-drag input become synthetic two-finger gestures in `Window/WheelGestures`
   (SDL-free; the SDL3 backend queues its events ahead of newer ones). Fingers never stay down: they lift on idle,

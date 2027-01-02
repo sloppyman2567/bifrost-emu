@@ -23,6 +23,10 @@ public final class ManagedViews extends Activity {
         super.onCreate(state);
         content = new FrameLayout(this);
         Button button = new Button(this);
+        // View's own switch for the tint over a focused view: ManagedLauncher turns it off in games only.
+        try {
+            System.out.println("MANAGED_VIEWS_FOCUS_TINT " + android.view.View.class.getMethod("isDefaultFocusHighlightEnabled").invoke(null));
+        } catch (ReflectiveOperationException error) { throw new AssertionError(error); }
         button.setText("Overlay button");
         content.addView(button, new FrameLayout.LayoutParams(320, 120));
         android.view.animation.AlphaAnimation fade = new android.view.animation.AlphaAnimation(0f, 1f);

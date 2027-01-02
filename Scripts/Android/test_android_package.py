@@ -8087,6 +8087,7 @@ class PackageTests(unittest.TestCase):
         text = (state / "org.bifrost.fixture/managed/last-run.log").read_text()
         self.assertEqual(status, 0, text[-30000:])
         self.assertNotRegex(text, r"FATAL EXCEPTION|AssertionError")
+        self.assertIn("MANAGED_VIEWS_FOCUS_TINT true", text)  # no game: the keyboard's tint stays
         # An Activity without a SurfaceView launches and its button reaches
         # the host; the SurfaceView's surface follows its attachment and
         # visibility, created once per visible period and again for another format (SurfaceView.updateSurface).
@@ -8228,6 +8229,8 @@ class PackageTests(unittest.TestCase):
         # Its manifest says it is a game: the desktop's screen stays on from its first frame.
         self.assertEqual(re.findall(r"APP_AWAKE (.*)", text), ["game"])
         self.assert_kept_awake(calls, "Playing a game")
+        # Android's tint over a focused view would cover a game's whole picture.
+        self.assertIn("SURFACE_FORMATS_FOCUS_TINT false", text)
         # The first producer is a real VP9 decoder, as in a video app: it decoded and rendered frames into the view.
         self.assertRegex(text, r"SURFACE_FORMATS_CODEC frames=[1-9]", text[-30000:])
         # Its rotation of 90 degrees reaches the host with the frame (a portrait phone video lay on its side).
