@@ -27,10 +27,14 @@ and [driver implementation](https://raw.githubusercontent.com/torvalds/linux/v6.
   releases the active transaction's buffer. Other objects and synchronous
   calls remain independently dispatchable. This includes context handle 0.
 - Per-thread completion/reply queues, synchronous call stacks, and manager
-  work delivered to registered loopers.
+  work delivered to registered loopers. A thread gets work of its process only while it neither serves a call nor waits for
+  the answer to one (Linux's `binder_available_for_proc_work_ilocked`). Until 2027-01-02 a thread that handled a one-way call
+  and waited for an answer got other work, and later answers went to the wrong calls: codecs mixed up their buffers, stopped,
+  or ended the app.
 - Blocking reads, nonblocking `EAGAIN`, guest-signal interruption with `EINTR`,
   and wakeups during process exit/emulator teardown.
 - `BR_DEAD_REPLY` when an endpoint closes with unhandled synchronous work.
+- A reply that can't be delivered fails the call that waits for it. The thread that replied gets `BR_TRANSACTION_COMPLETE`.
 - Per-handle death subscriptions, `BR_DEAD_BINDER`, `BC_DEAD_BINDER_DONE` and
   `BR_CLEAR_DEATH_NOTIFICATION_DONE`. Clear-before-death, clear while queued or
   delivered, acknowledgement-before-clear, and already-dead subscriptions are
@@ -145,6 +149,12 @@ query OOM scores. The host service uses platform stability; with stability
 `media.resource_manager`, only UID 1040 may register `media.extractor`, and only UID 1046 may register a Codec2
 component store. Media decoding and Surface contracts are described in
 [the runtime guide](ANDROID_RUNTIME_REFERENCE.md#host-media-decoding-2026-10-14).
+
+`Services/PermissionController.cpp` serves `permission` (`IPermissionController`), which Android's native services ask about a
+caller. libbinder waits for it without an end, and ResourceManagerService asks with its lock held, so without it no codec opened
+anymore once a codec was cleaned up while another was created. Only `checkPermission` is there: root and system may do everything,
+the media user what Android 15's `platform.xml` assigns to it, and nobody else anything. The broker doesn't know the manifest of an
+app. Both services answer through `Services/HostCall.cpp`; use it for another small one.
 
 ## Boundaries
 
@@ -299,8 +309,8 @@ SG buffers and descriptors, killed-server death recipients in both engines,
 and eight concurrent clients completing 1,600 checked request/reply calls.
 The observed stress duration is a local test measurement, not a comparison to
 kernel Binder. `android_binder_features` checks one nested synchronous
-callback reaching a waiting non-looper thread and a one-way callback that
-does not; deeper cross-process chains, Binder epoll integration and a
+callback reaching a waiting non-looper thread, a one-way callback that
+does not, and a pool thread that gets its answer before other work; deeper cross-process chains, Binder epoll integration and a
 Chromium renderer process are not covered.
 
 The Binder fixture checks 61 behaviors including data round-trip, reply routing,
@@ -315,11 +325,11 @@ barrier behaviors on a host supporting the expedited commands. The pinned real
 Bionic fixture also opens/maps Binder and checks `prctl` through actual Bionic
 wrappers, in fixed/random ASLR and interpreter/JIT configurations.
 
-The service-manager fixture checks 104 behaviors, including descriptor/name
+The service-manager fixture checks 145 behaviors, including descriptor/name
 validation, registration, lookup, a real invocation through the discovered
 handle, reference ownership, priority filtering and service-owner teardown.
 It also looks up `processinfo` and checks both methods' Parcel replies
-(tracked and unknown PIDs, oom scores and a mismatched output length).
+(tracked and unknown PIDs, oom scores and a mismatched output length), and `permission` with its answers for root, system, media and an app.
 It also runs inside the signed APK through the real Bionic wrappers. These
 are subset tests; they do not prove compatibility with guest libbinder or the
 Android framework as a whole.

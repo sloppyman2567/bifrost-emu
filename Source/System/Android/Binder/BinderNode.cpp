@@ -53,6 +53,7 @@ void BinderNode::disconnect() {
     auto abandon = [&](const std::weak_ptr<Node>& weak, int tid) {
         if (auto node = domain_->promote(weak)) {
             auto caller = static_cast<BinderNode*>(node.get());
+            caller->end_call(tid);
             caller->replies_[tid].push_back(Event{BF_BR_DEAD_REPLY});
             caller->ready_.notify_all();
         }
@@ -185,6 +186,31 @@ void BinderNode::fail(int tid, uint32_t command, int error) {
     replies_[tid].push_back(Event{command});
     ready_.notify_all();
 }
+void BinderNode::end_call(int tid) {
+    auto it = outgoing_.find(tid);
+    if (it != outgoing_.end() && !--it->second) outgoing_.erase(it);
+}
+// A transaction that can't be sent. Linux binder_transaction: a failed call is its sender's to know; a failed reply is
+// told to the thread that waits for it, and its sender has done its part.
+int BinderNode::refuse(int tid, bool reply, uint32_t command, int error) {
+    auto& served = calls_[tid];
+    if (!reply || served.empty()) { fail(tid, command, error); return 0; }
+    Call call = std::move(served.back());
+    served.pop_back();
+    if (auto node = domain_->promote(call.caller)) {
+        auto caller = static_cast<BinderNode*>(node.get());
+        caller->end_call(call.tid);
+        caller->fail(call.tid, command, error);
+    }
+    replies_[tid].push_back(Event{BF_BR_TRANSACTION_COMPLETE});
+    ready_.notify_all();
+    return 0;
+}
+// Linux binder_available_for_proc_work_ilocked: a thread takes the process's work only while it neither serves a call nor
+// waits for the answer to one. Work taken while waiting would make calls of its own, and the answers would change places.
+bool BinderNode::available_for_work(int tid) {
+    return loopers_.count(tid) && calls_[tid].empty() && !outgoing_.count(tid) && replies_[tid].empty();
+}
 BinderNode::TransactionInput BinderNode::prepare_transaction(const uint8_t* bytes, bool scatter, Memory& mem) {
     TransactionInput input;
     try {
@@ -250,8 +276,9 @@ int BinderNode::command(uint32_t cmd, const uint8_t* bytes, Memory& mem, int tid
         cmd = cmd == BF_BC_TRANSACTION_SG ? BF_BC_TRANSACTION : BF_BC_REPLY;
     }
     if (cmd != BF_BC_TRANSACTION && cmd != BF_BC_REPLY) return -EINVAL;
+    const bool reply = cmd == BF_BC_REPLY;
     bf_binder_transaction tx; memcpy(&tx, bytes, sizeof(tx));
-    if (input && input->error) { fail(tid, BF_BR_FAILED_REPLY, input->error); return 0; }
+    if (input && input->error) return refuse(tid, reply, BF_BR_FAILED_REPLY, input->error);
     if (sys_dbg().binder_trace)
         fprintf(stderr, "[binder] transaction tid=%d target=%llu code=%#x flags=%#x data=%llu offsets=%llu\n",
                 tid, (unsigned long long)tx.target, tx.code, tx.flags,
@@ -259,7 +286,7 @@ int BinderNode::command(uint32_t cmd, const uint8_t* bytes, Memory& mem, int tid
     if (tx.data_size > LIMIT || tx.offsets_size > 512 || buffers_size > LIMIT || (buffers_size & 7) ||
         ((tx.data_size + 7) & ~uint64_t(7)) + tx.offsets_size + buffers_size > LIMIT ||
         (tx.flags & ~(BF_TF_ONE_WAY | BF_TF_COLLECT_NOTED_APP_OPS | BF_TF_CLEAR_BUF | 0x08u | 0x10u))) {
-        fail(tid, BF_BR_FAILED_REPLY, EINVAL); return 0;
+        return refuse(tid, reply, BF_BR_FAILED_REPLY, EINVAL);
     }
     BinderNode* target = nullptr;
     std::shared_ptr<Node> caller;
@@ -269,7 +296,7 @@ int BinderNode::command(uint32_t cmd, const uint8_t* bytes, Memory& mem, int tid
     bool accepts_fds = false;
     if (cmd == BF_BC_TRANSACTION) {
         if (tx.target == 0 && domain_->service_manager) {
-            if (buffers_size) { fail(tid, BF_BR_FAILED_REPLY, EINVAL); return 0; }
+            if (buffers_size) return refuse(tid, reply, BF_BR_FAILED_REPLY, EINVAL);
             return service_transaction(tx, mem, tid, fds);
         }
         if (tx.target == 0 && domain_->manager) {
@@ -281,24 +308,28 @@ int BinderNode::command(uint32_t cmd, const uint8_t* bytes, Memory& mem, int tid
             if (handle != handles_.end() && (handle->second.strong || handle->second.temporary_strong)) {
                 destination = handle->second.object;
                 if (destination->alive && destination->host_service == Object::HostService::GraphicsAllocator) {
-                    if (buffers_size) { fail(tid, BF_BR_FAILED_REPLY, EINVAL); return 0; }
+                    if (buffers_size) return refuse(tid, reply, BF_BR_FAILED_REPLY, EINVAL);
                     return allocator_transaction(tx, mem, tid);
                 }
                 if (destination->alive && destination->host_service == Object::HostService::ProcessInfo) {
-                    if (buffers_size) { fail(tid, BF_BR_FAILED_REPLY, EINVAL); return 0; }
+                    if (buffers_size) return refuse(tid, reply, BF_BR_FAILED_REPLY, EINVAL);
                     return process_info_transaction(tx, mem, tid);
+                }
+                if (destination->alive && destination->host_service == Object::HostService::Permission) {
+                    if (buffers_size) return refuse(tid, reply, BF_BR_FAILED_REPLY, EINVAL);
+                    return permission_transaction(tx, mem, tid);
                 }
                 if (destination->alive) destination_owner = domain_->promote(destination->owner);
                 if (destination_owner) target = static_cast<BinderNode*>(destination_owner.get());
             }
         }
-        if (!target) { fail(tid, BF_BR_DEAD_REPLY, ENOENT); return 0; }
+        if (!target) return refuse(tid, reply, BF_BR_DEAD_REPLY, ENOENT);
         accepts_fds = destination ? destination->accepts_fds : domain_->manager_accepts_fds;
     } else {
         auto& stack = calls_[tid];
-        if (stack.empty()) { fail(tid, BF_BR_FAILED_REPLY, EPROTO); return 0; }
+        if (stack.empty()) return refuse(tid, reply, BF_BR_FAILED_REPLY, EPROTO);
         caller = domain_->promote(stack.back().caller); reply_tid = stack.back().tid;
-        if (!caller) { stack.pop_back(); fail(tid, BF_BR_DEAD_REPLY, ESRCH); return 0; }
+        if (!caller) return refuse(tid, reply, BF_BR_DEAD_REPLY, ESRCH);
         target = static_cast<BinderNode*>(caller.get());
         accepts_fds = stack.back().accepts_fds;
     }
@@ -350,11 +381,11 @@ int BinderNode::command(uint32_t cmd, const uint8_t* bytes, Memory& mem, int tid
     };
     if (!target->mapping_ || target->disconnected_ || queue.size() >= MAX_EVENTS ||
         replies_[tid].size() >= MAX_EVENTS || calls_[tid].size() >= 64) {
-        trace_limits(target->mapping_ && !target->disconnected_); fail(tid, BF_BR_FAILED_REPLY, ENOMEM); return 0;
+        trace_limits(target->mapping_ && !target->disconnected_); return refuse(tid, reply, BF_BR_FAILED_REPLY, ENOMEM);
     }
     uint64_t required = std::max<uint64_t>(8, ((tx.data_size + 7) & ~uint64_t(7)) + tx.offsets_size + buffers_size);
     if (target->queued_bytes_ > free_bytes || required > free_bytes - target->queued_bytes_) {
-        trace_limits(true); fail(tid, BF_BR_FAILED_REPLY, ENOMEM); return 0;
+        trace_limits(true); return refuse(tid, reply, BF_BR_FAILED_REPLY, ENOMEM);
     }
     Event event{};
     event.command = cmd == BF_BC_REPLY ? BF_BR_REPLY : BF_BR_TRANSACTION;
@@ -373,7 +404,7 @@ int BinderNode::command(uint32_t cmd, const uint8_t* bytes, Memory& mem, int tid
         if (tx.data_size) mem.read(tx.buffer, event.payload.data(), tx.data_size);
     }
     int object_error = translate_objects(*target, event, mem, tx, tid, fds, accepts_fds, buffers_size, input);
-    if (object_error) { trace_limits(object_error == -ENOMEM); fail(tid, BF_BR_FAILED_REPLY, -object_error); return 0; }
+    if (object_error) { trace_limits(object_error == -ENOMEM); return refuse(tid, reply, BF_BR_FAILED_REPLY, -object_error); }
     event.caller = weak_from_this(); event.caller_tid = tid; event.senders = std::move(senders);
     if (cmd == BF_BC_TRANSACTION && (tx.flags & BF_TF_ONE_WAY)) {
         if (!destination) {
@@ -387,7 +418,8 @@ int BinderNode::command(uint32_t cmd, const uint8_t* bytes, Memory& mem, int tid
         }
         event.async_object = destination;
     }
-    if (cmd == BF_BC_REPLY) calls_[tid].pop_back();
+    if (reply) { calls_[tid].pop_back(); target->end_call(reply_tid); }
+    else if (!(tx.flags & BF_TF_ONE_WAY)) ++outgoing_[tid];
     target->queued_bytes_ += required;
     queue.push_back(std::move(event));
     replies_[tid].push_back(Event{BF_BR_TRANSACTION_COMPLETE});
@@ -439,14 +471,12 @@ int BinderNode::write_read(uint64_t arg, Memory& mem, CPU& cpu, FdTable& fds,
                 return !event.async_object || !event.async_object->async_active;
             });
         };
-        auto available = [&] {
-            return !replies_[cpu.tid].empty() ||
-                (loopers_.count(cpu.tid) && calls_[cpu.tid].empty() && next_incoming() != incoming_.end());
-        };
+        const bool pool = available_for_work(cpu.tid);  // Linux decides it once for a read (wait_for_proc_work)
+        auto available = [&] { return !replies_[cpu.tid].empty() || (pool && next_incoming() != incoming_.end()); };
         while (!available() && !domain_->stopped && !disconnected_) {
             if (flags_ & O_NONBLOCK) { result = -EAGAIN; break; }
             if (cpu.has_pending_signals() || (cancelled && cancelled())) { result = -EINTR; break; }
-            if (loopers_.count(cpu.tid)) waiting_loopers_.insert(cpu.tid);
+            if (pool) waiting_loopers_.insert(cpu.tid);
             ready_.wait_for(lock, std::chrono::milliseconds(20));
             waiting_loopers_.erase(cpu.tid);
         }
@@ -566,11 +596,12 @@ int BinderNode::ioctl_broker(uint32_t request, uint64_t arg, Memory& mem, CPU& c
                 if (e.command != BF_BR_TRANSACTION || (e.transaction.flags & BF_TF_ONE_WAY)) continue;
                 if (auto node = domain_->promote(e.caller)) {
                     auto caller = static_cast<BinderNode*>(node.get());
+                    caller->end_call(e.caller_tid);
                     caller->replies_[e.caller_tid].push_back(Event{BF_BR_DEAD_REPLY});
                     caller->ready_.notify_all();
                 }
             }
-            loopers_.erase(cpu.tid); registered_loopers_.erase(cpu.tid); waiting_loopers_.erase(cpu.tid); replies_.erase(cpu.tid); calls_.erase(cpu.tid); errors_.erase(cpu.tid); return 0;
+            loopers_.erase(cpu.tid); registered_loopers_.erase(cpu.tid); waiting_loopers_.erase(cpu.tid); replies_.erase(cpu.tid); calls_.erase(cpu.tid); outgoing_.erase(cpu.tid); errors_.erase(cpu.tid); return 0;
         case BF_BINDER_SET_CONTEXT_MGR:
         case BF_BINDER_SET_CONTEXT_MGR_EXT: {
             bf_flat_binder obj{};

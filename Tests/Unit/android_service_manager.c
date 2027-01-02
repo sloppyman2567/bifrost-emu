@@ -203,6 +203,32 @@ int main(void) {
     CHECK(transact(client,1,0,0,&reply)&&reply.flags==8);
     CHECK(!release_reply(client,&reply));
     target=0;
+    // libbinder's checkPermission asks for "permission" again every second until it is there.
+    token();string16("permission");
+    CHECK(transact(client, GET_SERVICE, 0, 0, &reply));
+    struct bf_flat_binder permission;
+    memcpy(&permission,(void*)(uintptr_t)(reply.buffer+4),sizeof(permission));
+    CHECK(permission.type==BF_BINDER_TYPE_HANDLE&&permission.binder);
+    uint32_t permission_handle=permission.binder;
+    CHECK(!write_command(client,BF_BC_ACQUIRE,&permission_handle,0));
+    CHECK(!release_reply(client,&reply));
+    target=permission_handle;
+    static const struct { const char* name; uint32_t uid; int32_t granted; } asked[]={
+        {"android.permission.MEDIA_RESOURCE_OVERRIDE_PID",0,1},{"android.permission.MEDIA_RESOURCE_OVERRIDE_PID",1000,1},
+        {"android.permission.MEDIA_RESOURCE_OVERRIDE_PID",1013,0},{"android.permission.WAKE_LOCK",1013,1},
+        {"android.permission.MEDIA_RESOURCE_OVERRIDE_PID",10123,0}};
+    for (size_t i=0;i<sizeof(asked)/sizeof(*asked);++i) {
+        length=0;u32(0);u32(-1);u32(0x53595354);string16("android.os.IPermissionController");
+        string16(asked[i].name);u32(1234);u32(asked[i].uid);
+        CHECK(transact(client,1,0,0,&reply));
+        const int32_t* values=(void*)(uintptr_t)reply.buffer;
+        CHECK(!reply.flags&&reply.data_size==8&&values[0]==0&&values[1]==asked[i].granted);
+        CHECK(!release_reply(client,&reply));
+    }
+    length=0;u32(0);u32(-1);u32(0x53595354);string16("android.os.IPermissionController");
+    CHECK(transact(client,2,0,0,&reply)&&reply.flags==8);
+    CHECK(!release_reply(client,&reply));
+    target=0;
     token();
     string16("android.hardware.graphics.allocator.IAllocator/default");
     CHECK(transact(client, IS_DECLARED, 0, 0, &reply));
@@ -333,7 +359,7 @@ int main(void) {
     u32(8);
     CHECK(transact(client, LIST_SERVICES, 0, 0, &reply));
     CHECK(!reply.flags && !*(int32_t *)(uintptr_t)reply.buffer &&
-          *(int32_t *)(uintptr_t)(reply.buffer + 4) == 3);
+          *(int32_t *)(uintptr_t)(reply.buffer + 4) == 4); // the allocator, processinfo, permission and the one above
     CHECK(!release_reply(client, &reply));
     token();
     u32(1);
@@ -392,7 +418,7 @@ int main(void) {
     token();
     u32(8);
     CHECK(transact(client, LIST_SERVICES, 0, 0, &reply));
-    CHECK(!reply.flags && *(int32_t *)(uintptr_t)(reply.buffer + 4) == 2);
+    CHECK(!reply.flags && *(int32_t *)(uintptr_t)(reply.buffer + 4) == 3);
     CHECK(!release_reply(client, &reply));
     // A second publisher replaces a name while it lives; when it goes away the
     // name returns to the registration it replaced (Play services' window

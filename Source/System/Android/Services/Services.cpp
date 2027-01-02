@@ -42,11 +42,13 @@ int BinderNode::service_transaction(const bf_binder_transaction &tx, Memory &mem
     }
     domain_->declared_services.insert(ALLOCATOR);
     domain_->declared_services.insert(MAPPER);
-    if (!domain_->services.count("processinfo")) {
+    for (const auto& [name, service] : {std::pair{"processinfo", Object::HostService::ProcessInfo},
+                                        std::pair{"permission", Object::HostService::Permission}}) {
+        if (domain_->services.count(name)) continue;
         auto object = std::make_shared<Object>();
-        object->host_service = Object::HostService::ProcessInfo;
+        object->host_service = service;
         object->strong = 1;
-        domain_->services.emplace("processinfo", BinderService{object, 8, 12});
+        domain_->services.emplace(name, BinderService{object, 8, 12});
     }
     // Reserve the local response before changing registry/object ownership.
     uint64_t reservation = 64;
@@ -140,7 +142,7 @@ int BinderNode::service_transaction(const bf_binder_transaction &tx, Memory &mem
                         for (const auto& instance : instances) result.ascii_string(instance);
                     }
                 } else if (tx.code == ADD_SERVICE) { // addService(name, binder, allowIsolated, dumpPriority)
-                    if (name == ALLOCATOR || name == "processinfo")
+                    if (name == ALLOCATOR || name == "processinfo" || name == "permission")
                         throw std::invalid_argument("realm service cannot be replaced");
                     if ((name == "media.resource_manager" && sender_uid_ != 1013) ||
                         (name == "media.extractor" && sender_uid_ != 1040) ||

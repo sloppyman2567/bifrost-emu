@@ -107,15 +107,15 @@ int main(void) {
     int received_fd=(int)restored.binder;char bytes[2];
     CHECK(restored.type==BF_BINDER_TYPE_FD && received_fd!=reused && read(received_fd,bytes,2)==2 && !memcmp(bytes,"fd",2));
     CHECK(free_buffer(manager,tx.buffer)==0 && fcntl(received_fd,F_GETFD)>=0);
-    // Replies require the caller's TF_ACCEPT_FDS; rejection keeps the call
-    // alive so the server can still send a valid non-FD reply.
+    // Replies require the caller's TF_ACCEPT_FDS. Linux binder_transaction tells the caller that waits about a reply
+    // that failed, and the thread that sent it that it is done.
     descriptor.binder=(uint32_t)received_fd;
     reply=(struct bf_binder_transaction){0};reply.buffer=(uintptr_t)&descriptor;reply.data_size=sizeof(descriptor);
     reply.offsets_size=8;reply.offsets=(uintptr_t)&offset;
-    CHECK(exchange(manager,BF_BC_REPLY,&reply)==0 && contains(BF_BR_FAILED_REPLY,0));
-    CHECK(ioctl(manager,BF_BINDER_GET_EXTENDED_ERROR,&error)==0 && error.param==-EPERM);
-    reply=(struct bf_binder_transaction){0};CHECK(exchange(manager,BF_BC_REPLY,&reply)==0);
-    CHECK(exchange(service,0,0)==0 && contains(BF_BR_REPLY,&tx) && free_buffer(service,tx.buffer)==0);
+    CHECK(exchange(manager,BF_BC_REPLY,&reply)==0 && contains(BF_BR_TRANSACTION_COMPLETE,0) && !contains(BF_BR_FAILED_REPLY,0));
+    CHECK(exchange(service,0,0)==0 && contains(BF_BR_FAILED_REPLY,0));
+    CHECK(ioctl(service,BF_BINDER_GET_EXTENDED_ERROR,&error)==0 && error.param==-EPERM);
+    reply=(struct bf_binder_transaction){0};
     // With TF_ACCEPT_FDS the response installs an independent guest fd.
     publish.flags=BF_TF_ACCEPT_FDS;publish.data_size=publish.offsets_size=0;
     CHECK(exchange(service,BF_BC_TRANSACTION,&publish)==0);

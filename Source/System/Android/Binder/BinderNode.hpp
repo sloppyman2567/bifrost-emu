@@ -10,13 +10,15 @@
 #include <functional>
 namespace arm64emu::yggdrasil {
 class BinderNode;
+class AndroidParcelReader;
+class AndroidParcelWriter;
 struct BinderDeath {
     std::weak_ptr<Node> recipient;
     uint64_t cookie = 0;
     bool queued = false, delivered = false, acknowledged = false, clearing = false, cancelled = false;
 };
 struct BinderObject {
-    enum class HostService { None, GraphicsAllocator, ProcessInfo } host_service = HostService::None;
+    enum class HostService { None, GraphicsAllocator, ProcessInfo, Permission } host_service = HostService::None;
     std::weak_ptr<Node> owner;
     uint64_t pointer = 0, cookie = 0;
     uint32_t strong = 0, weak = 0;
@@ -165,7 +167,8 @@ private:
     uint32_t next_handle_ = 1;
     std::map<int, std::deque<Event>> replies_;
     std::deque<Event> incoming_;
-    std::map<int, std::vector<Call>> calls_;
+    std::map<int, std::vector<Call>> calls_;  // the calls each thread serves
+    std::map<int, uint32_t> outgoing_;        // and how many of its own it waits for an answer to
     std::set<int> loopers_, registered_loopers_, waiting_loopers_;
     uint32_t requested_threads_ = 0;
     std::map<int, bf_binder_error> errors_;
@@ -174,6 +177,9 @@ private:
     uint64_t allocate_buffer(Memory&, const std::vector<uint8_t>&);
     int free_buffer(Memory&, uint64_t);
     void fail(int tid, uint32_t command, int error);
+    int refuse(int tid, bool reply, uint32_t command, int error);
+    void end_call(int tid);
+    bool available_for_work(int tid);
     int translate_objects(BinderNode&, Event&, Memory&, const bf_binder_transaction&, int tid,
                           FdTable&, bool accepts_fds = false, uint64_t buffers_size = 0, const TransactionInput* input = nullptr);
     int death_command(uint32_t, const uint8_t*, int);
@@ -188,6 +194,9 @@ private:
     void release_all_references();
     int service_transaction(const bf_binder_transaction&, Memory&, int tid, FdTable&);
     int allocator_transaction(const bf_binder_transaction&, Memory&, int tid);
+    int answer_host_call(const bf_binder_transaction&, Memory&, int tid, const char* descriptor,
+                         const std::function<bool(AndroidParcelReader&, AndroidParcelWriter&)>& method);
     int process_info_transaction(const bf_binder_transaction&, Memory&, int tid);
+    int permission_transaction(const bf_binder_transaction&, Memory&, int tid);
 };
 }
