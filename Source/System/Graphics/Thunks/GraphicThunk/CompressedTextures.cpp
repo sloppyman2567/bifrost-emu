@@ -19,7 +19,7 @@ namespace {
 using texcodec::EtcFormat;
 constexpr unsigned kTexture2D = 0x0DE1, kCubeFaceFirst = 0x8515, kCubeFaceLast = 0x851A, kCubeMap = 0x8513,
                    kTexture2DArray = 0x8C1A, kCubeMapArray = 0x9009, kRgba = 0x1908, kUnsignedByte = 0x1401,
-                   kRgba8 = 0x8058, kSrgb8Alpha8 = 0x8C43, kRenderer = 0x1F01, kMajorVersion = 0x821B,
+                   kRgba8 = 0x8058, kSrgb8Alpha8 = 0x8C43, kRenderer = 0x1F01, kVersion = 0x1F02, kMajorVersion = 0x821B,
                    kMinorVersion = 0x821C, kLevelWidth = 0x1000, kLevelHeight = 0x1001, kLevelFormat = 0x1003;
 constexpr unsigned kUnpackAlignment = 0x0CF5, kUnpackRowLength = 0x0CF2, kUnpackSkipRows = 0x0CF3,
                    kUnpackSkipPixels = 0x0CF4, kUnpackSkipImages = 0x806D, kUnpackImageHeight = 0x806E,
@@ -249,6 +249,8 @@ CompressedTextures::Decoder CompressedTextures::decoder(int codec) {
     if (d.known) return d;
     d.known = true;
     const auto* name = reinterpret_cast<const char*>(f.glGetString(kRenderer));
+    const auto* version = reinterpret_cast<const char*>(f.glGetString(kVersion));
+    if (!version || std::strncmp(version, "OpenGL ES ", 10)) return d;
     const bool wanted = sys_dbg().amd_etc2 > 0 || (name && is_amd(name) && (codec == kAstc || !amd_with_etc2(name)));
     d.replaces = wanted && (get(kMajorVersion) > 3 || (get(kMajorVersion) == 3 && get(kMinorVersion) >= 1));
     if (d.replaces) {
@@ -355,7 +357,8 @@ std::optional<int64_t> CompressedTextures::dispatch(CPU& cpu, const SymbolEntry&
     const bool whole = whole3 || entry.sym == Sym::glCompressedTexImage2D;
     const bool sub = sub3 || entry.sym == Sym::glCompressedTexSubImage2D;
     if (!storage && !whole && !sub) return std::nullopt;
-    if (!enabled() || !entry.spec || entry.spec->lib != thunk::LibFamily::GLES) return std::nullopt;
+    // Either library's entry: eglGetProcAddress gives an OpenGL ES program the desktop one of the same name. The context decides.
+    if (!enabled()) return std::nullopt;
     const auto arg = [&](int i) -> uint64_t {
         return i < 8 ? cpu.regs[i] : mem.load<uint64_t>(cpu.sp + static_cast<uint64_t>(i - 8) * 8);
     };

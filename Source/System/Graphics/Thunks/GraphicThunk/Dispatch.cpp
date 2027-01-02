@@ -1802,7 +1802,7 @@ int64_t GraphicThunk::dispatch(CPU& cpu, uint32_t symbol_id) {
                   static_cast<unsigned int>(args[0]))
             : nullptr;
         ret = reinterpret_cast<uint64_t>(s);
-        if (s && args[0] == GL::RENDERER && entry.spec->lib == thunk::LibFamily::GLES)
+        if (s && args[0] == GL::RENDERER)
             ret = reinterpret_cast<uint64_t>(impl_->compressed_textures.renderer(
                 reinterpret_cast<const char*>(s),
                 reinterpret_cast<const char*>(reinterpret_cast<GetStringFn>(entry.host_fn)(GL::VERSION))));

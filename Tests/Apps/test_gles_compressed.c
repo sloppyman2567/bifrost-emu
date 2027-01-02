@@ -29,6 +29,7 @@ static uint64_t bifrost_dlsym(uint64_t handle, const char *name) {
 }
 #define EGL_FNS(X) \
     X(void *, eglGetDisplay, (uintptr_t)) \
+    X(void *, eglGetProcAddress, (const char *)) \
     X(unsigned, eglInitialize, (void *, int *, int *)) \
     X(unsigned, eglBindAPI, (unsigned)) \
     X(unsigned, eglChooseConfig, (void *, const int *, void **, int, int *)) \
@@ -233,6 +234,8 @@ static void test_format(int f) {
     glCompressedTexSubImage2D(TEX2D, 0, 40 * bw, 25 * bh, 1026 - 40 * bw, 514 - 25 * bh, format, image_bytes(f, 1026 - 40 * bw, 514 - 25 * bh), blocks + 160);
     glCompressedTexSubImage2D(TEX2D, 0, 2 * bw, 3 * bh, 4 * bw, 5 * bh, format, image_bytes(f, 4 * bw, 5 * bh), blocks + 320);
     end("storage");
+    glGetTexLevelParameteriv(TEX2D, 0, 0x1003, &stored);
+    fprintf(stderr, "stored %s storage %s\n", formats[f].name, stored == 0x8058 || stored == 0x8C43 ? "rgba8" : "driver");
     printf("%s storage %08x %08x %08x\n", formats[f].name, sampled(TEX2D, 0, 0, 1026, 514), sampled(TEX2D, 1, 0, 513, 257),
            sampled(TEX2D, 2, 0, 256, 128));
     /* Rejected: a region off the block grid, a wrong size, a format the texture does not have. */
@@ -270,7 +273,8 @@ static void test_format(int f) {
     drop(t);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    (void)argv;
     setvbuf(stdout, NULL, _IOLBF, 0);
     uint64_t gles = bifrost_dlopen("libGLESv2.so.2", 1), egl = bifrost_dlopen("libEGL.so.1", 1);
     if (!gles || !egl) { printf("SKIP: GL thunks unavailable\n"); return 77; }
@@ -280,6 +284,12 @@ int main(void) {
 #define X(ret, name, args) name = (ret (*) args)(uintptr_t)bifrost_dlsym(gles, #name); if (!name) { printf("SKIP: no %s\n", #name); return 77; }
     GLES_FNS(X)
 #undef X
+    if (argc > 1) {
+        /* As Unreal Engine 4 does: these by name from EGL, the others from the library. */
+        glTexStorage2D = (void (*)(unsigned, int, unsigned, int, int))eglGetProcAddress("glTexStorage2D");
+        glTexStorage3D = (void (*)(unsigned, int, unsigned, int, int, int))eglGetProcAddress("glTexStorage3D");
+        glGetString = (const char *(*)(unsigned))eglGetProcAddress("glGetString");
+    }
     int major, minor, configs = 0;
     void *config, *display = eglGetDisplay(0);
     if (!display || !eglInitialize(display, &major, &minor)) { printf("SKIP: no EGL display\n"); return 77; }

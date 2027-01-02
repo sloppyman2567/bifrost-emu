@@ -202,7 +202,8 @@
 - ETC1/ETC2 and ASTC LDR for OpenGL ES guests on a GPU that cannot sample them (`GraphicThunk/CompressedTextures.cpp`): `glTexStorage2D/3D`(`EXT`) and
   `glCompressedTexImage2D/3D` make RGBA8 or SRGB8_ALPHA8 storage and `glCompressedTex(Sub)Image*` decode into it, by a compute shader in the
   guest's context (strips of at most 32 MiB of output) or on the CPU (up to 128x128 texels of ETC2 or 32x32 of ASTC from client memory, transform feedback active, a
-  current program the app already deleted, or no shader). No per-texture record is kept: a sub-image is ours when the level's internal format is
+  current program the app already deleted, or no shader). Which library's entry was called says nothing: `eglGetProcAddress` finds the desktop
+  one first, and Unreal Engine 4 creates textures with that and fills them through libGLESv2's, so the context's version decides. No per-texture record is kept: a sub-image is ours when the level's internal format is
   the replacement. Every binding, program and unpack value the upload changes is read from the driver and put back, never through
   the tracker, so the tracker's view holds; a new piece of state must join `UnpackState` or `ComputeState`. A call ES would reject goes to the driver
   untouched. Policy (`BIFROST_ANDROID_AMD_ETC2`, per-app `amd_etc2`): unset is on for the Android runtime when `GL_RENDERER` starts with AMD/ATI
