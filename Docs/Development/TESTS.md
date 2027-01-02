@@ -631,7 +631,7 @@ python3 Scripts/Testing/sequence_fuzz.py --seed 1 --batches 5  # random A64 sequ
 make test-audio-declick                     # a stream leaving or rejoining the mix never steps the output (no sound device needed)
 make test-audio-frame-counters              # the mixer: fixed 48 kHz stereo output, channel and rate conversion, frame counts, delay and drain (dummy SDL driver)
 bash Scripts/Testing/run_tests.sh --filter linux_audio # SDL callback buffers, lock and pause; also queue, ALSA, Pulse and OSS
-bash Scripts/Testing/run_tests.sh --filter gles_etc2    # ETC1/ETC2 textures decoded by Bifrost against the driver's own decoder, headless: every colour format, mips, edge blocks, sub-images, arrays, cube faces and unpack buffers, and the app's GL state after each upload; again with a chosen card name (BIFROST_GPU_NAME); needs GLES 3.1
+bash Scripts/Testing/run_tests.sh --filter gles_compressed # ETC1/ETC2 and ASTC textures decoded by Bifrost against the driver's own decoder, headless: every colour format and footprint, mips, edge blocks, sub-images, arrays, cube faces and unpack buffers, and the app's GL state after each upload; again with a chosen card name (BIFROST_GPU_NAME); needs GLES 3.1
 bash Scripts/Testing/run_tests.sh --filter vulkan_large_calls  # long lists, chained structs with pointers, ignored junk pointers and unusual results through the Vulkan thunk, headless; needs Vulkan 1.3
 bash Scripts/Testing/run_tests.sh --filter vulkan_raytracing   # ray queries, a descriptor buffer and a ray tracing pipeline, checked by where the rays hit, headless; exit 77 without VK_KHR_ray_query
 bash Scripts/Testing/run_tests.sh --filter graphics_card    # which card a guest draws on, with a stand-in second card (skipped without a dedicated one)

@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# ETC1/ETC2 textures decoded by Bifrost (GraphicThunk/EtcTextures) against the host driver's own decoder: the fixture
+# ETC1/ETC2 and ASTC textures decoded by Bifrost (GraphicThunk/CompressedTextures) against the host driver's own decoder: the fixture
 # prints a hash of the sampled texels for each format and upload path, and the runs must agree.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 emu=${BIFROST_EMU:-$repo/bifrost-emu}
 if [[ "$emu" != /* ]]; then emu="$PWD/$emu"; fi
-fixture=$repo/Tests/Apps/test_gles_etc2.elf
+fixture=$repo/Tests/Apps/test_gles_compressed.elf
 if [[ ! -f "$fixture" ]]; then echo "Missing $(basename "$fixture"); build with make setup-tests" >&2; exit 1; fi
-logs=$(mktemp -d /tmp/bifrost-gles-etc2-test.XXXXXX)
+logs=$(mktemp -d /tmp/bifrost-gles-compressed-test.XXXXXX)
 trap 'rm -rf -- "$logs"' EXIT
 
 # run NAME VALUE STORED(rgba8|driver)
@@ -19,7 +19,7 @@ run() {
     if ((rc != 0)) || ! grep -qx 'ALL PASS' "$logs/$name.out"; then
         echo "FAIL: $name (exit $rc)"; tail -n 20 "$logs/$name.out" "$logs/$name.err"; exit 1
     fi
-    if (($(grep -c "^stored .* $stored\$" "$logs/$name.err") != 7)); then
+    if (($(grep -c "^stored .* $stored\$" "$logs/$name.err") < 7)) || grep '^stored' "$logs/$name.err" | grep -qv " $stored\$"; then
         echo "FAIL: $name: textures were not stored as expected ($stored)"; grep '^stored' "$logs/$name.err"; exit 1
     fi
     if [[ "$stored" == rgba8 ]] && grep -Eq '^renderer (AMD|ATI) ' "$logs/$name.err"; then
@@ -35,4 +35,4 @@ if ! diff "$logs/driver.out" "$logs/bifrost.out"; then echo "FAIL: texels differ
 BIFROST_GPU_NAME="Adreno (TM) 750" run named 1 rgba8
 if ! grep -qx 'renderer Adreno (TM) 750' "$logs/named.err"; then echo "FAIL: the chosen card name is not the renderer name"; exit 1; fi
 if ! diff "$logs/driver.out" "$logs/named.out"; then echo "FAIL: texels differ with a chosen card name"; exit 1; fi
-echo "gles_etc2: ALL PASS"
+echo "gles_compressed: ALL PASS"

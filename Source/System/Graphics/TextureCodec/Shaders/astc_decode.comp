@@ -3,14 +3,20 @@
 // Format Specification, ASTC chapter), bit-exact with it, magenta for illegal encodings included. Each texel reads its
 // block's header and decodes only the endpoints of its partition and the four grid weights it interpolates.
 // Output: RGBA8 packed R | G<<8 | B<<16 | A<<24, row pitch = width. The unquantization tables come from
-// astc_unquantization_tables(). Compiled into Include/Generated/TextureCodecSpirv.hpp by Tools/CodeGen/spirvgen.py.
+// astc_unquantization_tables(). The one source for both APIs: Tools/CodeGen/spirvgen.py compiles it for Vulkan and keeps its
+// text for OpenGL ES (astc_compute_source), both in Include/Generated/TextureCodecSpirv.hpp.
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(std430, binding = 0) readonly buffer Astc { uint astc[]; };
 layout(std430, binding = 1) readonly buffer Tables { uint color_tab[21 * 256]; uint weight_tab[21 * 32]; };
 layout(std430, binding = 2) writeonly buffer Out { uint rgba[]; };
-// astc_base and astc_row_uints count 32-bit words of the input buffer (row pitch: one row of ASTC blocks), rgba_base texels of
-// the output.
-layout(push_constant) uniform Params { int width, height, bw, bh, srgb, astc_base, astc_row_uints, rgba_base; } pc;
+// image: width, height, block width, block height. place: 1 for sRGB, then in 32-bit words the first block and one row of blocks
+// of the input, then the first texel of the output.
+#ifdef GL_ES
+layout(location = 0) uniform ivec4 image;
+layout(location = 1) uniform ivec4 place;
+#else
+layout(push_constant) uniform Params { ivec4 image, place; };
+#endif
 
 const int kRBits[21]   = int[21](1, 0, 2, 0, 1, 3, 1, 2, 4, 2, 3, 5, 3, 4, 6, 4, 5, 7, 5, 6, 8);
 const int kRTrits[21]  = int[21](0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
@@ -274,7 +280,7 @@ uint decode_texel(int bw, int bh, int x, int y, bool srgb) {
     int n = 2 * ((cem[part] >> 2) + 1);
     int cbase = partitions == 1 ? 17 : 29, climit = ise_bits(values, cr);
     int v[8];
-    for (int i = 0; i < 8; i++) v[i] = i < n ? int(color_tab[cr * 256 + ise_value(false, cbase, climit, at + i, cr)]) : 0;
+    for (int i = 0; i < 8; i++) v[i] = i < n ? int(color_tab[cr * 256 + int(ise_value(false, cbase, climit, at + i, cr))]) : 0;
     ivec4 e0, e1;
     if (!decode_endpoints(cem[part], v, e0, e1)) return kMagenta;
 
@@ -291,7 +297,7 @@ uint decode_texel(int bw, int bh, int x, int y, bool srgb) {
         int g[4] = int[4](v0, v0 + 1, v0 + gw, v0 + gw + 1);
         int wv[4];
         for (int k = 0; k < 4; k++)
-            wv[k] = g[k] < grid ? int(weight_tab[wrange * 32 + ise_value(true, 0, weight_bits, g[k] * stride + p, wrange)]) : 0;
+            wv[k] = g[k] < grid ? int(weight_tab[wrange * 32 + int(ise_value(true, 0, weight_bits, g[k] * stride + p, wrange))]) : 0;
         idx[p] = (wv[0] * w00 + wv[1] * w01 + wv[2] * w10 + wv[3] * w11 + 8) >> 4;
     }
     uint outv = 0u;
@@ -306,9 +312,9 @@ uint decode_texel(int bw, int bh, int x, int y, bool srgb) {
 
 void main() {
     int x = int(gl_GlobalInvocationID.x), y = int(gl_GlobalInvocationID.y);
-    if (x >= pc.width || y >= pc.height) return;
-    int bx = x / pc.bw, by = y / pc.bh;
-    int o = pc.astc_base + by * pc.astc_row_uints + bx * 4;
+    if (x >= image.x || y >= image.y) return;
+    int bw = image.z, bh = image.w, bx = x / bw, by = y / bh;
+    int o = place.y + by * place.z + bx * 4;
     blk = uvec4(astc[o], astc[o + 1], astc[o + 2], astc[o + 3]);
-    rgba[pc.rgba_base + y * pc.width + x] = decode_texel(pc.bw, pc.bh, x - bx * pc.bw, y - by * pc.bh, pc.srgb != 0);
+    rgba[place.w + y * image.x + x] = decode_texel(bw, bh, x - bx * bw, y - by * bh, place.x != 0);
 }

@@ -1,6 +1,7 @@
 // AstcDecode.cpp — see AstcDecode.hpp. Written from the Khronos Data Format Specification's ASTC chapter; section
 // names in comments are that chapter's.
 #include "System/Graphics/TextureCodec/AstcDecode.hpp"
+#include "Generated/TextureCodecSpirv.hpp"
 #include <algorithm>
 #include <cstring>
 
@@ -537,6 +538,21 @@ bool astc_decode_block(const uint8_t* block, int bw, int bh, bool srgb, uint8_t*
         }
     }
     return true;
+}
+
+void astc_decode_image(const uint8_t* blocks, int block_w, int block_h, bool srgb, int width, int height, uint32_t* rgba) {
+    for (int y = 0; y < height; y += block_h)
+        for (int x = 0; x < width; x += block_w, blocks += 16) {
+            uint32_t texels[ASTC_MAX_BLOCK_DIM * ASTC_MAX_BLOCK_DIM];
+            astc_decode_block(blocks, block_w, block_h, srgb, reinterpret_cast<uint8_t*>(texels));
+            const int columns = std::min(block_w, width - x), rows = std::min(block_h, height - y);
+            for (int row = 0; row < rows; row++)
+                std::copy_n(texels + row * block_w, columns, rgba + static_cast<size_t>(y + row) * width + x);
+        }
+}
+
+std::string astc_compute_source() {
+    return std::string("#version 310 es\nprecision highp int;\n") + spirv::kAstcDecodeGlsl;
 }
 
 }  // namespace arm64emu::texcodec

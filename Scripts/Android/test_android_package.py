@@ -784,7 +784,7 @@ class LauncherArgumentTests(unittest.TestCase):
         # that. ActivityThread's order: Application, providers, onCreate, then the Activity's class.
         launcher = (ROOT / "Guest/Android/Managed/ManagedLauncher.java").read_text()
         run = launcher[launcher.index("private static void runApp("):]
-        started = run.index("instrumentation.callApplicationOnCreate(application);")
+        started = run.index("startApplication(instrumentation, application);")
         load = run.index("launcherClass = ")
         self.assertLess(started, load)
         self.assertLess(load, run.index("instrumentation.newActivity(launcherClass"))
@@ -8647,7 +8647,7 @@ class PackageTests(unittest.TestCase):
         self.assertIn("MANAGED_ACCOUNTS_MEDIA_KEY_OK\n", text, text[-30000:])
         self.assertIn("MANAGED_ACCOUNTS_OK\n", text, text[-30000:])
 
-    def test_play_games_resolution_cancels_without_pausing_when_google_off(self):
+    def test_play_games_resolution_cancels_without_its_activity_when_google_off(self):
         state = self.work / "games-resolution-state"
         bundle = self.work / "games-resolution.apkm"
         with zipfile.ZipFile(bundle, "w") as archive:
@@ -8669,7 +8669,8 @@ class PackageTests(unittest.TestCase):
                 self.assertEqual(text.count("MANAGED_GOOGLE_RESOLUTION_RECEIVED "), 1, text[-8000:])
                 self.assertIn(f"MANAGED_GOOGLE_RESOLUTION_RECEIVED {expected} data=true\n", text)
                 self.assertEqual("MANAGED_GOOGLE_RESOLUTION_LAUNCHED" in text, allowed, text[-8000:])
-                self.assertEqual("MANAGED_GOOGLE_RESOLUTION_CALLER_PAUSE" in text.split(result)[0], allowed)
+                # Once either way: for the Activity above it, or for the answer alone (ActivityThread.handleSendResult).
+                self.assertEqual(text.split(result)[0].count("MANAGED_GOOGLE_RESOLUTION_CALLER_PAUSE"), 1, text[-8000:])
                 self.assertEqual("APP_ACTIVITY_GOOGLE_CANCELED " in text, not allowed)
 
     def test_managed_google_activity_window(self):

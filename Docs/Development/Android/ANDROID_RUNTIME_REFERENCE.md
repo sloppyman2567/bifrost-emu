@@ -2781,7 +2781,7 @@ in its configs and refuses every ES 1 context with `EGL_BAD_ALLOC`; World of Tan
 - 35 commands are the desktop ones, name and arguments. `Guest/Android/Adapters/gles1_fixed_function.c` has the rest: `f` and `x` forms
   over desktop doubles and floats, `GL_FIXED` arrays and `GL_BYTE` positions and texture coordinates converted to float for the vertices
   a draw uses (read back when they are in a buffer object), and `GL_OES_draw_texture` as a quad.
-- ETC1 textures are decoded on the CPU (`EtcTextures`): desktop GL has no ETC1.
+- ETC1 textures are decoded on the CPU (`CompressedTextures`): desktop GL has no ETC1.
 - Outside such a context the host drops these commands and says so once on stderr.
 - `eglGetProcAddress` finds the names only `libGLESv1_CM` has.
 
@@ -4483,12 +4483,16 @@ not supported on this platform. Decompressing texture." until then and no longer
 and `BIFROST_ASTC_STATS=1` control it (see [host integration](../HOST_INTEGRATION.md)).
 
 ETC2 textures of OpenGL ES apps are decoded by Bifrost on an AMD GPU that cannot sample them
-(`GraphicThunk/EtcTextures.cpp`). Mesa accepts ETC2 there but decodes each upload on the calling
+(`GraphicThunk/CompressedTextures.cpp`). Mesa accepts ETC2 there but decodes each upload on the calling
 thread. Unity 2022.3's OpenGL ES player goes further: it searches the renderer name for `AMD` or
 `ATI`, marks ETC2 as unsupported and decodes the textures itself, in translated code. In Umamusume
 that was 79% of the graphics thread's samples in its slowest frames. So the app sees the renderer
 name without its vendor prefix, the texture is stored as RGBA8 and a compute shader decodes each
 upload. `BIFROST_ANDROID_AMD_ETC2=0` (the app setting `amd_etc2` off) turns both off.
+
+ASTC textures of OpenGL ES apps take the same way on any AMD GPU, with the shader of the Vulkan path and without its BC7 step: Mesa stores
+them as RGBA8 as well, so neither the picture nor the memory changes. On an RX 7600 (2027-01-02, Mesa 26.3.3) one 2048x2048 upload held the
+app's thread for 54 to 174 ms in Mesa's decoder and for under 1 ms here, with 4 to 5 ms of GPU work after it.
 
 For Vulkan apps on AMD cards the driver does it: RADV has a compute decoder for ETC2, which Mesa switches on in its Android builds and
 otherwise only with the option `vk_require_etc2`, so `Main.cpp` sets that option for the Android runtime (same switch, and a

@@ -37,6 +37,8 @@ Thank you again to **frostlinuxdev**, who makes the Nadare launcher. These are t
 
 ### Smoother and faster
 
+- **Less stutter in OpenGL ES games with ASTC textures on AMD cards.** The graphics card unpacks them now, not the driver on the processor. One
+  2048x2048 texture held a test program up for 54 to 174 ms. Now it's under 1 ms. Vulkan games and ETC2 textures already had this.
 - **Shorter freezes when a game loads new code.** If your PC's memory was in pieces, a game could stand still while Linux made room; in
   Umamusume we saw 164 ms in one frame. In a test program the longest wait went from as much as 336 ms to under 1 ms in four of five runs,
   and 27 ms in the fifth.
@@ -50,23 +52,23 @@ Thank you again to **frostlinuxdev**, who makes the Nadare launcher. These are t
 
 - **The mouse wheel scrolls in apps.** In games it still zooms. Ctrl does the other one, Shift goes sideways, and **Mouse wheel** in an
   app's settings changes it.
-- **F10 shows or hides the performance figures** during a game. The frame rate there now follows a change within half a second.
-- **Profiles can begin with the start of an app,** with `asgard start --profile APP`. They also say what a slow frame was waiting for.
 - **Android packages have their own icon, and Asgard opens them.** In the file manager, `.apk`, `.apkm`, `.apks` and `.xapk` files show a
   blue box. Choose Asgard to open one, and it asks before it installs.
 - **ARM64 Linux programs can start by themselves.** After `bifrost-emu --binfmt on` you type `./program` instead of `bifrost-emu ./program`, in
   scripts too.
+- **F10 shows or hides the performance figures** during a game. The frame rate there now follows a change within half a second.
+- **Profiles can begin with the start of an app,** with `asgard start --profile APP`. They also say what a slow frame was waiting for.
 
 ### Fixed
 
+- **Apps stay in their own folder.** An app made for it could read and change your other files, and reach the desktop's services and devices. We found
+  this ourselves and know of no app that did it, but please update. Bifrost still isn't a full sandbox, so only install files you trust.
 - **OpenGL ES and Vulkan answer as your graphics driver does.** We now run thousands of random graphics calls through Bifrost and compare.
   2.8.2 got something wrong in all 40 of our OpenGL ES test runs, such as colours, answers and the contents of buffers. Now all 40 match.
 - **Highlighting text or dragging the cursor in a text field no longer closes the app.**
 - **A game no longer turns blue after a key press.** Android tinted the whole picture to show where the keyboard was.
 - **Linux programs** see threads and debuggers in `/proc` as Linux shows them, and a program's memory can only run as code where it holds
   code.
-- **Apps stay in their own folder.** An app made for it could read and change your other files, and reach the desktop's services and devices. We found
-  this ourselves and know of no app that did it, but please update. Bifrost still isn't a full sandbox, so only install files you trust.
 - **A rare crash** when old translated code was thrown away is gone.
 
 ## [2.8.2] — Programs with several threads no longer get stuck in slow code (2027-01-01)

@@ -553,8 +553,8 @@ Large host adapters are split by the APIs or protocols they implement. Paths her
 - `Graphics/Thunks/GraphicThunk/`: OpenGL, EGL and SDL. `GraphicThunk.cpp` registers the functions, `Dispatch.cpp` handles
   ordinary calls and `SpecialPolicies.cpp` the ones that need more. Others by subject: floating-point arguments
   (`FloatABI.cpp`), callbacks (`Callbacks.cpp`), the extension list the guest sees (`ExtensionFilter.cpp`), Android buffers
-  and fences (`AndroidBufferImages.cpp`, `AndroidNativeFences.cpp`), OpenGL ES 1 (`Gles1Contexts.cpp`) and ETC textures
-  (`EtcTextures.cpp`).
+  and fences (`AndroidBufferImages.cpp`, `AndroidNativeFences.cpp`), OpenGL ES 1 (`Gles1Contexts.cpp`) and ETC and ASTC
+  textures (`CompressedTextures.cpp`).
 - `Graphics/Thunks/DisplayThunk/`: Vulkan and Wayland. `VulkanCall.cpp` runs a Vulkan command with the argument plan generated
   from `vk.xml`, `VulkanStaging.cpp` hands its structures to the driver, `VulkanHostFunctions.cpp` finds the driver's function
   for each device, `VulkanHandleMap.hpp` looks up handles without a lock, and `Vulkan.cpp` has the commands that need code of their own

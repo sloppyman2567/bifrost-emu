@@ -1,14 +1,15 @@
-// EtcTextures.hpp — ETC1/ETC2 textures for OpenGL ES guests on a host GPU that cannot sample them.
+// CompressedTextures.hpp — ETC1/ETC2 and ASTC textures for OpenGL ES guests on a host GPU that cannot sample them.
 //
-// Mesa accepts ETC2 on such a GPU but decodes each upload on the calling thread (about 50 ms for a 2048x2048 RGBA
+// Mesa accepts both on such a GPU but decodes each upload on the calling thread (about 50 ms for a 2048x2048 RGBA ETC2
 // texture), so a game that streams textures drops frames. This keeps those textures as RGBA8, which is also what the
 // driver stores, and decodes uploads with a compute shader in the guest's own context, or on the CPU for small ones and
-// where a dispatch could disturb the guest's state (TextureCodec/EtcDecode.hpp).
+// where a dispatch could disturb the guest's state (TextureCodec/EtcDecode.hpp, AstcDecode.hpp).
 //
-// A replaced texture needs no record: its level's internal format is RGBA8, which an ETC2 upload could not target
-// otherwise. Not covered: single- and two-channel EAC (the driver's), compressed 3D targets, copies between an ETC2
+// A replaced texture needs no record: its level's internal format is RGBA8, which a compressed upload could not target
+// otherwise. Not covered: single- and two-channel EAC (the driver's), compressed 3D targets, copies between a compressed
 // texture and an uncompressed one of the same block size, and level queries, which answer RGBA8.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <mutex>
 #include <optional>
@@ -18,9 +19,9 @@ class CPU;
 class Memory;
 struct SymbolEntry;
 
-class EtcTextures {
+class CompressedTextures {
 public:
-    // `automatic` applies when BIFROST_ANDROID_AMD_ETC2 is unset: Android apps on an AMD GPU without ETC2.
+    // `automatic` applies when BIFROST_ANDROID_AMD_ETC2 is unset: Android apps on an AMD GPU, for the formats it lacks.
     void set_automatic(bool on) { automatic_ = on; }
     // glTexStorage*, glCompressedTexImage* and glCompressedTexSubImage*; nothing when the driver should have the call.
     std::optional<int64_t> dispatch(CPU& cpu, const SymbolEntry& entry, Memory& mem);
@@ -34,17 +35,19 @@ public:
     void forget_all_contexts();
 
 private:
-    struct Context {
-        bool replaces = false;
+    // How one context treats the formats of one codec; asked once, at its first upload.
+    struct Decoder {
+        bool known = false, replaces = false;
         uint32_t program = 0;  // 0: no compute, decode on the CPU
+        uint32_t tables = 0;   // ASTC's storage buffer
     };
     struct Upload;
     bool enabled() const;
-    Context context();
-    void upload(const Context& context, const Upload& image);
+    Decoder decoder(int codec);
+    void upload(const Decoder& decoder, const Upload& image);
 
     bool automatic_ = false;
     std::mutex mu_;
-    std::unordered_map<uint64_t, Context> contexts_;
+    std::unordered_map<uint64_t, std::array<Decoder, 2>> contexts_;  // ETC2, ASTC
 };
 }  // namespace arm64emu

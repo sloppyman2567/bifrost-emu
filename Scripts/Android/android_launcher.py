@@ -867,13 +867,13 @@ def settings_dialog(window, app, settings):
             self.graphics_api.setToolTip("Many games can draw with Vulkan or with OpenGL. Pick OpenGL only if a game looks wrong or crashes "
                                          "with Vulkan. A game made only for Vulkan won't start that way.")
             policy.addRow("Graphics", self.graphics_api)
-            self.amd_etc2 = QCheckBox("Decode ETC2 textures on the GPU")
+            self.amd_etc2 = QCheckBox("Decode phone textures on the GPU")
             self.amd_etc2.setChecked(settings.get("amd_etc2", True))
-            self.amd_etc2.setToolTip("Avoids stutter and crashes in games that load ETC2 textures, which most PC graphics cards can't read. "
+            self.amd_etc2.setToolTip("Avoids stutter and crashes in games with textures in phone formats (ETC2, ASTC), which most PC graphics cards can't read. "
                                      "In OpenGL ES games on AMD cards it also leaves AMD out of the graphics card name, because some Unity "
                                      "games avoid ETC2 when they see it. "
                                      "Turn it off if textures look wrong.")
-            policy.addRow("ETC2 textures", self.amd_etc2)
+            policy.addRow("Phone textures", self.amd_etc2)
             self.phone = Choice()
             for name, text in PHONES: self.phone.addItem(text, name)
             self.phone.setCurrentIndex(max(0, self.phone.findData(settings.get("phone", "own"))))
@@ -1136,7 +1136,7 @@ def settings_dialog(window, app, settings):
                 "Compatibility": [
                     *([PadRow("How it runs", lambda: tested, lambda d: window.show_compat_report(app) if d > 0 else None)] if tested else []),
                     *([choice("Graphics", self.graphics_api)] if managed else []),
-                    toggle("Decode ETC2 textures on the GPU", self.amd_etc2),
+                    toggle("Decode phone textures on the GPU", self.amd_etc2),
                     *([choice("Appear as", self.phone)] if managed else []),
                     choice("Graphics card name", self.gpu_name, self.choose_card),
                     *([choice("Time conversion", self.bionic_time), choice("Android emulator flag", self.emulator)] if managed else [])],

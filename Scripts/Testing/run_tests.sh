@@ -843,9 +843,9 @@ INTEGRATION_TESTS=(
     # rejects implicit int -> uint conversion: glCompileShader retries it with the operand wrapped in
     # int(). A shader with a real error still fails. Needs host EGL + GLES 3; exit 77 = skip.
     "gles_uint_index|Tests/Apps/test_gles_uint_index.elf||30|ALL PASS"
-    # ETC1/ETC2 uploads decoded by Bifrost (GraphicThunk/EtcTextures) give the driver's own pixels in every
+    # ETC1/ETC2 and ASTC uploads decoded by Bifrost (GraphicThunk/CompressedTextures) give the driver's own pixels in every
     # format and upload path, and leave the app's GL state alone. Needs host EGL + GLES 3.1; exit 77 = skip.
-    "gles_etc2|Scripts/Testing/test_gles_etc2.sh||120|gles_etc2: ALL PASS|HOST_JIT"
+    "gles_compressed|Scripts/Testing/test_gles_compressed.sh||120|gles_compressed: ALL PASS|HOST_JIT"
     # ES extension queries agree after filtering, hidden extensions stay
     # hidden, common extensions' entry points resolve and alias rows run.
     # Needs host EGL + GLES 3; exit 77 = skip.
@@ -1684,7 +1684,7 @@ if [ "$RUN_INTEGRATION" = "1" ]; then
     RUN_ENV=("${OLD_RUN_ENV[@]}")
 fi
 # ETC2 for Vulkan as Android apps get it: from RADV (vk_require_etc2, Source/Main.cpp), and as on a driver without the
-# option (NVIDIA's), from the thunk's shader and its CPU decoder. test_gles_etc2.sh covers OpenGL ES.
+# option (NVIDIA's), from the thunk's shader and its CPU decoder. test_gles_compressed.sh covers OpenGL ES.
 if [ "$RUN_INTEGRATION" = "1" ]; then
     OLD_RUN_ENV=("${RUN_ENV[@]}")
     RUN_ENV=("BIFROST_ANDROID_AMD_ETC2=1" "${RUN_ENV[@]}")
@@ -1698,7 +1698,7 @@ if [ "$RUN_INTEGRATION" = "1" ]; then
         "vulkan_etc2_cpu|Tests/Apps/test_vulkan_etc2.elf||60|VULKAN ETC2 TEST PASSED"
     RUN_ENV=("${OLD_RUN_ENV[@]}")
 fi
-# A chosen graphics card name (the app setting gpu_name) in every Vulkan query; test_gles_etc2.sh covers OpenGL ES.
+# A chosen graphics card name (the app setting gpu_name) in every Vulkan query; test_gles_compressed.sh covers OpenGL ES.
 if [ "$RUN_INTEGRATION" = "1" ]; then
     OLD_RUN_ENV=("${RUN_ENV[@]}")
     RUN_ENV=("BIFROST_GPU_NAME=Adreno (TM) 750" "${RUN_ENV[@]}")

@@ -22,7 +22,7 @@ OUT = 'Include/Generated/TextureCodecSpirv.hpp'
 # (source file, C++ name)
 SHADERS = [('astc_decode.comp', 'kAstcDecode'), ('bc7_mode6.comp', 'kBc7Mode6'), ('etc_decode.comp', 'kEtcDecode')]
 # Shaders OpenGL ES compiles as well: their text goes along, without the #version line.
-GLSL = {'etc_decode.comp': 'kEtcDecodeGlsl'}
+GLSL = {'astc_decode.comp': 'kAstcDecodeGlsl', 'etc_decode.comp': 'kEtcDecodeGlsl'}
 
 
 def sha256(path):

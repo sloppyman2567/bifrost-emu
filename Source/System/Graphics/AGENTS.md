@@ -199,17 +199,20 @@
   call (taken before `vk_maps_mu`, never inside it). A driver keeps one mapping per memory object, and RADV's plain unmap is a
   `munmap` of wherever that mapping is: one that crosses a guest's placed map leaves a hole in the guest window, which other
   guest memory then lands in. A new place that maps guest memory objects takes this lock too.
-- ETC1/ETC2 for OpenGL ES guests on a GPU that cannot sample them (`GraphicThunk/EtcTextures.cpp`): `glTexStorage2D/3D`(`EXT`) and
+- ETC1/ETC2 and ASTC LDR for OpenGL ES guests on a GPU that cannot sample them (`GraphicThunk/CompressedTextures.cpp`): `glTexStorage2D/3D`(`EXT`) and
   `glCompressedTexImage2D/3D` make RGBA8 or SRGB8_ALPHA8 storage and `glCompressedTex(Sub)Image*` decode into it, by a compute shader in the
-  guest's context (strips of at most 32 MiB of output) or on the CPU (up to 128x128 texels from client memory, transform feedback active, a
+  guest's context (strips of at most 32 MiB of output) or on the CPU (up to 128x128 texels of ETC2 or 32x32 of ASTC from client memory, transform feedback active, a
   current program the app already deleted, or no shader). No per-texture record is kept: a sub-image is ours when the level's internal format is
   the replacement. Every binding, program and unpack value the upload changes is read from the driver and put back, never through
   the tracker, so the tracker's view holds; a new piece of state must join `UnpackState` or `ComputeState`. A call ES would reject goes to the driver
   untouched. Policy (`BIFROST_ANDROID_AMD_ETC2`, per-app `amd_etc2`): unset is on for the Android runtime when `GL_RENDERER` starts with AMD/ATI
-  and is not a GPU with ETC2 (Stoney, Vega 10, Raven), 1 forces it on any GPU with GLES 3.1, 0 is off. It also drops the vendor prefix from
+  and, for ETC2, is not a GPU with it (Stoney, Vega 10, Raven; none has ASTC), 1 forces it on any GPU with GLES 3.1, 0 is off. It also drops the vendor prefix from
   the guest's `GL_RENDERER` on every AMD GPU, because Unity disables ETC2 on a name containing `AMD` or `ATI`. Never rename the GPU to another
-  vendor's on your own: only the user's `gpu_name` does (below). Not covered: R11/RG11 EAC, compressed 3D targets, `glCopyImageSubData` between an ETC2 texture and an uncompressed one, level queries
-  (they answer RGBA8). Memory is what the driver used: Mesa stores RGBA8 too. `gles_etc2` covers it.
+  vendor's on your own: only the user's `gpu_name` does (below). Not covered: R11/RG11 EAC, compressed 3D targets, HDR ASTC, `glCopyImageSubData` between a compressed texture and an uncompressed one, a sub-image in
+  another format with the same replacement (ES refuses it, we decode it), level queries
+  (they answer RGBA8). Memory is what the driver used: Mesa stores RGBA8 too. `gles_compressed` covers it: on an RX 7600 all
+  28 ASTC formats gave the texels of Mesa's decoder (2027-01-02), partitions, dual planes and illegal blocks included. Other vendors' drivers keep
+  ASTC to themselves unless the switch is 1: not run there.
 - ETC2 for Vulkan guests (`sys_dbg().offers_etc2`: the Android runtime by default, `BIFROST_ANDROID_AMD_ETC2=1` for Linux guests too, 0
   for none). `Main.cpp` sets Mesa's `vk_require_etc2` before any thread starts (a user's own value wins), and RADV then offers and
   decodes it. On a host that still reports no `textureCompressionETC2` (NVIDIA) `DisplayThunk/VulkanTextures.cpp` does, next to ASTC below:
@@ -222,15 +225,15 @@
   not run on an NVIDIA card.
 - What was checked of the ASTC and ETC2 conversion: on an RX 7600 (RADV), all 14 2D ASTC footprints, UNORM and sRGB, by a host test and a
   headless guest test, and the card's own BC7 decode of 2,232 encoded blocks against an independent decoder (2026-11-08); all ten ETC2 and EAC
-  formats against Mesa's decoder (2026-12-23). Not covered: ARM's reference ASTC decoder (multi-partition and dual-plane blocks are checked
-  only for self-consistency), a host with native ASTC, reading back an ASTC or ETC2 image, copying or blitting an ASTC image, 3D and HDR
-  ASTC, and the GL/GLES path.
+  formats against Mesa's decoder (2026-12-23). The decoder itself also matches Mesa's (`gles_compressed`, 2027-01-02). Not covered: ARM's reference ASTC decoder,
+  a host with native ASTC, reading back an ASTC or ETC2 image, copying or blitting an ASTC image, 3D and HDR
+  ASTC.
 - `BIFROST_GPU_NAME` (`sys_dbg().gpu_name`, per-app `gpu_name`, else the picked `phone`'s) is the card name guests get: `deviceName` in
   `vkGetPhysicalDeviceProperties`(2) (`rename_device` in `DisplayThunk/VulkanCall.cpp`) and `GL_RENDERER`. Only the name changes; the
   vendor, limits, features and driver properties stay the driver's, so a game is never told of something the card lacks. Bifrost's own
   decisions (ETC2, window stats) read the driver's name, never this one; the stats show both. Only a user sets it: `android_settings.valid_default` keeps it
   out of `compatibility.json`. Zenless Zone Zero draws its title at 1176x472 of 3440x1384 under a Radeon name and at 1568x632 as
-  `Adreno (TM) 750` (2026-12-23). `vulkan_gpu_name` and `test_gles_etc2.sh` cover it.
+  `Adreno (TM) 750` (2026-12-23). `vulkan_gpu_name` and `test_gles_compressed.sh` cover it.
 - `BIFROST_GRAPHICS_CARD` (`Display/GraphicsCard.hpp`, `--graphics-card`, per-app `graphics_card`) picks a card by kind, never by number or
   address, so a saved choice survives a new card or slot. Vulkan: `enumerate_chosen` in `DisplayThunk/VulkanCall.cpp` lists that card alone, for
   devices and device groups. OpenGL: `Main.cpp` calls `steer_opengl` before any thread or driver starts, which sets `DRI_PRIME=pci-...` or
@@ -273,7 +276,7 @@
   4-texel alignment (or the mip edge) and are dropped with a once-only note otherwise. Not covered: reading back,
   copying or blitting an ASTC image, ASTC render targets, 3D/HDR ASTC, resubmitting an upload command buffer while the
   first submit still runs, staging data written by GPU work that the guest's submit waits for (the GPU path's own
-  submit does not wait on the guest's semaphores), and the GL/GLES path. `BIFROST_VK_NO_ASTC=1` turns it off, `BIFROST_VK_ASTC_GPU=0` keeps it on the CPU,
+  submit does not wait on the guest's semaphores). `BIFROST_VK_NO_ASTC=1` turns it off, `BIFROST_VK_ASTC_GPU=0` keeps it on the CPU,
   `BIFROST_ASTC_THREADS` sets the CPU transcoder's threads, `BIFROST_ASTC_CACHE_MB` sizes its cache of finished
   transcodes (re-uploads skip the encoder) and `BIFROST_ASTC_STATS=1` logs volume, time (copy included) and hits, and
   on the GPU path the uploads and volume. The hand arm for `vkGetPhysicalDevice*Properties2/Features2` takes only the two-argument

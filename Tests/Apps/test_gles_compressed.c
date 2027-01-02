@@ -1,11 +1,11 @@
-/* test_gles_etc2.c — ETC1/ETC2 textures through every upload path.
+/* test_gles_compressed.c — ETC1/ETC2 and ASTC textures through every upload path.
  *
- * Uploads random blocks (they reach all five colour modes) as each ETC2 colour format and prints a hash of what a
- * shader samples, one line a case. Scripts/Testing/test_gles_etc2.sh runs it with the driver's decoder and with
- * Bifrost's (GraphicThunk/EtcTextures) and compares the lines. Checked here: the GL state an upload may touch is
+ * Uploads random blocks (they reach all five ETC2 colour modes; ASTC has its own mix) as each format and prints a hash of what a
+ * shader samples, one line a case. Scripts/Testing/test_gles_compressed.sh runs it with the driver's decoder and with
+ * Bifrost's (GraphicThunk/CompressedTextures) and compares the lines. Checked here: the GL state an upload may touch is
  * unchanged after each one, and calls ES rejects still fail.
  *
- * Build: make cross SRC=Tests/Apps/test_gles_etc2.c OUT=Tests/Apps/test_gles_etc2.elf
+ * Build: make cross SRC=Tests/Apps/test_gles_compressed.c OUT=Tests/Apps/test_gles_compressed.elf
  * Needs host EGL + GLES 3.1, GPU access; no window. Exits 77 (skip) without them.
  */
 #include <stdint.h>
@@ -77,14 +77,20 @@ EGL_FNS(X) GLES_FNS(X)
 #undef X
 
 enum { TEX2D = 0x0DE1, CUBE = 0x8513, FACE = 0x8515, ARRAY = 0x8C1A, UNPACK = 0x88EC, SSBO = 0x90D2, COPY_READ = 0x8F36 };
-static const struct { const char *name; unsigned format; int bytes; } formats[] = {
-    {"rgb8", 0x9274, 8}, {"srgb8", 0x9275, 8}, {"rgb8a1", 0x9276, 8}, {"srgb8a1", 0x9277, 8},
-    {"rgba8", 0x9278, 16}, {"srgb8a8", 0x9279, 16}, {"etc1", 0x8D64, 8}};
+#define ASTC(w, h, i) {"astc" #w "x" #h, 0x93B0 + i, 16, w, h}, {"astc" #w "x" #h "s", 0x93D0 + i, 16, w, h}
+static const struct { const char *name; unsigned format; int bytes, bw, bh; } formats[] = {
+    {"rgb8", 0x9274, 8, 4, 4}, {"srgb8", 0x9275, 8, 4, 4}, {"rgb8a1", 0x9276, 8, 4, 4}, {"srgb8a1", 0x9277, 8, 4, 4},
+    {"rgba8", 0x9278, 16, 4, 4}, {"srgb8a8", 0x9279, 16, 4, 4}, {"etc1", 0x8D64, 8, 4, 4},
+    ASTC(4, 4, 0), ASTC(5, 4, 1), ASTC(5, 5, 2), ASTC(6, 5, 3), ASTC(6, 6, 4), ASTC(8, 5, 5), ASTC(8, 6, 6), ASTC(8, 8, 7),
+    ASTC(10, 5, 8), ASTC(10, 6, 9), ASTC(10, 8, 10), ASTC(10, 10, 11), ASTC(12, 10, 12), ASTC(12, 12, 13)};
+enum { FORMATS = sizeof(formats) / sizeof(formats[0]), FIRST_ASTC = 7 };
 static unsigned state_program, state_buffers[4], unpack_buffer, readers[2];
 static uint8_t *blocks;
 static int failures;
 
-static int image_bytes(int f, int w, int h) { return (w + 3) / 4 * ((h + 3) / 4) * formats[f].bytes; }
+static int image_bytes(int f, int w, int h) {
+    return (w + formats[f].bw - 1) / formats[f].bw * ((h + formats[f].bh - 1) / formats[f].bh) * formats[f].bytes;
+}
 static unsigned compute(const char *text) {
     unsigned shader = glCreateShader(0x91B9), program = glCreateProgram();
     int ok = 0;
@@ -98,18 +104,19 @@ static unsigned compute(const char *text) {
 
 /* State an upload may touch, set to values that are not the defaults. */
 static const unsigned scalars[] = {0x8B8D, 0x90D3, COPY_READ, 0x88EF, 0x0CF5, 0x0CF2, 0x0CF3, 0x0CF4, 0x806D, 0x806E, 0x8069, 0x8C1D};
-struct state { int scalar[12], buffer[2]; int64_t start[2], size[2]; };
+struct state { int scalar[12], buffer[3]; int64_t start[3], size[3]; };
 static void set_state(void) {
     glUseProgram(state_program);
     glBindBufferRange(SSBO, 0, state_buffers[0], 256, 512);
     glBindBufferBase(SSBO, 1, state_buffers[1]);
+    glBindBufferRange(SSBO, 2, state_buffers[3], 512, 1024);
     glBindBuffer(SSBO, state_buffers[2]);
     glBindBuffer(COPY_READ, state_buffers[3]);
 }
 static void get_state(struct state *s) {
     memset(s, 0, sizeof(*s));
     for (int i = 0; i < 12; i++) glGetIntegerv(scalars[i], &s->scalar[i]);
-    for (unsigned i = 0; i < 2; i++) {
+    for (unsigned i = 0; i < 3; i++) {
         glGetIntegeri_v(0x90D3, i, &s->buffer[i]);
         glGetInteger64i_v(0x90D4, i, &s->start[i]);
         glGetInteger64i_v(0x90D5, i, &s->size[i]);
@@ -178,7 +185,7 @@ static void drop(unsigned t) { glDeleteTextures(1, &t); }
 
 static void test_format(int f) {
     const unsigned format = formats[f].format;
-    const int etc1 = format == 0x8D64;
+    const int etc1 = format == 0x8D64, bw = formats[f].bw, bh = formats[f].bh;
     char what[96];
     unsigned t;
     /* A mip chain from a size that is not a multiple of four, one call a level. */
@@ -223,8 +230,8 @@ static void test_format(int f) {
     glCompressedTexSubImage2D(TEX2D, 0, 0, 0, 1026, 514, format, image_bytes(f, 1026, 514), blocks);
     glCompressedTexSubImage2D(TEX2D, 1, 0, 0, 513, 257, format, image_bytes(f, 513, 257), blocks + 16);
     glCompressedTexSubImage2D(TEX2D, 2, 0, 0, 256, 128, format, image_bytes(f, 256, 128), blocks + 32);
-    glCompressedTexSubImage2D(TEX2D, 0, 516, 100, 510, 414, format, image_bytes(f, 510, 414), blocks + 160);
-    glCompressedTexSubImage2D(TEX2D, 0, 8, 12, 16, 20, format, image_bytes(f, 16, 20), blocks + 320);
+    glCompressedTexSubImage2D(TEX2D, 0, 40 * bw, 25 * bh, 1026 - 40 * bw, 514 - 25 * bh, format, image_bytes(f, 1026 - 40 * bw, 514 - 25 * bh), blocks + 160);
+    glCompressedTexSubImage2D(TEX2D, 0, 2 * bw, 3 * bh, 4 * bw, 5 * bh, format, image_bytes(f, 4 * bw, 5 * bh), blocks + 320);
     end("storage");
     printf("%s storage %08x %08x %08x\n", formats[f].name, sampled(TEX2D, 0, 0, 1026, 514), sampled(TEX2D, 1, 0, 513, 257),
            sampled(TEX2D, 2, 0, 256, 128));
@@ -232,7 +239,7 @@ static void test_format(int f) {
     unsigned errors[3];
     glCompressedTexSubImage2D(TEX2D, 0, 2, 0, 16, 16, format, image_bytes(f, 16, 16), blocks); errors[0] = glGetError();
     glCompressedTexSubImage2D(TEX2D, 0, 0, 0, 16, 16, format, 8, blocks); errors[1] = glGetError();
-    glCompressedTexSubImage2D(TEX2D, 0, 0, 0, 16, 16, format ^ 1, image_bytes(f, 16, 16), blocks); errors[2] = glGetError();
+    glCompressedTexSubImage2D(TEX2D, 0, 0, 0, 16, 16, format ^ (f < FIRST_ASTC ? 1 : 0x60), image_bytes(f, 16, 16), blocks); errors[2] = glGetError();
     if (!errors[0] || !errors[1] || !errors[2]) { printf("FAIL: %s accepted a bad sub-image\n", formats[f].name); failures++; }
     printf("%s after errors %08x\n", formats[f].name, sampled(TEX2D, 0, 0, 1026, 514));
     drop(t);
@@ -241,7 +248,7 @@ static void test_format(int f) {
     begin(0);
     glTexStorage3D(ARRAY, 1, format, 260, 132, 4);
     glCompressedTexSubImage3D(ARRAY, 0, 0, 0, 0, 260, 132, 4, format, image_bytes(f, 260, 132) * 4, blocks);
-    glCompressedTexSubImage3D(ARRAY, 0, 4, 8, 1, 64, 64, 2, format, image_bytes(f, 64, 64) * 2, blocks + 96);
+    glCompressedTexSubImage3D(ARRAY, 0, bw, 2 * bh, 1, 10 * bw, 5 * bh, 2, format, image_bytes(f, 10 * bw, 5 * bh) * 2, blocks + 96);
     end("array storage");
     for (int layer = 0; layer < 4; layer++)
         printf("%s array %d %08x\n", formats[f].name, layer, sampled(ARRAY, 0, layer, 260, 132));
@@ -308,9 +315,24 @@ int main(void) {
     glBindBuffer(UNPACK, unpack_buffer);
     glBufferData(UNPACK, total, blocks, 0x88E4);
     glBindBuffer(UNPACK, 0);
-    for (int f = 0; f < (int)(sizeof(formats) / sizeof(formats[0])); f++) {
+    const int astc = strstr(glGetString(0x1F03), "GL_KHR_texture_compression_astc_ldr") != NULL;
+    for (int f = 0; f < (astc ? FORMATS : FIRST_ASTC); f++) {
+        if (f == FIRST_ASTC) {
+            /* Random bits are mostly illegal blocks. Of four, one stays random, one is a constant colour and two get a 4x4 weight grid,
+             * which fits every footprint: one or two planes, any precision, partitions and endpoint modes. */
+            for (int i = 0; i < total; i += 16) {
+                const unsigned pick = blocks[i + 15] >> 6, low = blocks[i] | blocks[i + 1] << 8;
+                unsigned mode = low;
+                if (pick >= 2) mode = (low & 0xFE10) | 0x40 | (1 + low % 3);
+                else if (pick == 1) { mode = 0xFDFC; for (int b = 2; b < 8; b++) blocks[i + b] = 0xFF; }
+                blocks[i] = (uint8_t)mode; blocks[i + 1] = (uint8_t)(mode >> 8);
+            }
+            glBindBuffer(UNPACK, unpack_buffer);
+            glBufferData(UNPACK, total, blocks, 0x88E4);
+            glBindBuffer(UNPACK, 0);
+        }
         if (formats[f].format == 0x8D64) {
-            /* Last: ETC1 has no blocks whose second base colour overflows (ETC2's extra modes), so rule them out. */
+            /* ETC1 comes after the others: it has no blocks whose second base colour overflows (ETC2's extra modes), so rule them out. */
             for (int i = 0; i < total; i++) if ((i & 7) < 3) blocks[i] &= 0xDB;
             glBindBuffer(UNPACK, unpack_buffer);
             glBufferData(UNPACK, total, blocks, 0x88E4);

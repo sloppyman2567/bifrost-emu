@@ -1,7 +1,8 @@
-// EtcTextures.cpp — see EtcTextures.hpp.
-#include "System/Graphics/Thunks/GraphicThunk/EtcTextures.hpp"
+// CompressedTextures.cpp — see CompressedTextures.hpp.
+#include "System/Graphics/Thunks/GraphicThunk/CompressedTextures.hpp"
 #include "System/Core/CPU.hpp"
 #include "System/Core/DebugFlags.hpp"
+#include "System/Graphics/TextureCodec/AstcDecode.hpp"
 #include "System/Graphics/TextureCodec/EtcDecode.hpp"
 #include "System/Graphics/Thunks/ThunkCommon.hpp"
 #include "System/Memory/Memory.hpp"
@@ -26,11 +27,11 @@ constexpr unsigned kUnpackAlignment = 0x0CF5, kUnpackRowLength = 0x0CF2, kUnpack
 constexpr unsigned kCurrentProgram = 0x8B8D, kDeleteStatus = 0x8B80, kLinkStatus = 0x8B82, kComputeShader = 0x91B9,
                    kFeedbackActive = 0x8E24, kStorageBuffer = 0x90D2, kStorageBinding = 0x90D3, kStorageStart = 0x90D4,
                    kStorageSize = 0x90D5, kCopyReadBuffer = 0x8F36, kCopyReadBinding = 0x8F36, kStreamDraw = 0x88E0,
-                   kStreamCopy = 0x88E2, kMapRead = 1, kUpdateBarrier = 0x200, kPixelBufferBarrier = 0x80;
+                   kStreamCopy = 0x88E2, kStaticDraw = 0x88E4, kMapRead = 1, kUpdateBarrier = 0x200, kPixelBufferBarrier = 0x80;
 constexpr int kStripTexels = 8 << 20;     // decoded at a time: 32 MiB of RGBA8
-constexpr int kSmallTexels = 128 * 128;   // below this the CPU decoder costs less than setting up a dispatch
+constexpr int kSmallTexels[] = {128 * 128, 32 * 32};  // ETC2 and ASTC: up to this the CPU decoder costs less than a dispatch
 
-#define BIFROST_ETC_HOST_FNS(X) \
+#define BIFROST_TEXTURE_HOST_FNS(X) \
     X(void*, eglGetCurrentContext, ()) \
     X(const unsigned char*, glGetString, (unsigned)) \
     X(void, glGetIntegerv, (unsigned, int*)) \
@@ -68,7 +69,7 @@ constexpr int kSmallTexels = 128 * 128;   // below this the CPU decoder costs le
     X(void, glMemoryBarrier, (unsigned))
 struct HostFns {
 #define X(ret, name, args) ret (*name) args = nullptr;
-    BIFROST_ETC_HOST_FNS(X)
+    BIFROST_TEXTURE_HOST_FNS(X)
 #undef X
     bool usable = false;
 };
@@ -85,7 +86,7 @@ const HostFns& host() {
             return fn;
         };
 #define X(ret, name, args) f.name = reinterpret_cast<decltype(f.name)>(find(#name));
-        BIFROST_ETC_HOST_FNS(X)
+        BIFROST_TEXTURE_HOST_FNS(X)
 #undef X
         return f;
     }();
@@ -97,16 +98,38 @@ int get(unsigned name) {
     return value;
 }
 
-struct Format { EtcFormat etc; unsigned storage; };
-std::optional<Format> etc_format(uint64_t format) {
-    switch (static_cast<uint32_t>(format)) {
-    case 0x8D64:                                                   // ETC1_RGB8_OES
-    case 0x9274: return Format{EtcFormat::Rgb, kRgba8};            // COMPRESSED_RGB8_ETC2
-    case 0x9275: return Format{EtcFormat::Rgb, kSrgb8Alpha8};      // COMPRESSED_SRGB8_ETC2
-    case 0x9276: return Format{EtcFormat::RgbA1, kRgba8};          // COMPRESSED_RGB8_PUNCHTHROUGH_ALPHA1_ETC2
-    case 0x9277: return Format{EtcFormat::RgbA1, kSrgb8Alpha8};
-    case 0x9278: return Format{EtcFormat::RgbaEac, kRgba8};        // COMPRESSED_RGBA8_ETC2_EAC
-    case 0x9279: return Format{EtcFormat::RgbaEac, kSrgb8Alpha8};
+enum Codec { kEtc, kAstc };
+struct Format {
+    Codec codec;
+    EtcFormat etc;
+    unsigned storage;
+    int block_w = 4, block_h = 4;
+    bool srgb() const { return storage == kSrgb8Alpha8; }
+    size_t bytes(int width, int height) const {
+        return codec == kAstc ? texcodec::astc_image_bytes(block_w, block_h, width, height)
+                              : texcodec::etc_image_bytes(etc, width, height);
+    }
+    void decode(const uint8_t* blocks, int width, int height, uint32_t* rgba) const {
+        if (codec == kAstc) texcodec::astc_decode_image(blocks, block_w, block_h, srgb(), width, height, rgba);
+        else texcodec::etc_decode_image(blocks, width, height, etc, rgba);
+    }
+};
+std::optional<Format> replaced_format(uint64_t value) {
+    const auto format = static_cast<uint32_t>(value);
+    // COMPRESSED_RGBA_ASTC_4x4_KHR to 12x12 from 0x93B0, COMPRESSED_SRGB8_ALPHA8_ASTC_* from 0x93D0.
+    static constexpr int kFootprints[14][2] = {{4, 4}, {5, 4}, {5, 5}, {6, 5}, {6, 6}, {8, 5}, {8, 6},
+                                               {8, 8}, {10, 5}, {10, 6}, {10, 8}, {10, 10}, {12, 10}, {12, 12}};
+    const bool srgb = format >= 0x93D0;
+    if (const uint32_t index = format - (srgb ? 0x93D0 : 0x93B0); index < 14)
+        return Format{kAstc, {}, srgb ? kSrgb8Alpha8 : kRgba8, kFootprints[index][0], kFootprints[index][1]};
+    switch (format) {
+    case 0x8D64:                                                         // ETC1_RGB8_OES
+    case 0x9274: return Format{kEtc, EtcFormat::Rgb, kRgba8};            // COMPRESSED_RGB8_ETC2
+    case 0x9275: return Format{kEtc, EtcFormat::Rgb, kSrgb8Alpha8};      // COMPRESSED_SRGB8_ETC2
+    case 0x9276: return Format{kEtc, EtcFormat::RgbA1, kRgba8};          // COMPRESSED_RGB8_PUNCHTHROUGH_ALPHA1_ETC2
+    case 0x9277: return Format{kEtc, EtcFormat::RgbA1, kSrgb8Alpha8};
+    case 0x9278: return Format{kEtc, EtcFormat::RgbaEac, kRgba8};        // COMPRESSED_RGBA8_ETC2_EAC
+    case 0x9279: return Format{kEtc, EtcFormat::RgbaEac, kSrgb8Alpha8};
     default: return std::nullopt;
     }
 }
@@ -137,10 +160,10 @@ struct UnpackState {
 // The program and storage-buffer bindings a dispatch replaces.
 struct ComputeState {
     int program = get(kCurrentProgram), generic = get(kStorageBinding), copy_read = get(kCopyReadBinding);
-    int buffer[2];
-    int64_t start[2], size[2];
+    int buffer[3];
+    int64_t start[3], size[3];
     ComputeState() {
-        for (unsigned i = 0; i < 2; i++) {
+        for (unsigned i = 0; i < 3; i++) {
             host().glGetIntegeri_v(kStorageBinding, i, &buffer[i]);
             host().glGetInteger64i_v(kStorageStart, i, &start[i]);
             host().glGetInteger64i_v(kStorageSize, i, &size[i]);
@@ -148,7 +171,7 @@ struct ComputeState {
     }
     ~ComputeState() {
         host().glUseProgram(static_cast<uint32_t>(program));
-        for (unsigned i = 0; i < 2; i++) {
+        for (unsigned i = 0; i < 3; i++) {
             const auto name = static_cast<uint32_t>(buffer[i]);
             if (name && size[i]) host().glBindBufferRange(kStorageBuffer, i, name, start[i], size[i]);
             else host().glBindBufferBase(kStorageBuffer, i, name);
@@ -167,9 +190,9 @@ bool may_dispatch() {
     return !deleted;
 }
 
-uint32_t build_program() {
+uint32_t build_program(Codec codec) {
     const HostFns& f = host();
-    const std::string source = texcodec::etc_compute_source();
+    const std::string source = codec == kAstc ? texcodec::astc_compute_source() : texcodec::etc_compute_source();
     const char* text = source.c_str();
     const uint32_t shader = f.glCreateShader(kComputeShader), program = f.glCreateProgram();
     f.glShaderSource(shader, 1, &text, nullptr);
@@ -181,68 +204,81 @@ uint32_t build_program() {
     f.glGetProgramiv(program, kLinkStatus, &linked);
     if (linked) return program;
     f.glDeleteProgram(program);
-    fprintf(stderr, "[gles-etc] the driver refused the compute shader: ETC2 textures are decoded on the CPU\n");
     return 0;
+}
+// A storage buffer with the ASTC shader's tables.
+uint32_t build_astc_tables() {
+    const HostFns& f = host();
+    std::vector<uint32_t> words(texcodec::ASTC_COLOR_TABLE + texcodec::ASTC_WEIGHT_TABLE);
+    texcodec::astc_unquantization_tables(words.data(), words.data() + texcodec::ASTC_COLOR_TABLE);
+    const int bound = get(kStorageBinding);
+    uint32_t buffer = 0;
+    f.glGenBuffers(1, &buffer);
+    f.glBindBuffer(kStorageBuffer, buffer);
+    f.glBufferData(kStorageBuffer, static_cast<intptr_t>(words.size() * 4), words.data(), kStaticDraw);
+    f.glBindBuffer(kStorageBuffer, static_cast<uint32_t>(bound));
+    return buffer;
 }
 }  // namespace
 
 // `layers` images of width x height at (x, y, z) of a level that already has RGBA8 storage. `blocks` is host memory, or
 // an offset into the guest's unpack buffer when `from_buffer`.
-struct EtcTextures::Upload {
+struct CompressedTextures::Upload {
     unsigned target;
     int level, x, y, z, width, height, layers;
-    EtcFormat format;
+    Format format;
     uint64_t blocks;
     bool layered, from_buffer;
 };
 
-bool EtcTextures::enabled() const { return sys_dbg().amd_etc2 < 0 ? automatic_ : sys_dbg().amd_etc2 != 0; }
+bool CompressedTextures::enabled() const { return sys_dbg().amd_etc2 < 0 ? automatic_ : sys_dbg().amd_etc2 != 0; }
 
-const char* EtcTextures::renderer(const char* name, const char* version) const {
+const char* CompressedTextures::renderer(const char* name, const char* version) const {
     if (!enabled() || !name || !version || std::strncmp(version, "OpenGL ES 3.", 12) || !is_amd(name) || !name[4])
         return name;
     return name + 4;
 }
 
-EtcTextures::Context EtcTextures::context() {
+CompressedTextures::Decoder CompressedTextures::decoder(int codec) {
     const HostFns& f = host();
     if (!f.usable) return {};
     const auto current = reinterpret_cast<uint64_t>(f.eglGetCurrentContext());
     if (!current) return {};
     std::lock_guard<std::mutex> lock(mu_);
-    if (const auto it = contexts_.find(current); it != contexts_.end()) return it->second;
-    Context c;
+    Decoder& d = contexts_[current][static_cast<size_t>(codec)];
+    if (d.known) return d;
+    d.known = true;
     const auto* name = reinterpret_cast<const char*>(f.glGetString(kRenderer));
-    const bool wanted = sys_dbg().amd_etc2 > 0 || (name && is_amd(name) && !amd_with_etc2(name));
-    c.replaces = wanted && (get(kMajorVersion) > 3 || (get(kMajorVersion) == 3 && get(kMinorVersion) >= 1));
-    if (c.replaces) {
-        c.program = build_program();
-        static std::once_flag once;
-        std::call_once(once, [&] {
-            fprintf(stderr, "[gles-etc] ETC2 textures are decoded to RGBA8 %s\n",
-                    c.program ? "by a compute shader" : "on the CPU");
+    const bool wanted = sys_dbg().amd_etc2 > 0 || (name && is_amd(name) && (codec == kAstc || !amd_with_etc2(name)));
+    d.replaces = wanted && (get(kMajorVersion) > 3 || (get(kMajorVersion) == 3 && get(kMinorVersion) >= 1));
+    if (d.replaces) {
+        d.program = build_program(static_cast<Codec>(codec));
+        if (d.program && codec == kAstc) d.tables = build_astc_tables();
+        static std::once_flag once[2];
+        std::call_once(once[codec], [&] {
+            fprintf(stderr, "[gles-textures] %s textures are decoded to RGBA8 %s\n", codec == kAstc ? "ASTC" : "ETC2",
+                    d.program ? "by a compute shader" : "on the CPU: the driver refused the compute shader");
         });
     }
-    contexts_.emplace(current, c);
-    return c;
+    return d;
 }
 
-void EtcTextures::decode_on_cpu(uint64_t context) {
+void CompressedTextures::decode_on_cpu(uint64_t context) {
     std::lock_guard<std::mutex> lock(mu_);
-    contexts_[context] = {.replaces = true, .program = 0};
+    contexts_[context][kEtc] = {.known = true, .replaces = true};
 }
 
-void EtcTextures::forget_context(uint64_t context) {
+void CompressedTextures::forget_context(uint64_t context) {
     std::lock_guard<std::mutex> lock(mu_);
     contexts_.erase(context);
 }
 
-void EtcTextures::forget_all_contexts() {
+void CompressedTextures::forget_all_contexts() {
     std::lock_guard<std::mutex> lock(mu_);
     contexts_.clear();
 }
 
-void EtcTextures::upload(const Context& context, const Upload& image) {
+void CompressedTextures::upload(const Decoder& decoder, const Upload& image) {
     const HostFns& f = host();
     const UnpackState unpack;
     const auto store = [&](int layer, int row, int rows, const void* texels) {
@@ -253,17 +289,21 @@ void EtcTextures::upload(const Context& context, const Upload& image) {
             f.glTexSubImage2D(image.target, image.level, image.x, image.y + row, image.width, rows, kRgba, kUnsignedByte,
                               texels);
     };
-    const size_t layer_bytes = etc_image_bytes(image.format, image.width, image.height);
-    const int strip = std::max(4, kStripTexels / image.width & ~3);
-    const bool large = static_cast<int64_t>(image.width) * image.height > kSmallTexels;
-    if (context.program && (large || image.from_buffer) && may_dispatch()) {
+    const Format& format = image.format;
+    const size_t layer_bytes = format.bytes(image.width, image.height);
+    const int strip = std::max(1, kStripTexels / image.width / format.block_h) * format.block_h;
+    const bool large = static_cast<int64_t>(image.width) * image.height > kSmallTexels[format.codec];
+    if (decoder.program && (large || image.from_buffer) && may_dispatch()) {
         const ComputeState compute;
-        f.glUseProgram(context.program);
+        f.glUseProgram(decoder.program);
+        const unsigned output = format.codec == kAstc ? 2 : 1;
+        if (format.codec == kAstc) f.glBindBufferBase(kStorageBuffer, 1, decoder.tables);
+        const int row_words = static_cast<int>(format.bytes(image.width, format.block_h) / 4);
         for (int layer = 0; layer < image.layers; layer++)
             for (int row = 0; row < image.height; row += strip) {
                 const int rows = std::min(strip, image.height - row);
-                const uint64_t from = image.blocks + layer * layer_bytes + etc_image_bytes(image.format, image.width, row);
-                const auto bytes = static_cast<intptr_t>(etc_image_bytes(image.format, image.width, rows));
+                const uint64_t from = image.blocks + layer * layer_bytes + format.bytes(image.width, row);
+                const auto bytes = static_cast<intptr_t>(format.bytes(image.width, rows));
                 uint32_t buffers[2];
                 f.glGenBuffers(2, buffers);
                 f.glBindBufferBase(kStorageBuffer, 0, buffers[0]);
@@ -274,10 +314,15 @@ void EtcTextures::upload(const Context& context, const Upload& image) {
                     f.glBindBuffer(kCopyReadBuffer, static_cast<uint32_t>(unpack.buffer));
                     f.glCopyBufferSubData(kCopyReadBuffer, kStorageBuffer, static_cast<intptr_t>(from), 0, bytes);
                 }
-                f.glBindBufferBase(kStorageBuffer, 1, buffers[1]);
+                f.glBindBufferBase(kStorageBuffer, output, buffers[1]);
                 f.glBufferData(kStorageBuffer, static_cast<intptr_t>(image.width) * rows * 4, nullptr, kStreamCopy);
-                f.glUniform4i(0, image.width, rows, static_cast<int>(image.format), 0);
-                f.glUniform4i(1, 0, static_cast<int>(etc_image_bytes(image.format, image.width, 4) / 4), 0, 0);
+                if (format.codec == kAstc) {
+                    f.glUniform4i(0, image.width, rows, format.block_w, format.block_h);
+                    f.glUniform4i(1, format.srgb(), 0, row_words, 0);
+                } else {
+                    f.glUniform4i(0, image.width, rows, static_cast<int>(format.etc), 0);
+                    f.glUniform4i(1, 0, row_words, 0, 0);
+                }
                 f.glDispatchCompute(static_cast<unsigned>(image.width + 7) / 8, static_cast<unsigned>(rows + 7) / 8, 1);
                 f.glMemoryBarrier(kPixelBufferBarrier);
                 f.glBindBuffer(kUnpackBuffer, buffers[1]);
@@ -296,15 +341,14 @@ void EtcTextures::upload(const Context& context, const Upload& image) {
     std::vector<uint32_t> texels(static_cast<size_t>(image.width) * image.height * image.layers);
     const size_t layer_texels = static_cast<size_t>(image.width) * image.height;
     for (int layer = 0; layer < image.layers; layer++)
-        texcodec::etc_decode_image(blocks + layer * layer_bytes, image.width, image.height, image.format,
-                                   texels.data() + layer * layer_texels);
+        format.decode(blocks + layer * layer_bytes, image.width, image.height, texels.data() + layer * layer_texels);
     if (image.from_buffer) f.glUnmapBuffer(kUnpackBuffer);
     f.glBindBuffer(kUnpackBuffer, 0);
     for (int layer = 0; layer < image.layers; layer++)
         store(layer, 0, image.height, texels.data() + layer * layer_texels);
 }
 
-std::optional<int64_t> EtcTextures::dispatch(CPU& cpu, const SymbolEntry& entry, Memory& mem) {
+std::optional<int64_t> CompressedTextures::dispatch(CPU& cpu, const SymbolEntry& entry, Memory& mem) {
     const bool storage3 = entry.sym == Sym::glTexStorage3D || entry.sym == Sym::glTexStorage3DEXT;
     const bool storage = storage3 || entry.sym == Sym::glTexStorage2D || entry.sym == Sym::glTexStorage2DEXT;
     const bool whole3 = entry.sym == Sym::glCompressedTexImage3D, sub3 = entry.sym == Sym::glCompressedTexSubImage3D;
@@ -316,10 +360,10 @@ std::optional<int64_t> EtcTextures::dispatch(CPU& cpu, const SymbolEntry& entry,
         return i < 8 ? cpu.regs[i] : mem.load<uint64_t>(cpu.sp + static_cast<uint64_t>(i - 8) * 8);
     };
     const auto number = [&](int i) { return static_cast<int>(static_cast<uint32_t>(arg(i))); };
-    const auto format = etc_format(arg(sub3 ? 8 : sub ? 6 : 2));
+    const auto format = replaced_format(arg(sub3 ? 8 : sub ? 6 : 2));
     if (!format) return std::nullopt;
     const HostFns& f = host();
-    const Context current = context();
+    const Decoder current = decoder(format->codec);
     if (!current.replaces) return std::nullopt;
     const auto target = static_cast<unsigned>(arg(0));
     const bool layered = target == kTexture2DArray || target == kCubeMapArray;
@@ -340,7 +384,7 @@ std::optional<int64_t> EtcTextures::dispatch(CPU& cpu, const SymbolEntry& entry,
     image.target = target;
     image.level = number(1);
     image.layered = three;
-    image.format = format->etc;
+    image.format = *format;
     image.x = sub ? number(2) : 0;
     image.y = sub ? number(3) : 0;
     image.z = sub3 ? number(4) : 0;
@@ -354,7 +398,7 @@ std::optional<int64_t> EtcTextures::dispatch(CPU& cpu, const SymbolEntry& entry,
     if (image.level < 0 || image.width <= 0 || image.height <= 0 || image.layers <= 0 || image.width > kLimit ||
         image.height > kLimit || image.layers > kLimit)
         return std::nullopt;
-    if (bytes != etc_image_bytes(image.format, image.width, image.height) * static_cast<uint64_t>(image.layers))
+    if (bytes != format->bytes(image.width, image.height) * static_cast<uint64_t>(image.layers))
         return std::nullopt;
     if (sub) {
         int width = 0, height = 0, stored = 0;
@@ -362,10 +406,11 @@ std::optional<int64_t> EtcTextures::dispatch(CPU& cpu, const SymbolEntry& entry,
         if (static_cast<unsigned>(stored) != format->storage) return std::nullopt;
         f.glGetTexLevelParameteriv(target, image.level, kLevelWidth, &width);
         f.glGetTexLevelParameteriv(target, image.level, kLevelHeight, &height);
-        const auto aligned = [](int at, int count, int extent) {
-            return at >= 0 && !(at & 3) && at + count <= extent && (!(count & 3) || at + count == extent);
+        const auto aligned = [](int at, int count, int extent, int block) {
+            return at >= 0 && at % block == 0 && at + count <= extent && (count % block == 0 || at + count == extent);
         };
-        if (!aligned(image.x, image.width, width) || !aligned(image.y, image.height, height)) return std::nullopt;
+        if (!aligned(image.x, image.width, width, format->block_w) || !aligned(image.y, image.height, height, format->block_h))
+            return std::nullopt;
     } else if (number(size_at + (three ? 3 : 2)) != 0) {
         return std::nullopt;  // border
     }

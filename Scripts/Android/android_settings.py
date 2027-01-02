@@ -113,8 +113,8 @@ CHOICES = {"bionic_time": ("stock", "inverse-v1"),
 KEYS = ("window_stats", "window_stats_mode", "back_key", "enter_key", "wheel", "jit_disk_cache", "jit_disk_cache_mb", "jit_carry", "jit_regions",
         "jit_quick_start", "network", "window_mode", "resolution", "rotation", "controller", "frame_rate", "graphics_card", "graphics_api", "amd_etc2", "phone", "gpu_name", "clipboard",
         "run_in_background", "notifications", "menu_entry", "google_account", "bionic_time")
-# Settings that are on or off. amd_etc2 is on by default: Bifrost decodes ETC2 textures and leaves AMD out of the
-# renderer name on an AMD GPU without ETC2, and offers ETC2 to Vulkan apps on any GPU without it (off
+# Settings that are on or off. amd_etc2 is on by default: Bifrost decodes the ETC2 and ASTC textures of OpenGL ES apps that an AMD GPU
+# can't read and leaves AMD out of the renderer name, and offers ETC2 to Vulkan apps on any GPU without it (off
 # sets BIFROST_ANDROID_AMD_ETC2=0). clipboard is on by default: text and
 # pictures copied in the app or on the desktop are shared while the app's window has focus (off sets
 # BIFROST_ANDROID_CLIPBOARD=0). run_in_background is off by default: a minimised or fully covered window pauses the app; on

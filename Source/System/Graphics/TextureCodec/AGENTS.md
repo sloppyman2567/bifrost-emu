@@ -1,17 +1,19 @@
 # Texture codec
 
 Codecs that let a guest use texture formats the host GPU lacks. Today: ASTC LDR (2D) to BC7 for
-Vulkan, and ETC1/ETC2 to RGBA8 for OpenGL ES and Vulkan (EAC R11 and RG11 to RG16 for Vulkan), each on the CPU and as GPU compute shaders. No Vulkan, GL or guest-memory
+Vulkan and to RGBA8 for OpenGL ES, and ETC1/ETC2 to RGBA8 for OpenGL ES and Vulkan (EAC R11 and RG11 to RG16 for Vulkan), each on the CPU and as GPU compute shaders. No Vulkan, GL or guest-memory
 types here; the thunks call these and run the shaders.
 
 ## Ownership
 
-- `AstcDecode.*`: one ASTC LDR block to RGBA8, from the Khronos Data Format Specification's ASTC chapter.
+- `AstcDecode.*`: an ASTC LDR block or image to RGBA8, from the Khronos Data Format Specification's ASTC chapter, and its shader as
+  OpenGL ES 3.1 source (`astc_compute_source`).
 - `Bc7Encode.*`: RGBA8 4x4 block to BC7; `Bc7Tables.hpp` holds the partition and anchor tables.
 - `AstcToBc7.*`: a whole image region, decoded and encoded in strips across threads.
 - `EtcDecode.*`: an ETC1/ETC2/EAC image to RGBA8 or RG16, and its shader as OpenGL ES 3.1 source (`etc_compute_source`).
 - `Shaders/`: the GPU versions, `astc_decode.comp` (one texel per invocation, to RGBA8), `bc7_mode6.comp` (one block per
-  invocation) and `etc_decode.comp` (one texel per invocation), which is also OpenGL ES's: the generated header keeps its text. `Tools/CodeGen/spirvgen.py` compiles them into `Include/Generated/TextureCodecSpirv.hpp` with each source's
+  invocation) and `etc_decode.comp` (one texel per invocation). The two decoders are also OpenGL ES's: the generated header keeps their text, so they stay within
+  what GLSL 450 and ESSL 310 share (no implicit int and uint mixing). `Tools/CodeGen/spirvgen.py` compiles them into `Include/Generated/TextureCodecSpirv.hpp` with each source's
   SHA-256; `make spirvgen` regenerates (needs `glslc` and `spirv-val`), `make spirvgen-check` (in `generated-check`)
   compares the hashes and needs neither.
 
@@ -55,12 +57,11 @@ types here; the thunks call these and run the shaders.
 
 - `make test-astc-bc7-transcode`: hand-built ASTC blocks, trit/quint and unquantization properties, a fuzz, every BC7
   mode packed and decoded by an independent decoder, and the strip transcoder over all 14 footprints. It is not
-  compared with ARM's reference decoder or a GPU's ASTC path; multi-partition and dual-plane blocks are checked only
-  for self-consistency. It does not run the shaders.
-- `gles_etc2` compares both ETC2 decoders with the host driver's, on random blocks of every format (large uploads take the shader,
+  compared with ARM's reference decoder or a GPU's ASTC path, and it does not run the shaders.
+- `gles_compressed` compares both ETC2 and both ASTC decoders with the host driver's, on random blocks of every format (large uploads take the shader,
   small ones the CPU). `vulkan_etc2_shader` and `vulkan_etc2_cpu` compare all ten formats, EAC included, with sums from RADV's decoder.
-- The ASTC shaders run in `vulkan_astc` (guest, through the thunk). Their bit-exactness against the CPU codec was checked
-  with a harness outside the repository; no repository test compares them on random blocks.
+  Its ASTC blocks are a mix of random ones and ones with a legal weight grid, so partitions, dual planes and every endpoint mode occur.
+- The ASTC shaders also run in `vulkan_astc` (guest, through the thunk).
 
 ## Child DOX Index
 

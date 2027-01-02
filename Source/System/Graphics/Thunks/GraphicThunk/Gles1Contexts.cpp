@@ -82,7 +82,7 @@ const char* version(const char* host) {
 }
 
 const char* extensions(const char* host) {
-    // The guest library has the first eight, and EtcTextures decodes ETC1.
+    // The guest library has the first eight, and CompressedTextures decodes ETC1.
     thread_local std::string list;
     list = "GL_OES_blend_equation_separate GL_OES_blend_func_separate GL_OES_blend_subtract GL_OES_draw_texture "
            "GL_OES_fixed_point GL_OES_framebuffer_object GL_OES_single_precision GL_OES_byte_coordinates "

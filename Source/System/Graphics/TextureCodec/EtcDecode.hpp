@@ -2,7 +2,7 @@
 //
 // OpenGL ES 3 and Android's Vulkan profiles require ETC2, but few desktop GPUs sample it: a desktop OpenGL ES driver
 // decodes each upload on the calling thread, and a Vulkan driver offers no ETC2. This decodes on the CPU and as a compute
-// shader (Shaders/etc_decode.comp), run by GraphicThunk/EtcTextures.hpp and DisplayThunk/VulkanTextures.hpp.
+// shader (Shaders/etc_decode.comp), run by GraphicThunk/CompressedTextures.hpp and DisplayThunk/VulkanTextures.hpp.
 #pragma once
 #include <cstddef>
 #include <cstdint>

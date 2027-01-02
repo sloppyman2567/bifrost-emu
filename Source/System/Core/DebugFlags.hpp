@@ -75,8 +75,8 @@ struct DebugFlags {
     bool window_stats_window = false;
     bool window_stats_overlay = false;
     bool render_log = true;
-    // BIFROST_ANDROID_AMD_ETC2=0/1: ETC2 textures decoded by Bifrost and no AMD/ATI prefix in the GLES renderer name
-    // (GraphicThunk/EtcTextures.hpp). 1 decodes on any GPU. Unset (-1): Android apps on an AMD GPU without ETC2.
+    // BIFROST_ANDROID_AMD_ETC2=0/1: ETC2 and ASTC textures decoded by Bifrost and no AMD/ATI prefix in the GLES renderer name
+    // (GraphicThunk/CompressedTextures.hpp). 1 decodes on any GPU. Unset (-1): Android apps on an AMD GPU, for the formats it lacks.
     // For Vulkan, on any GPU without ETC2, it offers the guest ETC2 in the same cases (offers_etc2): Mesa's RADV decodes
     // it when asked (vk_require_etc2, set in Main.cpp), for other drivers Bifrost does (DisplayThunk/VulkanTextures.hpp).
     int amd_etc2 = -1;
