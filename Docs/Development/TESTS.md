@@ -247,6 +247,7 @@ python3 Scripts/Android/android_stress.py --seed 1000 --seeds 40   # other ones,
 python3 Scripts/Android/android_stress.py --seed 1234 --seeds 1 --show   # one, in a window you can watch
 python3 Scripts/Android/android_stress.py --files --seed 1000 --seeds 10 --steps 300   # what the app saves
 python3 Scripts/Android/android_stress.py --media --seed 1000 --seeds 5 --steps 30    # sound and video
+python3 Scripts/Android/android_stress.py --notes --seed 1000 --seeds 7 --steps 80    # notifications
 ```
 
 With `--files` the app saves instead of showing screens, often in six threads at once: files, folders and links in four of its folders, files
@@ -256,6 +257,10 @@ every way that means the same place, such as `/sdcard` or `/data/data`. `Tree.ja
 With `--media` it plays tracks, short effects and sound files, and encodes sound and videos itself, puts them in files and decodes them again.
 FLAC has to come back exactly, other sound with the same tone and length, and every picture of a video with its own colours. It makes no noise:
 it uses no sound card, and no microphone. Whether the sound that reaches the sound card is right isn't checked.
+
+With `--notes` it posts, updates and cancels notifications, with their channels and groups, and compares what the app and the desktop have of them.
+The desktop is a part of the test, which also clicks, presses buttons and dismisses. Nothing shows on yours. The rules are in `Notes.java`, from
+Android 15's source. It leaves out a foreground service's notifications, and Android's limit on how often an app may update one.
 
 It runs without a window on your desktop, and cuts a failure down to the steps it needs. It needs what `make android-provision` installs, a display
 server for the graphics card, and about 1.5 GB of disk space while it runs. It doesn't look at the picture itself, and leaves out the keyboard.

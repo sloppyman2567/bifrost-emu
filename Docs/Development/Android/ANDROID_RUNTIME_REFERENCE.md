@@ -3065,7 +3065,10 @@ closes an app's notifications when the connection that sent them ends, and GNOME
   time and the labels of up to three buttons. A button that needs a typed answer (a reply) is left out. Ongoing, no-clear,
   foreground-service and group-summary notifications are not sent: they are a service's standing state.
   An update that makes a notification ongoing, and every cancel, takes it off the desktop. Titles are cut to 128 characters and
-  text to 1024, so a request stays under the supervisor's 8192 bytes.
+  text to 1024, so a request stays under the supervisor's 8192 bytes. A tag longer than 128 ends in a digest of the whole, so that two
+  that begin alike stay apart. Of several requests for one notification that still wait, only the latest is sent.
+- **What goes by itself.** As in Android's notification manager: a channel's notifications with the channel or its group, a group's with
+  its summary, and one with a time limit when that is over, which also sends its delete intent. An app has at most 50; more are dropped.
 - **What the desktop gets.** `Notify` with the app's name, its `desktop-icon.png` as the icon when that exists, `desktop-entry`
   set to the app's menu entry id (`asgard-<package>`, so a desktop that has the entry shows its icon), urgency low for
   importance MIN and LOW and normal otherwise (never critical, which a server may never expire), and the app's timeout.

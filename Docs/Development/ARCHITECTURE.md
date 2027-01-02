@@ -640,7 +640,7 @@ decoder or syscall dispatch table can reasonably remain large.
 | `Assets/Branding/` | The project icon (`bifrost-emu-icon.svg`; the library has its own, `Scripts/Android/asgard-icon.svg`) and the 1280×640 GitHub social preview card |
 | `Tools/Site/` | The project site (home, install, games, screenshots, changelog and JIT pages, with a collapsible sidebar): `build-site.py` builds it from `Docs/Players/COMPATIBILITY.md`, `Docs/Development/PERFORMANCE.md`, `Docs/Players/SCREENSHOTS.md`, `compatibility.json` and the version into `layout.html` (sidebar) with `home.html`, `install.html`, `games.html`, `screenshots.html`, `changelog.html` and `jit.html` (`.github/workflows/pages.yml` deploys it) |
 | `Tests/Unit/`, `Tests/Apps/`, `Tests/Asm/` | Guest fixtures, application probes and assembly tests |
-| `Tests/Stress/` | Random call patterns that Linux and Bifrost must answer alike (`linux_stress.py`), in `Android/` random steps of an app's screens (`android_stress.py`), and in `Graphics/` random OpenGL ES and Vulkan calls (`graphics_fuzz.py`) |
+| `Tests/Stress/` | Random call patterns that Linux and Bifrost must answer alike (`linux_stress.py`), in `Android/` random steps of an app's screens, files, sound and notifications (`android_stress.py`), and in `Graphics/` random OpenGL ES and Vulkan calls (`graphics_fuzz.py`) |
 | `Tests/Host/` | Native host checks and Java framework probe sources |
 | `External/frostjit/` | The CPU core (FrostJIT, interpreter, guest memory, `frost::CPU`) with its own build file, docs, guest fixtures and `frost-run` runner; see its `AGENTS.md` |
 | `ThirdParty/` | Vendored headers, registries and dependencies |

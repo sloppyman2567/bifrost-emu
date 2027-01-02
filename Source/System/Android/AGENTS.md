@@ -199,10 +199,12 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   (control, format and surrogate characters, markup, lengths), the flood limits and the check that the saved Notifications
   setting is `allow`; keep those in the host, never in Java. Its connection (`desktop_bus.Bus`) lasts for the session:
   GNOME drops an app's notifications with it, and answers go only to it. Answers reach the app with `poll_task` and are handled as
-  Android's notification manager does (`FrameworkNotifications.fromDesktop`), which must never throw: `pollTask` runs in the UI loop. A request stays under the supervisor's 8192 bytes (the relay's caps). Ongoing, no-clear, foreground-service and
+  Android's notification manager does (`FrameworkNotifications.fromDesktop`), which must never throw: `pollTask` runs in the UI loop. A notification leaves the app's
+  store only through `FrameworkNotifications.take`, which also takes it off the desktop and stops its time limit. The relay's queue keeps
+  one request per notification, the latest, so a flood never drops a cancel; a long tag is shortened with a digest (`tag`). A request stays under the supervisor's 8192 bytes (the relay's caps). Ongoing, no-clear, foreground-service and
   group-summary notifications stay off the desktop, and a child process (no supervisor token) sends none. `test_android_notify.py`,
-  `test_managed_notification_answers_reach_the_app` and `HOST_NOTIFICATIONS_RELAYED`
-  (`test_android_framework.py`, `ManagedServiceBatch`) cover it; no test reaches a real desktop notification service.
+  `test_managed_notification_answers_reach_the_app`, `HOST_NOTIFICATIONS_RELAYED`
+  (`test_android_framework.py`, `ManagedServiceBatch`) and `android_stress.py --notes` cover it; no test reaches a real desktop notification service.
 - The emulator passes no `BIFROST_*` variable on to a guest: a switch the Java launcher reads is added to the guest
   environment in `android_managed.launch_managed`.
 - F10 is the host's too (`take_overlay_key`): it shows or hides the performance figures (`window_stats::toggle_overlay`).
@@ -228,7 +230,8 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   `Model` of these rules. Run it with other seeds (`--seed N --seeds 40`) after a change to Activities, windows, surfaces or input, and
   add a step there for a new kind of bug before starting a game for it. `--files` does the same for what an app saves (after a change to the VFS,
   MediaStore or the app's folders): its `Tree` and `Files` parts run at once from threads and share no state (`Parts`). `--media`
-  does it for sound and video (`Sounds`, `Media`; after a change to audio, codecs or Binder, which they use harder than anything else here). Known and left out: an Activity to reuse is looked for a
+  does it for sound and video (`Sounds`, `Media`; after a change to audio, codecs or Binder, which they use harder than anything else here), and `--notes` for notifications and what the desktop shows of them (`Notes`, with a
+  stand-in desktop). Known and left out: an Activity to reuse is looked for a
   moment after `startActivity` returns, so one that finishes in the same tick is not reused as on Android.
 - `SDL_VIDEODRIVER=offscreen` runs a managed app without a window on the desktop (`UnseenSurfaceBackend`, `UnseenPixels`): layers are accepted
   and not shown. GPU windows still need a display server for EGL. It proves nothing about what a compositor shows.

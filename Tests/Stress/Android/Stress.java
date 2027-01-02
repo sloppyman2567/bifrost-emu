@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit;
  * Random but repeatable steps with screens, dialogs, popups, results, window turns, a hidden task, taps, the Back key and a
  * service. After each step the app has to reach what Model says Android shows. A step's choices depend on the seed and its
  * number only, so that a run can leave steps out. The plan has one line for each run: SEED STEPS [SKIPPED,...]. A first line
- * "until a failure" ends it there. Before all that, a line "files" or "media" asks for steps with those (Parts).
+ * "until a failure" ends it there. Before all that, a line "files", "media" or "notes" asks for steps with those (Parts).
  */
 final class Stress implements Runnable {
     private static final long PATIENCE_MS = 6000, STUCK_MS = 20000;
@@ -47,8 +47,8 @@ final class Stress implements Runnable {
     Stress(Context app, String plan) { this.app = app; this.plan = plan; }
 
     @Override public void run() {
-        boolean files = plan.startsWith("files\n"), media = plan.startsWith("media\n");
-        String plan = files || media ? this.plan.substring(6) : this.plan;
+        String what = plan.startsWith("files\n") || plan.startsWith("media\n") || plan.startsWith("notes\n") ? plan.substring(0, 5) : null;
+        String plan = what != null ? this.plan.substring(6) : this.plan;
         boolean untilFailure = plan.startsWith("until");
         for (String line : plan.substring(untilFailure ? plan.indexOf('\n') : 0).trim().split("\n")) {
             String[] part = line.trim().split(" ");
@@ -56,7 +56,7 @@ final class Stress implements Runnable {
             if (part.length > 2) for (String each : part[2].split(",")) skipped.add(Integer.parseInt(each));
             long seed = Long.parseLong(part[0]);
             int steps = Integer.parseInt(part[1]);
-            if (!(files || media ? parts(media, seed, steps, skipped) : sequence(seed, steps, skipped)) && untilFailure) break;
+            if (!(what != null ? parts(what, seed, steps, skipped) : sequence(seed, steps, skipped)) && untilFailure) break;
         }
         say("done");
         main.post(() -> Screen.live.get(0).finish());
@@ -121,12 +121,12 @@ final class Stress implements Runnable {
         return random;
     }
 
-    private boolean parts(boolean media, long seed, int steps, TreeSet<Integer> skipped) {
+    private boolean parts(String what, long seed, int steps, TreeSet<Integer> skipped) {
         say("begin " + seed);
         List<String> done = new ArrayList<>();
         Parts parts = null;
         try {
-            parts = new Parts(media ? Media.all(app) : Files.all(app));
+            parts = new Parts(what.equals("media") ? Media.all(app) : what.equals("notes") ? Notes.all(app) : Files.all(app));
             for (int step = 0; step < steps; step++) {
                 if (skipped.contains(step)) continue;
                 done.add(step + " failed");

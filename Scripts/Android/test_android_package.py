@@ -8269,9 +8269,10 @@ class PackageTests(unittest.TestCase):
         self.assertEqual((Path(opened[0]).name, Path(opened[0]).read_bytes(), opened[-1]), ("picture.png", b"\1\2\3", "viewer-token"))
         self.assertEqual(re.findall(r"NOTE_.*|APP_TASK_\w+", text),
                          ["NOTE_CREATED", "NOTE_READ active=1", "APP_TASK_BACKGROUND", "APP_TASK_FOREGROUND",
-                          "NOTE_OPENED page=5 active=0", "NOTE_DISMISSED active=0",
+                          # One with a time limit goes by itself. The tags of the last two differ only beyond what the desktop's side takes.
+                          "NOTE_OPENED page=5 active=0", "NOTE_EXPIRED active=0", "NOTE_DISMISSED active=1",
                           # FrameworkActivities.reuse: the Activity that is there answers, and the one above it goes.
-                          "NOTE_DETAIL_DESTROYED finishing=true", "NOTE_OPENED page=6 active=0"])
+                          "NOTE_DETAIL_DESTROYED finishing=true", "NOTE_OPENED page=6 active=1"])
         self.assertEqual(desktop.closed, [desktop.shown[0][0], desktop.shown[1][0]])
 
     def test_managed_popups_and_surface_order(self):

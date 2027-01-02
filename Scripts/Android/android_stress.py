@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Random but repeatable steps with an app's screens and windows, its files, or sound and video (Tests/Stress/Android), checked against Android's rules.
+"""Random but repeatable steps with an app's screens and windows, its files, sound and video, or its notifications (Tests/Stress/Android), checked against Android's rules.
 
 The app opens and closes screens, dialogs and popups, turns and hides its window, taps, goes Back, sends results between its
 screens and uses a service, often several at once. After each step it has to show what its model of Android says. A run that
@@ -11,16 +11,21 @@ deleted, a database, and downloads, which also have to arrive on the PC (in a fo
 With --media it plays and records: tracks, short effects, a player, and sound and videos that it encodes, puts in files, and decodes
 again picture by picture. It uses no sound card and no microphone.
 
+With --notes it posts and cancels notifications, with their channels and groups. They go to a desktop of this test, which also clicks and
+dismisses them, never to the real one.
+
   android_stress.py                         a few sequences, as the test suite runs them
   android_stress.py --seed 1000 --seeds 200 other ones, to look for new bugs
   android_stress.py --seed 1234 --seeds 1 --no-shrink   one, with every step
   android_stress.py --files --steps 300     what the app saves, in longer sequences
   android_stress.py --media                 sound and video
+  android_stress.py --notes                 notifications
 
 The app runs off screen unless --show is given.
 """
 import argparse
 import contextlib
+import html
 import io
 import os
 from pathlib import Path
@@ -29,13 +34,17 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import zipfile
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import android_notify
 import android_package as package
 import android_paths
 import android_processes
+import android_settings
 
 ROOT = package.ROOT
 TOOLS = ROOT / "Tools/android-tools"
@@ -44,6 +53,7 @@ NAME = "org.bifrost.stress"
 TURNS = "orientation|screenSize|smallestScreenSize|screenLayout"
 MANIFEST = f"""<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{NAME}" android:versionCode="1">
 <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 <application android:label="Bifrost stress test" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 <activity android:name=".Screen$Home" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/>
 <category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
@@ -79,6 +89,65 @@ def build(work):
     return apk
 
 
+class Desktop:
+    """The desktop's notification service for --notes, in place of android_notify's connection to the real one. The app asks it with a
+    file: what it shows, or to click, press or dismiss one."""
+    ended = False
+
+    def __init__(self, folder):
+        self.folder, self.shown, self.number, self.lock = folder, {}, 0, threading.Lock()
+        # The limits on a flood are android_notify's own, and test_android_notify.py checks them.
+        android_notify.MIN_INTERVAL, android_notify.MAX_SHOWN, android_notify.MAX_PER_MINUTE = 0.02, 10 ** 6, 10 ** 6
+        android_notify.Bus = self.connect
+        notify = android_processes.ProcessHost.notify
+        android_processes.ProcessHost.notify = lambda host, request: (time.sleep(0.005), notify(host, request))[1]  # a busy supervisor
+        os.environ["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/nonexistent"  # whatever happens, nothing reaches the real one
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def connect(self, signal, environment, timeout):
+        self.signal, self.shown = signal, {}
+        return self
+
+    def listen(self, *match): pass
+    def close(self): pass
+
+    def call(self, service, path, interface, method, signature="", arguments=()):
+        with self.lock:
+            if method == "GetCapabilities": return [["actions", "body", "body-markup"]], ":1.1"
+            if method == "CloseNotification":
+                self.shown.pop(arguments[0], None)
+                return [], ":1.1"
+            _, number, _, title, body, actions, _, _ = arguments
+            if number not in self.shown:
+                self.number += 1
+                number = self.number
+            self.shown[number] = (title, html.unescape(body).replace("\n", " "), actions[3::2])
+            return [number], ":1.1"
+
+    def answer(self, request):
+        kind, _, rest = request.partition(" ")
+        with self.lock:
+            if kind == "state":
+                return "\n".join("\t".join((title, body, ",".join(buttons))) for title, body, buttons in self.shown.values() if title.startswith(rest))
+            detail = "default"
+            if kind == "button": detail, _, rest = rest.partition(" ")
+            number = next((number for number, shown in self.shown.items() if shown[0] == rest), None)
+            if number is None: return "none"
+            if kind == "dismiss": del self.shown[number]
+        member, detail = ("NotificationClosed", android_notify.DISMISSED) if kind == "dismiss" else ("ActionInvoked", detail)
+        self.signal(":1.1", android_notify.OBJECT, android_notify.SERVICE, member, [number, detail])
+        return "done"
+
+    def serve(self):
+        while True:
+            for ask in self.folder.glob("*.ask"):
+                text = self.answer(ask.read_text())
+                ask.unlink()
+                ask.with_suffix(".part").write_text(text)
+                ask.with_suffix(".part").rename(ask.with_suffix(".answer"))
+            time.sleep(0.005)
+
+
 class App:
     """The installed test app. Each launch runs a plan of several sequences."""
 
@@ -91,6 +160,10 @@ class App:
                             TOOLS / "aapt2", TOOLS / "apksigner.jar", ROOT / "build/android-media")
         self.files = self.state / NAME / "rootfs/data/user/0" / NAME / "files"
         self.files.mkdir(parents=True, exist_ok=True)
+        if what == "notes":
+            android_settings.save(self.state / NAME, {"notifications": "allow"})
+            os.environ["BIFROST_ANDROID_NOTIFICATIONS"] = "allow"  # as a start with that setting has it (android_settings.launch_changes)
+            Desktop(self.state / NAME / "managed/rootfs/data/user/0" / NAME / "files/desk")  # which the app makes
 
     def quiet(self):
         return contextlib.nullcontext() if self.verbose else contextlib.redirect_stdout(io.StringIO())
@@ -169,6 +242,7 @@ def main():
     what = parser.add_mutually_exclusive_group()
     what.add_argument("--files", action="store_const", dest="what", const="files", default="", help="what the app saves instead of its screens")
     what.add_argument("--media", action="store_const", dest="what", const="media", help="sound and video instead of its screens")
+    what.add_argument("--notes", action="store_const", dest="what", const="notes", help="notifications instead of its screens")
     parser.add_argument("--show", action="store_true", help="in a window on the desktop instead of off screen")
     parser.add_argument("--no-shrink", action="store_true", help="show every step of a failure")
     parser.add_argument("--verbose", action="store_true", help="show the launcher's own lines")

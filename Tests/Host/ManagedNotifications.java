@@ -27,6 +27,10 @@ public class ManagedNotifications extends Activity {
         @Override public void onReceive(Context context, Intent intent) {
             System.out.println("NOTE_" + intent.getAction() + " active=" + manager.getActiveNotifications().length);
             if ("READ".equals(intent.getAction())) moveTaskToBack(true);
+            else if ("EXPIRED".equals(intent.getAction()))   // two tags that begin alike, longer than the desktop's side takes
+                for (char last : "ab".toCharArray())
+                    manager.notify(new String(new char[150]).replace('\0', 't') + last, 2, note(last == 'a' ? "Second" : "Third")
+                            .setOngoing(last == 'b').setDeleteIntent(broadcast(last == 'a' ? "DISMISSED" : "WRONG", PendingIntent.FLAG_IMMUTABLE)).build());
             else startActivity(new Intent(ManagedNotifications.this, Detail.class));
         }
     };
@@ -38,6 +42,8 @@ public class ManagedNotifications extends Activity {
         manager.createNotificationChannel(new NotificationChannel("news", "News", NotificationManager.IMPORTANCE_DEFAULT));
         IntentFilter filter = new IntentFilter("READ");
         filter.addAction("DISMISSED");
+        filter.addAction("EXPIRED");
+        filter.addAction("WRONG");
         registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
         Notification.Action reply = new Notification.Action.Builder(null, "Reply", broadcast("REPLY", PendingIntent.FLAG_MUTABLE))
                 .addRemoteInput(new RemoteInput.Builder("text").build()).build();
@@ -78,7 +84,8 @@ public class ManagedNotifications extends Activity {
         handler.post(new Runnable() {
             @Override public void run() {
                 if (manager.getActiveNotifications().length != 0) { handler.postDelayed(this, 50); return; }
-                manager.notify("tag", 2, note("Second").setDeleteIntent(broadcast("DISMISSED", PendingIntent.FLAG_IMMUTABLE)).build());
+                manager.notify(4, note("For a moment").setOngoing(true).setTimeoutAfter(300)
+                        .setDeleteIntent(broadcast("EXPIRED", PendingIntent.FLAG_IMMUTABLE)).build());
             }
         });
     }

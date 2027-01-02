@@ -9,20 +9,24 @@
 import android.app.Notification;
 import android.app.RemoteInput;
 import android.os.Bundle;
-import java.util.ArrayDeque;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 final class FrameworkNotificationRelay {
-    private static final int TITLE_MAX = 128, TEXT_MAX = 1024, TAG_MAX = 128, QUEUE_MAX = 64;
+    private static final int TITLE_MAX = 128, TEXT_MAX = 1024, TAG_MAX = 128, QUEUE_MAX = 1024;
     private static final int LABEL_MAX = 40, MAX_BUTTONS = 3;   // Notification.MAX_ACTION_BUTTONS, which is hidden
     private static final long TIMEOUT_MAX_MILLIS = 3600000;
 
     // Static initializers stay constants (the Zygote initializes every Framework class): all state is created on first use.
-    private static ArrayDeque<JSONObject> queue;
+    // What is still to be sent, by notification: only the latest of each, so that a flood of updates never pushes out a cancel.
+    private static LinkedHashMap<String, JSONObject> queue;
     private static Thread thread;
     private static int failures;
     private static boolean unavailable, busy;
@@ -91,23 +95,40 @@ final class FrameworkNotificationRelay {
 
     static void cancelAll(String packageName) {
         try {
-            enqueue(new JSONObject().put("operation", "notify_cancel").put("package", packageName).put("all", true));
+            JSONObject request = new JSONObject().put("operation", "notify_cancel").put("package", packageName).put("all", true);
+            synchronized (FrameworkNotificationRelay.class) {
+                if (queue != null) queue.keySet().removeIf(key -> key.startsWith(packageName + "|"));
+                enqueue(request);
+            }
         } catch (JSONException failure) {
             System.out.println("APP_NOTIFICATION_RELAY_FAILED " + failure);
         }
     }
 
+    // A tag as the supervisor takes it. A longer one ends in a digest, so that the answer for it finds its notification.
+    static String tag(String tag) {
+        if (tag == null || tag.length() <= TAG_MAX) return tag;
+        try {
+            StringBuilder digest = new StringBuilder("#");
+            for (byte each : MessageDigest.getInstance("SHA-256").digest(tag.getBytes(StandardCharsets.UTF_8)))
+                digest.append(String.format("%02x", each));
+            return tag.substring(0, TAG_MAX - digest.length()) + digest;
+        } catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+    }
+
     private static JSONObject key(String operation, String packageName, int id, String tag) throws JSONException {
         JSONObject request = new JSONObject().put("operation", operation).put("package", packageName).put("id", id);
-        if (tag != null) request.put("tag", cut(tag, TAG_MAX));
+        if (tag != null) request.put("tag", tag(tag));
         return request;
     }
 
     private static synchronized void enqueue(JSONObject request) {
         if (unavailable || System.getenv("ASGARD_PROCESS_TOKEN") == null) return;
-        if (queue == null) queue = new ArrayDeque<>();
-        if (queue.size() >= QUEUE_MAX) queue.pollFirst();   // a flood of updates keeps the latest
-        queue.addLast(request);
+        if (queue == null) queue = new LinkedHashMap<>();
+        String key = request.optString("package") + "|" + request.opt("id") + "|" + request.opt("tag");
+        queue.remove(key);   // the new one goes to the end
+        if (queue.size() >= QUEUE_MAX) queue.remove(queue.keySet().iterator().next());
+        queue.put(key, request);
         if (thread == null) {
             thread = new Thread(FrameworkNotificationRelay::send, "NotificationRelay");
             thread.setDaemon(true);
@@ -127,7 +148,7 @@ final class FrameworkNotificationRelay {
                         return;
                     }
                 }
-                request = queue.pollFirst();
+                request = queue.remove(queue.keySet().iterator().next());
                 busy = true;
             }
             try {

@@ -1025,6 +1025,42 @@ public final class ManagedServiceBatch {
     // The Notifications setting (FrameworkNotificationConsent): ask keeps POST_NOTIFICATIONS denied, an answer of allow
     // grants it only to an app that declares it (this one targets 35), and block denies it again, so a post is dropped.
     // The question itself needs a window; this checks what it leaves behind and when it is not asked.
+    private static void relayed() throws InterruptedException {
+        for (int wait = 0; wait < 100 && !FrameworkNotificationRelay.idle(); wait++) Thread.sleep(50);
+        check(FrameworkNotificationRelay.idle(), "the notification relay did not finish");
+    }
+
+    // What NotificationManagerService takes away by itself. Ongoing ones, which stay off the desktop.
+    private static void notificationRules(Context context, NotificationManager manager) {
+        manager.createNotificationChannelGroup(new NotificationChannelGroup("rules", "Rules"));
+        NotificationChannel grouped = new NotificationChannel("grouped", "Grouped", 3);
+        grouped.setGroup("rules");
+        manager.createNotificationChannel(grouped);
+        manager.createNotificationChannel(new NotificationChannel("other", "Other", 3));
+        for (int i = 0; i < 4; i++) {
+            android.app.Notification.Builder note = new android.app.Notification.Builder(context, i == 3 ? "other" : "grouped")
+                    .setSmallIcon(android.R.drawable.ic_dialog_info).setOngoing(true).setContentTitle("rule " + i);
+            if (i < 2) note.setGroup("bundle").setGroupSummary(i == 0);
+            manager.notify("rules", i, note.build());
+        }
+        manager.cancel("rules", 1);
+        check(manager.getActiveNotifications().length == 3, "a child took its group away");
+        manager.notify("rules", 1, new android.app.Notification.Builder(context, "other").setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setOngoing(true).setGroup("bundle").build());
+        manager.cancel("rules", 0);
+        check(manager.getActiveNotifications().length == 2, "a group stayed without its summary");
+        manager.deleteNotificationChannelGroup("rules");
+        check(manager.getActiveNotifications().length == 1, "a notification stayed without its channel's group");
+        for (int i = 0; i < 60; i++) manager.notify("many", i, consentNotificationIn(context, "other"));
+        check(manager.getActiveNotifications().length == 50, "an app has " + manager.getActiveNotifications().length + " notifications");
+        manager.deleteNotificationChannel("other");
+        check(manager.getActiveNotifications().length == 0, "notifications stayed without their channel");
+    }
+
+    private static android.app.Notification consentNotificationIn(Context context, String channel) {
+        return new android.app.Notification.Builder(context, channel).setSmallIcon(android.R.drawable.ic_dialog_info).setOngoing(true).build();
+    }
+
     private static void notificationConsent(Context context, NotificationManager manager, FrameworkPackages packages)
             throws Exception {
         final String post = "android.permission.POST_NOTIFICATIONS";
@@ -1054,13 +1090,16 @@ public final class ManagedServiceBatch {
         // ongoing notification stays off it, a long one is cut, an update goes again, and each cancel follows.
         manager.notify("standing", 9, consentNotification(context, "Playing", "now", true));
         manager.notify(10, consentNotification(context, fill('T', 300), fill('x', 3000), false));
+        relayed();   // what is still queued for a notification is replaced by the next
         manager.notify(7, consentNotification(context, "Hello", "again", false));
         check(manager.getActiveNotifications().length == 3, "an ongoing or a long notification was dropped");
+        relayed();
         manager.cancel(7);
+        relayed();
         manager.cancelAll();
         check(manager.getActiveNotifications().length == 0, "cancelled notifications are still listed");
-        for (int wait = 0; wait < 100 && !FrameworkNotificationRelay.idle(); wait++) Thread.sleep(50);
-        check(FrameworkNotificationRelay.idle(), "the notification relay did not finish");
+        relayed();
+        notificationRules(context, manager);
         FrameworkNotificationConsent.answer("block");
         check(!manager.areNotificationsEnabled(), "block left notifications enabled");
         manager.notify(8, consentNotification(context, "Hello", "world", false));

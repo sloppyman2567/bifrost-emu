@@ -73,6 +73,8 @@ Thank you again to **frostlinuxdev**, who makes the Nadare launcher. These are t
 - **Sound and video no longer get mixed up** when an app decodes or records several at once. Parts could be missing or wrong, or the app
   stopped.
 - **Apps can reach shared storage as `/sdcard`,** the old name that some games still use.
+- **Old notifications no longer stay on your desktop** after the app took them back. When an app sent many at once, some could be left
+  behind. Notifications with a time limit now go in the app too, as on a phone.
 - **The library's message about an older Asgard broker goes away by itself** after 10 seconds.
 - **Highlighting text or dragging the cursor in a text field no longer closes the app.**
 - **A game no longer turns blue after a key press.** Android tinted the whole picture to show where the keyboard was.

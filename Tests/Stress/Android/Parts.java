@@ -16,6 +16,7 @@ final class Parts {
         String step(Random random) throws Exception;
         void check() throws Exception;
         void close() throws Exception;
+        default String alone(Random random) throws Exception { return null; }  // a step that no other may run beside
         default String end() throws Exception { return ""; }  // lines for android_stress.py
     }
 
@@ -55,7 +56,11 @@ final class Parts {
         if (random.nextInt(100) < 70) {
             Part part = parts.get(random.nextInt(parts.size()));
             String text = null;
-            try { text = part.step(random); part.check(); }
+            try {
+                text = part.alone(random);
+                if (text == null) text = part.step(random);
+                part.check();
+            }
             catch (Exception error) { throw new Exception((text == null ? "" : text + "\n") + part + ": " + tell(error)); }
             return text == null ? null : part + ": " + text;
         }

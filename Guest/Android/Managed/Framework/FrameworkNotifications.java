@@ -8,7 +8,9 @@ import android.app.PendingIntent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.Parcel;
 import android.os.Parcelable;
 import android.os.Process;
@@ -69,6 +71,7 @@ final class FrameworkNotifications implements FrameworkServices.Call {
     private final FrameworkPackages packages;
     private final Map<String, NotificationChannel> channels = new LinkedHashMap<>();
     private final Map<String, NotificationChannelGroup> groups = new LinkedHashMap<>();
+    private static final int MAX_PACKAGE_NOTIFICATIONS = 50;  // NotificationManagerService's
     private static final int MAGIC = 0x41534e32, MAX_BYTES = 8 * 1024 * 1024;
     private final FrameworkToasts toasts = new FrameworkToasts();
     // Posted notifications of this process, by pkg|id|tag: listed (getAppActiveNotifications) and cancelled here.
@@ -78,6 +81,7 @@ final class FrameworkNotifications implements FrameworkServices.Call {
     private final Map<String, StatusBarNotification> posted = new LinkedHashMap<>();
     private final Set<String> relayed = new HashSet<>();
     private final Set<String> foreground = new HashSet<>();
+    private Handler timer;  // of those with a time limit, by StatusBarNotification; made when one is posted
     private String delegate;
     private int delegateUid = -1;
     // FileChannel.lock does not wait for overlapping locks held by another
@@ -382,6 +386,8 @@ final class FrameworkNotifications implements FrameworkServices.Call {
                     case getNotificationChannels: return slice(channels(null, false));
                     case deleteNotificationChannel: {
                         if ("miscellaneous".equals(a[1])) throw new IllegalArgumentException("Reserved channel id");
+                        keepsService(owner.packageName, (String) a[1]);
+                        cancelChannel(owner.packageName, (String) a[1]);
                         NotificationChannel value = channels.get(a[1]);
                         if (value != null) { deletion(value, true); write(file); }
                         return null;
@@ -393,9 +399,16 @@ final class FrameworkNotifications implements FrameworkServices.Call {
                         return slice(result);
                     }
                     case deleteNotificationChannelGroup: {
-                        groups.remove(a[1]);
+                        if (!groups.containsKey(a[1])) return null;
+                        List<NotificationChannel> removed = new ArrayList<>();
                         for (NotificationChannel value : channels.values())
-                            if (value.getGroup() != null && value.getGroup().equals(a[1])) deletion(value, true);
+                            if (!deleted(value) && a[1].equals(value.getGroup())) removed.add(value);
+                        for (NotificationChannel value : removed) keepsService(owner.packageName, value.getId());
+                        groups.remove(a[1]);
+                        for (NotificationChannel value : removed) {
+                            deletion(value, true);
+                            cancelChannel(owner.packageName, value.getId());
+                        }
                         write(file); return null;
                     }
                     default: throw new UnsupportedOperationException("notification." + method);
@@ -449,8 +462,22 @@ final class FrameworkNotifications implements FrameworkServices.Call {
                 android.content.Context.DEVICE_ID_DEFAULT) == PackageManager.PERMISSION_GRANTED
                 || (notification.flags & Notification.FLAG_FOREGROUND_SERVICE) != 0;
         if (!enabled || channel.getImportance() == NotificationManager.IMPORTANCE_NONE) return false;
-        posted.put(key, new StatusBarNotification(pkg.packageName, pkg.packageName, id, tag, pkg.applicationInfo.uid,
-                Process.myPid(), 0, notification, (UserHandle) UserHandle.class.getMethod("of", int.class).invoke(null, Process.myUid() / 100000), System.currentTimeMillis()));
+        // checkDisqualifyingFeatures, without the one on how often an app updates
+        if ((notification.flags & Notification.FLAG_FOREGROUND_SERVICE) == 0) {
+            int others = 0;
+            for (Map.Entry<String, StatusBarNotification> each : posted.entrySet())
+                if (each.getValue().getPackageName().equals(pkg.packageName) && !each.getKey().equals(key)) others++;
+            if (others >= MAX_PACKAGE_NOTIFICATIONS) {
+                Log.e("FrameworkNotifications", "Package has already posted " + others + " notifications.  Not showing more.  package="
+                        + pkg.packageName);
+                return false;
+            }
+        }
+        StatusBarNotification value = new StatusBarNotification(pkg.packageName, pkg.packageName, id, tag, pkg.applicationInfo.uid,
+                Process.myPid(), 0, notification, (UserHandle) UserHandle.class.getMethod("of", int.class).invoke(null, Process.myUid() / 100000), System.currentTimeMillis());
+        StatusBarNotification before = posted.put(key, value);
+        if (before != null && timer != null) timer.removeCallbacksAndMessages(before);
+        expires(key, value);
         if (FrameworkNotificationRelay.skipped(notification)) {
             if (relayed.remove(key)) FrameworkNotificationRelay.cancel(pkg.packageName, id, tag);
         } else {
@@ -460,14 +487,69 @@ final class FrameworkNotifications implements FrameworkServices.Call {
         return true;
     }
 
-    // NMS refuses to let an app cancel a foreground service's notification (FLAG_FOREGROUND_SERVICE).
-    private void cancel(String packageName, String tag, int id) {
+    private static boolean ofService(StatusBarNotification value) {
+        return (value.getNotification().flags & Notification.FLAG_FOREGROUND_SERVICE) != 0;
+    }
+
+    // Takes one notification away, from the desktop too. Returns it, or null.
+    private StatusBarNotification take(String key) {
+        StatusBarNotification value = posted.remove(key);
+        if (value == null) return null;
+        if (timer != null) timer.removeCallbacksAndMessages(value);
+        if (relayed.remove(key)) FrameworkNotificationRelay.cancel(value.getPackageName(), value.getId(), value.getTag());
+        return value;
+    }
+
+    // NMS refuses to let an app cancel a foreground service's notification. A group goes with its summary
+    // (cancelGroupChildrenLocked). Returns what was taken away.
+    private List<StatusBarNotification> cancel(String packageName, String tag, int id) {
+        List<StatusBarNotification> gone = new ArrayList<>();
         String key = key(packageName, tag, id);
         StatusBarNotification value = posted.get(key);
-        if (value != null && (value.getNotification().flags & Notification.FLAG_FOREGROUND_SERVICE) == 0) {
-            posted.remove(key);
-            if (relayed.remove(key)) FrameworkNotificationRelay.cancel(packageName, id, tag);
+        if (value == null || ofService(value)) return gone;
+        gone.add(take(key));
+        Notification summary = value.getNotification();
+        if (summary.getGroup() == null || (summary.flags & Notification.FLAG_GROUP_SUMMARY) == 0) return gone;
+        for (Map.Entry<String, StatusBarNotification> each : new ArrayList<>(posted.entrySet())) {
+            StatusBarNotification child = each.getValue();
+            if (child.getPackageName().equals(packageName) && summary.getGroup().equals(child.getNotification().getGroup())
+                    && (child.getNotification().flags & Notification.FLAG_GROUP_SUMMARY) == 0 && !ofService(child))
+                gone.add(take(each.getKey()));
         }
+        return gone;
+    }
+
+    // NMS.deleteNotificationChannel: what was posted to the channel goes with it, and a channel that a foreground service's
+    // notification is in can't be deleted.
+    private void cancelChannel(String packageName, String channel) {
+        for (Map.Entry<String, StatusBarNotification> each : new ArrayList<>(posted.entrySet()))
+            if (each.getValue().getPackageName().equals(packageName) && channel.equals(each.getValue().getNotification().getChannelId()))
+                take(each.getKey());
+    }
+
+    private void keepsService(String packageName, String channel) {
+        for (StatusBarNotification each : posted.values())
+            if (each.getPackageName().equals(packageName) && ofService(each) && channel.equals(each.getNotification().getChannelId()))
+                throw new SecurityException("Not allowed to delete channel " + channel + " with a foreground service");
+    }
+
+    // Notification.Builder.setTimeoutAfter (mNotificationTimeoutReceiver): it goes by itself, and the app is told.
+    private void expires(String key, StatusBarNotification value) {
+        long after = value.getNotification().getTimeoutAfter();
+        if (after <= 0) return;
+        if (timer == null) timer = new Handler(Looper.getMainLooper());
+        timer.postDelayed(() -> {
+            List<StatusBarNotification> gone;
+            synchronized (this) {
+                if (posted.get(key) != value) return;
+                gone = cancel(value.getPackageName(), value.getTag(), value.getId());
+            }
+            for (StatusBarNotification each : gone) {
+                PendingIntent told = each.getNotification().deleteIntent;
+                try { if (told != null) told.send(); }
+                catch (PendingIntent.CanceledException canceled) { }
+            }
+        }, value, after);
     }
 
     // What the user did with a notification on the desktop (ProcessHost `poll_task`), as NotificationManagerService handles
@@ -476,22 +558,26 @@ final class FrameworkNotifications implements FrameworkServices.Call {
     // is the desktop's request, not the app's.
     void fromDesktop(JSONObject answer, FrameworkActivities activities) {
         try {
-            String packageName = answer.getString("package"), tag = answer.isNull("tag") ? null : answer.getString("tag");
-            String did = answer.getString("action"), key = key(packageName, tag, answer.getInt("id"));
+            String packageName = answer.getString("package"), sent = answer.isNull("tag") ? null : answer.getString("tag");
+            String did = answer.getString("action"), key = null;
+            int id = answer.getInt("id");
             PendingIntent intent = null;
             boolean opens = false;
             synchronized (this) {
+                for (Map.Entry<String, StatusBarNotification> each : posted.entrySet())
+                    if (each.getValue().getPackageName().equals(packageName) && each.getValue().getId() == id
+                            && Objects.equals(FrameworkNotificationRelay.tag(each.getValue().getTag()), sent)) key = each.getKey();
+                if (key == null) return;   // the app took it back meanwhile
                 StatusBarNotification value = posted.get(key);
-                if (value == null) return;   // the app took it back meanwhile
                 Notification notification = value.getNotification();
                 if (did.equals("dismiss")) {
-                    posted.remove(key);
-                    relayed.remove(key);
+                    relayed.remove(key);   // the desktop has closed it
+                    take(key);
                     intent = notification.deleteIntent;
                 } else if (did.equals("open")) {
                     intent = notification.contentIntent;
                     opens = true;   // also for a broadcast or a service, which may start an Activity itself
-                    if ((notification.flags & Notification.FLAG_AUTO_CANCEL) != 0) cancel(packageName, tag, answer.getInt("id"));
+                    if ((notification.flags & Notification.FLAG_AUTO_CANCEL) != 0) cancel(packageName, value.getTag(), id);
                 } else {
                     List<Notification.Action> buttons = FrameworkNotificationRelay.buttons(notification);
                     int index = answer.getInt("index");
@@ -511,9 +597,9 @@ final class FrameworkNotifications implements FrameworkServices.Call {
     }
 
     private void cancelAll(String packageName) {
-        posted.values().removeIf(value -> value.getPackageName().equals(packageName)
-                && (value.getNotification().flags & Notification.FLAG_FOREGROUND_SERVICE) == 0);
         if (relayed.removeIf(key -> key.startsWith(packageName + "|"))) FrameworkNotificationRelay.cancelAll(packageName);
+        for (Map.Entry<String, StatusBarNotification> each : new ArrayList<>(posted.entrySet()))
+            if (each.getValue().getPackageName().equals(packageName) && !ofService(each.getValue())) take(each.getKey());
     }
 
     // ActiveServices -> NMS for a foreground service's notification (id != 0, no tag). Returns whether it is
@@ -528,8 +614,7 @@ final class FrameworkNotifications implements FrameworkServices.Call {
     synchronized void cancelForeground(String packageName, int id) {
         String key = key(packageName, null, id);
         foreground.remove(key);
-        posted.remove(key);
-        relayed.remove(key);
+        take(key);
     }
 
     // stopForeground() without REMOVE: the notification stays, but is no longer a foreground service's, so the
