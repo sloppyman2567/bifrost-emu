@@ -2636,6 +2636,22 @@ class LauncherLibraryTests(unittest.TestCase):
         press("Return"); last = window.cards[window.order[window.columns - 1]]; last.setFocus(); self.settle()
         self.assertIs(press("Right"), full); self.assertEqual(opened(), last.app["package"]); self.assertIs(press("Left"), last.history)
 
+    def test_the_notice_about_an_older_broker_goes_by_itself(self):
+        from android_launcher import OLDER_BROKER
+        self.assertEqual(len(OLDER_BROKER.findall((ROOT / "Scripts/Android/asgard.py").read_text())), 2)
+        window = self.window
+        app = dict(package="org.test", label="Test", session={}, launcher="managed_activity")
+        for output, stays in (("Asgard: The Asgard broker was started by an older build of bifrost-emu and apps are still using it", False),
+                              ("Android package: App is busy: org.test", True)):
+            with patch.object(window, "command", lambda args, done, **_: done(1, output)), patch.object(window, "refresh"):
+                window.act(app)
+            self.assertTrue(window.notice.isVisibleTo(window))
+            self.assertEqual(window.notice_timer.isActive(), not stays)
+            if not stays:
+                self.assertEqual(window.notice_timer.interval(), 10000)
+                window.notice_timer.timeout.emit()
+                self.assertFalse(window.notice.isVisibleTo(window))
+
     def test_the_arrow_keys_reach_a_notice(self):
         from qt_binding.QtCore import Qt
         from qt_binding.QtTest import QTest

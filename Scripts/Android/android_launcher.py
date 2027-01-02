@@ -268,6 +268,10 @@ def opaque_bounds(image):
     return None if top is None else (left, top, right - left, bottom - top + 1)
 
 
+# asgard.ensure_broker's answers when the Binder broker still runs from before an update. It ends with the last app that uses it.
+OLDER_BROKER = re.compile(r"Asgard broker (?:was started by an older build|is older than this emulator)")
+
+
 def short_error(output, fallback="The command failed"):
     lines = [x.strip() for x in output.splitlines() if x.strip()]
     if not lines: return fallback
@@ -3622,7 +3626,8 @@ def build(state, application, settings=None, pads=None, *, emu=None):
             def started(code, output):
                 self.pending.pop(package, None)
                 if code:
-                    self.show_notice(f"{app['label']} didn't start: {short_error(output)}", error=True, package=package)
+                    self.show_notice(f"{app['label']} didn't start: {short_error(output)}", error=True, package=package,
+                                     timeout=10000 if OLDER_BROKER.search(output) else 0)
                 self.refresh()
             self.command(args, started)
 
