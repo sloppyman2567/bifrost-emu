@@ -766,7 +766,7 @@ Most of these speedups come from small tests. Umamusume is the only game we've c
 - Android `execve` now reports a missing or invalid ELF interpreter as an error instead of stopping the
   emulator, records `/proc/self/exe` from the real file, clears the old heap and restarts the JIT for the new
   program. Bionic's tagged pointers still work.
-- Added an [optional Android 15 boot image](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#optional-uri-boot-image)
+- Added an [optional Android 15 boot image](../archive/ANDROID_RUNTIME_REFERENCE-2027-01-02.md#optional-uri-boot-image)
   for source checkouts. It decodes isolated ASCII percent escapes without calling ICU.
   Asgard still uses the stock framework by default.
 
@@ -2073,7 +2073,7 @@ not a completed beta scope: the [v2.0 goals](roadmap.md) remain in progress.
   and the settings tests pass; no game was run with it.
 - Known, not fixed: resizing the window does not make an app such as YouTube switch to its portrait layout. The launcher passes
   the new orientation and size to `onConfigurationChanged` but never relaunches an Activity, which Android does for an app that
-  does not declare it handles the change. Written up in [the runtime notes](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#the-window-setting-and-resizing-2026-11-07).
+  does not declare it handles the change. Written up in [the runtime notes](../archive/ANDROID_RUNTIME_REFERENCE-2027-01-02.md#the-window-setting-and-resizing-2026-11-07).
 
 ### Added (library gamepad control)
 
@@ -2695,7 +2695,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
 
 - **Installed apps had no presence on the desktop: not in the application menu, and a game window had no application id for the
   taskbar to match.** `android_desktop.py` writes `asgard-PACKAGE.desktop` with the app's icon after an install, removes it after an
-  uninstall, and `asgard desktop [--remove]` does it on request (details in [APK tooling](../Development/Android/ANDROID_APK_REFERENCE.md#menu-entries-2026-11-04)).
+  uninstall, and `asgard desktop [--remove]` does it on request (details in [APK tooling](../archive/ANDROID_APK_REFERENCE-2027-01-02.md#menu-entries-2026-11-04)).
   Game processes now get `SDL_APP_ID=asgard-PACKAGE`; on KDE Plasma (Wayland) a 2048 window reported that desktop file name. Entries
   pass `desktop-file-validate`, `Exec` quoting is round-tripped through a specification-style parser in a test, and entries are
   made only for the default state root. Launching an entry for real found two faults in the first version, now fixed: its `Exec` did not
@@ -2836,7 +2836,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
   AES master key. That provider is installed by Zygote, which does not run here, so the plugin failed to load with
   `AndroidKeyStore not found` and every database call failed. Each managed process now installs the provider and serves keystore2
   (`FrameworkKeystore`) with a software KeyMint for AES and HMAC keys. Its checks and errors follow the AOSP reference KeyMint
-  ([details and limits](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#android-keystore-2026-11-02)). PolyTrack now creates its key and encrypted
+  ([details and limits](../archive/ANDROID_RUNTIME_REFERENCE-2027-01-02.md#android-keystore-2026-11-02)). PolyTrack now creates its key and encrypted
   preferences, opens its database and reaches its menu, where a track starts; its second start reuses the key. Longer play and
   saved progress were not checked.
 - Keys are kept unencrypted per uid in `/data/misc/keystore`. They survive runtime replacement and are removed by `clear-data`. RSA,
@@ -3247,7 +3247,7 @@ still about 30% slower than Tier-1 in Arknights, and keeps about 1% of the regio
   launcher asks the Activity's view tree (`View.onResolvePointerIcon`) and sends the nearest of twelve shapes to the
   window (`FrameworkCursors`, syscall op 24, optional plugin callback `set_cursor`). The SDL3 backend uses SDL system
   cursors. Only hover updates it, an app's own bitmap cursor shows the arrow, and the first failure turns the feature
-  off with `APP_CURSOR_UNAVAILABLE`; see [pointer icons](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#pointer-icons-2026-10-28).
+  off with `APP_CURSOR_UNAVAILABLE`; see [pointer icons](../archive/ANDROID_RUNTIME_REFERENCE-2027-01-02.md#pointer-icons-2026-10-28).
 - Checked: the SDL3 backend against a fake SDL3 (create, reuse, hide, show, free before quit), the plugin host and its
   fixture (valid, out-of-range, refused, absent callback), and the Java mapping and send-on-change through a real
   `View` in `ManagedServiceBatch`. Not checked: a game that sets a pointer icon, or a live window.
@@ -4182,7 +4182,7 @@ procfs `d_type` constants are not changed.
   roots gain the links and updated inventories; managed roots refresh on their next start.
   Tracing global Umamusume confirmed that restoring these paths resolves `__errno` and
   removes its initial null-call crash. Later startup and gameplay remain unverified.
-  See [runtime evidence](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#bionic-compatibility-paths-2026-10-21).
+  See [runtime evidence](../archive/ANDROID_RUNTIME_REFERENCE-2027-01-02.md#bionic-compatibility-paths-2026-10-21).
 
 ### Signal queries and fork-child shutdown (2026-10-22)
 
@@ -4201,7 +4201,7 @@ procfs `d_type` constants are not changed.
   profile; microG would create one but its setting is off. `asgard.py google games-profile
   on|off|status` stores the user's choice (default off, with a notice) and every app root gets it
   before its session starts. Nothing changes unless the user turns it on. See
-  [Play Games sign-in answers 404](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#play-games-sign-in-answers-404-2026-10-21).
+  [Play Games sign-in answers 404](../archive/ANDROID_RUNTIME_REFERENCE-2027-01-02.md#play-games-sign-in-answers-404-2026-10-21).
 
 ### AudioTrack playback and shared-memory futexes (2026-10-21)
 
@@ -4209,7 +4209,7 @@ procfs `d_type` constants are not changed.
   streaming tracks, with the shared control block and ring in a memfd and a native server
   (`audio_track.c`) that feeds the host engine through one AAudio callback stream per track.
   Umamusume's FMOD logged about 60 `AudioTrack` failures and now none. See
-  [AudioTrack playback](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#audiotrack-playback-2026-10-21).
+  [AudioTrack playback](../archive/ANDROID_RUNTIME_REFERENCE-2027-01-02.md#audiotrack-playback-2026-10-21).
   Not yet: static (shared-buffer) tracks, kernel timestamps, rate changes after creation.
 - Fix: a futex on a MAP_SHARED file mapping (memfd, ashmem, file) is now a host futex, so a wake
   through another mapping of the page, in the same process or another, reaches the waiter. The

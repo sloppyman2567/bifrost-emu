@@ -49,7 +49,7 @@ The details of each part (windows, input, audio and media, accounts, framework s
 [runtime reference](ANDROID_RUNTIME_REFERENCE.md), which keeps the dated implementation and failure checkpoints. Later
 checkpoints supersede earlier limits only for the contracts they cover; an old failure report is not automatically a
 current compatibility claim. See [current support](../../Players/SUPPORT.md#android-scope-and-v20-plans),
-[host media](ANDROID_RUNTIME_REFERENCE.md#host-media-decoding-2026-10-14) and the
+[host media](ANDROID_RUNTIME_REFERENCE.md#host-media-decoding) and the
 [roadmap](../../Project/roadmap.md) for the latest scope and remaining work.
 
 
@@ -70,91 +70,90 @@ for setup, update and troubleshooting commands.
 
 ## Where the details are
 
-Each entry is a section of the [runtime reference](ANDROID_RUNTIME_REFERENCE.md), unchanged from where it was written.
+Each entry is a section of the [runtime reference](ANDROID_RUNTIME_REFERENCE.md).
 
 **Windows and display**
 
-- [GPU-rendered Activity windows](ANDROID_RUNTIME_REFERENCE.md#gpu-rendered-activity-windows-2026-10-17)
-- [Windows owned by other threads](ANDROID_RUNTIME_REFERENCE.md#windows-owned-by-other-threads-2026-10-17)
-- [Framework windows and SurfaceViews](ANDROID_RUNTIME_REFERENCE.md#framework-windows-and-surfaceviews-2026-10-13)
-- [SurfaceView layers are clipped to what shows](ANDROID_RUNTIME_REFERENCE.md#surfaceview-layers-are-clipped-to-what-shows-2026-10-28)
-- [Taken window surfaces and input queues](ANDROID_RUNTIME_REFERENCE.md#taken-window-surfaces-and-input-queues-2026-11-11)
-- [Window visibility](ANDROID_RUNTIME_REFERENCE.md#window-visibility-2026-11-07)
-- [Fullscreen and remembered size](ANDROID_RUNTIME_REFERENCE.md#fullscreen-and-remembered-size-2026-11-07)
-- [Window shape](ANDROID_RUNTIME_REFERENCE.md#window-shape-2026-10-28)
-- [The Window setting and resizing](ANDROID_RUNTIME_REFERENCE.md#the-window-setting-and-resizing-2026-11-07)
-- [Activity relaunch](ANDROID_RUNTIME_REFERENCE.md#activity-relaunch-2026-11-07)
-- [Native-density play windows](ANDROID_RUNTIME_REFERENCE.md#native-density-play-windows-2026-10-12)
-- [Default bitmap density](ANDROID_RUNTIME_REFERENCE.md#default-bitmap-density-2026-10-28)
-- [Colour scheme](ANDROID_RUNTIME_REFERENCE.md#colour-scheme-2026-11-08)
-- [Desktop clipboard](ANDROID_RUNTIME_REFERENCE.md#desktop-clipboard-2026-12-04-pictures-2026-12-22)
-- [Notification permission question](ANDROID_RUNTIME_REFERENCE.md#notification-permission-question-2026-12-09)
-- [Desktop notifications](ANDROID_RUNTIME_REFERENCE.md#desktop-notifications-2026-12-09)
-- [Managed display enumeration and listeners](ANDROID_RUNTIME_REFERENCE.md#managed-display-enumeration-and-listeners-2026-10-09)
-- [Framework display events](ANDROID_RUNTIME_REFERENCE.md#framework-display-events-2026-10-07)
-- [View dump on demand](ANDROID_RUNTIME_REFERENCE.md#view-dump-on-demand-2026-10-28)
+- [GPU-rendered Activity windows](ANDROID_RUNTIME_REFERENCE.md#gpu-rendered-activity-windows)
+- [Windows owned by other threads](ANDROID_RUNTIME_REFERENCE.md#windows-owned-by-other-threads)
+- [Framework windows and SurfaceViews](ANDROID_RUNTIME_REFERENCE.md#framework-windows-and-surfaceviews)
+- [SurfaceView layers are clipped to what shows](ANDROID_RUNTIME_REFERENCE.md#surfaceview-layers-are-clipped-to-what-shows)
+- [Taken window surfaces and input queues](ANDROID_RUNTIME_REFERENCE.md#taken-window-surfaces-and-input-queues)
+- [Window visibility](ANDROID_RUNTIME_REFERENCE.md#window-visibility)
+- [Fullscreen and remembered size](ANDROID_RUNTIME_REFERENCE.md#fullscreen-and-remembered-size)
+- [Window shape](ANDROID_RUNTIME_REFERENCE.md#window-shape)
+- [The Window setting and resizing](ANDROID_RUNTIME_REFERENCE.md#the-window-setting-and-resizing)
+- [Activity relaunch](ANDROID_RUNTIME_REFERENCE.md#activity-relaunch)
+- [Native-density play windows](ANDROID_RUNTIME_REFERENCE.md#native-density-play-windows)
+- [Default bitmap density](ANDROID_RUNTIME_REFERENCE.md#default-bitmap-density)
+- [Colour scheme](ANDROID_RUNTIME_REFERENCE.md#colour-scheme)
+- [Desktop clipboard](ANDROID_RUNTIME_REFERENCE.md#desktop-clipboard)
+- [Notification permission question](ANDROID_RUNTIME_REFERENCE.md#notification-permission-question)
+- [Desktop notifications](ANDROID_RUNTIME_REFERENCE.md#desktop-notifications)
+- [Managed display enumeration and listeners](ANDROID_RUNTIME_REFERENCE.md#managed-display-enumeration-and-listeners)
+- [Framework display events](ANDROID_RUNTIME_REFERENCE.md#framework-display-events)
+- [View dump on demand](ANDROID_RUNTIME_REFERENCE.md#view-dump-on-demand)
 
 **Input**
 
-- [Input reaches windows through their input channels](ANDROID_RUNTIME_REFERENCE.md#input-reaches-windows-through-their-input-channels-2026-11-12)
-- [Host text input](ANDROID_RUNTIME_REFERENCE.md#host-text-input-2026-10-20)
-- [Pointer icons](ANDROID_RUNTIME_REFERENCE.md#pointer-icons-2026-10-28)
-- [Gamepads](ANDROID_RUNTIME_REFERENCE.md#gamepads-2026-11-06)
-- [Touch cursor](ANDROID_RUNTIME_REFERENCE.md#touch-cursor-2026-11-07)
-- [Input methods](ANDROID_RUNTIME_REFERENCE.md#input-methods-october-11-2026)
+- [Input reaches windows through their input channels](ANDROID_RUNTIME_REFERENCE.md#input-reaches-windows-through-their-input-channels)
+- [Host text input](ANDROID_RUNTIME_REFERENCE.md#host-text-input)
+- [Pointer icons](ANDROID_RUNTIME_REFERENCE.md#pointer-icons)
+- [Gamepads](ANDROID_RUNTIME_REFERENCE.md#gamepads)
+- [Touch cursor](ANDROID_RUNTIME_REFERENCE.md#touch-cursor)
+- [Input methods](ANDROID_RUNTIME_REFERENCE.md#input-methods)
 
 **Audio, video and graphics buffers**
 
-- [AudioTrack playback](ANDROID_RUNTIME_REFERENCE.md#audiotrack-playback-2026-10-21)
-- [Managed OpenSL ES](ANDROID_RUNTIME_REFERENCE.md#managed-opensl-es-2026-10-13)
-- [MediaPlayer and SoundPool](ANDROID_RUNTIME_REFERENCE.md#mediaplayer-and-soundpool-2026-11-04)
-- [RenderScript and audio effects](ANDROID_RUNTIME_REFERENCE.md#renderscript-and-audio-effects-2026-11-04)
-- [Host media decoding](ANDROID_RUNTIME_REFERENCE.md#host-media-decoding-2026-10-14)
-- [YUV conversion kernel](ANDROID_RUNTIME_REFERENCE.md#yuv-conversion-kernel-2026-10-31)
-- [Software Gralloc5](ANDROID_RUNTIME_REFERENCE.md#software-gralloc5-2026-10-13)
-- [Saved pictures](ANDROID_RUNTIME_REFERENCE.md#saved-pictures-and-downloads-mediastore-2026-11-11-downloads-2026-12-21)
-- [Guest Vulkan HAL module](ANDROID_RUNTIME_REFERENCE.md#guest-vulkan-hal-module-2026-11-06)
+- [AudioTrack playback](ANDROID_RUNTIME_REFERENCE.md#audiotrack-playback)
+- [Managed OpenSL ES](ANDROID_RUNTIME_REFERENCE.md#managed-opensl-es)
+- [MediaPlayer and SoundPool](ANDROID_RUNTIME_REFERENCE.md#mediaplayer-and-soundpool)
+- [RenderScript and audio effects](ANDROID_RUNTIME_REFERENCE.md#renderscript-and-audio-effects)
+- [Host media decoding](ANDROID_RUNTIME_REFERENCE.md#host-media-decoding)
+- [YUV conversion kernel](ANDROID_RUNTIME_REFERENCE.md#yuv-conversion-kernel)
+- [Software Gralloc5](ANDROID_RUNTIME_REFERENCE.md#software-gralloc5)
+- [Saved pictures](ANDROID_RUNTIME_REFERENCE.md#saved-pictures-and-downloads-mediastore)
+- [Guest Vulkan HAL module](ANDROID_RUNTIME_REFERENCE.md#guest-vulkan-hal-module)
 
 **Google accounts, sign-in and credentials**
 
-- [microG Play services packages](ANDROID_RUNTIME_REFERENCE.md#microg-play-services-packages-2026-10-16)
-- [microG processes, remote providers and service resolution](ANDROID_RUNTIME_REFERENCE.md#microg-processes-remote-providers-and-service-resolution-2026-10-17)
-- [Google accounts and sign-in](ANDROID_RUNTIME_REFERENCE.md#google-accounts-and-sign-in-2026-10-20)
-- [Play Games sign-in answers 404](ANDROID_RUNTIME_REFERENCE.md#play-games-sign-in-answers-404-2026-10-21)
-- [Android Keystore](ANDROID_RUNTIME_REFERENCE.md#android-keystore-2026-11-02)
-- [Android app credentials](ANDROID_RUNTIME_REFERENCE.md#android-app-credentials-2026-10-09)
-- [Web links and Play Store links](ANDROID_RUNTIME_REFERENCE.md#web-links-and-play-store-links-2026-10-20)
+- [microG Play services packages](ANDROID_RUNTIME_REFERENCE.md#microg-play-services-packages)
+- [microG processes, remote providers and service resolution](ANDROID_RUNTIME_REFERENCE.md#microg-processes-remote-providers-and-service-resolution)
+- [Google accounts and sign-in](ANDROID_RUNTIME_REFERENCE.md#google-accounts-and-sign-in)
+- [Play Games sign-in answers 404](ANDROID_RUNTIME_REFERENCE.md#play-games-sign-in-answers-404)
+- [Android Keystore](ANDROID_RUNTIME_REFERENCE.md#android-keystore)
+- [Android app credentials](ANDROID_RUNTIME_REFERENCE.md#android-app-credentials)
+- [Web links and Play Store links](ANDROID_RUNTIME_REFERENCE.md#web-links-and-play-store-links)
 
 **Framework services**
 
-- [Managed framework service modules](ANDROID_RUNTIME_REFERENCE.md#managed-framework-service-modules-2026-10-09)
-- [Managed Android Service execution](ANDROID_RUNTIME_REFERENCE.md#managed-android-service-execution-2026-10-09)
-- [Managed JobScheduler](ANDROID_RUNTIME_REFERENCE.md#managed-jobscheduler-october-11-2026)
-- [Common device services](ANDROID_RUNTIME_REFERENCE.md#common-device-services-2026-10-13)
-- [User and idle-policy queries](ANDROID_RUNTIME_REFERENCE.md#user-and-idle-policy-queries-2026-10-14)
-- [Settings, PendingIntents and broadcasts](ANDROID_RUNTIME_REFERENCE.md#settings-pendingintents-and-broadcasts-2026-10-13)
-- [Notification enablement](ANDROID_RUNTIME_REFERENCE.md#notification-enablement-2026-10-12)
-- [Foreground services and notification posting](ANDROID_RUNTIME_REFERENCE.md#foreground-services-and-notification-posting-2026-10-28)
-- [Battery](ANDROID_RUNTIME_REFERENCE.md#battery-2026-10-28)
-- [App ops and missing content providers](ANDROID_RUNTIME_REFERENCE.md#app-ops-and-missing-content-providers-2026-10-12)
-- [App audio, notification, Wi-Fi and power services](ANDROID_RUNTIME_REFERENCE.md#app-audio-notification-wi-fi-and-power-services-2026-10-13)
-- [Per-process compatibility defaults](ANDROID_RUNTIME_REFERENCE.md#per-process-compatibility-defaults-2026-10-23)
-- [Shared libraries and the device configuration](ANDROID_RUNTIME_REFERENCE.md#shared-libraries-and-the-device-configuration-2026-10-28)
-- [Time zone](ANDROID_RUNTIME_REFERENCE.md#time-zone-2026-11-04)
-- [The realm's service root](ANDROID_RUNTIME_REFERENCE.md#the-realms-service-root-2026-11-04)
+- [Managed framework service modules](ANDROID_RUNTIME_REFERENCE.md#managed-framework-service-modules)
+- [Managed Android Service execution](ANDROID_RUNTIME_REFERENCE.md#managed-android-service-execution)
+- [Managed JobScheduler](ANDROID_RUNTIME_REFERENCE.md#managed-jobscheduler)
+- [Common device services](ANDROID_RUNTIME_REFERENCE.md#common-device-services)
+- [User and idle-policy queries](ANDROID_RUNTIME_REFERENCE.md#user-and-idle-policy-queries)
+- [Settings, PendingIntents and broadcasts](ANDROID_RUNTIME_REFERENCE.md#settings-pendingintents-and-broadcasts)
+- [Foreground services and notification posting](ANDROID_RUNTIME_REFERENCE.md#foreground-services-and-notification-posting)
+- [Battery](ANDROID_RUNTIME_REFERENCE.md#battery)
+- [App ops and missing content providers](ANDROID_RUNTIME_REFERENCE.md#app-ops-and-missing-content-providers)
+- [App audio, notification, Wi-Fi and power services](ANDROID_RUNTIME_REFERENCE.md#app-audio-notification-wi-fi-and-power-services)
+- [Per-process compatibility defaults](ANDROID_RUNTIME_REFERENCE.md#per-process-compatibility-defaults)
+- [Shared libraries and the device configuration](ANDROID_RUNTIME_REFERENCE.md#shared-libraries-and-the-device-configuration)
+- [Time zone](ANDROID_RUNTIME_REFERENCE.md#time-zone)
+- [The realm's service root](ANDROID_RUNTIME_REFERENCE.md#the-realms-service-root)
 
 **Launching apps and processes**
 
 - [Android syscall gaps in process launch, file descriptors and signals](ANDROID_RUNTIME_REFERENCE.md#android-syscall-gaps)
-- [Managed APK launcher](ANDROID_RUNTIME_REFERENCE.md#managed-apk-launcher-2026-10-08)
-- [Shared guest processes](ANDROID_RUNTIME_REFERENCE.md#shared-guest-processes-october-11-2026)
+- [Managed APK launcher](ANDROID_RUNTIME_REFERENCE.md#managed-apk-launcher)
+- [Shared guest processes](ANDROID_RUNTIME_REFERENCE.md#shared-guest-processes)
 - [Session Zygote](ANDROID_RUNTIME_REFERENCE.md#session-zygote)
-- [Activity stack](ANDROID_RUNTIME_REFERENCE.md#activity-stack-2026-10-12)
-- [Startup: parsed-package cache](ANDROID_RUNTIME_REFERENCE.md#startup-parsed-package-cache-2026-10-20)
-- [Main-thread stall reports](ANDROID_RUNTIME_REFERENCE.md#main-thread-stall-reports-2026-10-20)
-- [APK call and stall tracing](ANDROID_RUNTIME_REFERENCE.md#apk-call-and-stall-tracing-2026-10-09)
-- [Bionic compatibility paths](ANDROID_RUNTIME_REFERENCE.md#bionic-compatibility-paths-2026-10-21)
-- [Android HOME and Asgard](ANDROID_RUNTIME_REFERENCE.md#android-home-and-asgard-2026-10-22)
+- [Activity stack](ANDROID_RUNTIME_REFERENCE.md#activity-stack)
+- [Startup: parsed-package cache](ANDROID_RUNTIME_REFERENCE.md#startup-parsed-package-cache)
+- [Main-thread stall reports](ANDROID_RUNTIME_REFERENCE.md#main-thread-stall-reports)
+- [APK call and stall tracing](ANDROID_RUNTIME_REFERENCE.md#apk-call-and-stall-tracing)
+- [Bionic compatibility paths](ANDROID_RUNTIME_REFERENCE.md#bionic-compatibility-paths)
+- [Android HOME and Asgard](ANDROID_RUNTIME_REFERENCE.md#android-home-and-asgard)
 
 **Runtime bootstrap and provisioning**
 

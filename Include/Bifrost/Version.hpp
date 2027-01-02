@@ -285,7 +285,7 @@ namespace arm64emu {
 //   links from the browser reach the app, and an app can keep running in the background; see CHANGELOG.md.
 // 2.8.1 (2027-01-01): a picture over a game that shrinks again no longer writes past its buffer on Wayland.
 // 2.8.2 (2027-01-01): hot code of programs with several threads no longer gets stuck in its slow first translation.
-// 2.9.0 (2027-01-01): a starting app shows its icon, a start after an update doesn't wait for the game's files, apps take less disk
+// 2.9.0 (2027-01-02): a starting app shows its icon, a start after an update doesn't wait for the game's files, apps take less disk
 //   space, and OpenGL ES and Vulkan answer random calls as the host's driver does; see CHANGELOG.md.
 constexpr const char* VERSION  = "2.9.0";
 constexpr const char* CODENAME = "bifrost-emu";

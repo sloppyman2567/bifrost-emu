@@ -75,7 +75,7 @@ remained at that commit and were fixed next.
 
 At `136cb80c`, the same static AArch64 fixtures ran under the same temporary
 rootfs with and without `--android-runtime`, using both the JIT and `--no-jit`.
-The [runtime reference](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#android-syscall-gaps)
+The [runtime reference](ANDROID_RUNTIME_REFERENCE-2027-01-02.md#android-syscall-gaps)
 lists the affected calls and their Linux contracts.
 
 - [`test_execve`](../../Tests/Unit/test_execve.c) found four close-on-exec failures
@@ -150,7 +150,7 @@ The follow-up below tests the framework entry point itself.
 
 #### Integrated URI boot image
 
-The [optional build](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#optional-uri-boot-image)
+The [optional build](ANDROID_RUNTIME_REFERENCE-2027-01-02.md#optional-uri-boot-image)
 uses a smaller change than the prototype. When Android is about to flush
 one ASCII byte as UTF-8, it appends that character and clears the buffer.
 It leaves parsing and every other flush on the original path. The SHA-256
@@ -374,7 +374,7 @@ The `Managed` fixture checks the controller with a configured AAC decoder
 and the Spatializer; `ManagedPlayServices` checks that the ad request bind
 fails. When this was written ExoPlayer could not play: it needs Java
 `AudioTrack`, and AudioFlinger had no track creation (it has since, see
-[AudioTrack playback](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#audiotrack-playback-2026-10-21); `generateAudioSessionId`
+[AudioTrack playback](ANDROID_RUNTIME_REFERENCE-2027-01-02.md#audiotrack-playback-2026-10-21); `generateAudioSessionId`
 and ExoPlayer itself were not rechecked), so GMA played the rewarded video in
 its WebView, whose audio uses AAudio.
 
@@ -1170,7 +1170,7 @@ and priority sorting against
 [ComputerEngine](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/services/core/java/com/android/server/pm/ComputerEngine.java).
 Disabled providers and declarations for another process are skipped. Remote
 provider acquisition and provider startup in child processes were added
-later; see [microG processes](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#microg-processes-remote-providers-and-service-resolution-2026-10-17).
+later; see [microG processes](ANDROID_RUNTIME_REFERENCE-2027-01-02.md#microg-processes-remote-providers-and-service-resolution-2026-10-17).
 
 Starting the previously omitted AndroidX WorkManager provider exposed its
 force-stop check: `PendingIntent.getBroadcast(..., FLAG_NO_CREATE, ...)`.

@@ -38,7 +38,7 @@ These still images do not measure frame pacing or long-session stability.
   Bifrost bug that could make memory read as zero while Android's garbage collector was moving it. That bug is fixed, but
   the log from the crash is too short to prove it was the cause. If the game stops at startup again, report
   the log: its `[crash]` line now names the library. The
-  [runtime reference](../Development/Android/ANDROID_RUNTIME_REFERENCE.md#azur-lanes-first-launch-crash-2026-12-01)
+  [runtime reference](../archive/ANDROID_RUNTIME_REFERENCE-2027-01-02.md#azur-lanes-first-launch-crash-2026-12-01)
   has the evidence.
 
 ## Remaining work

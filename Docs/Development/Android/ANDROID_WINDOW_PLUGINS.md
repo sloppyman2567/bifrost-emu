@@ -61,7 +61,7 @@ RGBA8888: other positive formats now return `-ENOTSUP` instead of reporting
 an unsupported format as successful. This host window interface does not expose
 general Android buffer-queue or format negotiation. The managed framework's
 real ImageReader/Surface path is described in the
-[host media checkpoint](ANDROID_RUNTIME_REFERENCE.md#host-media-decoding-2026-10-14).
+[host media checkpoint](ANDROID_RUNTIME_REFERENCE.md#host-media-decoding).
 Aliased native-window width/height queries follow the host surface's resized
 geometry rather than the ImageReader's fixed creation dimensions. Focused
 backend checks and the user's visual resize check cover that change; full
@@ -193,7 +193,7 @@ SDL3 backend maps each shape to the nearest SDL system cursor (`SDL_CreateSystem
 reused), hides the pointer with `SDL_HideCursor` and shows it again for the next shape; closing the window shows
 a hidden pointer again and frees its cursors before SDL quits. An app's own bitmap cursor is not part of the
 interface. The managed launcher's side is in
-[pointer icons](ANDROID_RUNTIME_REFERENCE.md#pointer-icons-2026-10-28).
+[pointer icons](ANDROID_RUNTIME_REFERENCE.md#pointer-icons).
 
 ### Gamepads (2026-11-06)
 
@@ -218,7 +218,7 @@ releases held buttons and centers the axes. Using a pad hides the pointer like S
 press, or a stick or trigger past half way, so a resting stick's drift does not, and the touch cursor turning on,
 moving or tapping); mouse motion over the window shows it again, and a pointer the app hid through `set_cursor` stays
 hidden. The guest side is in
-[gamepads](ANDROID_RUNTIME_REFERENCE.md#gamepads-2026-11-06).
+[gamepads](ANDROID_RUNTIME_REFERENCE.md#gamepads).
 
 ### Rumble (2026-12-24)
 
@@ -232,7 +232,7 @@ plugins keep loading, and their pads do not vibrate.
 
 The SDL3 backend asks `SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN` when it opens a pad and calls `SDL_RumbleGamepad` (strengths times
 257). SDL ends a rumble by itself when its time is up, at the next event poll and after 65.5 seconds at most, and when the pad is
-closed. The guest side is in [rumble](ANDROID_RUNTIME_REFERENCE.md#rumble-2026-12-24).
+closed. The guest side is in [rumble](ANDROID_RUNTIME_REFERENCE.md#rumble).
 
 ### Staying awake (2026-12-29)
 
@@ -258,7 +258,7 @@ occluded, from the unmap or `_NET_WM_STATE`) and restored, and never reports a w
 occluded, then exposed), which a compositor may or may not do when a window is minimised or on another workspace
 ([SDL's Wayland driver](https://github.com/libsdl-org/SDL/blob/main/src/video/wayland/SDL_waylandwindow.c): "we do not get
 minimize events from xdg-shell"; `XDG_TOPLEVEL_STATE_SUSPENDED` becomes `SDL_EVENT_WINDOW_OCCLUDED`). The guest side is in
-[window visibility](ANDROID_RUNTIME_REFERENCE.md#window-visibility-2026-11-07).
+[window visibility](ANDROID_RUNTIME_REFERENCE.md#window-visibility).
 
 ### Colour scheme (2026-11-08)
 
@@ -271,7 +271,7 @@ and the app then stays in the scheme it started in.
 The SDL3 backend reads `SDL_GetSystemTheme()` when the window opens and on each `SDL_EVENT_SYSTEM_THEME_CHANGED`, and reports
 the result only when it differs from the last one reported; SDL's unknown changes nothing. Whether SDL can read a given
 desktop's setting depends on the platform and is not checked here. The guest side
-is in [colour scheme](ANDROID_RUNTIME_REFERENCE.md#colour-scheme-2026-11-08).
+is in [colour scheme](ANDROID_RUNTIME_REFERENCE.md#colour-scheme).
 
 ### Clipboard (2026-12-04)
 
@@ -291,7 +291,7 @@ none), and `set_clipboard_image(instance, png, length)` replaces the clipboard w
 
 The SDL3 backend reads `SDL_GetClipboardText` after the window gains focus or on an `SDL_EVENT_CLIPBOARD_UPDATE` that is
 not its own (the event's `owner` flag), only while the window has focus, and does not report empty or oversized text. The
-guest side is in [desktop clipboard](ANDROID_RUNTIME_REFERENCE.md#desktop-clipboard-2026-12-04-pictures-2026-12-22).
+guest side is in [desktop clipboard](ANDROID_RUNTIME_REFERENCE.md#desktop-clipboard).
 
 ## Validation and reproduction
 
