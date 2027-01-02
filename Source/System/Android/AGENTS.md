@@ -57,7 +57,7 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
 - Device services model one fixed device (see the runtime guide's common
   device services): their answers, the install-time permission grants and the
   configurations must agree. Process, Activity and bind configurations take
-  `uiMode` from `FrameworkUiMode.CONFIGURATION_UI_MODE`. New `Framework*.java`
+  `uiMode` from `FrameworkUiMode.configurationUiMode()`. New `Framework*.java`
   modules go in `LAUNCHER_SOURCES` (`Scripts/Android/android_managed.py`).
 - microG (`Tools/Android/android_microg.py`, pinned) is a privileged system
   package set in every managed root: GmsCore UID 19998, Play Store companion
@@ -377,7 +377,7 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   keep the queue's answer), and give the queue back on `eglDestroySurface` and the last `eglTerminate`. Everything a hidden
   window holds on the display connection is freed in `close()`, since the owner of the connection may close first.
   `test_managed_surface_takes_egl_frames_from_another_process` covers it; run it with `WAYLAND_DISPLAY` unset for X11.
-  A visible region over `FrameworkSurfaces.MAX_PRESENT_EDGE` (4096 on an edge) is never presented: `consume` skips the frame
+  A visible region that `FrameworkSurfaces.presentable` refuses (over 64 million pixels, or 16384 on an edge) is never presented: `consume` skips the frame
   and logs `APP_SURFACE_TOO_LARGE` once, because `present` throws for it and an exception on the frame thread closes the
   app. Any new caller of `present` checks `presentable` first; the probe checks the rule, not the 5K path.
   Placing a layer goes through `placeLayer`: `-EAGAIN` (both of its buffers held by the compositor) is never thrown. It marks the

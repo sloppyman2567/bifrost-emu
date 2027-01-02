@@ -68,6 +68,7 @@ Thank you again to **frostlinuxdev**, who makes the Nadare launcher. These are t
   this ourselves and know of no app that did it, but please update. Bifrost still isn't a full sandbox, so only install files you trust.
 - **OpenGL ES and Vulkan answer as your graphics driver does.** We now run thousands of random graphics calls through Bifrost and compare.
   2.8.2 got something wrong in all 40 of our OpenGL ES test runs, such as colours, answers and the contents of buffers. Now all 40 match.
+  Vulkan had one fault, on graphics drivers without a recent extension: a program could lose what it had just written to graphics memory.
 - **Videos and sounds no longer stop opening** in an app that opens and closes many of them. Once in a while, none opened anymore until a
   restart.
 - **Sound and video no longer get mixed up** when an app decodes or records several at once. Parts could be missing or wrong, or the app

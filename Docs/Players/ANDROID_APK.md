@@ -41,6 +41,8 @@ Run `asgard list` to see installed games and what each is doing (`idle` is one t
 
 ## Which file do I need?
 
+With Asgard installed, these files show a blue box in the file manager. Open one with Asgard, and it asks before it installs.
+
 - A signed **.apk**, or a complete **.apkm**, **.apks** or **.xapk**. Drop the whole bundle into Asgard.
 - If the game comes in pieces, get one matching set: the base APK and its required splits.
   Asgard doesn't choose between multiple device variants.

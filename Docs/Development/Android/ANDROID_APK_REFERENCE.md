@@ -357,7 +357,7 @@ app's clipboard to itself, turn off "Share the clipboard with the desktop" in it
 python3 Scripts/Android/asgard.py config org.example.package clipboard off
 ```
 
-([details](ANDROID_RUNTIME_REFERENCE.md#desktop-clipboard-2026-12-04))
+([details](ANDROID_RUNTIME_REFERENCE.md#desktop-clipboard-2026-12-04-pictures-2026-12-22))
 
 The launcher and the CLI edit the same per-app settings. In the desktop launcher:
 

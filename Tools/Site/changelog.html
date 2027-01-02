@@ -43,6 +43,10 @@
     <ul>
       <li><strong>Apps stay in their own folder.</strong> An app made for it could read and change your other files, and reach the desktop’s services and devices. We found this ourselves and know of no app that did it, but please update. Bifrost still isn’t a full sandbox, so only install files you trust.</li>
       <li><strong>Graphics, put to the test.</strong> OpenGL ES and Vulkan now answer as your graphics driver does. We now run thousands of random graphics calls through Bifrost and compare. 2.8.2 got something wrong in all 40 of our OpenGL ES test runs, such as colours, answers and the contents of buffers. Now all 40 match.</li>
+      <li><strong>Videos and sounds keep opening</strong> in an app that opens and closes many of them. Once in a while, none opened anymore until a restart. An app that decodes or records several at once no longer gets them mixed up.</li>
+      <li><strong>Old notifications clear off your desktop</strong> once the app has taken them back. When an app sent many at once, some could be left behind. Notifications with a time limit now go in the app too, as on a phone.</li>
+      <li><strong>Apps can reach shared storage as <code>/sdcard</code>,</strong> the old name that some games still use.</li>
+      <li><strong>The library’s message about an older Asgard broker goes away by itself</strong> after 10 seconds.</li>
       <li><strong>Highlight text or drag the cursor without losing the app.</strong></li>
       <li><strong>A game no longer turns blue after a key press.</strong> Android tinted the whole picture to show where the keyboard was.</li>
       <li><strong>Linux programs</strong> see threads and debuggers in <code>/proc</code> as Linux shows them, and a program’s memory can only run as code where it holds code.</li>

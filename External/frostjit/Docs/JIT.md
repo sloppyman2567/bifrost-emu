@@ -411,7 +411,8 @@ The shared JIT recycles old sealed 256 KiB chunks only after threads are clear o
 frames that could still use them. If recycling can't proceed, it can replace the JIT and
 reap the old instance later. Each retirement uses the same locked lookup to inspect
 and remove a block. A thread of its own does this work in small steps and gives way as soon as
-a thread that translates waits for one of its locks. See [CodeCache.cpp](../Source/FrostJIT/Runtime/CodeCache/CodeCache.cpp)
+a thread that translates waits for one of its locks. It also writes to the cache's next huge pages before a compiler needs them, because the kernel
+can take over 100 ms to make one when memory is fragmented. See [CodeCache.cpp](../Source/FrostJIT/Runtime/CodeCache/CodeCache.cpp)
 and [CodeRecycling.cpp](../Source/FrostJIT/Runtime/CodeCache/CodeRecycling.cpp).
 
 ### Code published through shared mappings

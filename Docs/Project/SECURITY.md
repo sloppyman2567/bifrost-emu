@@ -67,7 +67,7 @@ blocks and re-encodes them as BC7, by default in compute shaders on the host GPU
 ASan and UBSan. The GPU decoder reads only the region's own blocks, copied into a buffer of the emulator's, and indexes
 its tables with values that cannot leave them. Regions the thunk cannot honour are dropped. Neither has had an
 independent security review. The scratch buffers and the cache of finished transcodes are bounded (32 MiB blocks,
-256 MiB cache by default).
+256 MiB cache by default). On AMD cards, compute shaders also decode the ETC2 and ASTC textures of OpenGL ES apps.
 
 ## Regression coverage
 

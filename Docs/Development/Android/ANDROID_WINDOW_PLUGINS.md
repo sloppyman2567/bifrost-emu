@@ -291,7 +291,7 @@ none), and `set_clipboard_image(instance, png, length)` replaces the clipboard w
 
 The SDL3 backend reads `SDL_GetClipboardText` after the window gains focus or on an `SDL_EVENT_CLIPBOARD_UPDATE` that is
 not its own (the event's `owner` flag), only while the window has focus, and does not report empty or oversized text. The
-guest side is in [desktop clipboard](ANDROID_RUNTIME_REFERENCE.md#desktop-clipboard-2026-12-04).
+guest side is in [desktop clipboard](ANDROID_RUNTIME_REFERENCE.md#desktop-clipboard-2026-12-04-pictures-2026-12-22).
 
 ## Validation and reproduction
 

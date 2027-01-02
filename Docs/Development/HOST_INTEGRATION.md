@@ -114,7 +114,10 @@ terminal replies used for line buffering.
 | `BIFROST_FUTEX_TRACE / BIFROST_FUTEX_BT` | Futex wait and wake lines; backtraces on futex waits. |
 | `BIFROST_PPOLL_TRACE / BIFROST_PPOLL_PEEK` | `ppoll` entry and revents; message peeks before and after. |
 | `BIFROST_SIGNAL_TRACE` | Trace in the time and sleep syscalls (sleeps and signals). |
-| `BIFROST_TRACE_MADVISE / BIFROST_TRACE_RUSAGE` | `madvise` lines; log a failing `getrusage`. |
+| `BIFROST_TRACE_MADVISE / BIFROST_TRACE_MMAP / BIFROST_TRACE_RUSAGE` | `madvise` lines; `mmap`, `munmap` and `mremap` lines; log a failing `getrusage`. |
+| `BIFROST_TRACE_UNIMPLEMENTED` | Name each syscall that ends in `ENOSYS` and each ioctl that ends in `ENOTTY`, once. |
+| `BIFROST_PTRACE_TRACE` | The requests and results of a guest debugger (`ptrace`). |
+| `BIFROST_FORK_STUCK_SECONDS=N` | A fork child that hasn't finished an `execve` after N seconds reports where its thread is. |
 | `BIFROST_ALLOC_TRACE / BIFROST_MAPFIX_TRACE / BIFROST_MEMGUARD` | Print every `mmap_alloc` (address, size); trace mappings that replace others (mimalloc commits and decommits arenas this way); check for allocation-accounting drift that would explain a zeroed live heap. |
 | `BIFROST_MEMSTATS=N` | A reporter thread printing memory statistics every N seconds (5 when N is 0). |
 | `BIFROST_TRACE_PC / BIFROST_TRACE_PC_MAX=N` | Trace executed guest pcs, at most N instructions (default 10000). |
@@ -152,7 +155,14 @@ terminal replies used for line buffering.
 | `BIFROST_NO_RETURN_RING` | Every guest return looks its target up, instead of pairing guest calls and returns with host ones. |
 | `BIFROST_NO_DIRECT_JUMPS` | Multithreaded blocks read where to jump from memory, instead of having the target in the jump itself. |
 | `BIFROST_NO_POLL_PAGE` | Single-threaded loops compare a counter on every pass, instead of reading the page that a stop request locks. |
-| `BIFROST_NO_BL_CALL / BIFROST_NO_BLR_CALL` | Turn off the native call within a block for `BL` or `BLR`. |
+| `BIFROST_NO_BL_CALL / BIFROST_NO_BLR_CALL / BIFROST_NO_DIRECT_CALL` | Turn off the native call within a block for `BL` or `BLR`; make `BL` call through the helper instead of a patched direct call. |
+| `BIFROST_NO_CHAIN` | Every block returns to the dispatcher instead of jumping to the next. |
+| `BIFROST_NO_SELFLOOP / BIFROST_NO_PIN` | Keep a block that loops to itself as an ordinary block; keep no guest registers in fixed host registers in loops. |
+| `BIFROST_NO_AVX2 / BIFROST_NO_FMA3 / BIFROST_NO_BZHI` | Translate as for a CPU without AVX2; split fused multiply-adds; clear address tags without `BZHI`. |
+| `BIFROST_NO_SHARED_JIT` | One JIT for each thread instead of one for all. |
+| `BIFROST_NO_CODE_PAGE_FILTER` | Look for translated code on every memory change, instead of skipping pages that never had any. |
+| `BIFROST_MALLOC_INTERP` | Run the allocator's entry points in the interpreter. |
+| `BIFROST_JIT_CACHE_INITIAL_MB=N` | How much of the code cache a program starts with (default 64), to test its growth. |
 | `BIFROST_ENABLE_LEAF_INLINE / BIFROST_HOT_INTERP / BIFROST_REGALLOC_CHECK` | Enable leaf inlining (translations shaped by it are not recorded in the persistent cache); enable the hot-interpreter path (measured 8 to 10% slower in a game, so off); run the register-allocator checker. |
 | `BIFROST_JIT_DISK_CACHE_COMPACT_DELAY=s / BIFROST_JIT_DISK_CACHE_KB=n / BIFROST_JIT_DISK_CACHE_TOTAL_KB=n / BIFROST_JIT_DISK_CACHE_DRAIN=1` | Seconds to wait before compacting the persistent cache (default 15); a cache budget in KiB, for tests (the normal knob is `BIFROST_JIT_DISK_CACHE_MB`); the limit for all applications together in KiB (default 8 GiB, at most 64 GiB; normally saved in the config file as `[jit] disk_cache_total`, with `--jit-disk-cache-limit SIZE` or Asgard's **Library menu → Disk cache limit…**, so that every process has the same one); record everything that is queued before exiting, instead of leaving it to the next run. |
 
