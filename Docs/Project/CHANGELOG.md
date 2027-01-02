@@ -39,6 +39,9 @@ Thank you again to **frostlinuxdev**, who makes the Nadare launcher. These are t
 
 - **Less stutter in OpenGL ES games with ASTC textures on AMD cards.** The graphics card unpacks them now, not the driver on the processor. One
   2048x2048 texture held a test program up for 54 to 174 ms. Now it's under 1 ms. Vulkan games and ETC2 textures already had this.
+- **Each Android app keeps its own compiled shaders.** AMD and Intel drivers store 1 GB for all programs together and then throw old ones out.
+  A game could lose its shaders to another program and freeze while it made them again. Every game prepares its shaders once more after
+  this update.
 - **Shorter freezes when a game loads new code.** If your PC's memory was in pieces, a game could stand still while Linux made room; in
   Umamusume we saw 164 ms in one frame. In a test program the longest wait went from as much as 336 ms to under 1 ms in four of five runs,
   and 27 ms in the fifth.

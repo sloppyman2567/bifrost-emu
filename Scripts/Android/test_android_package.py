@@ -561,9 +561,9 @@ class LauncherArgumentTests(unittest.TestCase):
             # Saved choices apply to every launch, below the command line and the environment.
             # The window's remembered size is kept beside the settings, whatever they are, unless the environment names one.
             window_state = str(root / "launcher-window.txt")
-            def launch(*arguments):      # without what every launch says for a benchmark (test_android_benchmark)
+            def launch(*arguments):      # without what every launch says for a benchmark (test_android_benchmark) and the shader cache
                 flags, env = apply_to_launch(*arguments)
-                return flags, {key: value for key, value in env.items() if not key.startswith("BIFROST_BENCHMARK_")}
+                return flags, {key: value for key, value in env.items() if not key.startswith(("BIFROST_BENCHMARK_", "MESA_"))}
             self.assertEqual(launch(root, ["--timeout", "5"], {}),
                              (["--timeout", "5", "--no-window-stats"],
                               {"BIFROST_ANDROID_BACK_KEY": "f2", "BIFROST_ANDROID_OFFLINE": "1",
@@ -599,7 +599,7 @@ class LauncherArgumentTests(unittest.TestCase):
                 for system in (True, False):
                     args, result = managed_window(dict(package=name, system=system), options, env)
                     self.assertEqual(args, ["--no-jit"])
-                    self.assertEqual(result, {"BIFROST_ANDROID_THEME": "light"})
+                    self.assertEqual(result, {"BIFROST_ANDROID_THEME": "light", "MESA_SHADER_CACHE_DIR": str(app / "shaders")})
                 self.assertIn("BIFROST_ANDROID_WINDOW_STATE", env)
                 self.assertIn("--window-stats", options)
 
@@ -692,6 +692,17 @@ class LauncherArgumentTests(unittest.TestCase):
         self.assertEqual(launch_changes({"amd_etc2": parse("amd_etc2", "off")}), ([], {key: "0"}))
         self.assertIn(key, WINDOW_ENVIRONMENT)
         self.assertNotIn(key, auxiliary_environment({key: "0"}))
+
+    def test_each_app_keeps_its_own_compiled_shaders(self):
+        from android_settings import WINDOW_ENVIRONMENT, apply_to_launch
+        key = "MESA_SHADER_CACHE_DIR"
+        with tempfile.TemporaryDirectory() as folder:
+            one, two = Path(folder) / "org.one", Path(folder) / "org.two"
+            for app in (one, two): app.mkdir()
+            self.assertEqual([apply_to_launch(app, [], {})[1][key] for app in (one, two)], [str(one / "shaders"), str(two / "shaders")])
+            for chosen in (key, "MESA_GLSL_CACHE_DIR"):                      # the user's own choice stays
+                self.assertNotIn(key, apply_to_launch(one, [], {chosen: "/elsewhere"})[1])
+        self.assertIn(key, WINDOW_ENVIRONMENT)                               # not for another app's window
 
     def test_a_chosen_card_name_is_the_users_alone(self):
         from android_settings import WINDOW_ENVIRONMENT, auxiliary_environment, launch_changes, parse, valid_default
