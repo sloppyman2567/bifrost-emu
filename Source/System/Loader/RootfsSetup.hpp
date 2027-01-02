@@ -1,4 +1,4 @@
-// RootfsSetup.hpp — `bifrost-emu --setup-rootfs`: build and install the guest rootfs.
+// RootfsSetup.hpp — `bifrost-emu --setup-rootfs` builds and installs the guest rootfs, `--binfmt` registers the emulator with Linux.
 #pragma once
 #include <string>
 #include <vector>
@@ -15,6 +15,9 @@ std::string find_rootfs_installer(const std::string& exe_dir);
 // --no-fetch, --uninstall, ...) and returns its exit status, or 127 when the installer
 // is not available. The script does the work; this only locates it.
 int run_rootfs_setup(const std::vector<std::string>& args);
+
+// `--binfmt on|off|status`: whether Linux starts ARM64 programs with this emulator by itself. Runs Scripts/Setup/binfmt.sh.
+int run_binfmt_setup(const std::vector<std::string>& args);
 
 // `--setup-rootfs --for PROGRAM [--profile NAME]`: adds the libraries PROGRAM needs and the rootfs in use lacks. `args` are the
 // ones after --setup-rootfs. Uses BIFROST_ROOTFS_PROFILE, so call it once the config is applied.

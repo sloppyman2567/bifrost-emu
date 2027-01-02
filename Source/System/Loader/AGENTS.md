@@ -91,6 +91,9 @@
 - `RootfsSetup` implements `--setup-rootfs`: it only locates and runs `install-rootfs.sh` (a checkout's, or an installed
   package's `share/bifrost/setup` copied to `$XDG_CACHE_HOME/bifrost/setup` first; status 127 without either); the build
   stays in the scripts. `debian/rules` installs that tree, so a script the installer needs must be added there.
+- `--binfmt on|off|status` runs `Scripts/Setup/binfmt.sh` the same way, in place. It writes the kernel's entry and `/etc/binfmt.d/bifrost.conf` as
+  root, never touches another program's entry, and sets no flags: with `C` a setuid program would run the emulator as root.
+  `Scripts/Testing/test_binfmt.sh` uses a user namespace's own list.
 - `LibrarySearch` walks DT_NEEDED as ld.so would. `Main` calls `report_missing_libraries` when a `--guest-ld` program ended with 127, so a
   normal launch pays nothing; `--setup-rootfs --for PROGRAM` turns the same list into the installer's `--library` options. Which names the
   host backs comes from the thunk tables (`Emulator::host_backs_library`), never from a second list. `fetch-game-libs.py --library` finds

@@ -273,6 +273,9 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   pickers follow the same 5 s. Anything else
   stays `START_INTENT_NOT_RESOLVED`; keep apps' fallbacks working. Another app's
   package in the Intent is never mapped to the browser.
+- Packages in the file manager (`android_file_type.py`): `install-asgard.py` writes the icon, the file types and a hidden desktop entry under
+  `<prefix>/share`, and removes them. The entry runs `asgard launcher FILE...`; `offer_install` asks first, also in a library that is already
+  open (`install [paths]` on its socket). It never sets a default program. The library test and `test_asgard_install.py` cover it.
 - Links back from the browser (`android_links.py`, `FrameworkActivities.openLink`): one hidden desktop entry names the schemes of
   every installed app, and only a running app gets a link. Never take a scheme of `RESERVED` or one that another program's desktop
   entry names, never change the user's defaults, and never print or log a link: it can carry a sign-in code.

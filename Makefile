@@ -468,7 +468,7 @@ LINUX_APP_FILES := Scripts/Setup/bifrost-app.py Scripts/Android/android_desktop.
     Scripts/Android/android_paths.py Scripts/Android/android_sessions.py Scripts/Android/android_settings.py
 # Match the SDL symlinks and numeric versions, not adjacent backups or notes.
 SDL_LIBRARY_RE := ^libSDL3[.]so([.][0-9]+)*$$
-ROOTFS_SETUP_FILES := Scripts/Setup/install-rootfs.sh Scripts/Setup/setup-rootfs.sh \
+ROOTFS_SETUP_FILES := Scripts/Setup/install-rootfs.sh Scripts/Setup/setup-rootfs.sh Scripts/Setup/binfmt.sh \
     Scripts/Setup/make-ld-cache.py Scripts/Setup/fetch-game-libs.py Scripts/Setup/fetch-rootfs-runtime.py \
     Scripts/Setup/fetch-realworld-libs.sh Scripts/Setup/fetch-curl-deps.sh \
     Scripts/Setup/debian-arm64-index.sh Tools/Fetch/fetch-glibc-toolchain.sh \
@@ -544,6 +544,8 @@ install-check:
 	fi; }
 
 uninstall:
+	@! grep -qs ":$(PREFIX)/bin/bifrost-emu:" /etc/binfmt.d/bifrost.conf || \
+	  { echo "Linux still starts ARM64 programs with this bifrost-emu: run bifrost-emu --binfmt off first"; exit 1; }
 	@[ -e "$(DESTDIR)$(PREFIX)/bin/bifrost-emu" ] || { echo "no bifrost-emu in $(DESTDIR)$(PREFIX)/bin"; \
 	  for h in "$$HOME" "$$(getent passwd "$$SUDO_USER" 2>/dev/null | cut -d: -f6)"; do \
 	    [ -n "$$h" ] && [ -e "$$h/.local/bin/bifrost-emu" ] && echo "  there is one in $$h/.local: run make uninstall PREFIX=$$h/.local (as yourself, without sudo)"; \

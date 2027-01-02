@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Android package (parcel)</title>
+  <path d="M13 6h38l8 15H5z" fill="#7da2ee" stroke="#7da2ee" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M27 4.500h10l2 17H25z" fill="#dce7fd"/>
+  <path d="M3.500 21h57v34a5 5 0 0 1-5 5h-47a5 5 0 0 1-5-5z" fill="#3b6fd8"/>
+  <path d="M32 29L43 51H36.800V46.500a4.800 4.800 0 0 0-9.600 0V51H21z" fill="#fff" stroke="#fff" stroke-width="3.600" stroke-linejoin="round"/>
+</svg>

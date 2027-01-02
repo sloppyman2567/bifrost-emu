@@ -616,6 +616,7 @@ make test-android-properties                   # which property source wins: the
 make test-android-window-size                  # the remembered window size file (SDL-free): load/store, damaged files, fitting to the room; test-android-sdl-backend restores and saves it through the backend
 ./Scripts/Testing/test_window_stats.sh         # window stats modes, overlay, sensors and the benchmark recorder (about 25 s; SDL probes stay offscreen unless SDL_VIDEODRIVER says otherwise; exit 77 without host SDL2)
 ./Scripts/Testing/test_rootfs_profile.sh   # named rootfs profiles: install, list, select, errors, uninstall (exit 77 without the fetched toolchains)
+./Scripts/Testing/test_binfmt.sh           # bifrost-emu --binfmt with the real kernel, in a user namespace with its own list (Linux 6.7): on, twice, the saved line, off, another entry in the way
 ./Scripts/Testing/test_setup_rootfs.sh     # bifrost-emu --setup-rootfs installs, uninstalls, runs a packaged installer from the cache, reports a missing one, and names a program's missing libraries
 ./Scripts/Testing/test_guest_env.sh         # the guest gets the caller's environment (curated one in a sandbox)
 ./Scripts/Testing/test_interp_elf_validation.sh # a malformed PT_INTERP file (bad segment range, header table past the file, non-AArch64) ends the launch with an "interpreter:" error, not a host fault; a valid one still loads

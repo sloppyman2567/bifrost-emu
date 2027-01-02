@@ -35,22 +35,30 @@ ACTIVE = ("preparing", "starting", "running", "stopping")
 LAUNCHABLE = ("managed_activity", "native_activity")
 
 
+REQUEST_LIMIT = 1 << 16      # bytes of one line to an open library
+
+
 def launcher_socket(state):
     identity = hashlib.sha256(os.fsencode(Path(state).resolve())).hexdigest()[:24]
     return Path(tempfile.gettempdir()) / f"asgard-launcher-{os.getuid()}-{identity}.sock"
 
 
-def activate_existing(state):
+def activate_existing(state, files=()):
+    """Bring an open library's window forward, and have it offer to install `files`. False when none is open."""
+    request = b'install ' + json.dumps([str(path) for path in files]).encode() if files else b'activate'
+    if len(request) >= REQUEST_LIMIT: raise ValueError('Too many files at once')
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
             client.settimeout(1)
             client.connect(str(launcher_socket(state)))
             _, uid, _ = struct.unpack('3i', client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
             if uid != os.getuid(): raise PermissionError('Foreign Asgard launcher')
-            client.sendall(b'activate\n')
-            return client.makefile('rb').readline(16) == b'ok\n'
+            client.sendall(request + b'\n')
+            answer = client.makefile('rb').readline(16) == b'ok\n'
     except (FileNotFoundError, ConnectionRefusedError):
         return False
+    if files and not answer: raise ValueError('The open Asgard window is from an older version. Close it and try again.')
+    return answer
 
 
 def activate_launcher(state):
@@ -3887,6 +3895,14 @@ def build(state, application, settings=None, pads=None, *, emu=None):
                 "Android packages (*.apk *.apkm *.apks *.xapk *.obb);;All files (*)")
             self.install_files(paths)
 
+        def offer_install(self, paths):
+            """Ask before installing files that were opened from the desktop: one click there is easily a mistake."""
+            paths = installable(paths)
+            if not paths: self.show_notice("This isn't an Android package.", error=True); return
+            title = f"Install {Path(paths[0]).name}?" if len(paths) == 1 else f"Install {len(paths)} files?"
+            self.show_sheet(title, [("Install", lambda: self.install_files(paths), True, ""), ("Cancel", None, True, "")],
+                            "" if len(paths) == 1 else ", ".join(Path(path).name for path in paths))
+
         def install_files(self, paths):
             """Queue packages; they install one at a time, and anything already queued keeps its place."""
             paths = sorted(installable(paths), key=is_data_file)      # a game's data files need the game
@@ -3961,9 +3977,10 @@ def build(state, application, settings=None, pads=None, *, emu=None):
     return window
 
 
-def show(state, fullscreen=False, *, emu=None):
+def show(state, fullscreen=False, *, emu=None, files=()):
     import fcntl
     state = Path(state).resolve()
+    files = [os.path.abspath(path) for path in files]
     try:
         from qt_binding.QtCore import QTimer
         from qt_binding.QtNetwork import QLocalServer
@@ -3983,7 +4000,7 @@ def show(state, fullscreen=False, *, emu=None):
     server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
     with (directory / 'launcher.lock').open('a+b') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if activate_existing(state):
+        if activate_existing(state, files):
             log.info("a launcher is already running: activated its window")
             return 0
         path = launcher_socket(state)
@@ -3999,6 +4016,7 @@ def show(state, fullscreen=False, *, emu=None):
     window.present()
     window.check_setup()
     window.watching_updates = True; window.watch_updates()
+    if files: window.offer_install(files)
     # Each accepted socket is held until it disconnects. Its wrapper and its `receive` slot refer only to each other, and
     # PyQt6 drops the slot when a garbage collection frees that pair: the request's line then never reached `receive`, and
     # a second `asgard launcher` timed out instead of bringing this window forward. PySide6 keeps the slot.
@@ -4008,12 +4026,17 @@ def show(state, fullscreen=False, *, emu=None):
             client = server.nextPendingConnection(); clients.add(client)
             def receive(client=client):
                 if not client.canReadLine(): return
-                if bytes(client.readLine(64)) != b'activate\n':
+                word, _, rest = bytes(client.readLine(REQUEST_LIMIT)).strip().partition(b' ')
+                try:
+                    opened = json.loads(rest) if word == b'install' else []
+                    if word not in (b'activate', b'install') or not isinstance(opened, list) or not all(isinstance(path, str) for path in opened): raise ValueError
+                except (ValueError, TypeError):
                     client.abort(); return
                 if window.state != state:
                     window.state = state; window.path.setText(str(state)); window.refresh()
                 window.present()
                 client.write(b'ok\n'); client.flush(); client.disconnectFromServer()
+                if opened: window.offer_install(opened)
             client.readyRead.connect(receive)
             def gone(client=client):
                 clients.discard(client); client.deleteLater()

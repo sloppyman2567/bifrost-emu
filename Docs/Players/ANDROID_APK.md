@@ -11,7 +11,7 @@ Already installed Bifrost with Asgard? Open a terminal and run:
 asgard launcher
 ```
 
-1. Drop your APK into the library or choose **Install APK…**. On a gamepad, press **Start** for the **Library menu**.
+1. Drop your APK into the library or choose **Install APK…**. You can also open the file with **Asgard** from your file manager. On a gamepad, press **Start** for the **Library menu**.
 2. Select the game and choose **Open**.
 3. Next time, open the library and choose **Open** again. You don't need the original file.
 

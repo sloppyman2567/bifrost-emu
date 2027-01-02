@@ -52,6 +52,10 @@ Thank you again to **frostlinuxdev**, who makes the Nadare launcher. These are t
   app's settings changes it.
 - **F10 shows or hides the performance figures** during a game. The frame rate there now follows a change within half a second.
 - **Profiles can begin with the start of an app,** with `asgard start --profile APP`. They also say what a slow frame was waiting for.
+- **Android packages have their own icon, and Asgard opens them.** In the file manager, `.apk`, `.apkm`, `.apks` and `.xapk` files show a
+  blue box. Choose Asgard to open one, and it asks before it installs.
+- **ARM64 Linux programs can start by themselves.** After `bifrost-emu --binfmt on` you type `./program` instead of `bifrost-emu ./program`, in
+  scripts too.
 
 ### Fixed
 

@@ -16,17 +16,18 @@ namespace arm64emu {
 
 static const char* const kPackagedTree = "/share/bifrost/setup";
 
-std::string find_rootfs_installer(const std::string& exe_dir) {
+static std::string find_setup_script(const std::string& exe_dir, const std::string& name) {
     // <checkout>/bifrost-emu, or <checkout>/build/<config>/bifrost-emu.
     for (const char* up : {"", "/..", "/../.."}) {
-        const std::string script = exe_dir + up + "/Scripts/Setup/install-rootfs.sh";
+        const std::string script = exe_dir + up + "/Scripts/Setup/" + name;
         if (::access(script.c_str(), R_OK) == 0) return script;
     }
     // An installed package keeps the scripts in <prefix>/share/bifrost/setup.
-    const std::string packaged = exe_dir + "/.." + kPackagedTree + "/Scripts/Setup/install-rootfs.sh";
+    const std::string packaged = exe_dir + "/.." + kPackagedTree + "/Scripts/Setup/" + name;
     if (::access(packaged.c_str(), R_OK) == 0) return packaged;
     return {};
 }
+std::string find_rootfs_installer(const std::string& exe_dir) { return find_setup_script(exe_dir, "install-rootfs.sh"); }
 
 // Runs argv[0] (found on PATH) and returns its exit status, 127 if it cannot start.
 static int run_command(const std::vector<std::string>& args) {
@@ -36,12 +37,12 @@ static int run_command(const std::vector<std::string>& args) {
     fflush(nullptr);
     const pid_t pid = ::fork();
     if (pid < 0) {
-        fprintf(stderr, "bifrost-emu: --setup-rootfs: fork failed: %s\n", strerror(errno));
+        fprintf(stderr, "bifrost-emu: fork failed: %s\n", strerror(errno));
         return 1;
     }
     if (pid == 0) {
         ::execvp(argv[0], argv.data());
-        fprintf(stderr, "bifrost-emu: --setup-rootfs: cannot run %s: %s\n", argv[0], strerror(errno));
+        fprintf(stderr, "bifrost-emu: cannot run %s: %s\n", argv[0], strerror(errno));
         _exit(127);
     }
     int status = 0;
@@ -50,15 +51,26 @@ static int run_command(const std::vector<std::string>& args) {
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 
-int run_rootfs_setup(const std::vector<std::string>& args) {
+static std::string own_executable() {
     char buf[4096];
     const ssize_t n = ::readlink("/proc/self/exe", buf, sizeof(buf) - 1);
-    std::string exe_dir;
-    if (n > 0) {
-        const std::string exe(buf, static_cast<size_t>(n));
-        const size_t slash = exe.rfind('/');
-        if (slash != std::string::npos) exe_dir = exe.substr(0, slash);
+    return n > 0 ? std::string(buf, static_cast<size_t>(n)) : std::string();
+}
+
+int run_binfmt_setup(const std::vector<std::string>& args) {
+    const std::string exe = own_executable();
+    const std::string script = find_setup_script(exe.substr(0, exe.rfind('/')), "binfmt.sh");
+    if (script.empty()) {
+        fprintf(stderr, "bifrost-emu: --binfmt needs Scripts/Setup/binfmt.sh of a checkout or an installed package\n");
+        return 127;
     }
+    return run_command({"bash", script, args.empty() ? "status" : args[0], exe});
+}
+
+int run_rootfs_setup(const std::vector<std::string>& args) {
+    const std::string exe = own_executable();
+    const size_t slash = exe.rfind('/');
+    const std::string exe_dir = slash == std::string::npos ? std::string() : exe.substr(0, slash);
     std::string script = find_rootfs_installer(exe_dir);
     if (script.empty()) {
         fprintf(stderr,

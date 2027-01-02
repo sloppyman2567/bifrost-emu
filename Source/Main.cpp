@@ -33,6 +33,7 @@
 //                   BIFROST_ROOT=PATH). Without it, a rootfs found next to the
 //                   executable or under ~/.local/share/bifrost/rootfs
 //                   supplies libraries only.
+//   --binfmt on|off|status  register with Linux's binfmt_misc, so that ./program starts the emulator, then exit
 //   --setup-rootfs [OPTIONS]  build and install the guest rootfs, then exit; takes
 //                   install-rootfs.sh's options (--system, --prefix DIR, --full,
 //                   --no-fetch, --uninstall). Needs the checkout's Scripts/. With --for PROGRAM
@@ -134,6 +135,7 @@ static void print_start_page() {
            "    --setup-rootfs          install or update the libraries Linux programs need\n"
            "    --setup-rootfs --games  add the libraries Linux games need\n"
            "    --setup-rootfs --for PROGRAM  add the libraries that program is missing\n"
+           "    --binfmt on|off         start ARM64 programs by their name alone, as ./program\n"
            "    --rootfs-list           list the installed Linux libraries\n"
            "    --rootfs-profile NAME   use other Linux libraries for this run, e.g. games\n"
            "    --rootfs-default NAME   always use them\n"
@@ -208,6 +210,7 @@ static void print_help(bool all) {
            "                            --for PROGRAM adds the libraries that program is missing\n"
            "                            --games adds the libraries Linux games need. Android apps\n"
            "                            use neither: Asgard brings its own\n"
+           "    --binfmt on|off|status  let Linux start ARM64 programs with Bifrost by itself, then exit\n"
            "    --rootfs-profile NAME   use the installed rootfs profile NAME for libraries\n"
            "    --rootfs-default NAME   always use that profile, saved in your config, then exit\n"
            "                            (\"default\" goes back to the normal rootfs)\n"
@@ -424,6 +427,7 @@ int main(int argc, char** argv) {
     }
     if (argc >= 2 && std::string(argv[1]) == "--jit-disk-cache-limit") return set_disk_cache_limit(argc == 3 ? argv[2] : "");
     // Not a guest run: hand the remaining arguments to the rootfs installer.
+    if (argc >= 2 && std::string(argv[1]) == "--binfmt") return arm64emu::run_binfmt_setup({argv + 2, argv + argc});
     const bool setup_rootfs = argc >= 2 && std::string(argv[1]) == "--setup-rootfs";
     const std::vector<std::string> setup_args(argv + (setup_rootfs ? 2 : argc), argv + argc);
     const bool setup_for_program = std::find(setup_args.begin(), setup_args.end(), "--for") != setup_args.end();

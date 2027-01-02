@@ -106,6 +106,16 @@ If a program is missing a library, Bifrost tells you which one and shows a comma
 bifrost-emu --setup-rootfs --for ./program-arm64
 ```
 
+To start ARM64 programs without typing `bifrost-emu` each time, let Linux do it (it asks for your password once):
+
+```sh
+bifrost-emu --binfmt on
+./program-arm64
+```
+
+It works in scripts too, and after a restart. `bifrost-emu --binfmt off` turns it off. If QEMU already starts ARM64 programs on your PC,
+Bifrost says so and leaves it alone. It doesn't work inside containers. Android apps don't need it.
+
 For Linux games that need
 [extra libraries](../Development/ROOTFS.md#game-libraries), run `bifrost-emu --setup-rootfs --games` once,
 then `bifrost-emu --rootfs-profile games ./program-arm64` to use them.

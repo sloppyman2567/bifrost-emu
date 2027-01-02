@@ -3853,6 +3853,39 @@ echo "$2" | tr -d , > {limit}; echo "saved"; echo "Note: something overrides thi
                 stop_launcher(launcher)
 
 
+    def test_files_opened_from_the_desktop_are_offered_for_install_and_not_installed_unasked(self):
+        from android_launcher import activate_existing
+        with tempfile.TemporaryDirectory() as folder:
+            one, other, text = Path(folder) / "one game.apk", Path(folder) / "other.xapk", Path(folder) / "notes.txt"
+            for path in (one, other, text): path.touch()
+            window, asked, queued = self.window, [], []
+            with patch.object(window, "show_sheet", lambda title, entries, message="", **_: asked.append((title, entries))), \
+                    patch.object(window, "install_files", queued.append):
+                window.offer_install([str(one)]); window.offer_install([str(one), str(other), str(text)])
+                self.assertEqual([title for title, _ in asked], ["Install one game.apk?", "Install 2 files?"])
+                self.assertEqual(queued, [])
+                asked[1][1][0][1]()
+                self.assertEqual(queued, [[str(one), str(other)]])
+                window.offer_install([str(text)])
+                self.assertEqual(len(asked), 2)
+            # The same through a second `asgard launcher FILE` and the open library's socket.
+            state = self.root / "opened-state"; state.mkdir()
+            env = dict(os.environ, QT_QPA_PLATFORM="offscreen", HOME=str(self.root))
+            command = [sys.executable, str(ROOT / "Scripts/Android/asgard.py"), "--state-root", str(state), "launcher"]
+            with (self.root / "opened.log").open("w") as log:
+                launcher = subprocess.Popen([*command, str(one)], stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+                try:
+                    deadline = time.monotonic() + 20
+                    while not activate_existing(state):
+                        if launcher.poll() is not None or time.monotonic() >= deadline:
+                            self.fail("The library did not start: " + (self.root / "opened.log").read_text()[-2000:])
+                        time.sleep(0.1)
+                    self.assertEqual(subprocess.run([*command, str(other)], env=env, timeout=20).returncode, 0)
+                    self.assertTrue(activate_existing(state, [one] * 100))
+                    self.assertIsNone(launcher.poll())
+                finally:
+                    stop_launcher(launcher)
+
     def test_a_second_launch_reaches_the_library_through_garbage_collections(self):
         """PyQt6 dropped the accepted socket's readyRead slot when a garbage collection freed the socket's wrapper and the
         slot together (they refer only to each other): the request's line never reached the library, and a second

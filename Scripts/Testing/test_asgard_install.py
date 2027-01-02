@@ -53,6 +53,9 @@ class AsgardInstallTests(unittest.TestCase):
         shutil.copy2(INSTALLER, self.checkout / "Scripts/Setup/install-asgard.py")
         helper = INSTALLER.with_name("checkout_build.py")
         shutil.copy2(helper, self.checkout / "Scripts/Setup" / helper.name)
+        for name in ("android_file_type.py", "android_desktop.py", "android_paths.py", "android_settings.py",
+                     "android-package-icon.svg"):                # what makes the desktop files of an install
+            shutil.copy2(REPOSITORY / "Scripts/Android" / name, self.checkout / "Scripts/Android" / name)
         self.prefix = self.work / "prefix"
         self.tree = self.prefix / "share/bifrost/asgard"
         self.microg = self.checkout / "build/microg"
@@ -883,6 +886,16 @@ class AsgardInstallTests(unittest.TestCase):
         self.assertIn("sudo make install-asgard", error)
         self.assertEqual(self.snapshot(), before)  # never reaches the image download below ROOT/build
 
+    def test_android_packages_get_an_icon_and_open_with_this_install(self):
+        self.run_installer()
+        share = self.prefix / "share"
+        entry = (share / "applications/bifrost-android-package.desktop").read_text()
+        self.assertIn(f'{self.prefix / "bin/asgard"} launcher %F', entry)
+        self.assertIn("<svg", (share / "icons/hicolor/scalable/mimetypes/bifrost-android-package.svg").read_text())
+        if shutil.which("update-mime-database"):
+            self.assertIn("application/vnd.android.package-archive:bifrost-android-package", (share / "mime/icons").read_text())
+            self.assertIn("application/x-android-package-bundle:*.xapk", (share / "mime/globs").read_text())
+
     def test_uninstall_removes_the_install_and_refuses_foreign_directories(self):
         self.run_installer()
         entry = self.prefix / "data/applications/bifrost-app-links.desktop"      # what android_links.register writes
@@ -895,6 +908,7 @@ class AsgardInstallTests(unittest.TestCase):
         entry.write_text(f"[Desktop Entry]\nExec=python3 {self.tree}/Scripts/Android/asgard.py open-link %u\n")
         self.run_installer("--uninstall", env=environment)
         self.assertFalse(entry.exists())
+        self.assertEqual([p for p in (self.prefix / "share").rglob("*android-package*") if p.is_file()], [])
         self.assertFalse(self.tree.exists())
         self.assertFalse((self.prefix / "bin/asgard").exists())
         foreign = self.prefix / "share/bifrost/asgard"

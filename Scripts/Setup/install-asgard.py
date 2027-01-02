@@ -617,12 +617,21 @@ def install(prefix, verify, dry_run, build=True, offline=False):
         compileall.compile_dir(tree / "Scripts/Android", quiet=2)
         compileall.compile_dir(tree / "Tools/Android", quiet=2)
     wrapper = write_wrapper(prefix)
+    file_type().register(prefix / "share", wrapper)
     print(f"Asgard installed in {tree}\nCommand: {wrapper}\n"
           "bifrost-emu app.apk finds it automatically (see Docs/Players/ANDROID_APK.md).")
     if not qt_widgets():
         print("note: the desktop launcher (asgard launcher) needs PySide6 or PyQt6, neither of which is installed for this\n"
               "  Python: Scripts/Setup/install-deps.sh installs PyQt6, or pip install PySide6.\n"
               "  Everything else, including bifrost-emu app.apk, works without it.")
+
+
+def file_type():
+    """Scripts/Android/android_file_type.py: Android packages' icon and what opens them."""
+    scripts = str(ROOT / "Scripts/Android")
+    if scripts not in sys.path: sys.path.insert(0, scripts)
+    import android_file_type
+    return android_file_type
 
 
 def remove_link_entry(tree):
@@ -646,6 +655,7 @@ def uninstall(prefix):
         remove(tree)
         print(f"removed {tree}")
         remove_link_entry(tree)
+        file_type().remove(prefix / "share")
     else:
         print(f"nothing to remove at {tree}")
         # make uses /usr/local unless PREFIX is set, and under sudo HOME may be root's: look in the usual places.

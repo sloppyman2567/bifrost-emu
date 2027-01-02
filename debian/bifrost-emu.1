@@ -18,6 +18,10 @@ Install the pinned guest glibc 2.44 and musl runtime (about 4 MB download), then
 \fB\-\-games\fR adds the libraries Linux games need as profile "games". Android apps use neither: Asgard brings its own.
 \fB\-\-for\fR adds the libraries that PROGRAM is missing.
 .TP
+.B \-\-binfmt [on | off | status]
+Let Linux start ARM64 programs with bifrost-emu by itself (binfmt_misc), so that \fI./program\fR is enough, then exit. Needs root, and asks for
+it. Another emulator's entry is left alone.
+.TP
 .BI \-\-rootfs " PATH"
 Use PATH as the guest's root: libraries come from it and guest paths are confined to it.
 .TP

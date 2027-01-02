@@ -1328,6 +1328,7 @@ def main():
     launcher.add_argument("--fullscreen", action="store_true",
                           help="open full screen, also in the desktop layout (the gamepad layout and Steam's Game Mode "
                                "open full screen anyway)")
+    launcher.add_argument("files", nargs="*", metavar="FILE", help="packages the library offers to install")
     commands.add_parser("refresh-icons", help="read the adaptive icons of apps installed before they were supported")
     desktop = commands.add_parser("desktop", help="make menu entries for the installed apps, or remove them")
     desktop.add_argument("--remove", action="store_true", help="remove every entry this state root made")
@@ -1367,7 +1368,7 @@ def main():
             args.packages = [resolve_package(args.state_root, name, fuzzy) for name in args.packages]
         if args.command == "launcher":
             from android_launcher import show
-            return show(args.state_root.resolve(), args.fullscreen, emu=args.emu)
+            return show(args.state_root.resolve(), args.fullscreen, emu=args.emu, files=args.files)
         if args.command == "steam-target":
             from android_steam import instructions, prepare_target
             app = None
