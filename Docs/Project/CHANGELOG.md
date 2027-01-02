@@ -8,30 +8,52 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
-## [2.9.0] — Faster starts, less disk space and smoother loading (2027-01-01)
+## [2.9.0] — Much faster starts after an update, gigabytes of disk space back, and faster code (2027-01-01)
 
-- **The first start after an update no longer waits for the game's files.** Asgard used to link every file of a game again, one by one. On a copy
-  of a game with 172,000 files, that start took 14.3 seconds to prepare, and now takes 0.6. Umamusume has as many files, and more.
-- **A starting app shows its icon** instead of a black window, until it draws its first picture. On Wayland the window also appears sooner.
-- **Apps take less disk space.** Asgard kept several copies of the same files; on one PC with many games that added up to 58 GB. Two games we
-  measured went from 2.9 GB to 1.5 GB. Each app is cleaned up when you start it, and your saves stay.
-- **Shorter freezes when a game loads new code.** If your PC's memory was in pieces, a game could stand still while Linux made room. In a test
-  program the longest wait went from 13 to 336 ms down to under 1 ms in four of five runs, and 27 ms in the fifth.
-- **Games that run at 30 FPS look more even.** Their frames now go out at a steady pace. Replaying a recording of Umamusume's lobby, 78% of
-  the frames came within 1 ms of an even pace, up from 58%.
-- **A faster CPU core, FrostJIT 1.5.8.** Measured with test programs, not games: counters that several threads share take a third less time, and
-  two thirds less when four threads want the same one. Small loops with decimal numbers are up to 22% faster, and asking for memory
-  is 5% faster. The records Bifrost keeps of translated code take a quarter less memory.
-- **OpenGL ES and Vulkan fixes.** We now run thousands of random graphics calls through Bifrost and compare them with the graphics driver. That
-  found wrong colours, answers and buffer contents that games could run into. Filling graphics buffers is also much faster.
-- **Highlighting text or dragging the cursor in a text field no longer closes the app.**
-- **The mouse wheel scrolls in apps.** In games it still zooms. Ctrl does the other one, Shift goes sideways, and **Mouse wheel** in an app's
-  settings changes it.
+### Starting games
+
+- **The first start after an update is up to 30 times quicker to prepare.** Asgard used to link every file of a game again, one by one.
+  Umamusume, with its hundreds of thousands of files, took 16.3 seconds to get ready. Now it takes 0.54. Honkai: Star Rail, Subway Surfers
+  and Smash Hit now take about as long. Smaller games used to need 7 to 10 seconds.
+- **A starting app shows its icon** instead of a black window, until it draws its first picture. Umamusume's window was black for over 5
+  seconds. On Wayland the window also appears sooner.
+- **Android's media services start in a third less time** and stop at once instead of after two seconds.
+
+### Disk space and memory
+
+- **Gigabytes of disk space come back.** Asgard kept several copies of the same files. On one PC with many games that was 58 GB.
+  Android's own files there went from 12 to 3.4 GB, and two games we measured from 2.9 to 1.5 GB. Each app is cleaned up when you start it,
+  and your saves stay.
+- **Translated code takes less memory.** The records Bifrost keeps of it are a quarter smaller, and so is code that comes back from the disk
+  cache. That should help most in big apps with many processes, such as Firefox.
+
+### Smoother and faster
+
+- **Shorter freezes when a game loads new code.** If your PC's memory was in pieces, a game could stand still while Linux made room; in
+  Umamusume we saw 164 ms in one frame. In a test program the longest wait went from as much as 336 ms to under 1 ms in four of five runs,
+  and 27 ms in the fifth.
+- **Games that run at 30 FPS look more even.** Replaying a recording of Umamusume's lobby, 78% of the frames came within 1 ms of an even
+  pace, up from 58%.
+- **A faster CPU core, FrostJIT 1.5.8.** New code is translated about a fifth faster. When four threads want the same counter, as in Unity's
+  job queue, they get through three times as fast, and one thread alone takes a third less time. Small loops with decimal numbers are up to
+  22% faster, and asking for memory is 5% faster. These figures come from test programs.
+
+### New
+
+- **The mouse wheel scrolls in apps.** In games it still zooms. Ctrl does the other one, Shift goes sideways, and **Mouse wheel** in an
+  app's settings changes it.
 - **F10 shows or hides the performance figures** during a game. The frame rate there now follows a change within half a second.
+- **Profiles can begin with the start of an app,** with `asgard start --profile APP`. They also say what a slow frame was waiting for.
+
+### Fixed
+
+- **OpenGL ES and Vulkan answer as your graphics driver does.** We now run thousands of random graphics calls through Bifrost and compare.
+  2.8.2 got something wrong in all 40 of our OpenGL ES test runs, such as colours, answers and the contents of buffers. Now all 40 match.
+- **Highlighting text or dragging the cursor in a text field no longer closes the app.**
 - **A game no longer turns blue after a key press.** Android tinted the whole picture to show where the keyboard was.
-- **Profiles can begin with the start of an app**, with `asgard start --profile APP`. They also say what a slow frame was waiting for.
-- **Linux programs:** what `/proc` says about threads and debuggers matches Linux, and a program's memory can only run as code where it holds
-  code. A rare crash when old translated code was thrown away is fixed.
+- **Linux programs** see threads and debuggers in `/proc` as Linux shows them, and a program's memory can only run as code where it holds
+  code.
+- **A rare crash** when old translated code was thrown away is gone.
 
 Thank you to **frostlinuxdev** for the text field and `/proc` fixes, the safer memory, and the scrolling that the mouse wheel builds on.
 
