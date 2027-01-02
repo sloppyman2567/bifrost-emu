@@ -764,6 +764,8 @@ def launch_session(package, app, metadata, emu, no_jit, window_plugin, frames,
     if relative not in metadata["files"]:
         raise ValueError("NativeActivity has no packaged ARM64 entry library")
     code, root = verify_installed(package, app, metadata, session.check)
+    from android_managed import link_shared_storage
+    link_shared_storage(root)
     command = [str(emu), *emu_args]
     if no_jit:
         command += ["--no-jit"]

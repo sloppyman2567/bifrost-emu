@@ -447,6 +447,24 @@ class MediaRootTests(unittest.TestCase):
         self.assertFalse(dead.exists())
 
 
+class SharedStorageNamesTests(unittest.TestCase):
+    def test_a_root_gets_androids_other_names_and_keeps_what_the_app_made(self):
+        from android_managed import link_shared_storage
+        with tempfile.TemporaryDirectory() as folder:
+            new, own, outside = (Path(folder) / name for name in ("new", "own", "outside"))
+            for root in (new, own): (root / "storage/emulated/0").mkdir(parents=True)
+            outside.mkdir()
+            for _ in range(2): link_shared_storage(new)
+            self.assertEqual([os.readlink(new / name) for name in ("sdcard", "mnt/sdcard", "storage/self/primary")],
+                             ["/storage/self/primary", "/storage/self/primary", "/storage/emulated/0"])
+            (own / "storage/self").symlink_to(outside)         # the app's: nothing is made where it leads
+            (own / "sdcard").mkdir()
+            link_shared_storage(own)
+            self.assertEqual(list(outside.iterdir()), [])
+            self.assertFalse((own / "sdcard").is_symlink())
+            self.assertTrue((own / "mnt/sdcard").is_symlink())
+
+
 class ClockStyleTests(unittest.TestCase):
     """The library's times follow the user's clock: the desktop's own setting, then the locale."""
     MORNING, NOON, EVENING = (time.struct_time((2026, 11, 4, hour, 5, 0, 2, 308, 0)) for hour in (0, 12, 16))

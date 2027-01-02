@@ -226,7 +226,8 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   window takes its own popups with it. `SurfaceHolder.lockCanvas` works only between `FrameworkSurfaces.letDraw(view, true)` and `false`.
 - `Scripts/Android/android_stress.py` runs random steps of an app's screens and windows (`Tests/Stress/Android`) and compares them with its
   `Model` of these rules. Run it with other seeds (`--seed N --seeds 40`) after a change to Activities, windows, surfaces or input, and
-  add a step there for a new kind of bug before starting a game for it. Known and left out: an Activity to reuse is looked for a
+  add a step there for a new kind of bug before starting a game for it. `--files` does the same for what an app saves (after a change to the VFS,
+  MediaStore or the app's folders): its `Tree` and `Files` parts run at once from threads and share no state. Known and left out: an Activity to reuse is looked for a
   moment after `startActivity` returns, so one that finishes in the same tick is not reused as on Android.
 - `SDL_VIDEODRIVER=offscreen` runs a managed app without a window on the desktop (`UnseenSurfaceBackend`, `UnseenPixels`): layers are accepted
   and not shown. GPU windows still need a display server for EGL. It proves nothing about what a compositor shows.
@@ -273,6 +274,8 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
   pickers follow the same 5 s. Anything else
   stays `START_INTENT_NOT_RESOLVED`; keep apps' fallbacks working. Another app's
   package in the Intent is never mapped to the browser.
+- Shared storage has Android's other names, `/sdcard`, `/mnt/sdcard` and `/storage/self/primary` (`android_managed.link_shared_storage`, at every
+  launch). They are absolute links as on a phone, so host code must not follow links in an app's root.
 - Compiled shaders: `android_settings.apply_to_launch` sets `MESA_SHADER_CACHE_DIR` and `__GL_SHADER_DISK_CACHE_PATH` to `shaders` in the app's folder (OpenGL and Vulkan, Mesa's
   1 GB limit each), unless the user set one. Uninstalling removes it, clearing an app's data keeps it. Not run on NVIDIA's driver: its variable is from the README of 580.95.05,
   which names it for OpenGL only.

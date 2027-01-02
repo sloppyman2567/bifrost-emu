@@ -245,7 +245,12 @@ right one, no result lost. The rules are in `Model.java` and come from Android 1
 python3 Scripts/Android/android_stress.py                          # 8 sequences of 50 steps
 python3 Scripts/Android/android_stress.py --seed 1000 --seeds 40   # other ones, to look for new bugs
 python3 Scripts/Android/android_stress.py --seed 1234 --seeds 1 --show   # one, in a window you can watch
+python3 Scripts/Android/android_stress.py --files --seed 1000 --seeds 10 --steps 300   # what the app saves
 ```
+
+With `--files` the app saves instead of showing screens, often in six threads at once: files, folders and links in four of its folders, files
+that stay open while they are renamed or deleted, mappings, a database, and downloads, which also have to arrive on the PC. It writes paths in
+every way that means the same place, such as `/sdcard` or `/data/data`. `Tree.java` holds the rules of Linux for it, `Files.java` the rest.
 
 It runs without a window on your desktop, and cuts a failure down to the steps it needs. It needs what `make android-provision` installs, a display
 server for the graphics card, and about 1.5 GB of disk space while it runs. It doesn't look at the picture itself, and leaves out the keyboard, video and sound.

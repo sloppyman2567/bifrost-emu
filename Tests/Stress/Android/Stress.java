@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit;
  * Random but repeatable steps with screens, dialogs, popups, results, window turns, a hidden task, taps, the Back key and a
  * service. After each step the app has to reach what Model says Android shows. A step's choices depend on the seed and its
  * number only, so that a run can leave steps out. The plan has one line for each run: SEED STEPS [SKIPPED,...]. A first line
- * "until a failure" ends it there.
+ * "until a failure" ends it there. Before all that, a line "files" asks for steps with what the app saves (Files).
  */
 final class Stress implements Runnable {
     private static final long PATIENCE_MS = 6000, STUCK_MS = 20000;
@@ -47,12 +47,16 @@ final class Stress implements Runnable {
     Stress(Context app, String plan) { this.app = app; this.plan = plan; }
 
     @Override public void run() {
+        boolean files = plan.startsWith("files\n");
+        String plan = files ? this.plan.substring(6) : this.plan;
         boolean untilFailure = plan.startsWith("until");
         for (String line : plan.substring(untilFailure ? plan.indexOf('\n') : 0).trim().split("\n")) {
             String[] part = line.trim().split(" ");
             TreeSet<Integer> skipped = new TreeSet<>();
             if (part.length > 2) for (String each : part[2].split(",")) skipped.add(Integer.parseInt(each));
-            if (!sequence(Long.parseLong(part[0]), Integer.parseInt(part[1]), skipped) && untilFailure) break;
+            long seed = Long.parseLong(part[0]);
+            int steps = Integer.parseInt(part[1]);
+            if (!(files ? files(seed, steps, skipped) : sequence(seed, steps, skipped)) && untilFailure) break;
         }
         say("done");
         main.post(() -> Screen.live.get(0).finish());
@@ -79,8 +83,7 @@ final class Stress implements Runnable {
         List<String> done = new ArrayList<>();
         for (int step = 0; step < steps; step++) {
             if (skipped.contains(step)) continue;
-            random = new Random(seed * 1000003 + step * 7919L);
-            for (int i = 0; i < 4; i++) random.nextInt();
+            random = random(seed, step);
             events.clear();
             String text = step();
             if (text == null) continue;
@@ -110,6 +113,33 @@ final class Stress implements Runnable {
         }
         say("end " + seed);
         return true;
+    }
+
+    private static Random random(long seed, int step) {
+        Random random = new Random(seed * 1000003 + step * 7919L);
+        for (int i = 0; i < 4; i++) random.nextInt();
+        return random;
+    }
+
+    private boolean files(long seed, int steps, TreeSet<Integer> skipped) {
+        say("begin " + seed);
+        List<String> done = new ArrayList<>();
+        Files files = null;
+        try {
+            files = new Files(app);
+            for (int step = 0; step < steps; step++) {
+                if (skipped.contains(step)) continue;
+                done.add(step + " failed");
+                String text = files.step(random(seed, step));
+                done.remove(done.size() - 1);
+                if (text != null) done.add(step + " " + text);
+            }
+            say(files.end() + "end " + seed);
+            return true;
+        } catch (Exception error) {
+            say("FAILED " + seed + "\n" + String.join("\n", done) + "\n" + (error.getMessage() != null ? error.getMessage() : error.toString()));
+            return false;
+        } finally { if (files != null) files.close(); }
     }
 
     /** After a failure: takes over what the app counted, so that only windows and screens that are left over still matter. */

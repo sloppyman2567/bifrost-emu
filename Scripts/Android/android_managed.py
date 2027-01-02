@@ -1020,6 +1020,21 @@ def prune_runtime_images(state, keep):
 SYSTEM_PACKAGES = ("com.google.android.gms", "com.android.vending", "com.android.webview")
 
 
+# Android's other names of the shared storage (rootdir/Android.mk and init.rc; vold binds /mnt/user/0 to /storage/self).
+SHARED_STORAGE_LINKS = {"storage/self/primary": "/storage/emulated/0", "sdcard": "/storage/self/primary",
+                        "mnt/sdcard": "/storage/self/primary"}
+
+
+def link_shared_storage(root):
+    """Add the names a root lacks. The app owns `storage`: what it has put there itself stays, and no link of it is followed."""
+    for name, target in SHARED_STORAGE_LINKS.items():
+        link = root / name
+        if link.is_symlink() or link.exists(): continue
+        if link.parent.is_symlink() or link.parent.exists() and not link.parent.is_dir(): continue
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(target)
+
+
 def ensure_app_data(root, package):
     # installd creates CE/DE app data at every start; ContextImpl only creates
     # subdirectories and fails with ENOENT when the package directory is gone.
@@ -1598,6 +1613,7 @@ def prepare_root(app, metadata, code, installed_root, framework, art, adapters, 
             if backup.exists(): remove_runtime(backup)
             android_framework.protect_shared_libraries(root)
             for package in (metadata["package"], *SYSTEM_PACKAGES): ensure_app_data(root, package)
+            link_shared_storage(root)
             return root, environment
     backup = managed / "previous-rootfs"
     if backup.exists() and not root.exists(): backup.rename(root)
@@ -1645,6 +1661,7 @@ def prepare_root(app, metadata, code, installed_root, framework, art, adapters, 
         if not (fresh / "data/data").is_symlink(): (fresh / "data/data").symlink_to("user/0")
         (fresh / "data/dalvik-cache/arm64").mkdir(parents=True, exist_ok=True)
         (fresh / "storage/emulated/0").mkdir(parents=True, exist_ok=True)
+        link_shared_storage(fresh)
         retained_dexopt = retain_dexopt(managed, root, fresh, identity, metadata, code, environment)
         import android_art
         # Only these are checked before reuse; the guest's data (`storage`, `data/user`) is never hashed.
