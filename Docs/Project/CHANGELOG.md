@@ -8,7 +8,7 @@ with pre-release version labels (`-alpha.N`, `-beta.N`, `-rc.N`).
 
 Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGELOG-2.0.0-alpha.2.md), [2.0.0-alpha.1](../archive/CHANGELOG-2.0.0-alpha.1.md) and [1.x and earlier](../archive/CHANGELOG-1.x.md).
 
-## [2.9.0] — Much faster starts after an update, gigabytes of disk space back, and faster code (2027-01-01)
+## [2.9.0] — Much faster starts after an update, gigabytes of disk space back, and faster code (2027-01-02)
 
 Thank you again to **frostlinuxdev**, who makes the Nadare launcher. These are their work:
 
