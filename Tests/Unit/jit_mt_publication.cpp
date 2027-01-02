@@ -26,8 +26,8 @@ struct PublishedCode {
     explicit PublishedCode(FrostJIT* j) : jit(j), ranges(j->published_code()) {
         std::unordered_map<size_t, bool> targets;
         for (size_t i = 0; i < j->mt_edges_.size(); ++i)
-            if (const MtEdge* edge = j->mt_edges_[i].get(); edge && edge->target.site)
-                for (size_t k = 0; k < 4; ++k) targets[size_t(edge->target.site - j->code_buf()) + k] = true;
+            if (const MtEdge* edge = j->mt_edges_[i].get(); edge && edge->target.site())
+                for (size_t k = 0; k < 4; ++k) targets[size_t(edge->target.site() - j->code_buf()) + k] = true;
         for (const auto& r : ranges)
             for (size_t k = 0; k < r.second; ++k) may_change.push_back(targets.count(r.first + k) != 0);
         for (const auto& r : ranges) bytes.insert(bytes.end(), j->code_buf() + r.first, j->code_buf() + r.first + r.second);
@@ -582,32 +582,75 @@ static bool check_forward_chains() {
     std::puts("jit_mt_publication: forward edges chain without a poll PASS");
     return true;
 }
-// A new publication can grow a shard while the recycler has dropped the lock. The next slice
-// must restart that shard, skipping entries already moved or published in the new bank.
+// Publications and retirements land while the recycler has dropped the lock. The next slice must go on where the last one ended
+// and miss no entry that was there all along, whatever moved in the slots.
 static bool check_compaction_walk() {
-    Sharded<std::unordered_map<uint64_t, unsigned>> entries;
-    for (unsigned i = 0; i < 32; ++i) entries[i * 4] = 0;
-    for (unsigned page = 1; page < 256; ++page)
-        for (unsigned i = 0; i < page % 13; ++i) entries[page * 4096 + i * 4] = 0;
+    Sharded<PackedMap<unsigned>> entries;
+    for (unsigned page = 0; page < 256; ++page)
+        for (unsigned i = 0; i < (page ? page % 13 : 32); ++i) entries[page * 4096 + i * 4] = 0;
     for (size_t shard = 0; shard < entries.shard_count; ++shard) {
-        size_t bucket = 0, count = 0;
-        auto visit = [](unsigned& value) { if (!value) value = 1; };
+        size_t at = 0;
+        auto visit = [](auto& kv) { if (!kv.second) kv.second = 1; };
         if (!shard) {
-            if (!entries.visit_buckets(shard, bucket, count, 7, visit)) return false;
-            const size_t before = count;
+            unsigned* const kept = &entries[31 * 4];
+            if (!entries.shard(0).visit_from(at, 7, visit) || at != 7) return false;
+            const size_t before = entries.bytes();
             for (unsigned i = 32; i < 1024; ++i) entries[i * 4] = 2;
             entries.erase(0);
             entries[4] = 2;
-            if (!entries.visit_buckets(shard, bucket, count, 7, visit) || count <= before || bucket != 7) return false;
+            if (entries.bytes() <= before || &entries[31 * 4] != kept) return false;
         }
-        while (entries.visit_buckets(shard, bucket, count, 7, visit)) {}
+        while (entries.shard(shard).visit_from(at, 7, visit)) {}
     }
     for (auto& kv : entries) {
         const bool fresh = kv.first == 4 || (kv.first >= 32 * 4 && kv.first < 4096);
         if (kv.second != (fresh ? 2u : 1u)) return false;
     }
     if (entries.count(0)) return false;
-    std::puts("jit_mt_publication: compaction across a shard rehash PASS");
+    std::puts("jit_mt_publication: compaction across a growing shard PASS");
+    return true;
+}
+// The packed tables against std::unordered_map: the same random additions, replacements, erasures and lookups, with keys that collide,
+// entries that own memory, and the walk over what is there.
+static bool check_packed_map() {
+    PackedMap<std::shared_ptr<uint64_t>> packed;
+    std::unordered_map<uint64_t, std::shared_ptr<uint64_t>> known;
+    std::unordered_map<uint64_t, const void*> places;
+    uint64_t state = 1;
+    auto random = [&] { state ^= state << 13; state ^= state >> 7; return state ^= state << 17; };
+    const auto nothing = packed.find(4);
+    for (unsigned step = 0; step < 400000; ++step) {
+        const uint64_t range = step / 50000 % 2 ? 300 : 20000, key = random() % range * 4;
+        switch (random() % 4) {
+            case 0: case 1: {
+                const auto value = std::make_shared<uint64_t>(step);
+                const void* place = &packed.insert_or_assign(key, value);
+                if (known.count(key) && places[key] != place) return false;  // an entry keeps its address
+                places[key] = place;
+                known[key] = value;
+                break;
+            }
+            case 2: if (packed.erase(key) != known.erase(key)) return false; break;
+            default: {
+                const auto it = packed.find(key);
+                const auto expected = known.find(key);
+                if ((it == packed.end()) != (expected == known.end())) return false;
+                if (expected != known.end() && (it->first != key || it->second != expected->second || &it->second != places[key])) return false;
+            }
+        }
+        if (packed.size() != known.size()) return false;
+        if (step % 50000 == 49999) {
+            size_t seen = 0;
+            for (const auto& kv : packed) { const auto it = known.find(kv.first); if (it == known.end() || it->second != kv.second) return false; ++seen; }
+            if (seen != known.size()) return false;
+        }
+    }
+    if (nothing != packed.end()) return false;  // "not there" stays that as the table grows
+    std::weak_ptr<uint64_t> last = known.begin()->second;
+    known.clear();
+    PackedMap<std::shared_ptr<uint64_t>>().swap(packed);
+    if (!last.expired() || packed.size() || packed.count(4)) return false;
+    std::puts("jit_mt_publication: packed map PASS");
     return true;
 }
 // Pause a reader after it samples the head. The writer can then reuse the oldest
@@ -800,7 +843,7 @@ int main(int argc, char** argv) {
         !check_vector_diamond(false) || !check_vector_diamond(true) ||
         !check_signal_return(false) || !check_signal_return(true) || !check_ibl_revocation() || !check_return_ring() || !check_selfloops(0x30000) || !check_selfloops(0x7360000000ULL) ||
         !check_entry_order_loops(false) || !check_entry_order_loops(true) || !check_forward_chains() ||
-        !check_incoming_edges() || !check_retirement_ring() || !check_compaction_walk()) {
+        !check_incoming_edges() || !check_retirement_ring() || !check_compaction_walk() || !check_packed_map()) {
         std::fputs("jit_mt_publication: FAILED after the checks that passed above\n", stderr);
         return 1;
     }

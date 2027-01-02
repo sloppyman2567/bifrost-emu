@@ -110,10 +110,7 @@ void FrostJIT::record_verification_stores(const IRBlock& ir_block, uint64_t star
                         if (!has_call_like) entry.has_unresolved_store = true;
                         continue;
                     }
-                    if (!entry.store_infos) {
-                        entry.store_infos = std::make_shared<std::vector<BlockEntry::StoreInfo>>();
-                    }
-                    entry.store_infos->push_back(si);
+                    entry.make_extras().store_infos.push_back(si);
                 } else {
                     // Base could not be traced to an ARM reg at all (e.g. the
                     // address is loaded from memory). Invisible to the
@@ -163,10 +160,7 @@ void FrostJIT::record_verification_stores(const IRBlock& ir_block, uint64_t star
                             si.use_absolute = true;
                             si.absolute_addr = arm_reg_val[b] + static_cast<uint64_t>(si.offset);
                         }
-                        if (!entry.store_infos) {
-                            entry.store_infos = std::make_shared<std::vector<BlockEntry::StoreInfo>>();
-                        }
-                        entry.store_infos->push_back(si);
+                        entry.make_extras().store_infos.push_back(si);
                     }
                 }
             } else if (inst.op == IROp::STORE_REG) {

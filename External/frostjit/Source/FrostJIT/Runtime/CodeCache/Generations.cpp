@@ -254,7 +254,9 @@ void FrostJIT::release_resources() {
     clear(direct_call_sites_);
     mt_targets_.clear();
     clear(mt_edges_);
-    mt_edge_slab_.reset();
+    mt_edge_source_.reset();
+    mt_word_source_.reset();
+    mt_slab_pages_.release();
     previous_tables_.reset();  // teardown may have stopped an in-flight bank migration
     clear(code_words_);
     clear(carry_info_);

@@ -287,7 +287,7 @@ BlockEntry FrostJIT::make_block_entry(const BlockBuild& b) {
     // Local input analysis is used only to limit verification comparisons;
     // cross-block exits always preserve NZCV for transitive consumers.
     entry.reads_pstate_before_set = flags_loop_carried_;
-    entry.inlined_ranges_ = std::move(inlined_ranges_);
+    if (!inlined_ranges_.empty()) entry.make_extras().inlined_ranges = std::move(inlined_ranges_);
     inlined_ranges_.clear();
     if (!flag_deps_scratch_.empty() && flag_deps_scratch_.size() <= UINT16_MAX &&
         flag_dep_table_.size() < UINT32_MAX - flag_deps_scratch_.size()) {

@@ -142,7 +142,8 @@ bool FrostJIT::lease_code_chunk(size_t& start, size_t previous_end, bool* waitin
 bool FrostJIT::take_code_lease() {
     // Even a failed lease seals the previous chunk. Keep independently
     // recycled leases on separate slabs; already-issued edges retain theirs.
-    mt_edge_slab_.reset();
+    mt_edge_source_.reset();
+    mt_word_source_.reset();
     size_t start = 0;
     if (!core_->lease_code_chunk(start, code_lease_end_, &lease_waiting_)) {
         // Even a failed request sealed the previous chunk. A smaller subsequent block
@@ -321,8 +322,6 @@ bool FrostJIT::compile_entry_parallel(ExecutionContext& emu, uint64_t pc, BlockE
 // What a publication needs that can be found or made before the table is locked.
 void FrostJIT::prepare_publication(uint64_t pc) {
     staged_self_ = &core_->edge_target(pc);
-    staged_nodes_.emplace(pc, staged_entry_);
-    staged_node_ = staged_nodes_.extract(pc);
 }
 
 // Moves what `compiler` created for pc into the tables and publishes it; `out` is the caller's copy of the entry. Offsets into
@@ -333,7 +332,7 @@ void FrostJIT::adopt_staged(FrostJIT& compiler, uint64_t pc, BlockEntry& out) {
     const uint32_t words = word_count ? static_cast<uint32_t>(code_words_.append_run(&compiler.code_words_[0], word_count)) : 0;
     const uint32_t deps = static_cast<uint32_t>(flag_dep_table_.size());
     const uint32_t passes = static_cast<uint32_t>(reg_pass_.size()), stubs = static_cast<uint32_t>(reg_stubs_.size());
-    for (BlockEntry* entry : {&compiler.staged_node_.mapped(), &out}) {
+    for (BlockEntry* entry : {&compiler.staged_entry_, &out}) {
         entry->side_bank = side_bank_;
         entry->code_words_off += words;
         entry->flag_deps_off += deps;
@@ -352,9 +351,9 @@ void FrostJIT::adopt_staged(FrostJIT& compiler, uint64_t pc, BlockEntry& out) {
     for (auto& edge : compiler.mt_edges_) mt_edges_.push_back(std::move(edge));
     compiler.mt_edges_.clear();
     compiler.staged_ = false;
-    note_published(pc, compiler.staged_node_.mapped());
-    if (recycles_code_) note_chunk_publication(pc, compiler.staged_node_.mapped(), compiler);
-    const BlockEntry& entry = blocks_.insert_node(std::move(compiler.staged_node_));
+    note_published(pc, compiler.staged_entry_);
+    if (recycles_code_) note_chunk_publication(pc, compiler.staged_entry_, compiler);
+    const BlockEntry& entry = blocks_.insert_or_assign(pc, compiler.staged_entry_);
     if (!compiler.staged_linked_) return;
     blocks_translated++;
     link_mt_block(pc, *compiler.staged_self_, entry);
@@ -365,7 +364,6 @@ void FrostJIT::discard_staged() {
     staged_ = staged_linked_ = false;
     staged_start_ = code_buf_used_;
     staged_entry_ = BlockEntry{};
-    staged_node_ = {};
     mt_edges_.clear();
     code_words_.clear();
     flag_dep_table_.clear();

@@ -17,8 +17,8 @@ static void check_target_slots() {
         for (uint64_t pc = 0; pc < (page % 8 ? 128 : 1024); pc += 4) map.at(0x7200000000 + page * 4096 + pc);
     size_t steps = 0;
     for (const auto& shard : map.shards_)
-        for (size_t i = 0; i < shard.slots_count(); ++i)
-            if (shard.slots[i].value) steps += ((i - shard.home(shard.slots[i].key)) & shard.mask) + 1;
+        for (size_t i = 0; i < shard.map.slot_count(); ++i)
+            if (const auto& slot = shard.map.slots_[i]; slot.entry) steps += ((i - slot.hash) & shard.map.mask_) + 1;
     std::printf("jit_cache_compaction: %.1f slots a lookup\n", double(steps) / map.size());
     assert(steps < 3 * map.size());
 }
@@ -103,26 +103,28 @@ int main() {
 
     // Run the real path twice. Only drained edge cells can go away, and a surviving cell's raw
     // address must not change even if its owning slot moved into a hole in an earlier slice.
-    j.mt_edge_slab_.reset();
-    const size_t initial_slabs = j.mt_edge_slabs_.load();
+    j.mt_edge_source_.reset();
+    j.mt_word_source_.reset();
+    const size_t initial_slabs = j.mt_slab_pages_.out();
     // Keep the last word in a full slab, not the lone word in the final slab.
     // Its siblings must release their individual records without moving this word.
-    constexpr size_t survivor = 8191;
-    for (size_t i = 0; i < 8193; ++i) {
-        auto edge = std::make_unique<MtEdge>();
+    constexpr size_t words = MtCell::Words::kRecords, edges = 16 * words + 1, survivor = edges - 2;
+    for (size_t i = 0; i < edges; ++i) {
+        MtEdgePtr edge(j.mt_edge_source_.make(j.mt_slab_pages_));
         j.edge_word(*edge);
-        if (i % MtEdgeSlab::kSize)
-            assert(edge->target.word.get() == j.mt_edges_[i - 1]->target.word.get() + 1);
+        if (i % words) assert(edge->target.word() == j.mt_edges_[i - 1]->target.word() + 1);
         edge->reclaimed = i != survivor;
         j.mt_edges_.push_back(std::move(edge));
     }
     auto* live = j.mt_edges_[survivor].get();
     live->target.cold = 123;
     live->target.store(456);
-    auto* word = live->target.word.get();
-    j.mt_edge_slab_.reset();  // as on lease change: only edge owners retain their slabs
-    assert(live->target.word.use_count() == MtEdgeSlab::kSize);
-    assert(j.mt_edge_slabs_.load() == initial_slabs + 8192 / MtEdgeSlab::kSize + 1);
+    auto* word = live->target.word();
+    j.mt_edge_source_.reset();  // as on lease change: only the edges retain their slabs
+    j.mt_word_source_.reset();
+    const auto& held = MtCell::Words::of(word)->held;
+    assert(held == words);
+    assert(j.mt_slab_pages_.out() == initial_slabs + 17 + (edges + MtEdges::kRecords - 1) / MtEdges::kRecords);
     j.has_reclaimed_edges_ = true;
     for (unsigned round = 1; round <= 2; ++round) {
         while (!j.side_tables_due_locked()) j.code_words_.push_back(0);
@@ -136,9 +138,9 @@ int main() {
         assert(j.reg_pass_.size() == 2 && j.reg_stubs_.size() == 2);
         assert(j.mt_edges_.size() == 1 && j.mt_edges_[0].get() == live);
         assert(j.mt_edges_.capacity() == j.mt_edges_.kMaxRun);
-        assert(j.mt_edge_slabs_.load() == initial_slabs + 1);
-        assert(live->target.word.use_count() == 1);
-        assert(live->target.word.get() == word && word->load() == 456);
+        assert(j.mt_slab_pages_.out() == initial_slabs + 2);  // its own and its word's
+        assert(held == 1);
+        assert(live->target.word() == word && word->load() == 456);
         assert(live->target.load() == 456);
         live->target.store(0);
         assert(live->target.load() == 0 && word->load() == 123);
@@ -147,6 +149,6 @@ int main() {
         check(next, 64);
     }
     j.mt_edges_.clear();
-    assert(j.mt_edge_slabs_.load() == initial_slabs);
+    assert(j.mt_slab_pages_.out() == initial_slabs);
     std::puts("jit_cache_compaction: generation change, staged publication, invalidation and edge ownership PASS");
 }

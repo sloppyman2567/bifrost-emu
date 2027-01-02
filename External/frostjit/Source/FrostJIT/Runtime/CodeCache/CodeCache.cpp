@@ -94,7 +94,7 @@ bool FrostJIT::staged_entry_invalidated(uint64_t pc) {
         return false;
     };
     if (touched(pc, pc + static_cast<uint64_t>(staged_entry_.instr_count) * 4)) return true;
-    for (const auto& r : staged_entry_.inlined_ranges_)
+    for (const auto& r : staged_entry_.inlined_ranges())
         if (touched(r.first, r.first + static_cast<uint64_t>(r.second) * 4)) return true;
     for (unsigned i = 0; i < staged_entry_.flag_deps_count; ++i) {
         const FlagDep& dep = flag_dep_table_[staged_entry_.flag_deps_off + i];
@@ -417,16 +417,37 @@ size_t FrostJIT::emit_st_slot_poll(uint64_t target_pc, int cpu_reg, bool ret_lay
     }
     return emit_jcc_rel8_placeholder(5);  // jne past the slot, into its cold exit
 }
-uint64_t FrostJIT::edge_word(MtEdge& edge) {
-    if (!mt_edge_slab_ || mt_edge_next_ == MtEdgeSlab::kSize) {
-        mt_edge_slab_ = std::make_shared<MtEdgeSlab>(core_->mt_edge_slabs_);
-        mt_edge_next_ = 0;
+void* SlabPages::take() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (free_.empty()) {
+        void* const mapping = mmap(nullptr, kMapping, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (mapping == MAP_FAILED) throw std::bad_alloc();
+        mappings_.push_back(mapping);
+        for (size_t at = kMapping; at; at -= kPage) free_.push_back(static_cast<char*>(mapping) + at - kPage);
     }
-    edge.target.word = {mt_edge_slab_, &mt_edge_slab_->words[mt_edge_next_++]};
-    return reinterpret_cast<uint64_t>(edge.target.word.get());
+    void* const page = free_.back();
+    free_.pop_back();
+    ++out_;
+    return page;
+}
+void SlabPages::give_back(void* page) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    free_.push_back(page);
+    --out_;
+}
+void SlabPages::release() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (out_) return;
+    for (void* mapping : mappings_) munmap(mapping, kMapping);
+    std::vector<void*>().swap(mappings_);
+    std::vector<void*>().swap(free_);
+}
+uint64_t FrostJIT::edge_word(MtEdge& edge) {
+    edge.target.set_word(mt_word_source_.make(core_->mt_slab_pages_));
+    return reinterpret_cast<uint64_t>(edge.target.word());
 }
 MtEdge* FrostJIT::create_chain_edge(uint64_t target_pc, bool cold_entry, size_t off) {
-    auto cell = std::make_unique<MtEdge>();
+    MtEdgePtr cell(mt_edge_source_.make(core_->mt_slab_pages_));
     cell->source_pc = current_start_pc_;
     cell->cold_entry = cold_entry;
     cell->target_pc = target_pc;
@@ -466,7 +487,7 @@ void FrostJIT::emit_edge_jump(MtEdge& edge, bool call) {
     }
     emit_rel32_padding();
     emit_byte(call ? 0xE8 : 0xE9); emit_u32(0);
-    if (!code_buf_overflow_) edge.target.site = code_buf_ + code_buf_used_ - 4;
+    if (!code_buf_overflow_) edge.target.set_site(code_buf_ + code_buf_used_ - 4);
 }
 // Until the rel32 behind the next opcode byte lies in one aligned quadword.
 void FrostJIT::emit_rel32_padding() {
@@ -807,7 +828,7 @@ void FrostJIT::remember_code_granules(uint64_t pc, const BlockEntry& entry) {
         code_index_.add(pc, start, last);
     };
     remember(pc, entry.instr_count);
-    for (const auto& range : entry.inlined_ranges_) remember(range.first, range.second);
+    for (const auto& range : entry.inlined_ranges()) remember(range.first, range.second);
     for (unsigned i = 0; i < entry.flag_deps_count; ++i) {
         const FlagDep& dep = flag_dep_table_[entry.flag_deps_off + i];
         remember(dep.pc, static_cast<int>(dep.count));
@@ -943,7 +964,7 @@ void FrostJIT::attach_code_words(BlockEntry& entry, bool contiguous) {
 bool FrostJIT::block_code_unchanged(const BlockEntry& entry, uint64_t pc) const {
     const uint64_t bytes = static_cast<uint64_t>(entry.code_words_count) * 4;
     if (!bytes || !guest_memory_ || !window_base_ ||
-        !entry.inlined_ranges_.empty() ||
+        !entry.inlined_ranges().empty() ||
         entry.code_words_count != static_cast<uint32_t>(entry.instr_count) ||
         pc > guest_memory_->window_size() || bytes > guest_memory_->window_size() - pc)
         return false;
@@ -1032,7 +1053,7 @@ void FrostJIT::invalidate_range(uint64_t addr, uint64_t size, CodeInvalidation r
     auto ranges_overlap = [&](uint64_t b, uint64_t e) { return b < last && e > first; };
     auto overlaps = [&](uint64_t b, const BlockEntry& entry) {
         if (ranges_overlap(b, b + static_cast<uint64_t>(entry.instr_count) * 4)) return true;
-        for (const auto& r : entry.inlined_ranges_)
+        for (const auto& r : entry.inlined_ranges())
             if (ranges_overlap(r.first, r.first + static_cast<uint64_t>(r.second) * 4)) return true;
         for (unsigned i = 0; i < entry.flag_deps_count; ++i) {
             const FlagDep& dep = flag_dep_of(entry, i);

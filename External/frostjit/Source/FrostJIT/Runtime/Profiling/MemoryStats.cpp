@@ -51,20 +51,17 @@ void FrostJIT::dump_memory_stats() {
     std::shared_lock<std::shared_mutex> lock(blocks_mutex_);
     size_t entry_vectors = 0;
     for (const auto& kv : blocks_) {
-        entry_vectors += vector_bytes(kv.second.inlined_ranges_);
-        if (kv.second.store_infos) entry_vectors += vector_bytes(*kv.second.store_infos);
+        if (const auto* extras = kv.second.extras.get())
+            entry_vectors += chunk(sizeof *extras + 16) + vector_bytes(extras->inlined_ranges) + vector_bytes(extras->store_infos);
     }
-    const size_t blocks = hash_bytes(blocks_) + entry_vectors;
+    const size_t blocks = blocks_.bytes() + entry_vectors;
     size_t index = hash_bytes(code_index_.page_table()) + code_index_.pages() * tree_node_bytes;
     code_index_.each_list([&](const auto& pcs) { index += vector_bytes(pcs); });
     const size_t back_refs = hash_bytes(back_refs_) + vector_values_bytes(back_refs_);
     const size_t calls = hash_bytes(pending_call_sites_) + vector_values_bytes(pending_call_sites_) +
                          hash_bytes(direct_call_sites_) + vector_values_bytes(direct_call_sites_);
-    // make_shared places the control block before the first aligned word.
-    // Include partially filled slabs and those still owned by staging compilers.
-    const size_t edges = vector_bytes(mt_edges_) + mt_edges_.size() * chunk(sizeof(MtEdge))
-                         + mt_edge_slabs_.load(std::memory_order_relaxed)
-                         * chunk(sizeof(MtEdgeSlab) + alignof(MtEdgeSlab));
+    // With partially filled slabs and those still owned by staging compilers.
+    const size_t edges = vector_bytes(mt_edges_) + mt_slab_pages_.out() * SlabPages::kPage;
     const size_t edge_maps = mt_targets_.bytes();
     const size_t words = vector_bytes(code_words_) + vector_bytes(flag_dep_table_) + vector_bytes(reg_pass_) + vector_bytes(reg_stubs_) + carry_profiled.load(std::memory_order_relaxed) * sizeof(CarryProfile) + hash_bytes(carry_follow_taken_) + hash_bytes(carry_done_) +
                          lean_budgeted.load(std::memory_order_relaxed) * sizeof(int32_t) + hash_bytes(carry_hot_);

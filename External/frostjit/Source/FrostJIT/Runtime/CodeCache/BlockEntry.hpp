@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
+#include <new>
 #include <utility>
 #include <vector>
 namespace arm64emu {
@@ -26,24 +28,90 @@ struct Rel32 {
         asm volatile("movl %1, (%0)" : : "r"(at), "r"(rel) : "memory");
     }
 };
+// Pages for the slabs below, cut from mappings of 256 KiB: malloc puts a header beside each aligned page and loses most of the next one.
+// A page that comes back is used again; the mappings go with the pool, or with release() once no page is out.
+class SlabPages {
+    static constexpr size_t kMapping = 256 * 1024;
+    std::mutex mutex_;
+    std::vector<void*> mappings_, free_;
+    size_t out_ = 0;
+public:
+    static constexpr size_t kPage = 4096;
+    SlabPages() = default;
+    SlabPages(const SlabPages&) = delete;
+    SlabPages& operator=(const SlabPages&) = delete;
+    ~SlabPages() { release(); }
+    void* take();  // throws std::bad_alloc
+    void give_back(void* page);
+    void release();
+    size_t out() { std::lock_guard<std::mutex> lock(mutex_); return out_; }
+    void renew_lock() { new (&mutex_) std::mutex(); }  // in a fork child
+};
+// Records of one kind side by side in a page, which goes back when the last of them does. Only the compiler that made a slab takes
+// records from it, and it holds the slab meanwhile; whoever drops a record finds its slab from the address. A compiler's records
+// belong to the code chunks it filled one after the other, and recycling drains those together.
+template <class T> class RecordSlab {
+    struct alignas(64) Header { std::atomic<uint32_t> held{1}; SlabPages* pages; };  // held: by the compiler, and by each record
+    static Header* of(void* record) { return reinterpret_cast<Header*>(reinterpret_cast<uintptr_t>(record) & ~uintptr_t{SlabPages::kPage - 1}); }
+    static void drop(Header* slab) {
+        if (slab->held.fetch_sub(1, std::memory_order_acq_rel) == 1) slab->pages->give_back(slab);
+    }
+public:
+    static constexpr size_t kRecords = (SlabPages::kPage - sizeof(Header)) / sizeof(T);
+    // A compiler's hold on the slab it takes records from.
+    class Source {
+        Header* slab_ = nullptr;
+        size_t next_ = kRecords;
+    public:
+        Source() = default;
+        Source(const Source&) = delete;
+        Source& operator=(const Source&) = delete;
+        ~Source() { reset(); }
+        void reset() { if (slab_) drop(slab_); slab_ = nullptr; next_ = kRecords; }
+        T* make(SlabPages& pages) {
+            if (next_ == kRecords) {
+                reset();
+                slab_ = new (pages.take()) Header{.pages = &pages};
+                next_ = 0;
+            }
+            slab_->held.fetch_add(1, std::memory_order_relaxed);
+            return new (reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(slab_) + sizeof(Header) + next_++ * sizeof(T))) T();
+        }
+    };
+    struct Drop { void operator()(T* record) const { Header* const slab = of(record); record->~T(); drop(slab); } };
+};
 // Where an edge's jump goes: a direct jump's own rel32 (`site`), or a data word that the code reads (`jmp [word]`: recorded blocks, whose
 // bytes must not depend on addresses, and calls of the ordinary layout). An empty edge goes to `cold`, the exit that follows the jump,
 // and reads as 0.
 struct MtCell {
     using Word = std::atomic<uint64_t>;
-    std::shared_ptr<Word> word;  // aliases a slot retained by this edge
-    uint8_t* site = nullptr;
+    // A `jmp [word]` reads just one word, so the words have slabs of their own: no cache line of one holds another edge's links.
+    using Words = RecordSlab<Word>;
+private:
+    static constexpr uint64_t kSite = uint64_t{1} << 63;
+    uint64_t to_ = 0;  // the word's address, or the site's with kSite
+public:
     uint64_t cold = 0;  // set while the edge is emitted, before it is published
+    MtCell() = default;
+    MtCell(const MtCell&) = delete;
+    MtCell& operator=(const MtCell&) = delete;
+    ~MtCell() { if (Word* owned = word()) Words::Drop()(owned); }
+    Word* word() const { return to_ & kSite ? nullptr : reinterpret_cast<Word*>(to_); }
+    uint8_t* site() const { return to_ & kSite ? reinterpret_cast<uint8_t*>(to_ & ~kSite) : nullptr; }
+    // An edge gets one of the two, once; it owns the word.
+    void set_word(Word* word) { to_ = reinterpret_cast<uint64_t>(word); }
+    void set_site(uint8_t* site) { to_ = reinterpret_cast<uint64_t>(site) | kSite; }
+    void forget_site() { if (to_ & kSite) to_ = 0; }  // its code is gone
     void store(uint64_t v, std::memory_order order = std::memory_order_seq_cst) {
-        if (site) Rel32::store(site, v ? v : cold);
-        else if (word) word->store(v ? v : cold, order);
+        if (uint8_t* at = site()) Rel32::store(at, v ? v : cold);
+        else if (Word* at = word()) at->store(v ? v : cold, order);
     }
     uint64_t load(std::memory_order order = std::memory_order_seq_cst) const {
-        const uint64_t v = site ? Rel32::load(site) : word ? word->load(order) : 0;
+        const uint64_t v = site() ? Rel32::load(site()) : word() ? word()->load(order) : 0;
         return v == cold ? 0 : v;
     }
     // For good: the code around a site is reused after its block's retirement, and tables can still reach the edge then.
-    void close(std::memory_order order = std::memory_order_seq_cst) { store(0, order); site = nullptr; }
+    void close(std::memory_order order = std::memory_order_seq_cst) { store(0, order); forget_site(); }
 };
 static_assert(MtCell::Word::is_always_lock_free && sizeof(MtCell::Word) == sizeof(uint64_t));
 struct EdgeTarget;
@@ -77,19 +145,10 @@ struct MtEdge {
     bool reclaimed = false;  // its source's chunk was reused: the next compaction frees it (under lease_mutex_)
     void retire() { live = false; target.close(std::memory_order_release); }  // under the table lock
 };
-// A `jmp [word]` reads just one word. Group these on their own cache lines rather
-// than fetching the incoming/outgoing links and the rest of the edge too.
-// Only the compiler writing this code lease allocates from its slab. Copies
-// of the aliasing owner follow the usual staged -> published -> reclaimed
-// lifetime; moving entries or sealing a chunk cannot move a live word.
-// A slow-to-drain edge keeps only the words, never other edge records.
-struct MtEdgeSlab {
-    static constexpr size_t kSize = 16;
-    alignas(64) MtCell::Word words[kSize]{};
-    std::atomic<size_t>& count;
-    explicit MtEdgeSlab(std::atomic<size_t>& n) : count(n) { count.fetch_add(1, std::memory_order_relaxed); }
-    ~MtEdgeSlab() { count.fetch_sub(1, std::memory_order_relaxed); }
-};
+// Generated code holds only the word, which moves neither with its table entry nor when a chunk is sealed.
+static_assert(sizeof(MtEdge) == 72);
+using MtEdges = RecordSlab<MtEdge>;
+using MtEdgePtr = std::unique_ptr<MtEdge, MtEdges::Drop>;
 struct BlockEntry;
 // A guest pc as a target of multithreaded edges: the edges of published blocks to it, and its translation in blocks_. A
 // compile finds the records it needs (or makes them) before it locks the table, so that publication follows pointers.
@@ -111,9 +170,10 @@ struct EdgeTarget {
 // chain_target_pc_ == 0 means "not chainable" (indirect branch,
 // SVC, conditional branch — runtime-dependent next PC).
 struct BlockEntry {
-    // Fields are grouped by size so that the entry, and its node in
-    // blocks_ (one per translation, ~700k in an Android game), carry no
-    // padding. Code-buffer offsets fit 32 bits (CODE_BUF_SIZE).
+    // Fields are grouped by size so that the entry, of which blocks_ has
+    // one per translation (~700k in an Android game), carries no padding:
+    // with its pc it is two cache lines. Code-buffer offsets fit 32 bits
+    // (CODE_BUF_SIZE). What few blocks have goes to Extras.
     uint64_t (*fn)(CPU*, ExecutionContext*) = nullptr;
     // Chain-skip entry point (BIFROST_CHAIN_SKIP=1): a second entry into
     // the block PAST the prologue (push/frame/reg-setup), at the block
@@ -125,7 +185,6 @@ struct BlockEntry {
     uint64_t (*chain_entry)(CPU*, ExecutionContext*) = nullptr;
     uint64_t chain_target_pc = 0;  // statically-known next PC, or 0
     uint64_t taken_chain_target_pc = 0;  // taken-path target, or 0
-    uint64_t verify_count = 0;
     // Verify-mode memory save/restore: list of (arm_reg, offset, width)
     // for every STORE_MEM in this block whose address can be statically
     // resolved to (saved_arm_reg + offset). At verify time, we snapshot
@@ -148,22 +207,29 @@ struct BlockEntry {
         bool     use_absolute = false;
         uint64_t absolute_addr = 0;
     };
-    // shared_ptr so the hot-path `entry = it->second` copy is cheap
-    // (atomic refcount increment) instead of deep-copying the vector.
-    // Null by default; only populated in BIFROST_JIT_VERIFY mode.
-    std::shared_ptr<std::vector<StoreInfo>> store_infos;
-    // Inlined BL-leaf callee ranges: (callee_pc, instr_count) pairs for
-    // every leaf inlined into this block (ir counts them in instr_count
-    // but they live at the callee address, not contiguous with the
-    // caller). invalidate_range checks these too — an SMC on an
-    // inlined leaf must drop its inliner.
-    std::vector<std::pair<uint64_t, int>> inlined_ranges_;
+    struct Extras {
+        std::vector<StoreInfo> store_infos;  // only in BIFROST_JIT_VERIFY mode
+        // Inlined BL-leaf callee ranges: (callee_pc, instr_count) pairs for
+        // every leaf inlined into this block (ir counts them in instr_count
+        // but they live at the callee address, not contiguous with the
+        // caller). invalidate_range checks these too — an SMC on an
+        // inlined leaf must drop its inliner.
+        std::vector<std::pair<uint64_t, int>> inlined_ranges;
+    };
+    // Shared, so that the hot path's `entry = it->second` copies no vector; not changed once the block is published.
+    std::shared_ptr<Extras> extras;
+    Extras& make_extras() { if (!extras) extras = std::make_shared<Extras>(); return *extras; }
+    const std::vector<std::pair<uint64_t, int>>& inlined_ranges() const {
+        static const std::vector<std::pair<uint64_t, int>> none;
+        return extras ? extras->inlined_ranges : none;
+    }
     MtEdge* edges = nullptr;        // the multithreaded edges it leaves through, linked by next_out
     uint32_t reg_pass = 0;          // 1 + index into reg_pass_ (register passing, RegisterPassing.cpp); 0: none
     uint32_t chain_patch_off = 0;   // offset of the 5-byte chain slot in code_buf_
     uint32_t taken_chain_patch_off = 0;   // offset of the taken-path slot
     uint32_t selfloop_patch_off = 0;  // ST `jmp`/`je rel32` slot or MT guarded body edge
     uint32_t emitted_bytes = 0;    // actual host code size
+    uint32_t verify_count = 0;
     int     instr_count = 0;      // number of ARM64 instructions in this block (a loop body it holds twice counts once)
     int     interp_only_count = 0; // number of ARM instructions to step for interp_only blocks
     int     call_interp_count = 0; // post-optimization IR CALL_INTERP count
@@ -176,7 +242,7 @@ struct BlockEntry {
     uint32_t code_words_count = 0;
     // Successor instruction streams this translation relied on to omit a
     // dead NZCV store at an exit (exit_flags_dead): flag_deps_count records
-    // at flag_dep_table_[flag_deps_off]. Like inlined_ranges_ they are
+    // at flag_dep_table_[flag_deps_off]. Like inlined_ranges they are
     // invalidation dependencies; unlike them they do not make the block's
     // own instruction range non-contiguous, and their words (when
     // recorded) let cache maintenance keep the block. Only dead verdicts
@@ -239,6 +305,7 @@ struct BlockEntry {
     bool skips_dead_flag_store = false;
     bool side_bank = false;  // which set of recorded words, flag dependencies and register layouts owns these offsets
 };
+static_assert(sizeof(BlockEntry) == 120);
 // What a block (or a side-exit stub) passes: its register entry, and the layouts its chain slots leave. Append-only like
 // flag_dep_table_, indexed by BlockEntry::reg_pass; BlockEntry is read on every dispatch lookup and stays small.
 struct RegPass {

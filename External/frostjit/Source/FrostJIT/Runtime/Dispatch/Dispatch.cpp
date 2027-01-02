@@ -567,10 +567,10 @@ uint64_t FrostJIT::run_block(CPU& cpu, ExecutionContext& emu) {
         SavedMem saved_mem[64];      // original values (pre-JIT)
         SavedMem jit_written[64];    // JIT's written values (post-JIT)
         int saved_mem_count = 0;
-        // Use entry.store_infos (shared_ptr — cheap copy, no deep-copy).
+        // Use entry.extras (shared_ptr — cheap copy, no deep-copy).
         // Don't access blocks_ here — no lock is held (shared-JIT safe).
-        if (entry.store_infos) {
-            for (const auto& si : *entry.store_infos) {
+        if (entry.extras) {
+            for (const auto& si : entry.extras->store_infos) {
                 if (saved_mem_count >= 64) break;
                 // to a known IMM within the block.
                 uint64_t addr = si.use_absolute

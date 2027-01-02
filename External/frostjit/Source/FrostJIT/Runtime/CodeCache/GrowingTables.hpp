@@ -9,13 +9,146 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace arm64emu {
 
-// An unordered_map or unordered_set keyed by uint64_t, split by the key's page: one insertion rehashes one shard.
+// A map by guest pc whose entries lie side by side in the order they came, in blocks that never move: an entry keeps its address until it
+// is erased, and adding one writes its own memory and one slot, no other entry. A fork child shares its parent's tables page by page, and
+// a std::unordered_map, which links a new node to the ones beside it, would copy them all. The slots are open-addressing, 8 bytes each,
+// and hold enough of the hash to grow without reading an entry, and to pass a wrong one.
+template <class Value> class PackedMap {
+public:
+    using value_type = std::pair<const uint64_t, Value>;
+private:
+    static constexpr uint32_t kBlock = 32, kFirstSlots = 16;
+    struct Slot { uint32_t entry = 0, hash = 0; };  // entry: an index plus one, 0 for none
+    struct Block {
+        alignas(sizeof(value_type) % 64 ? alignof(value_type) : 64) unsigned char bytes[kBlock * sizeof(value_type)];
+        uint32_t live = 0;  // which entries there are, a bit each
+    };
+    std::unique_ptr<Slot[]> slots_;
+    size_t mask_ = 0, used_ = 0;  // slots less one, a power of two
+    std::vector<std::unique_ptr<Block>> blocks_;
+    std::vector<uint32_t> free_;  // erased entries' indices, used again first
+    uint32_t end_ = 0;            // one past the last index used so far
+
+    // Mixes the whole key. Slots in address order look better for the caches, but the runs of busy pages then pile up on each other.
+    static uint32_t hash_of(uint64_t key) { return static_cast<uint32_t>((key * 0xD6E8FEB86659FD93ull) >> 32); }
+    value_type* entry(size_t i) const { return reinterpret_cast<value_type*>(blocks_[i / kBlock]->bytes) + i % kBlock; }
+    bool live(size_t i) const { return blocks_[i / kBlock]->live >> (i % kBlock) & 1; }
+    static constexpr size_t kNone = ~size_t{0};  // no slot; and the index of end(), which stays the same as the table grows
+    size_t next(size_t i) const { while (i < end_ && !live(i)) ++i; return i < end_ ? i : kNone; }
+    size_t slot_of(uint64_t key) const {
+        if (!slots_) return kNone;
+        const uint32_t hash = hash_of(key);
+        for (size_t i = hash & mask_; slots_[i].entry; i = (i + 1) & mask_)
+            if (slots_[i].hash == hash && entry(slots_[i].entry - 1)->first == key) return i;
+        return kNone;
+    }
+    void put(const Slot& slot) {
+        size_t i = slot.hash & mask_;
+        while (slots_[i].entry) i = (i + 1) & mask_;
+        slots_[i] = slot;
+    }
+    void grow() {
+        const std::unique_ptr<Slot[]> old = std::move(slots_);
+        const size_t count = old ? mask_ + 1 : 0;
+        mask_ = count ? count * 2 - 1 : kFirstSlots - 1;
+        slots_.reset(new Slot[mask_ + 1]);
+        for (size_t i = 0; i < count; ++i) if (old[i].entry) put(old[i]);
+    }
+    template <class... Args> value_type* add(uint64_t key, Args&&... args) {
+        if ((used_ + 1) * 4 > slot_count() * 3) grow();  // at most three quarters full
+        uint32_t i = end_;
+        if (!free_.empty()) { i = free_.back(); free_.pop_back(); }
+        else {
+            if (i / kBlock == blocks_.size()) blocks_.emplace_back(new Block);
+            ++end_;
+        }
+        value_type* const at = new (entry(i)) value_type(std::piecewise_construct, std::forward_as_tuple(key),
+                                                         std::forward_as_tuple(std::forward<Args>(args)...));
+        blocks_[i / kBlock]->live |= 1u << (i % kBlock);
+        put({i + 1, hash_of(key)});
+        ++used_;
+        return at;
+    }
+    // The slots after the hole move back to where a search still finds them, so none is marked as deleted.
+    void erase_slot(size_t hole) {
+        const uint32_t i = slots_[hole].entry - 1;
+        entry(i)->~value_type();
+        blocks_[i / kBlock]->live &= ~(1u << (i % kBlock));
+        free_.push_back(i);
+        for (size_t at = (hole + 1) & mask_; slots_[at].entry; at = (at + 1) & mask_) {
+            if (((at - slots_[at].hash) & mask_) < ((at - hole) & mask_)) continue;
+            slots_[hole] = slots_[at];
+            hole = at;
+        }
+        slots_[hole] = Slot();
+        --used_;
+    }
+    template <class Owner, class Entry> struct Iterator {
+        Owner* owner = nullptr;
+        size_t index = 0;
+        Entry& operator*() const { return *owner->entry(index); }
+        Entry* operator->() const { return owner->entry(index); }
+        Iterator& operator++() { index = owner->next(index + 1); return *this; }
+        bool operator==(const Iterator& o) const { return index == o.index; }
+    };
+public:
+    using iterator = Iterator<PackedMap, value_type>;
+    using const_iterator = Iterator<const PackedMap, const value_type>;
+    PackedMap() = default;
+    PackedMap(PackedMap&& o) noexcept { swap(o); }
+    PackedMap& operator=(PackedMap&& o) noexcept { PackedMap(std::move(o)).swap(*this); return *this; }
+    ~PackedMap() { clear(); }
+    iterator begin() { return {this, next(0)}; }
+    const_iterator begin() const { return {this, next(0)}; }
+    iterator end() { return {this, kNone}; }
+    const_iterator end() const { return {this, kNone}; }
+    iterator find(uint64_t key) { const size_t s = slot_of(key); return {this, s == kNone ? kNone : slots_[s].entry - 1}; }
+    const_iterator find(uint64_t key) const { const size_t s = slot_of(key); return {this, s == kNone ? kNone : slots_[s].entry - 1}; }
+    size_t count(uint64_t key) const { return slot_of(key) != kNone; }
+    Value& operator[](uint64_t key) { const size_t s = slot_of(key); return (s == kNone ? add(key) : entry(slots_[s].entry - 1))->second; }
+    Value& at(uint64_t key) const { return entry(slots_[slot_of(key)].entry - 1)->second; }  // it must be there
+    Value& insert_or_assign(uint64_t key, const Value& value) {
+        const size_t s = slot_of(key);
+        return s == kNone ? add(key, value)->second : entry(slots_[s].entry - 1)->second = value;
+    }
+    size_t erase(uint64_t key) { const size_t s = slot_of(key); if (s != kNone) erase_slot(s); return s != kNone; }
+    void erase(const iterator& it) { erase_slot(slot_of(it->first)); }
+    void clear() {
+        for (size_t i = next(0); i != kNone; i = next(i + 1)) entry(i)->~value_type();
+        slots_.reset();
+        mask_ = used_ = end_ = 0;
+        std::vector<std::unique_ptr<Block>>().swap(blocks_);
+        std::vector<uint32_t>().swap(free_);
+    }
+    void swap(PackedMap& o) {
+        slots_.swap(o.slots_);
+        std::swap(mask_, o.mask_);
+        std::swap(used_, o.used_);
+        blocks_.swap(o.blocks_);
+        free_.swap(o.free_);
+        std::swap(end_, o.end_);
+    }
+    size_t size() const { return used_; }
+    size_t slot_count() const { return slots_ ? mask_ + 1 : 0; }
+    // visit(entry) for `step` indices from `at`, which moves on; false at the end. An entry keeps its index, so erasing and adding between
+    // two calls skips none: what was added since may or may not be visited.
+    template <class Visit> bool visit_from(size_t& at, size_t step, Visit&& visit) {
+        for (const size_t end = std::min<size_t>(at + step, end_); at < end; ++at) if (live(at)) visit(*entry(at));
+        return at < end_;
+    }
+    size_t bytes() const {
+        return slot_count() * sizeof(Slot) + blocks_.size() * (sizeof(Block) + sizeof(blocks_[0])) + free_.capacity() * sizeof(uint32_t);
+    }
+};
+
+// An unordered_map or unordered_set keyed by uint64_t, or a PackedMap, split by the key's page: one insertion rehashes one shard.
 template <class Table> class Sharded {
     static constexpr size_t kShards = 64;
     Table shards_[kShards];
@@ -25,7 +158,8 @@ template <class Table> class Sharded {
     // starts at its own size between n and 2n, and keeps that ratio.
     Table& shard_to_fill(uint64_t key) {
         const size_t i = shard_of(key);
-        if (shards_[i].bucket_count() <= 1) shards_[i].rehash(kShards + i);
+        if constexpr (requires { shards_[i].rehash(1); })
+            if (shards_[i].bucket_count() <= 1) shards_[i].rehash(kShards + i);
         return shards_[i];
     }
     template <class Owner, class Inner> struct Iterator {
@@ -57,19 +191,7 @@ template <class Table> class Sharded {
     }
 public:
     static constexpr size_t shard_count = kShards;
-    // The cursor is a bucket number, never an iterator across unlocks. Inserting entries can grow
-    // a shard between slices: restart that shard after a rehash. The visitor must tolerate repeats.
-    template <class Visit> bool visit_buckets(size_t shard, size_t& bucket, size_t& count, size_t step, Visit&& visit) {
-        auto& entries = shards_[shard];
-        if (count != entries.bucket_count()) {
-            count = entries.bucket_count();
-            bucket = 0;
-        }
-        const size_t end = std::min(bucket + step, count);
-        for (; bucket < end; ++bucket)
-            for (auto it = entries.begin(bucket); it != entries.end(bucket); ++it) visit(it->second);
-        return bucket < count;
-    }
+    Table& shard(size_t i) { return shards_[i]; }
     using value_type = typename Table::value_type;
     using iterator = Iterator<Sharded, typename Table::iterator>;
     using const_iterator = Iterator<const Sharded, typename Table::const_iterator>;
@@ -83,83 +205,24 @@ public:
     auto& operator[](uint64_t key) { return shard_to_fill(key)[key]; }
     auto& at(uint64_t key) const { return shards_[shard_of(key)].at(key); }
     void insert(uint64_t key) { shard_to_fill(key).insert(key); }
-    // A map node made elsewhere, so that the insertion allocates and copies nothing; it replaces an entry that is there.
-    template <class Node> auto& insert_node(Node&& node) {
-        auto result = shard_to_fill(node.key()).insert(std::move(node));
-        if (!result.inserted) result.position->second = std::move(result.node.mapped());
-        return result.position->second;
-    }
+    template <class Value> auto& insert_or_assign(uint64_t key, const Value& value) { return shard_to_fill(key).insert_or_assign(key, value); }
     size_t erase(uint64_t key) { return shards_[shard_of(key)].erase(key); }
     void erase(const iterator& it) { shards_[it.shard].erase(it.at); }
     void clear() { for (Table& shard : shards_) shard.clear(); }
     bool empty() const { return size() == 0; }
     size_t size() const { size_t n = 0; for (const Table& shard : shards_) n += shard.size(); return n; }
+    size_t bytes() const { size_t n = 0; for (const Table& shard : shards_) n += shard.bytes(); return n; }
     size_t bucket_count() const { size_t n = 0; for (const Table& shard : shards_) n += shard.bucket_count(); return n; }
     void swap(Sharded& other) { std::swap_ranges(shards_, shards_ + kShards, other.shards_); }
 };
 
-// A map by guest pc whose values keep their address until they are erased, split as Sharded is, each shard behind a lock of its own:
-// a thread that translates looks a value up, or makes it, without the table lock. A shard is an open-addressing array of keys and
-// value pointers with the values in blocks behind it: a lookup that misses the CPU's caches, as most here do, waits for one or two
-// lines, where a std::unordered_map waits for its bucket, its nodes and the next one in turn. An erased value's memory is used
-// again, and given back by clear().
+// A PackedMap split as Sharded is, each shard behind a lock of its own: a thread that translates looks a value up, or makes it, without
+// the table lock. A lookup that misses the CPU's caches, as most here do, waits for a slot and the entry.
 template <class Value> class LockedMap {
-    static constexpr size_t kShards = 64, kFirstSlots = 64, kValuesPerBlock = 64;
-    struct Slot { uint64_t key = 0; Value* value = nullptr; };  // null: free
+    static constexpr size_t kShards = 64;
     struct alignas(64) Shard {
         std::mutex mutex;
-        std::unique_ptr<Slot[]> slots;
-        size_t mask = 0, used = 0;  // slots less one, a power of two
-        std::vector<std::unique_ptr<Value[]>> blocks;
-        std::vector<Value*> free;
-
-        size_t slots_count() const { return slots ? mask + 1 : 0; }
-        // Mixes the whole key. Slots in address order look better for the caches, but the runs of busy pages then pile up on each other.
-        size_t home(uint64_t key) const { return ((key * 0xD6E8FEB86659FD93ull) >> 32) & mask; }
-        Slot* find(uint64_t key) const {
-            if (!slots) return nullptr;
-            for (size_t i = home(key);; i = (i + 1) & mask) {
-                if (!slots[i].value) return nullptr;
-                if (slots[i].key == key) return &slots[i];
-            }
-        }
-        void put(const Slot& slot) {
-            size_t i = home(slot.key);
-            while (slots[i].value) i = (i + 1) & mask;
-            slots[i] = slot;
-        }
-        void grow() {
-            const std::unique_ptr<Slot[]> old = std::move(slots);
-            const size_t count = old ? mask + 1 : 0;
-            mask = count ? count * 2 - 1 : kFirstSlots - 1;
-            slots.reset(new Slot[mask + 1]);
-            for (size_t i = 0; i < count; ++i) if (old[i].value) put(old[i]);
-        }
-        Value& get(uint64_t key) {
-            if (Slot* slot = find(key)) return *slot->value;
-            if (free.empty()) {
-                blocks.emplace_back(new Value[kValuesPerBlock]);
-                for (size_t i = kValuesPerBlock; i--;) free.push_back(&blocks.back()[i]);
-            }
-            if ((used + 1) * 2 > slots_count()) grow();  // at most half full
-            Value* const value = free.back();
-            free.pop_back();
-            put({key, value});
-            ++used;
-            return *value;
-        }
-        // The slots after the hole move back to where a search still finds them, so none is marked as deleted.
-        void erase(size_t hole) {
-            *slots[hole].value = Value();
-            free.push_back(slots[hole].value);
-            for (size_t i = (hole + 1) & mask; slots[i].value; i = (i + 1) & mask) {
-                if (((i - home(slots[i].key)) & mask) < ((i - hole) & mask)) continue;
-                slots[hole] = slots[i];
-                hole = i;
-            }
-            slots[hole] = Slot();
-            --used;
-        }
+        PackedMap<Value> map;
     };
     Shard shards_[kShards];
     Shard& shard_of(uint64_t key) { return shards_[((key >> 12) * 0x9E3779B97F4A7C15ull) >> 58]; }
@@ -169,7 +232,7 @@ public:
     template <class Fn> Value& at(uint64_t key, Fn&& fn) {
         Shard& shard = shard_of(key);
         std::lock_guard<std::mutex> lock(shard.mutex);
-        Value& value = shard.get(key);
+        Value& value = shard.map[key];
         fn(value);
         return value;
     }
@@ -178,57 +241,36 @@ public:
     template <class Fn> void with(uint64_t key, Fn&& fn) {
         Shard& shard = shard_of(key);
         std::lock_guard<std::mutex> lock(shard.mutex);
-        if (const Slot* slot = shard.find(key)) fn(*slot->value);
+        if (const auto it = shard.map.find(key); it != shard.map.end()) fn(it->second);
     }
     // Sets every value to `empty`; they keep their addresses.
     void reset(const Value& empty = Value()) {
         for (Shard& shard : shards_) {
             std::lock_guard<std::mutex> lock(shard.mutex);
-            for (size_t i = 0; i < shard.slots_count(); ++i) if (shard.slots[i].value) *shard.slots[i].value = empty;
+            for (auto& kv : shard.map) kv.second = empty;
         }
     }
-    void clear() {
-        for (Shard& shard : shards_) {
-            shard.slots.reset();
-            shard.mask = shard.used = 0;
-            std::vector<Value*>().swap(shard.free);
-            std::vector<std::unique_ptr<Value[]>>().swap(shard.blocks);
-        }
-    }
-    // Erases the values drop(key, value) answers true for; returns how many. It goes round the shards, kEraseSlots of one under its
-    // lock at a time, so that a thread that waits for a shard gets it during the others' turns. A shard that grew starts over, so
-    // drop must tolerate repeats.
+    void clear() { for (Shard& shard : shards_) shard.map.clear(); }
+    // Erases the values drop(key, value) answers true for; returns how many. It goes round the shards, kEraseStep entries of one under its
+    // lock at a time, so that a thread that waits for a shard gets it during the others' turns.
     template <class Drop> size_t erase_if(Drop&& drop) {
-        constexpr size_t kEraseSlots = 256;
-        struct Cursor { size_t slot = 0, count = 0; bool done = false; } cursors[kShards];
-        size_t erased = 0;
+        constexpr size_t kEraseStep = 256;
+        size_t at[kShards] = {}, erased = 0;
+        bool done[kShards] = {};
         for (size_t left = kShards; left;)
             for (size_t s = 0; s < kShards; ++s) {
-                Cursor& at = cursors[s];
-                if (at.done) continue;
-                Shard& shard = shards_[s];
-                std::lock_guard<std::mutex> lock(shard.mutex);
-                if (at.count != shard.slots_count()) at = {0, shard.slots_count(), false};
-                for (const size_t end = std::min(at.slot + kEraseSlots, at.count); at.slot < end;) {
-                    const Slot& slot = shard.slots[at.slot];
-                    if (slot.value && drop(slot.key, *slot.value)) { shard.erase(at.slot); ++erased; }  // the slot has another entry now, or none
-                    else ++at.slot;
-                }
-                if (at.slot >= at.count) { at.done = true; --left; }
+                if (done[s]) continue;
+                PackedMap<Value>& map = shards_[s].map;
+                std::lock_guard<std::mutex> lock(shards_[s].mutex);
+                done[s] = !map.visit_from(at[s], kEraseStep, [&](auto& kv) { if (drop(kv.first, kv.second)) { map.erase(uint64_t{kv.first}); ++erased; } });
+                left -= done[s];
             }
         return erased;
     }
     void renew_locks() { for (Shard& shard : shards_) new (&shard.mutex) std::mutex(); }  // in a fork child
-    size_t size() { size_t n = 0; for (Shard& s : shards_) { std::lock_guard<std::mutex> lock(s.mutex); n += s.used; } return n; }
-    // The arrays, the values and the list of free ones, without the allocator's overhead.
-    size_t bytes() {
-        size_t n = 0;
-        for (Shard& s : shards_) {
-            std::lock_guard<std::mutex> lock(s.mutex);
-            n += s.slots_count() * sizeof(Slot) + s.blocks.size() * kValuesPerBlock * sizeof(Value) + s.free.capacity() * sizeof(Value*);
-        }
-        return n;
-    }
+    size_t size() { size_t n = 0; for (Shard& s : shards_) { std::lock_guard<std::mutex> lock(s.mutex); n += s.map.size(); } return n; }
+    // Without the allocator's overhead.
+    size_t bytes() { size_t n = 0; for (Shard& s : shards_) { std::lock_guard<std::mutex> lock(s.mutex); n += s.map.bytes(); } return n; }
 };
 
 // An append-only array in segments: an element keeps its address and its index, and growing copies nothing.

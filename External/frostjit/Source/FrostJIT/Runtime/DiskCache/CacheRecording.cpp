@@ -338,7 +338,7 @@ static uint64_t oracle_bias(uint64_t start_pc, uint64_t window) {
 void FrostJIT::capture_compile(CompileCapture& c, uint64_t start_pc, size_t block_start,
                                const BlockEntry& entry, bool inlined_leaf) {
     c.ok = !record_unrecordable_ && !inlined_leaf && !block_has_side_exit_ && !code_buf_overflow_ && call_site_end_ == record_call_end_ &&
-           entry.fn && !entry.interp_only && !entry.has_selfloop_slot && entry.inlined_ranges_.empty();
+           entry.fn && !entry.interp_only && !entry.has_selfloop_slot && entry.inlined_ranges().empty();
     c.unguarded = record_unguarded_;
     c.start_pc = start_pc;
     c.block_start = block_start;
@@ -350,7 +350,7 @@ void FrostJIT::capture_compile(CompileCapture& c, uint64_t start_pc, size_t bloc
         if (f.offset < block_start || f.offset + width > code_buf_used_) continue;
         // An edge field must hold the cell of the edge it names.
         if (f.kind == HostReloc::Edge && (record_edge_mark_ + f.edge >= mt_edges_.size() ||
-            f.value != reinterpret_cast<uint64_t>(mt_edges_[record_edge_mark_ + f.edge]->target.word.get())))
+            f.value != reinterpret_cast<uint64_t>(mt_edges_[record_edge_mark_ + f.edge]->target.word())))
             c.ok = false;
         c.fields.push_back({static_cast<uint32_t>(f.offset - block_start), f.value, f.kind, f.edge});
     }
@@ -759,7 +759,7 @@ bool FrostJIT::make_direct_jump(MtEdge& edge, uint8_t* imm, size_t room) {
     std::memset(at, 0x90, sizeof(load) + 8 + sizeof(jump));
     while (!Rel32::fits(reinterpret_cast<uint64_t>(at + 1))) ++at;
     *at = 0xE9;
-    edge.target.site = at + 1;
+    edge.target.set_site(at + 1);
     return true;
 }
 

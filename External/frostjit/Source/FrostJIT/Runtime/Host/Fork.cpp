@@ -64,6 +64,7 @@ void FrostJIT::reset_after_fork_child() {
     new (&recycler_wake_) std::condition_variable();
     recycler_started_ = false;
     mt_targets_.renew_locks();
+    mt_slab_pages_.renew_lock();
     pool_waiters_ = done_waiters_ = 0;
     compiles_paused_until_ = {};
     for (size_t i = 0; i < compilers_count_.load(std::memory_order_relaxed); ++i)

@@ -346,11 +346,11 @@ public:
     // lifetime (re-enabling would reopen a spawn-vs-patch race).
     std::atomic<bool>     mt_active_{false};
     void retire_blocks_locked(const std::vector<uint64_t>& victims);
-    std::atomic<size_t> mt_edge_slabs_{0};  // on the core; outlives the slabs and its compilers
-    std::shared_ptr<MtEdgeSlab> mt_edge_slab_;
-    size_t mt_edge_next_ = 0;
+    SlabPages mt_slab_pages_;  // on the core; outlives the edges and its compilers
+    MtEdges::Source mt_edge_source_;
+    MtCell::Words::Source mt_word_source_;
     uint64_t edge_word(MtEdge& edge);  // gives the edge a data word; its address
-    SegmentedArray<std::unique_ptr<MtEdge>> mt_edges_;
+    SegmentedArray<MtEdgePtr> mt_edges_;
     LockedMap<EdgeTarget> mt_targets_;
     EdgeTarget& edge_target(uint64_t pc);  // the record of pc, made if missing; call it on the core
     void reset_edge_targets();             // empties every record, which keeps its address
@@ -908,8 +908,7 @@ private:
     void make_writable();   // mprotect(code_buf_, RW) — call before writes
     void make_executable(); // mprotect(code_buf_, RX) — call before execution
     static_assert(CODE_BUF_SIZE <= UINT32_MAX, "BlockEntry code offsets are 32-bit");
-    using BlockMap = std::unordered_map<uint64_t, BlockEntry>;
-    Sharded<BlockMap> blocks_;
+    Sharded<PackedMap<BlockEntry>> blocks_;
     // Lock-free "no" for blocks_ lookups: most of what a compile asks about, and every first run of a block, is not there.
     PcFilter<14> block_starts_;
     // Which blocks depend on which guest code (own range, inlined ranges, flag dependencies), under blocks_mutex_. Range
@@ -988,9 +987,6 @@ private:
     // code) over a plain publish_block (interpreter decisions).
     bool staging_ = false, staged_ = false, staged_linked_ = false;
     BlockEntry staged_entry_;
-    // A copy of it as a node of blocks_, made before the table is locked.
-    BlockMap staged_nodes_;         // empty between compiles; keeps its bucket array
-    BlockMap::node_type staged_node_;
     EdgeTarget* staged_self_ = nullptr;
     void prepare_publication(uint64_t pc);
     void publish_translation(uint64_t start_pc, const BlockEntry& entry);

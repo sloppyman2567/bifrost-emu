@@ -2,6 +2,35 @@
 
 Dated optimization checkpoints, measurements and fixes moved out of [the JIT guide](../JIT.md) unchanged; the sections moved most recently come first. Their measurements describe the revisions they were recorded on, not the current executable. The guide and `Source/FrostJIT/AGENTS.md` hold the current contracts.
 
+## Smaller records for each block, side by side (2027-01-01)
+
+Firefox used 6.3 GB in ten processes a minute after its start: 2.3 GB in malloc's arenas, 0.7 in `[heap]` and 0.9 of generated code. A program with
+40,000 functions showed what the arenas hold: 461 bytes of records for each block, all in use. Nothing was left over from before.
+
+| Bytes a block | Before | After |
+|---|---|---|
+| `blocks_`: a hash node of 176 bytes, now an entry of 128 in `PackedMap` | 187 | 144 |
+| Edges, 1.56 a block: an allocation of 96 bytes and a pointer, now 72 in a `RecordSlab` and a pointer | 162 | 128 |
+| `mt_targets_`: slots of 16 bytes at most half full, now 8 bytes at most three quarters full | 81 | 51 |
+| The rest: code words, `code_index_` | 31 | 31 |
+| Together | 461 | 352 |
+
+`BlockEntry` went from 160 to 120 bytes: what few blocks have (inlined ranges, the stores that verification restores) moved behind a pointer.
+
+Measured on a Ryzen 7 5800X3D with 8 threads and 316,000 blocks: the process uses 328 MB instead of 360. Translating is faster too, since a
+publication no longer visits other entries: the program takes 0.57 s instead of 0.70 with one thread and 0.29 instead of 0.37 with eight (median of 7, in
+turns). In a small Android session, the Zygote and microG's process use 285 MB together instead of 322 (three runs each). Firefox was not measured again.
+
+What did not work:
+
+- Slabs from an aligned `operator new`: glibc leaves almost 4 KiB beside each aligned page, which ate what the smaller records had saved.
+- Entering multithreaded mode in the Zygote before it runs anything. In a program that forks four children with threads it saves two thirds (342 MB to
+  121, with the new tables), because a child's first thread drops every translation made for one thread. Android's Zygote has had threads by the time
+  it forks, so nothing changed there.
+
+A helper still writes about 45 MB of the JIT's tables, new records and copies of shared pages together, in many small places: edges and their links, chunk
+records, page flags.
+
 ## Loops that add, subtract or swap safely are one operation (2027-01-01)
 
 Found with a profile of Umamusume's lobby (88 s, 997 samples a second): the hottest function with a name is in `libunity.so`, its job

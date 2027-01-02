@@ -476,8 +476,7 @@ void FrostJIT::compact_side_tables() {
             has_reclaimed_edges_ = false;
         }
     }
-    // Visit bounded ranges of buckets rather than retaining a node or iterator across an unlock.
-    // New publications and replacements, and entries revisited after a rehash, are already current.
+    // Visit bounded ranges of entries: one keeps its place while it lives. New publications and replacements are already current.
     const PreviousTables& source = *previous_tables_;
     auto migrate = [&](BlockEntry& e) {
         if (e.side_bank == side_bank_) return;
@@ -503,7 +502,7 @@ void FrostJIT::compact_side_tables() {
         e.side_bank = side_bank_;
     };
     for (size_t shard = 0; shard < decltype(blocks_)::shard_count; ++shard) {
-        size_t bucket = 0, count = 0;
+        size_t at = 0;
         bool more;
         do {
             if (recycler_stop_) return;
@@ -511,13 +510,14 @@ void FrostJIT::compact_side_tables() {
             std::lock_guard<std::mutex> compiling(compile_mutex_);
             std::unique_lock<std::shared_mutex> table(blocks_mutex_);
             BIFROST_ZONE("compact side table slice");
-            // Keep several independent cold hash nodes in flight while copying out their metadata.
+            // Keep several independent cold entries in flight while copying out their metadata.
             constexpr size_t width = 32;
             BlockEntry* pending[width];
             size_t visited = 0;
             do {
                 size_t n = 0;
-                more = blocks_.visit_buckets(shard, bucket, count, kMigrateStep, [&](BlockEntry& e) {
+                more = blocks_.shard(shard).visit_from(at, kMigrateStep, [&](auto& kv) {
+                    BlockEntry& e = kv.second;
                     if (n >= width) migrate(*pending[n % width]);
                     __builtin_prefetch(&e.code_words_off);
                     __builtin_prefetch(&e.side_bank);

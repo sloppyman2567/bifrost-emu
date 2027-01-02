@@ -611,7 +611,7 @@ uint64_t (*FrostJIT::translate_block(ExecutionContext& emu, uint64_t start_pc))(
     // Store footprints serve differential replay alone (Dispatch.cpp, gated by the same flag); building them cost two
     // 4096-entry tables (36 KB cleared) per translated block.
     if (dbg().jit_verify) record_verification_stores(b.ir_block, start_pc, entry);
-    attach_code_words(entry, !b.has_inlined_leaf || (loop_copied_ && entry.inlined_ranges_.empty()));
+    attach_code_words(entry, !b.has_inlined_leaf || (loop_copied_ && entry.inlined_ranges().empty()));
     collect_edges(entry);
     if (!compiled_side_exits_.empty()) ++core_->side_exit_blocks;
     if (!mt_active()) {

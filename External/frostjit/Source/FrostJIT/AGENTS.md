@@ -29,7 +29,7 @@ A new history section can make an older "not measured" or "next section" line wr
 - `FrostJIT` inherits its parts: a state struct per subject, each in a header beside the `.cpp` that works on it (the list is at the top of
   `Compiler/FrostJIT.hpp`). Put a new member in the part it belongs to; `FrostJIT.hpp` itself keeps the tables, their locks and method
   declarations. Two parts must not use the same member name. A part is destroyed after every member of `FrostJIT`, so it must not own
-  anything that points into one (the edge slabs and the compilers stay members for that reason). `DispatchCaches` knows nothing of
+  anything that points into one (the pages of the edge slabs and the compilers stay members for that reason). `DispatchCaches` knows nothing of
   `FrostJIT` and must stay that way.
 - `Compiler/FrostJIT.hpp` is private to `Source/FrostJIT/` (tests may include it). The emulator outside it uses
   `Runtime/Host/EmulatorBridge.hpp`: free functions forwarding to members, and `FrostJITPtr`, whose deleter is out of line so
@@ -797,7 +797,7 @@ A new history section can make an older "not measured" or "next section" line wr
 - A compiler writes only inside its leased chunk: code, fault sites and rewinds. Sites and rewinds at exactly `code_lease_end_` belong to the next chunk, which
   another thread writes. A compile that stops early must leave `prev_max_vreg_` at 4095. To test this, build with `kCodeChunk` at 32 KiB (leases
   fill eight times as often) and loop `jit_mt_compile.elf` hundreds of times: one lost fault site shows as a host SIGSEGV in about 2% of runs.
-- Keep work under the exclusive table lock small, and never let one container grow by moving everything (`Sharded`, `SegmentedArray`). `Sharded` picks the
+- Keep work under the exclusive table lock small, and never let one container grow by moving everything (`Sharded`, `SegmentedArray`, `PackedMap`). `Sharded` picks the
   shard by guest page: keys of one page must stay together, or lookups of neighbours miss the cache (11% slower translation). Allocate and copy before the
   lock (`prepare_publication`). Do not add a shared-lock read to the cold path of a compile: at eight threads one costs 1,300 to 4,200 cycles.
 - `PcFilter` bits (`block_starts_`, `carry_tripped_`, `carry_hot_starts_`) are set under the exclusive lock before the insertion (and, in `carry_trip` and
@@ -869,7 +869,10 @@ A new history section can make an older "not measured" or "next section" line wr
   its unpatched form is `kSlotNop5`. MT never touches a slot, only an edge's rel32.
 - Per-block bookkeeping is the JIT's largest heap cost (~700k blocks per Android app;
   `[JIT] metadata MiB:` in `Runtime/Profiling/MemoryStats.cpp`). Keep `BlockEntry` grouped by
-  field size, with 32-bit code offsets. Single-thread `back_refs_` is exact and has no size cap or rebuild: `retire_blocks_locked` takes each
+  field size, with 32-bit code offsets, and at 120 bytes (two cache lines with its pc; a `static_assert` holds it): what few blocks have goes to
+  `BlockEntry::Extras`. `blocks_` and `mt_targets_` are `PackedMap`s and edges lie in `RecordSlab`s, so a new record shares no allocation and
+  writes no neighbour's link: fork children share these tables with a Zygote page by page, and glibc loses most of a page beside each aligned one
+  (`SlabPages` cuts them from mappings of its own). Single-thread `back_refs_` is exact and has no size cap or rebuild: `retire_blocks_locked` takes each
   victim out of its targets' lists, and `publish_block` and `register_side_exit_stubs` drop a replaced entry's references (`drop_out_back_refs`).
   Any new path that removes or replaces a `blocks_` entry must do the same, or the index grows for the life of the JIT. MT keeps no `back_refs_`: a block's edges hang on its
   `BlockEntry::edges`, the edges to a pc on its `mt_targets_` record, and only `link_mt_block`, `refresh_mt_edges` and the retire paths write their cells.
@@ -886,8 +889,8 @@ A new history section can make an older "not measured" or "next section" line wr
   - `compact_side_tables` changes banks under the table lock and moves entries in slices. Under that same lock a live block's
     `side_bank` selects its words, flag dependencies, register pass and partial-entry stubs together. Stamp fresh entries before `collect_edges` reads the register layout and again at publication,
     including staged copies and ST side-exit stubs. A new reference to those tables must not survive an unlock without a fresh lookup.
-    Restart a shard if its bucket count changes; skip current entries, including a replacement published between slices.
-    `jit_mt_publication` checks rehash, bank transitions, invalidation, partial entries and edge lifetime.
+    The walk goes by an entry's index, which it keeps while it lives; skip current entries, including a replacement published between slices.
+    `jit_mt_publication` checks growth, bank transitions, invalidation, partial entries and edge lifetime.
   - Before the fence a round asks for a core-serializing `membarrier` (`drop_stale_instructions`), so no CPU still holds a jump to the retired
     blocks as it fetched it before the edge was rewritten.
   - Only drained edges can be destroyed. Recorded code names the edge's data word, never its slot in `mt_edges_`.
