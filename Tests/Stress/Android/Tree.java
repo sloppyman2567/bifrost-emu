@@ -24,7 +24,7 @@ import java.util.TreeMap;
  * One folder of the app with everything in it, as Linux keeps it: files, folders, links, and files that are open while they are
  * renamed, replaced or deleted. Paths are written in every way that means the same place.
  */
-final class Tree implements Files.Part {
+final class Tree implements Parts.Part {
     private static final String[] NAMES = {"a", "b", "c.txt", "with space", ".hidden", "ümläut 日本", "x%20y", new String(new char[200]).replace('\0', 'l')};
     private static final String LOOP = "?ELOOP", MISSING = "?ENOENT", NO_FOLDER = "?ENOTDIR";
 
@@ -52,14 +52,14 @@ final class Tree implements Files.Part {
         this.links = links;
         this.spellings = spellings;
         delete(root);
-        if (!root.mkdirs()) throw new Files.Wrong("no folder " + root);
+        if (!root.mkdirs()) throw new Parts.Wrong("no folder " + root);
         nodes.put("", new Node());
     }
 
     static void delete(File file) throws Exception {
         try { if (!OsConstants.S_ISLNK(Os.lstat(file.getPath()).st_mode)) for (File each : files(file)) delete(each); }
         catch (ErrnoException gone) { return; }
-        if (!file.delete()) throw new Files.Wrong("can't delete " + file);
+        if (!file.delete()) throw new Parts.Wrong("can't delete " + file);
     }
     private static File[] files(File folder) { File[] all = folder.listFiles(); return all == null ? new File[0] : all; }
 
@@ -147,7 +147,7 @@ final class Tree implements Files.Part {
     private String write() throws Exception {
         String path = somewhere(), at = real(path, true), file = spell(path);
         int way = pick(7);
-        byte[] data = Files.bytes(random);
+        byte[] data = Parts.bytes(random);
         Node node = error(at) ? null : nodes.get(at);
         byte[] old = node == null || node.data == null ? new byte[0] : node.data;
         boolean works = !error(at) && (node == null || node.data != null);
@@ -157,12 +157,12 @@ final class Tree implements Files.Part {
         String text;
         switch (way) {
             case 0:
-                text = "append " + Files.sum(data) + " to ";
+                text = "append " + Parts.sum(data) + " to ";
                 after = put(old, old.length, data);
                 work = () -> { try (OutputStream out = new FileOutputStream(file, true)) { out.write(data); } };
                 break;
             case 1:
-                text = "write " + Files.sum(data) + " at " + offset + " of ";
+                text = "write " + Parts.sum(data) + " at " + offset + " of ";
                 after = put(old, offset, data);
                 work = () -> { try (RandomAccessFile out = new RandomAccessFile(file, "rw")) { out.seek(offset); out.write(data); } };
                 break;
@@ -173,7 +173,7 @@ final class Tree implements Files.Part {
                 break;
             case 3:
                 if (data.length == 0) return null;
-                text = "map " + Files.sum(data) + " at " + offset + " of ";
+                text = "map " + Parts.sum(data) + " at " + offset + " of ";
                 after = put(old, offset, data);
                 boolean force = chance(50);
                 work = () -> {
@@ -184,12 +184,12 @@ final class Tree implements Files.Part {
                         byte[] read = new byte[data.length];  // the file shows at once what was written to its mapping
                         out.seek(offset);
                         out.readFully(read);
-                        Files.same("read beside the mapping", Files.sum(data), Files.sum(read));
+                        Parts.same("read beside the mapping", Parts.sum(data), Parts.sum(read));
                     }
                 };
                 break;
             case 4:
-                text = "channel " + Files.sum(data) + " to ";
+                text = "channel " + Parts.sum(data) + " to ";
                 work = () -> {
                     try (FileOutputStream out = new FileOutputStream(file)) {
                         ByteBuffer[] halves = {ByteBuffer.wrap(data, 0, data.length / 2), ByteBuffer.allocateDirect(data.length - data.length / 2)};
@@ -210,13 +210,13 @@ final class Tree implements Files.Part {
                     if (fail) atomic.failWrite(out); else atomic.finishWrite(out);
                 } }.run();
                 if (!fail) { Node next = new Node(); next.data = data; nodes.put(at, next); }
-                return "atomic " + Files.sum(data) + (fail ? " given up " : " ") + file;
+                return "atomic " + Parts.sum(data) + (fail ? " given up " : " ") + file;
             }
             default:
-                text = "write " + Files.sum(data) + " to ";
+                text = "write " + Parts.sum(data) + " to ";
                 work = () -> { try (OutputStream out = new FileOutputStream(file)) { out.write(data); } };
         }
-        Files.same(text + file, works ? "ok" : "failed", end(work));
+        Parts.same(text + file, works ? "ok" : "failed", end(work));
         if (works) {
             if (node == null) nodes.put(at, node = new Node());
             node.data = after;
@@ -236,7 +236,7 @@ final class Tree implements Files.Part {
         Node one = error(source) ? null : nodes.get(source), two = error(target) ? null : nodes.get(target);
         boolean reads = one != null && one.data != null, works = reads && !error(target) && (two == null || two.data != null);
         String text = "copy " + in + " to " + out;
-        Files.same(text, works ? "ok" : "failed", end(() -> {
+        Parts.same(text, works ? "ok" : "failed", end(() -> {
             try (FileInputStream read = new FileInputStream(in); FileOutputStream write = new FileOutputStream(out)) {
                 FileChannel channel = read.getChannel();
                 for (long at = 0, size = channel.size(); at < size; ) at += channel.transferTo(at, size - at, write.getChannel());
@@ -260,8 +260,8 @@ final class Tree implements Files.Part {
         String text = "rename " + old + " to " + now;
         if (one != null) for (String path : nodes.tailMap(source, true).keySet())
             if ((path.equals(source) || path.startsWith(source + "/")) && nodes.get(path).relative) return null;
-        if (chance(50)) Files.same(text, expected, end(() -> Os.rename(old, now)));
-        else Files.same(text, expected.equals("ok"), new File(old).renameTo(new File(now)));
+        if (chance(50)) Parts.same(text, expected, end(() -> Os.rename(old, now)));
+        else Parts.same(text, expected.equals("ok"), new File(old).renameTo(new File(now)));
         if (expected.equals("ok") && one != two) {
             TreeMap<String, Node> moved = new TreeMap<>();
             for (String path : new ArrayList<>(nodes.tailMap(source, true).keySet()))
@@ -275,11 +275,11 @@ final class Tree implements Files.Part {
         String path = somewhere(), at = real(path, false), file = spell(path);
         Node node = error(at) ? null : nodes.get(at);
         boolean works = node != null && !(node.folder() && children(at));
-        if (chance(50)) Files.same("delete " + file, works, new File(file).delete());
+        if (chance(50)) Parts.same("delete " + file, works, new File(file).delete());
         else if (node == null || node.folder()) {
             String expected = node != null ? works ? "ok" : "ENOTEMPTY" : error(at) ? at.substring(1) : "ENOENT";
-            Files.same("rmdir " + file, expected, end(() -> Os.remove(file)));
-        } else Files.same("unlink " + file, "ok", end(() -> java.nio.file.Files.delete(new File(file).toPath())));
+            Parts.same("rmdir " + file, expected, end(() -> Os.remove(file)));
+        } else Parts.same("unlink " + file, "ok", end(() -> java.nio.file.Files.delete(new File(file).toPath())));
         if (works) nodes.remove(at);
         return "delete " + file + (works ? "" : ", refused");
     }
@@ -289,14 +289,14 @@ final class Tree implements Files.Part {
         if (chance(30)) {  // two levels, of which neither is there
             if (error(at) || nodes.get(at) != null) return null;
             String name = NAMES[pick(NAMES.length)];
-            Files.same("mkdirs " + file + "/" + name, true, new File(file, name).mkdirs());
+            Parts.same("mkdirs " + file + "/" + name, true, new File(file, name).mkdirs());
             nodes.put(at, new Node());
             nodes.put(join(at, name), new Node());
             return "mkdirs " + file + "/" + name;
         }
         String expected = error(at) ? at.substring(1) : nodes.get(at) != null ? "EEXIST" : "ok";
-        if (chance(50)) Files.same("mkdir " + file, expected, end(() -> Os.mkdir(file, 0700)));
-        else Files.same("mkdir " + file, expected.equals("ok"), new File(file).mkdir());
+        if (chance(50)) Parts.same("mkdir " + file, expected, end(() -> Os.mkdir(file, 0700)));
+        else Parts.same("mkdir " + file, expected.equals("ok"), new File(file).mkdir());
         if (expected.equals("ok")) nodes.put(at, new Node());
         return "mkdir " + file + (expected.equals("ok") ? "" : ", " + expected);
     }
@@ -311,13 +311,13 @@ final class Tree implements Files.Part {
             text = target.isEmpty() ? (up.length() == 0 ? "." : up.toString()) : up + target;
         }
         String name = text, expected = error(at) ? at.substring(1) : nodes.get(at) != null ? "EEXIST" : "ok";
-        Files.same("link " + file + " to " + name, expected, end(() -> Os.symlink(name, file)));
+        Parts.same("link " + file + " to " + name, expected, end(() -> Os.symlink(name, file)));
         if (expected.equals("ok")) {
             Node node = new Node();
             node.link = target;
             node.relative = relative;
             nodes.put(at, node);
-            Files.same("the link " + file, name, Os.readlink(file));
+            Parts.same("the link " + file, name, Os.readlink(file));
         }
         return "link " + file + " to " + name + (expected.equals("ok") ? "" : ", " + expected);
     }
@@ -338,20 +338,20 @@ final class Tree implements Files.Part {
         int kind = pick(4);
         if (kind == 0) { opened.remove(open); open.file.close(); return "close " + open.name; }
         if (kind == 1) {
-            byte[] data = Files.bytes(random);
+            byte[] data = Parts.bytes(random);
             int offset = pick(open.node.data.length + 100);
             open.file.seek(offset);
             open.file.write(data);
             open.node.data = put(open.node.data, offset, data);
-            return "write " + Files.sum(data) + " at " + offset + " to the open " + open.name;
+            return "write " + Parts.sum(data) + " at " + offset + " to the open " + open.name;
         }
         if (kind == 2) {  // the open file by its descriptor's name; only when it still has one
             String there = null;
             for (String path : nodes.keySet()) if (nodes.get(path) == open.node) there = path;
             int number = (int) java.io.FileDescriptor.class.getMethod("getInt$").invoke(open.file.getFD());
             String name = Os.readlink("/proc/self/fd/" + number);
-            if (there != null) Files.same("the open file's name", root.getCanonicalPath() + "/" + there, new File(name).getCanonicalPath());
-            try (InputStream in = new FileInputStream("/proc/self/fd/" + number)) { Files.same("read by descriptor", Files.sum(open.node.data), Files.sum(Files.all(in))); }
+            if (there != null) Parts.same("the open file's name", root.getCanonicalPath() + "/" + there, new File(name).getCanonicalPath());
+            try (InputStream in = new FileInputStream("/proc/self/fd/" + number)) { Parts.same("read by descriptor", Parts.sum(open.node.data), Parts.sum(Parts.all(in))); }
             return "read the open " + open.name + " by its descriptor";
         }
         int size = pick(3000);
@@ -367,15 +367,15 @@ final class Tree implements Files.Part {
             byte[] here = new byte[(int) open.file.length()];
             open.file.seek(0);
             open.file.readFully(here);
-            Files.same("the open " + open.name, Files.sum(open.node.data), Files.sum(here));
+            Parts.same("the open " + open.name, Parts.sum(open.node.data), Parts.sum(here));
         }
         List<String> android = new ArrayList<>(), here = new ArrayList<>();
         for (String path : nodes.keySet()) {
             Node node = nodes.get(path);
             String real = node.link == null ? "" : real(path, true);
             Node end = error(real) ? null : nodes.get(real);
-            android.add(path + (node.link != null ? " link " + (end == null ? "to nothing" : end.folder() ? "to a folder" : Files.sum(end.data))
-                    : node.folder() ? " folder" : " " + Files.sum(node.data)));
+            android.add(path + (node.link != null ? " link " + (end == null ? "to nothing" : end.folder() ? "to a folder" : Parts.sum(end.data))
+                    : node.folder() ? " folder" : " " + Parts.sum(node.data)));
         }
         walk(root, "", here);
         android.sort(null);
@@ -383,7 +383,7 @@ final class Tree implements Files.Part {
         List<String> missing = new ArrayList<>(android), extra = new ArrayList<>(here);
         missing.removeAll(here);
         extra.removeAll(android);
-        if (!missing.isEmpty() || !extra.isEmpty() || android.size() != here.size()) throw new Files.Wrong("Android: " + missing + "\nhere:    " + extra);
+        if (!missing.isEmpty() || !extra.isEmpty() || android.size() != here.size()) throw new Parts.Wrong("Android: " + missing + "\nhere:    " + extra);
     }
 
     private static void walk(File file, String path, List<String> lines) throws Exception {
@@ -399,9 +399,9 @@ final class Tree implements Files.Part {
     }
     private static String read(File file) throws Exception {
         try (InputStream in = new FileInputStream(file)) {
-            byte[] data = Files.all(in);
-            Files.same("length of " + file, data.length, file.length());
-            return Files.sum(data);
+            byte[] data = Parts.all(in);
+            Parts.same("length of " + file, data.length, file.length());
+            return Parts.sum(data);
         }
     }
 

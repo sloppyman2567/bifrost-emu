@@ -246,14 +246,19 @@ python3 Scripts/Android/android_stress.py                          # 8 sequences
 python3 Scripts/Android/android_stress.py --seed 1000 --seeds 40   # other ones, to look for new bugs
 python3 Scripts/Android/android_stress.py --seed 1234 --seeds 1 --show   # one, in a window you can watch
 python3 Scripts/Android/android_stress.py --files --seed 1000 --seeds 10 --steps 300   # what the app saves
+python3 Scripts/Android/android_stress.py --media --seed 1000 --seeds 5 --steps 30    # sound and video
 ```
 
 With `--files` the app saves instead of showing screens, often in six threads at once: files, folders and links in four of its folders, files
 that stay open while they are renamed or deleted, mappings, a database, and downloads, which also have to arrive on the PC. It writes paths in
 every way that means the same place, such as `/sdcard` or `/data/data`. `Tree.java` holds the rules of Linux for it, `Files.java` the rest.
 
+With `--media` it plays tracks, short effects and sound files, and encodes sound and videos itself, puts them in files and decodes them again.
+FLAC has to come back exactly, other sound with the same tone and length, and every picture of a video with its own colours. It makes no noise:
+it uses no sound card, and no microphone. Whether the sound that reaches the sound card is right isn't checked.
+
 It runs without a window on your desktop, and cuts a failure down to the steps it needs. It needs what `make android-provision` installs, a display
-server for the graphics card, and about 1.5 GB of disk space while it runs. It doesn't look at the picture itself, and leaves out the keyboard, video and sound.
+server for the graphics card, and about 1.5 GB of disk space while it runs. It doesn't look at the picture itself, and leaves out the keyboard.
 
 ### Calls that games make every frame (2026-12-23)
 

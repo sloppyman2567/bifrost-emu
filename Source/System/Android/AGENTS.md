@@ -227,7 +227,8 @@ launchers in `Launchers/`, the managed launcher and Java services in `Managed/`
 - `Scripts/Android/android_stress.py` runs random steps of an app's screens and windows (`Tests/Stress/Android`) and compares them with its
   `Model` of these rules. Run it with other seeds (`--seed N --seeds 40`) after a change to Activities, windows, surfaces or input, and
   add a step there for a new kind of bug before starting a game for it. `--files` does the same for what an app saves (after a change to the VFS,
-  MediaStore or the app's folders): its `Tree` and `Files` parts run at once from threads and share no state. Known and left out: an Activity to reuse is looked for a
+  MediaStore or the app's folders): its `Tree` and `Files` parts run at once from threads and share no state (`Parts`). `--media`
+  does it for sound and video (`Sounds`, `Media`; after a change to audio, codecs or Binder, which they use harder than anything else here). Known and left out: an Activity to reuse is looked for a
   moment after `startActivity` returns, so one that finishes in the same tick is not reused as on Android.
 - `SDL_VIDEODRIVER=offscreen` runs a managed app without a window on the desktop (`UnseenSurfaceBackend`, `UnseenPixels`): layers are accepted
   and not shown. GPU windows still need a display server for EGL. It proves nothing about what a compositor shows.
