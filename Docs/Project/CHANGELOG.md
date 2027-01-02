@@ -10,6 +10,14 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 
 ## [2.9.0] — Much faster starts after an update, gigabytes of disk space back, and faster code (2027-01-01)
 
+Thank you again to **frostlinuxdev**, who makes the Nadare launcher. These are their work:
+
+- **F10**, which shows or hides the performance figures during a game
+- highlighting text or dragging the cursor in a text field no longer closes the app
+- threads and debuggers in `/proc` as Linux shows them
+- a program's memory can only run as code where it holds code
+- scrolling apps with the mouse wheel, and dragging with it as one finger; we added the choice between scrolling and zooming by app, and Ctrl
+
 ### Starting games
 
 - **The first start after an update is up to 30 times quicker to prepare.** Asgard used to link every file of a game again, one by one.
@@ -54,8 +62,6 @@ Older releases are in the archive, unchanged: [2.0.0-alpha.2](../archive/CHANGEL
 - **Linux programs** see threads and debuggers in `/proc` as Linux shows them, and a program's memory can only run as code where it holds
   code.
 - **A rare crash** when old translated code was thrown away is gone.
-
-Thank you to **frostlinuxdev** for the text field and `/proc` fixes, the safer memory, and the scrolling that the mouse wheel builds on.
 
 ## [2.8.2] — Programs with several threads no longer get stuck in slow code (2027-01-01)
 
